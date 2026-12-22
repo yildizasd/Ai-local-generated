@@ -1,0 +1,6 @@
+cinematic lighting
+soft lighting
+volumetric lighting
+golden hour
+neon lights
+dramatic shadows
