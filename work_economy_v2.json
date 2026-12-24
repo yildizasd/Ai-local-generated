@@ -1,0 +1,38 @@
+{
+  "economy_version": 2,
+  "idr_per_coin": 1000,
+  "cashout_fee_pct": 10,
+  "min_cashout_coin": 100,
+  "starter_coin": 25,
+  "daily_cap_coin": 50,
+  "tab_rules": {
+    "tugas_cepat": {
+      "reward_coin": 1,
+      "cost_coin": 0,
+      "max_per_day": 4,
+      "cooldown_seconds": 15
+    },
+    "kurasi_prompt": {
+      "reward_coin": 5,
+      "cost_coin": 0,
+      "max_per_day": 4,
+      "max_skips_per_day": 2
+    },
+    "kuis_kreatif": {
+      "reward_coin": 4,
+      "cost_coin": 0,
+      "max_per_day": 4,
+      "max_skips_per_day": 2
+    },
+    "verifikasi_batch": {
+      "reward_coin": 5,
+      "cost_coin": 0,
+      "max_per_day": 2,
+      "min_completion_seconds": 5,
+      "rate_limit_seconds": 2
+    }
+  },
+  "slot_mini": {
+    "min_bet_coin": 1
+  }
+}

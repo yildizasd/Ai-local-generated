@@ -1,0 +1,4250 @@
+"""
+bank_portal.py: Antarmuka web independen Celeste Bank & Payment Gateway (mode simulasi).
+- Terpisah 100% dari logika/akun AI Studio (/app).
+- Hanya mengimpor bank_service & ui_theme.
+- Dipasang di route /bank pada server utama lewat main.py.
+"""
+import html
+import inspect
+import logging
+import uuid
+from datetime import datetime
+from typing import List
+
+import gradio as gr
+
+from bank_benefits_engine import has_feature_access
+from bank_admin_features import (
+    AUDIT_HEADERS,
+    OVERRIDE_LOG_HEADERS,
+    OVERRIDE_MODE_CHOICES,
+    TIER_CHOICES,
+    format_audit_rows,
+    format_override_log_rows,
+    format_tier_cell,
+    render_admin_tier_overview_html,
+    render_audit_totals_md,
+    render_tier_config_summary_md,
+)
+from bank_premium_features import (
+    FEATURE_ANALYTICS,
+    FEATURE_GOALS,
+    FEATURE_STATEMENT,
+    _format_month_label,
+    allocate_savings_goal,
+    create_savings_goal,
+    delete_savings_goal,
+    generate_monthly_statement_files,
+    get_financial_analytics_report,
+    get_monthly_statement_report,
+    list_savings_goals,
+    update_savings_goal,
+)
+from bank_priority_features import (
+    FEATURE_ADV_REPORTS,
+    FEATURE_ADVISOR,
+    FEATURE_FX,
+    FEATURE_INVEST,
+    FEATURE_WEALTH,
+    FX_REFERENCE_RATES,
+    INVESTMENT_INSTRUMENTS,
+    advance_market_simulation_day,
+    convert_currency,
+    generate_advanced_report_files,
+    get_fx_reference_rates,
+    get_fx_wallet_report,
+    get_investment_portfolio_report,
+    get_personal_advisor_report,
+    get_wealth_dashboard_report,
+    trade_investment,
+)
+from bank_tier_engine import DEFAULT_TIER_CONFIG
+from bank_service import (
+    MAX_TRANSFER_PER_TX,
+    attach_bank_session_to_vault,
+    create_demo_card,
+    deposit_wallet,
+    format_rupiah,
+    get_admin_transaction_audit,
+    get_bank_browser_state_secret,
+    get_bank_session_user,
+    get_bank_settings,
+    get_bank_snapshot,
+    get_bank_treasury_report,
+    get_revealed_card_details,
+    get_tier_config,
+    has_bank_admin,
+    link_dummy_card,
+    list_admin_audit_log,
+    list_bank_accounts_for_authority,
+    list_bank_vault_accounts,
+    login_bank_user,
+    logout_all_bank_vault_accounts,
+    logout_bank_user,
+    logout_bank_vault_account,
+    override_customer_tier,
+    preview_transfer_quote,
+    push_test_otp,
+    register_bank_customer,
+    release_customer_tier_override,
+    require_bank_session,
+    reset_tier_config_to_default,
+    resolve_bank_vault_boot,
+    set_bank_account_block,
+    setup_first_bank_admin,
+    switch_bank_vault_account,
+    transfer_between_users,
+    update_bank_settings,
+    update_tier_config,
+)
+from numeric_input import parse_whole_number
+from account_dropdown import AccountDropdown
+from ui_theme import BANK_CSS, BANK_THEME, DARK_MODE_HEAD, UI_ENHANCE_JS, format_status_html, render_empty_state_html, render_status_html
+
+
+_logger = logging.getLogger(__name__)
+
+def _safe_bank_session(session_token: str):
+    """Ambil user sesi bank tanpa melempar exception mentah saat sesi habis."""
+    if not session_token:
+        return False, "Sesi bank belum aktif atau telah berakhir. Silakan masuk kembali."
+    try:
+        return True, require_bank_session(session_token)
+    except gr.Error:
+        return False, "Sesi bank tidak valid atau telah berakhir. Silakan masuk kembali."
+    except Exception:
+        _logger.exception("Gagal memvalidasi sesi Celeste Bank")
+        return False, "Sesi bank tidak dapat diperiksa. Silakan coba lagi."
+
+
+def _bank_session_expired_toast(msg: str = "Sesi bank telah berakhir. Silakan masuk kembali."):
+    gr.Warning(msg)
+    return format_status_html(f"**Perhatian:** {msg}")
+
+
+# ═══════════════════════════════════════════════════════════════
+# HELPER RENDER HTML & TABEL
+# ═══════════════════════════════════════════════════════════════
+
+def _format_time_short(iso_str: str) -> str:
+    if not iso_str:
+        return "-"
+    try:
+        return datetime.fromisoformat(iso_str).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return str(iso_str)
+
+
+def _preview_quote_from_snapshot(snapshot: dict, amount_raw=10_000) -> dict | None:
+    if not isinstance(snapshot, dict) or snapshot.get("role") == "bank_admin":
+        return None
+    if amount_raw is None or str(amount_raw).strip() == "":
+        return None
+    try:
+        amount = parse_whole_number(amount_raw)
+    except ValueError:
+        return None
+    if not 1 <= amount <= MAX_TRANSFER_PER_TX:
+        return None
+
+    tier = snapshot.get("tier") if isinstance(snapshot.get("tier"), dict) else {}
+    settings = snapshot.get("settings") if isinstance(snapshot.get("settings"), dict) else {}
+    base_fee_rp = max(0, int(settings.get("transfer_fee_rp", 0)))
+    tax_pct = max(0.0, float(settings.get("transfer_tax_pct", 0.0)))
+    q_lim = int(tier.get("monthly_free_transfers_limit", 0))
+    q_used = int(tier.get("monthly_free_transfers_used", 0))
+    q_rem = int(tier.get("monthly_free_transfers_remaining", max(0, q_lim - q_used)))
+    fee_waived = bool(q_lim > 0 and q_used < q_lim and base_fee_rp > 0)
+    eff_fee = 0 if fee_waived else base_fee_rp
+    tax_rp = max(0, int(round(amount * tax_pct / 100.0))) if tax_pct > 0 else 0
+    return {
+        "amount_rp": amount,
+        "base_fee_rp": base_fee_rp,
+        "fee_waived": fee_waived,
+        "effective_fee_rp": eff_fee,
+        "tax_pct": tax_pct,
+        "tax_rp": tax_rp,
+        "total_debit_rp": amount + eff_fee + tax_rp,
+        "tier_id": str(tier.get("tier_id", "regular")),
+        "tier_label": str(tier.get("tier_label", "Regular")),
+        "quota": {
+            "limit": q_lim,
+            "used": q_used,
+            "remaining": q_rem,
+        },
+    }
+
+
+def _render_transfer_preview_html(quote: dict | None) -> str:
+    if not isinstance(quote, dict):
+        return """
+        <div class="cb-trf-preview">
+            <div class="cb-trf-preview-head">Estimasi Rincian Transfer</div>
+            <div class="cb-trf-row"><span>Masukkan nominal transfer (&gt; Rp 0) untuk melihat estimasi biaya admin, kuota gratis tier, dan pajak terpisah.</span></div>
+        </div>
+        """
+
+    amt_str = html.escape(format_rupiah(quote.get("amount_rp", 0)))
+    base_fee_rp = int(quote.get("base_fee_rp", 0))
+    eff_fee_rp = int(quote.get("effective_fee_rp", 0))
+    fee_waived = bool(quote.get("fee_waived", False))
+    tax_pct = float(quote.get("tax_pct", 0.0))
+    tax_rp = int(quote.get("tax_rp", 0))
+    total_str = html.escape(format_rupiah(quote.get("total_debit_rp", 0)))
+    t_lbl = html.escape(str(quote.get("tier_label", "Regular")))
+    quota = quote.get("quota") if isinstance(quote.get("quota"), dict) else {}
+    q_lim = int(quota.get("limit", 0))
+    q_rem = int(quota.get("remaining", 0))
+
+    if fee_waived:
+        fee_html = (
+            f'<span class="cb-trf-strike">{html.escape(format_rupiah(base_fee_rp))}</span>'
+            f'<span class="cb-trf-free-badge">GRATIS &mdash; Kuota {t_lbl} ({q_rem} / {q_lim} tersisa)</span>'
+        )
+    else:
+        fee_html = f'<strong>{html.escape(format_rupiah(eff_fee_rp))}</strong>'
+        if q_lim > 0 and q_rem <= 0:
+            fee_html += f' <span class="cb-trf-tax-note">(kuota gratis {q_lim}/{q_lim} habis)</span>'
+
+    tax_html = (
+        f'<strong>{html.escape(format_rupiah(tax_rp))}</strong>'
+        f'<span class="cb-trf-tax-note">(terpisah dari biaya admin)</span>'
+    )
+    return f"""
+    <div class="cb-trf-preview">
+        <div class="cb-trf-preview-head">Estimasi Rincian Transfer &bull; Tier {t_lbl}</div>
+        <div class="cb-trf-row"><span>Nominal Transfer</span><strong>{amt_str}</strong></div>
+        <div class="cb-trf-row"><span>Biaya Admin Transfer</span><span>{fee_html}</span></div>
+        <div class="cb-trf-row"><span>Pajak Transfer ({tax_pct:g}%)</span><span>{tax_html}</span></div>
+        <div class="cb-trf-row cb-trf-total"><span>Total Debit Rekening</span><span>{total_str}</span></div>
+    </div>
+    """
+
+
+def _render_tier_banner_html(tier_info: dict | None) -> str:
+    if not isinstance(tier_info, dict):
+        return ""
+    tid = str(tier_info.get("tier_id", "regular")).lower()
+    tlabel = html.escape(str(tier_info.get("tier_label", "Regular")))
+    avg_bal = int(tier_info.get("avg_balance_30d_rp", 0))
+    avg_str = html.escape(format_rupiah(avg_bal))
+    snap_days = int(tier_info.get("snapshot_days_count", 0))
+    is_fallback = bool(tier_info.get("used_current_balance_fallback", True))
+    avg_note = (
+        f"Saldo saat ini (fallback sementara • {snap_days}/30 hari snapshot)"
+        if is_fallback
+        else f"Rata-rata 30 hari ({snap_days} hari snapshot)"
+    )
+
+    cb_pct = float(tier_info.get("cashback_rate_pct", 0.0))
+    cb_total = int(tier_info.get("cashback_total_rp", 0))
+    q_lim = int(tier_info.get("monthly_free_transfers_limit", 0))
+    q_rem = int(tier_info.get("monthly_free_transfers_remaining", 0))
+    card_badge = html.escape(str(tier_info.get("card_badge", "DEBIT VIRTUAL")).title())
+    amount_to_next = int(tier_info.get("amount_to_next_tier_rp", 0))
+
+    tcfg = get_tier_config()
+    prem_min = int(tier_info.get("premium_min_balance_rp", tcfg.get("premium_min_balance_rp", 20_000_000)))
+    prio_min = int(tier_info.get("priority_min_balance_rp", tcfg.get("priority_min_balance_rp", 75_000_000)))
+    prem_quota_cfg = int(tcfg.get("monthly_free_transfers", {}).get("premium", 20))
+    grace_total_days = max(1, int(tier_info.get("grace_period_days", tcfg.get("downgrade_grace_days", 30))))
+
+    if tid == "regular":
+        prog_pct = min(100.0, max(0.0, (avg_bal / max(1.0, float(prem_min))) * 100.0))
+        prog_left = f"Progres menuju Tier <strong>Premium</strong> ({prog_pct:.1f}%)"
+        prog_right = f"Butuh <strong>+{html.escape(format_rupiah(amount_to_next))}</strong> lagi (min. {html.escape(format_rupiah(prem_min))})"
+        fill_cls = "cb-tier-fill-regular"
+    elif tid == "premium":
+        span = max(1.0, float((prio_min + 1) - prem_min))
+        prog_pct = min(100.0, max(0.0, ((avg_bal - prem_min) / span) * 100.0))
+        prog_left = f"Progres menuju Tier <strong>Priority</strong> ({prog_pct:.1f}%)"
+        prog_right = f"Butuh <strong>+{html.escape(format_rupiah(amount_to_next))}</strong> lagi (&gt; {html.escape(format_rupiah(prio_min))})"
+        fill_cls = "cb-tier-fill-premium"
+    else:
+        prog_pct = 100.0
+        prog_left = "<strong>Tier Tertinggi Tercapai (Priority • 100%)</strong>"
+        prog_right = "Seluruh benefit eksklusif &amp; Infinite Debit aktif"
+        fill_cls = "cb-tier-fill-priority"
+
+    q_val_txt = f"{q_rem} / {q_lim} tersisa" if q_lim > 0 else "0 / 0"
+    q_sub_txt = "Bebas biaya admin bulan ini" if q_lim > 0 else f"Upgrade ke Premium untuk {prem_quota_cfg}/bln"
+    cb_sub_txt = f"Terkumpul: {format_rupiah(cb_total)}" if cb_total > 0 else "Khusus pembelian & langganan"
+
+    flags = tier_info.get("enabled_feature_labels") or []
+    flags_html = ""
+    if flags:
+        chips = "".join(f'<span class="cb-tier-flag-chip">{html.escape(f)}</span>' for f in flags)
+        flags_html = f'<div class="cb-tier-flags">{chips}</div>'
+
+    grace_html = ""
+    pending_lbl = tier_info.get("downgrade_pending_label")
+    if pending_lbl:
+        days_rem = int(tier_info.get("grace_days_remaining", 0))
+        g_pct = min(100.0, max(0.0, (days_rem / float(grace_total_days)) * 100.0))
+        exp_str = html.escape(str(tier_info.get("downgrade_grace_expires_at", "")))
+        grace_html = (
+            f'<div class="cb-grace-warn">'
+            f'Masa tenggang downgrade aktif: tersisa <strong>{days_rem} / {grace_total_days} hari</strong> (s/d {exp_str}) '
+            f'sebelum tier turun ke <strong>{html.escape(str(pending_lbl))}</strong>. '
+            f'Naikkan kembali saldo rata-rata 30 hari untuk membatalkan penurunan.'
+            f'<div class="cb-grace-bar-track"><div class="cb-grace-bar-fill" style="width:{g_pct:.1f}%;"></div></div>'
+            f'</div>'
+        )
+
+    banner_mod = f" cb-tier-banner-{tid}" if tid in ("premium", "priority") else ""
+    pill_mod = f"cb-tier-{tid}" if tid in ("regular", "premium", "priority") else "cb-tier-regular"
+    return f"""
+    <div class="cb-tier-banner{banner_mod}">
+        <div class="cb-tier-head">
+            <div>
+                <span class="cb-tier-pill {pill_mod}">Tier {tlabel}</span>
+                <span class="cb-tier-meta" style="margin-left:8px;"><strong>{avg_str}</strong> &bull; {html.escape(avg_note)}</span>
+            </div>
+            <div class="cb-tier-meta">Varian Kartu: <strong>{card_badge}</strong></div>
+        </div>
+        <div class="cb-tier-progress-wrap">
+            <div class="cb-tier-progress-meta"><span>{prog_left}</span><span>{prog_right}</span></div>
+            <div class="cb-tier-progress-track"><div class="cb-tier-progress-fill {fill_cls}" style="width:{prog_pct:.1f}%;"></div></div>
+        </div>
+        <div class="cb-tier-benefits-row">
+            <div class="cb-tier-benefit-item">
+                <div class="cb-tier-benefit-lbl">Kuota Transfer Gratis</div>
+                <div class="cb-tier-benefit-val">{html.escape(q_val_txt)}</div>
+                <div class="cb-tier-benefit-sub">{html.escape(q_sub_txt)}</div>
+            </div>
+            <div class="cb-tier-benefit-item">
+                <div class="cb-tier-benefit-lbl">Cashback Pembelian</div>
+                <div class="cb-tier-benefit-val">{cb_pct:g}%</div>
+                <div class="cb-tier-benefit-sub">{html.escape(cb_sub_txt)}</div>
+            </div>
+            <div class="cb-tier-benefit-item">
+                <div class="cb-tier-benefit-lbl">Varian Kartu Debit</div>
+                <div class="cb-tier-benefit-val">{card_badge}</div>
+                <div class="cb-tier-benefit-sub">Otomatis mengikuti tier</div>
+            </div>
+        </div>
+        {flags_html}
+        {grace_html}
+    </div>
+    """
+
+
+def _render_stats_html(snapshot: dict) -> str:
+    card_status = "Aktif" if snapshot.get("card") else "Belum Diterbitkan"
+    otp_count = int(snapshot.get("active_otp_count", 0))
+    tier_banner = _render_tier_banner_html(snapshot.get("tier"))
+    return f"""
+    {tier_banner}
+    <div class="cb-stats-grid">
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Saldo Rekening Virtual</div>
+            <div class="cb-stat-value">{html.escape(format_rupiah(snapshot['balance_rp']))}</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Pemasukan Hari Ini</div>
+            <div class="cb-stat-value">{html.escape(format_rupiah(snapshot['earned_today_rp']))}</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Status Kartu Debit</div>
+            <div class="cb-stat-value">{html.escape(card_status)}</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Kode OTP Aktif</div>
+            <div class="cb-stat-value">{otp_count} kode</div>
+        </div>
+    </div>
+    """
+
+
+def _render_debit_card_html(snapshot: dict, revealed_card: dict | None = None) -> str:
+    card = snapshot.get("card")
+    tier = snapshot.get("tier") if isinstance(snapshot.get("tier"), dict) else {}
+    bal_text = html.escape(format_rupiah(snapshot["balance_rp"]))
+    card_type = str((card or {}).get("card_type") or tier.get("card_type") or "STANDARD").upper()
+
+    skin_cls = "cb-debit-card"
+    tier_badge = "DEBIT VIRTUAL"
+    tier_sub = "Standard Debit"
+    if card_type == "PLATINUM":
+        skin_cls = "cb-debit-card cb-debit-card-platinum"
+        tier_badge = "PLATINUM DEBIT"
+        tier_sub = "Celeste Platinum"
+    elif card_type == "INFINITE":
+        skin_cls = "cb-debit-card cb-debit-card-infinite"
+        tier_badge = "INFINITE DEBIT"
+        tier_sub = "Celeste Infinite"
+
+    if card:
+        bank_name = html.escape(card.get("bank_name", "Celeste Bank"))
+        holder = html.escape(card.get("holder_name") or snapshot["username"].upper())
+        last4 = html.escape(card.get("last4", "0000"))
+        expiry = html.escape(card.get("expiry", "--/--"))
+        if revealed_card:
+            masked_number = html.escape(revealed_card.get("card_number_formatted", f"9999 •••• •••• {last4}"))
+            cvv_display = html.escape(str(revealed_card.get("cvv", "•••")))
+            cvv_cls = "cb-card-meta-val cb-card-cvv-val"
+        else:
+            masked_number = f"9999 &bull;&bull;&bull;&bull; &bull;&bull;&bull;&bull; {last4}"
+            cvv_display = "&bull;&bull;&bull;"
+            cvv_cls = "cb-card-meta-val"
+        badge = tier_badge
+    else:
+        bank_name = "Celeste Bank"
+        holder = html.escape(snapshot["username"].upper())
+        expiry = "--/--"
+        masked_number = "BELUM ADA KARTU AKTIF"
+        cvv_display = "---"
+        cvv_cls = "cb-card-meta-val"
+        badge = "NONAKTIF"
+
+    acc_num = str(snapshot.get("account_number") or "").strip()
+    if acc_num and acc_num != "-":
+        acc_num_esc = html.escape(acc_num)
+        acc_row_html = (
+            '<div class="cb-card-acc-row">'
+            f'<span>No. Rekening: <span class="cb-card-acc-num">{acc_num_esc}</span></span>'
+            f'<button type="button" class="ci-copy-btn ci-copy-btn-on-dark" data-ci-copy="{acc_num_esc}" '
+            'data-ci-copy-label="Salin No. Rekening" aria-label="Salin nomor rekening">Salin No. Rekening</button>'
+            '</div>'
+        )
+    else:
+        acc_row_html = ""
+
+    raw_card_digits = ""
+    if card and revealed_card:
+        raw_card_digits = "".join(
+            ch for ch in str(revealed_card.get("card_number_formatted") or revealed_card.get("card_number") or "")
+            if ch.isdigit()
+        )
+    if raw_card_digits:
+        card_num_html = (
+            '<div class="cb-card-number-row">'
+            f'<div class="cb-card-number">{masked_number}</div>'
+            f'<button type="button" class="ci-copy-btn ci-copy-btn-on-dark" data-ci-copy="{html.escape(raw_card_digits)}" '
+            'data-ci-copy-label="Salin No. Kartu" aria-label="Salin nomor kartu debit">Salin No. Kartu</button>'
+            '</div>'
+        )
+    else:
+        card_num_html = f'<div class="cb-card-number">{masked_number}</div>'
+
+    return f"""
+    <div class="{skin_cls}">
+        <div class="cb-card-top">
+            <div>
+                <div class="cb-bank-brand">{bank_name}</div>
+                <span class="cb-card-tier-sub">{html.escape(tier_sub)}</span>
+            </div>
+            <div class="cb-card-badge">{badge}</div>
+        </div>
+        {acc_row_html}
+        <div class="cb-chip"></div>
+        {card_num_html}
+        <div class="cb-card-bottom">
+            <div>
+                <div class="cb-card-meta-label">Pemegang Kartu</div>
+                <div class="cb-card-meta-val">{holder}</div>
+            </div>
+            <div style="text-align: right;">
+                <div class="cb-card-meta-label">Berlaku Hingga</div>
+                <div class="cb-card-meta-val">{expiry}</div>
+            </div>
+            <div style="text-align: right;">
+                <div class="cb-card-meta-label">CVV</div>
+                <div class="{cvv_cls}">{cvv_display}</div>
+            </div>
+        </div>
+        <div class="cb-card-balance-row">
+            <span class="cb-card-meta-label">Saldo Tersedia</span>
+            <span class="cb-card-balance-val">{bal_text}</span>
+        </div>
+    </div>
+    """
+
+
+def _card_toggle_btn_update(snapshot: dict, revealed: bool = False):
+    has_card = bool(snapshot.get("card"))
+    label = "Sembunyikan Nomor & CVV" if revealed else "Perlihatkan Nomor & CVV"
+    return gr.update(visible=has_card, value=label)
+
+
+def _render_card_info_md(snapshot: dict) -> str:
+    acc_num = snapshot.get("account_number", "-")
+    base_acc = f"**Nomor Rekening Anda:** `{acc_num}` *(bagikan untuk menerima transfer atau ditautkan sebagai rekening merchant)*\n\n"
+    card = snapshot.get("card")
+    if not card:
+        return base_acc + (
+            "Anda belum memiliki kartu debit virtual. "
+            "Gunakan panel **Aktivasi Kartu Virtual Otomatis** di bawah untuk menerbitkan kartu simulasi."
+        )
+    holder = card.get("holder_name") or snapshot["username"].upper()
+    base = base_acc + (
+        f"**Kartu Terhubung:** `9999 •••• •••• {card['last4']}` &bull; "
+        f"**Pemegang:** `{holder}` &bull; "
+        f"**Berlaku s/d:** `{card['expiry']}`"
+    )
+    if not card.get("has_full_details"):
+        base += (
+            "\n\n*Catatan: Kartu ini belum memiliki detail 16 digit & CVV terenkripsi penuh. "
+            "Klik **Terbitkan Kartu Virtual Baru** atau simpan ulang kartu manual.*"
+        )
+    return base
+
+
+def _render_transfer_policy_md(settings: dict, tier_info: dict | None = None) -> str:
+    fee = format_rupiah(settings.get("transfer_fee_rp", 0))
+    tax = float(settings.get("transfer_tax_pct", 0.0))
+    quota_note = ""
+    if isinstance(tier_info, dict):
+        q_lim = int(tier_info.get("monthly_free_transfers_limit", 0))
+        q_rem = int(tier_info.get("monthly_free_transfers_remaining", 0))
+        t_lbl = str(tier_info.get("tier_label", "Regular"))
+        if q_lim > 0:
+            quota_note = (
+                f"\n\n**Kuota Transfer Gratis ({t_lbl}):** tersisa **{q_rem} / {q_lim}** bulan ini "
+                "*(membebaskan **Biaya Admin**; **Pajak Transfer** tetap dihitung & dicatat terpisah)*."
+            )
+        else:
+            tcfg = get_tier_config()
+            pq = int(tcfg.get("monthly_free_transfers", {}).get("premium", 20))
+            prq = int(tcfg.get("monthly_free_transfers", {}).get("priority", 100))
+            quota_note = (
+                f"\n\n**Tier Aktif ({t_lbl}):** upgrade ke **Premium** ({pq} gratis/bln) "
+                f"atau **Priority** ({prq} gratis/bln) untuk bebas biaya admin."
+            )
+    return (
+        f"**Kebijakan Biaya Transfer Aktif:** Biaya Admin **{fee}** per transaksi &bull; "
+        f"Pajak Transfer **{tax:g}%** dari nominal *(dicatat terpisah sebagai `BIAYA_TRANSFER` & `PAJAK_TRANSFER`)*. "
+        "Anda dapat mengirim ke sesama nasabah menggunakan **username bank** atau **nomor rekening `8801-XXXX-XXXX`**."
+        + quota_note
+    )
+
+
+def _render_otp_inbox_html(inbox: List[dict]) -> str:
+    if not inbox:
+        return """
+        <div class="cb-otp-empty">
+            <strong>Belum Ada Pesan Verifikasi</strong><br/>
+            Kode OTP 6 digit untuk otorisasi pembayaran merchant (seperti AI Studio) akan ditampilkan di halaman ini.
+        </div>
+        """
+
+    status_map = {
+        "active": ("Aktif", "cb-otp-active", ""),
+        "used": ("Terpakai", "cb-otp-used", " cb-otp-card-inactive"),
+        "expired": ("Kedaluwarsa", "cb-otp-expired", " cb-otp-card-inactive"),
+    }
+
+    cards_html = []
+    for msg in inbox:
+        st_key = msg.get("status", "expired")
+        st_label, st_cls, card_mod = status_map.get(st_key, ("Kedaluwarsa", "cb-otp-expired", " cb-otp-card-inactive"))
+        title = html.escape(msg.get("title", "Verifikasi Keamanan Transaksi"))
+        context = html.escape(msg.get("context", ""))
+        code = html.escape(msg.get("code", "------"))
+        created = html.escape(_format_time_short(msg.get("created_at", "")))
+        expires = html.escape(_format_time_short(msg.get("expires_at", "")))
+        msg_id = html.escape(msg.get("id", ""))
+
+        if st_key == "active":
+            code_block_html = (
+                '<div class="cb-otp-code-row">'
+                f'<div class="cb-otp-code">{code}</div>'
+                f'<button type="button" class="ci-copy-btn" data-ci-copy="{code}" '
+                f'data-ci-copy-label="Salin Kode" aria-label="Salin kode OTP {code}">Salin Kode</button>'
+                '</div>'
+            )
+        else:
+            code_block_html = f'<div class="cb-otp-code">{code}</div>'
+
+        cards_html.append(
+            f"""
+            <div class="cb-otp-card{card_mod}">
+                <div class="cb-otp-card-top">
+                    <div class="cb-otp-title">{title}</div>
+                    <div class="cb-otp-status {st_cls}">{st_label}</div>
+                </div>
+                <div class="cb-otp-context">{context}</div>
+                {code_block_html}
+                <div class="cb-otp-meta">ID Pesan: {msg_id} &bull; Diterima: {created} &bull; Berlaku hingga: {expires}</div>
+            </div>
+            """
+        )
+    return f'<div class="cb-otp-list">{"".join(cards_html)}</div>'
+
+
+def _format_mutations(mutations: List[dict], keyword: str = "", limit: int = 0) -> list:
+    kw = (keyword or "").strip().lower()
+    rows = []
+    for m in mutations:
+        desc = str(m.get("description", ""))
+        tx_type = str(m.get("type", ""))
+        ts = _format_time_short(m.get("time", ""))
+        if kw and (kw not in desc.lower() and kw not in tx_type.lower() and kw not in ts.lower()):
+            continue
+        amt = int(m.get("amount_rp", 0))
+        amt_str = f"+{format_rupiah(amt)}" if amt > 0 else format_rupiah(amt)
+        rows.append([
+            ts,
+            tx_type,
+            desc,
+            amt_str,
+            format_rupiah(m.get("balance_after_rp", 0)),
+        ])
+        if limit > 0 and len(rows) >= limit:
+            break
+    return rows
+
+
+def _render_admin_stats_html(treasury: dict) -> str:
+    return f"""
+    <div class="cb-stats-grid">
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Saldo Kas Bank (Treasury)</div>
+            <div class="cb-stat-value">{html.escape(format_rupiah(treasury.get('balance_rp', 0)))}</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Pendapatan Kas Hari Ini</div>
+            <div class="cb-stat-value">{html.escape(format_rupiah(treasury.get('earned_today_rp', 0)))}</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Nasabah Aktif</div>
+            <div class="cb-stat-value">{int(treasury.get('active_customers_count', 0))} akun</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Akun Diblokir</div>
+            <div class="cb-stat-value">{int(treasury.get('blocked_customers_count', 0))} akun</div>
+        </div>
+    </div>
+    {render_admin_tier_overview_html(treasury)}
+    """
+
+
+def _render_treasury_summary_md(treasury: dict) -> str:
+    return (
+        f"**Saldo Kas Bank (Treasury):** **{format_rupiah(treasury.get('balance_rp', 0))}**\n\n"
+        f"- Total Pajak Langganan (Ditanggung Pembeli): **{format_rupiah(treasury.get('subscription_tax_total_rp', 0))}**\n"
+        f"- Total Biaya Admin Transfer P2P: **{format_rupiah(treasury.get('transfer_fee_total_rp', 0))}**\n"
+        f"- Total Pajak Transfer P2P: **{format_rupiah(treasury.get('transfer_tax_total_rp', 0))}**\n"
+        f"- Beban Promo Cashback Tier *(terpisah dari Kas Bank)*: **{format_rupiah(treasury.get('promo_cashback_total_rp', 0))}**"
+    )
+
+
+def _build_authority_view(session_token: str, treasury_keyword: str = ""):
+    accounts = list_bank_accounts_for_authority(session_token)
+    acc_rows = []
+    target_choices = []
+    for a in accounts:
+        # Tampilkan hanya rekening nasabah (bank_admin dipisahkan murni sebagai Otoritas & Kas Bank)
+        if a["role"] == "bank_admin":
+            continue
+        status_str = f"DIBLOKIR ({a['block_reason']})" if a["blocked"] else "AKTIF"
+        card_str = f"•••• {a['card_last4']}" if a["has_card"] else "-"
+        acc_rows.append([
+            a["username"],
+            a["account_number"],
+            "NASABAH",
+            format_tier_cell(a),
+            format_rupiah(a["balance_rp"]),
+            card_str,
+            status_str,
+        ])
+        label = f"{a['username']} ({a['account_number']})" + (" [DIBLOKIR]" if a["blocked"] else "")
+        target_choices.append((label, a["username"]))
+
+    treasury = get_bank_treasury_report(session_token)
+    admin_stats_html = _render_admin_stats_html(treasury)
+    treasury_md = _render_treasury_summary_md(treasury)
+    treasury_rows = _format_mutations(treasury["mutations"], keyword=treasury_keyword, limit=200)
+    settings = get_bank_settings()
+    return (
+        admin_stats_html,
+        acc_rows,
+        gr.update(choices=target_choices, value=None),
+        treasury_md,
+        treasury_rows,
+        float(settings.get("subscription_tax_pct", 11.0)),
+        int(settings.get("transfer_fee_rp", 2500)),
+        float(settings.get("transfer_tax_pct", 0.0)),
+        bool(settings.get("allow_bank_registration", True)),
+    )
+
+
+def _auth_mode_updates():
+    has_adm = has_bank_admin()
+    reg_open = bool(get_bank_settings().get("allow_bank_registration", True))
+    reg_note = (
+        "Buka rekening Celeste Bank baru yang terpisah dari akun AI Studio."
+        if reg_open
+        else "Pendaftaran nasabah baru sedang ditutup oleh Admin Celeste Bank."
+    )
+    return (
+        gr.update(visible=not has_adm),
+        gr.update(visible=has_adm),
+        reg_note,
+    )
+
+
+LOAD_TAB_USER_BANK_JS = (
+    "(vid, _pref) => [vid, (function(){"
+    "try { return sessionStorage.getItem('ci_tab_user_bank') || ''; }"
+    "catch(e) { return ''; }"
+    "})()]"
+)
+SAVE_TAB_USER_BANK_JS = (
+    "(uname) => {"
+    "try { if (uname) sessionStorage.setItem('ci_tab_user_bank', uname);"
+    "else sessionStorage.removeItem('ci_tab_user_bank'); } catch(e) {}"
+    "}"
+)
+
+
+def _build_bank_switcher_updates(vault_id: str, active_username: str):
+    accounts = list_bank_vault_accounts(vault_id)
+    choices = [(a["label"], a["username"]) for a in accounts]
+    selected = active_username if any(a["username"] == active_username for a in accounts) else None
+    return (
+        gr.update(choices=choices, value=selected),
+        gr.update(visible=(len(accounts) > 1)),
+    )
+
+
+# ═══════════════════════════════════════════════════════════════
+# HELPER RENDER TAHAP 3 (ANALITIK, TARGET TABUNGAN, E-STATEMENT)
+# ═══════════════════════════════════════════════════════════════
+
+def _render_locked_feature_html(
+    feature_title: str,
+    feature_desc: str,
+    bullets: List[str],
+    tier_info: dict | None = None,
+) -> str:
+    tcfg = get_tier_config()
+    prem_min = int((tier_info or {}).get("premium_min_balance_rp", tcfg.get("premium_min_balance_rp", 20_000_000)))
+    cur_label = html.escape(str((tier_info or {}).get("tier_label", "Regular")))
+    need_rp = int((tier_info or {}).get("amount_to_next_tier_rp", prem_min))
+    prem_min_str = html.escape(format_rupiah(prem_min))
+    need_txt = (
+        f"Butuh <strong>+{html.escape(format_rupiah(need_rp))}</strong> saldo rata-rata 30 hari lagi untuk naik ke <strong>Tier Premium</strong> (min. {prem_min_str})."
+        if str((tier_info or {}).get("tier_id", "regular")) == "regular"
+        else f"Pertahankan saldo rata-rata 30 hari minimal <strong>{prem_min_str}</strong> untuk membuka akses penuh."
+    )
+    items_html = "".join(f"<span>&#10003; {html.escape(b)}</span>" for b in bullets)
+    return f"""
+    <div class="cb-locked-card">
+        <span class="cb-locked-badge">Khusus Tier Premium &amp; Priority</span>
+        <h3 class="cb-locked-title">{html.escape(feature_title)}</h3>
+        <p class="cb-locked-desc">{html.escape(feature_desc)}</p>
+        <div class="cb-locked-list">{items_html}</div>
+        <div class="cb-locked-note">
+            Tier Anda saat ini: <strong>{cur_label}</strong> &bull; {need_txt}
+        </div>
+    </div>
+    """
+
+
+def _render_analytics_html(report: dict | None) -> str:
+    if not isinstance(report, dict) or not report.get("allowed"):
+        return ""
+    inflow = int(report.get("total_inflow_rp", 0))
+    outflow = int(report.get("total_outflow_rp", 0))
+    net = int(report.get("net_cashflow_rp", 0))
+    net_cls = "cb-analytics-pos" if net >= 0 else "cb-analytics-neg"
+    net_str = f"+{format_rupiah(net)}" if net > 0 else format_rupiah(net)
+    tax_total = int(report.get("total_tax_rp", 0))
+    tax_trf = int(report.get("transfer_tax_rp", 0))
+    tax_pay = int(report.get("payment_tax_rp", 0))
+    fee_total = int(report.get("transfer_admin_fee_rp", 0))
+    cb_net = int(report.get("cashback_net_rp", 0))
+    cf_max = max(1, inflow, outflow)
+    in_pct = round((inflow / cf_max) * 100.0, 1)
+    out_pct = round((outflow / cf_max) * 100.0, 1)
+
+    out_bars = []
+    for c in report.get("outflow_categories", []):
+        out_bars.append(
+            f'<div class="cb-bar-row">'
+            f'<div class="cb-bar-meta"><span>{html.escape(c["label"])}</span>'
+            f'<strong>{html.escape(format_rupiah(c["amount_rp"]))} ({c["pct"]:g}%)</strong></div>'
+            f'<div class="cb-bar-track"><div class="cb-bar-fill cb-bar-{html.escape(c["color"])}" style="width:{c["pct"]}%;"></div></div>'
+            f'</div>'
+        )
+    in_bars = []
+    for c in report.get("inflow_categories", []):
+        in_bars.append(
+            f'<div class="cb-bar-row">'
+            f'<div class="cb-bar-meta"><span>{html.escape(c["label"])}</span>'
+            f'<strong>{html.escape(format_rupiah(c["amount_rp"]))} ({c["pct"]:g}%)</strong></div>'
+            f'<div class="cb-bar-track"><div class="cb-bar-fill cb-bar-{html.escape(c["color"])}" style="width:{c["pct"]}%;"></div></div>'
+            f'</div>'
+        )
+
+    trend_rows = []
+    series = report.get("monthly_series", [])
+    t_max = max([1] + [max(int(x["inflow_rp"]), int(x["outflow_rp"])) for x in series])
+    for s in series:
+        ip = round((int(s["inflow_rp"]) / t_max) * 100.0, 1)
+        op = round((int(s["outflow_rp"]) / t_max) * 100.0, 1)
+        lbl = html.escape(_format_month_label(s["month_key"]))
+        trend_rows.append(
+            f'<div class="cb-bar-row">'
+            f'<div class="cb-bar-meta"><strong>{lbl}</strong>'
+            f'<span>Masuk {html.escape(format_rupiah(s["inflow_rp"]))} &bull; Keluar {html.escape(format_rupiah(s["outflow_rp"]))}</span></div>'
+            f'<div class="cb-bar-track" style="margin-bottom:4px;"><div class="cb-bar-fill cb-bar-inflow" style="width:{ip}%;"></div></div>'
+            f'<div class="cb-bar-track"><div class="cb-bar-fill cb-bar-outflow" style="width:{op}%;"></div></div>'
+            f'</div>'
+        )
+    trend_box = (
+        f'<div class="cb-chart-box" style="margin-top:12px;">'
+        f'<div class="cb-chart-title">Tren Arus Kas Bulanan (Hingga 6 Bulan Terakhir)</div>'
+        f'{"".join(trend_rows)}</div>'
+        if trend_rows
+        else ""
+    )
+
+    return f"""
+    <div class="cb-analytics-grid">
+        <div class="cb-analytics-card">
+            <div class="cb-analytics-lbl">Total Pemasukan ({html.escape(report['month_label'])})</div>
+            <div class="cb-analytics-val cb-analytics-pos">+{html.escape(format_rupiah(inflow))}</div>
+            <div class="cb-analytics-sub">{int(report['tx_count'])} transaksi pada periode ini</div>
+        </div>
+        <div class="cb-analytics-card">
+            <div class="cb-analytics-lbl">Total Pengeluaran</div>
+            <div class="cb-analytics-val cb-analytics-neg">-{html.escape(format_rupiah(outflow))}</div>
+            <div class="cb-analytics-sub">Termasuk pajak &amp; biaya admin terpisah</div>
+        </div>
+        <div class="cb-analytics-card">
+            <div class="cb-analytics-lbl">Arus Kas Bersih</div>
+            <div class="cb-analytics-val {net_cls}">{html.escape(net_str)}</div>
+            <div class="cb-analytics-sub">Selisih pemasukan &minus; pengeluaran</div>
+        </div>
+        <div class="cb-analytics-card">
+            <div class="cb-analytics-lbl">Cashback Bersih Diterima</div>
+            <div class="cb-analytics-val cb-analytics-pos">+{html.escape(format_rupiah(cb_net))}</div>
+            <div class="cb-analytics-sub">Benefit eksklusif Tier {html.escape(str(report.get('tier_label', 'Premium')))}</div>
+        </div>
+    </div>
+    <div class="cb-split-callout">
+        <strong>Pemisahan Pajak vs Biaya Administrasi (Audit-Ready):</strong>
+        Total Pajak <strong>{html.escape(format_rupiah(tax_total))}</strong>
+        (Pajak Transfer: <strong>{html.escape(format_rupiah(tax_trf))}</strong> &bull;
+        Pajak Pembelian/Langganan: <strong>{html.escape(format_rupiah(tax_pay))}</strong>)
+        &mdash; <em>terpisah sepenuhnya dari</em> Total Biaya Admin Transfer:
+        <strong>{html.escape(format_rupiah(fee_total))}</strong>.
+    </div>
+    <div class="cb-chart-box" style="margin-bottom:12px;">
+        <div class="cb-chart-title">Perbandingan Arus Kas (Pemasukan vs Pengeluaran)</div>
+        <div class="cb-bar-row">
+            <div class="cb-bar-meta"><span>Pemasukan</span><strong>{html.escape(format_rupiah(inflow))}</strong></div>
+            <div class="cb-bar-track"><div class="cb-bar-fill cb-bar-inflow" style="width:{in_pct}%;"></div></div>
+        </div>
+        <div class="cb-bar-row">
+            <div class="cb-bar-meta"><span>Pengeluaran</span><strong>{html.escape(format_rupiah(outflow))}</strong></div>
+            <div class="cb-bar-track"><div class="cb-bar-fill cb-bar-outflow" style="width:{out_pct}%;"></div></div>
+        </div>
+    </div>
+    <div class="cb-chart-grid">
+        <div class="cb-chart-box">
+            <div class="cb-chart-title">Distribusi Pengeluaran per Kategori</div>
+            {"".join(out_bars)}
+        </div>
+        <div class="cb-chart-box">
+            <div class="cb-chart-title">Distribusi Pemasukan per Kategori</div>
+            {"".join(in_bars)}
+        </div>
+    </div>
+    {trend_box}
+    """
+
+
+def _format_analytics_table_rows(report: dict | None) -> list:
+    if not isinstance(report, dict) or not report.get("allowed"):
+        return []
+    return [
+        ["Pemasukan", "Deposit & Pendapatan Kerja", format_rupiah(report["deposit_and_work_rp"]), "Termasuk gaji, misi & slot"],
+        ["Pemasukan", "Transfer Masuk", format_rupiah(report["transfer_in_rp"]), "TRANSFER_IN"],
+        ["Pemasukan", "Cashback Diterima (Bruto)", format_rupiah(report["cashback_gross_rp"]), "Benefit tier pembelian/langganan"],
+        ["Pemasukan", "Refund & Settlement", format_rupiah(report["refund_and_settlement_rp"]), "REFUND / SETTLEMENT"],
+        ["Pengeluaran", "Transfer Keluar (Pokok)", format_rupiah(report["transfer_out_principal_rp"]), "TRANSFER_OUT (tanpa biaya/pajak)"],
+        ["Pengeluaran", "Pembelian / Langganan (Pokok)", format_rupiah(report["purchase_principal_rp"]), "Harga pokok sebelum pajak"],
+        ["Pengeluaran", "Pajak Transfer", format_rupiah(report["transfer_tax_rp"]), "PAJAK_TRANSFER (terpisah)"],
+        ["Pengeluaran", "Pajak Pembelian / Langganan", format_rupiah(report["payment_tax_rp"]), "Porsi pajak PAYMENT (terpisah)"],
+        ["Pengeluaran", "Biaya Admin Transfer", format_rupiah(report["transfer_admin_fee_rp"]), "BIAYA_TRANSFER (terpisah dari pajak)"],
+        ["Pengeluaran", "Lainnya & Reversal Cashback", format_rupiah(report["other_outflow_rp"] + report["cashback_reversal_rp"]), "SLOT_BET / CASHBACK_REVERSAL"],
+    ]
+
+
+def _render_goals_summary_html(summary: dict | None) -> str:
+    if not isinstance(summary, dict) or not summary.get("allowed"):
+        return ""
+    over = int(summary.get("over_allocated_rp", 0))
+    warn_html = (
+        f'<div class="cb-goal-warn">'
+        f'Perhatian: Total alokasi virtual melebihi saldo utama sebesar <strong>{html.escape(format_rupiah(over))}</strong> '
+        f'karena transaksi keluar terbaru. Tarik sebagian earmark untuk menyeimbangkan.'
+        f'</div>'
+        if over > 0
+        else ""
+    )
+    return warn_html + f"""
+    <div class="cb-goal-summary">
+        <div class="cb-analytics-card">
+            <div class="cb-analytics-lbl">Saldo Utama Utuh</div>
+            <div class="cb-analytics-val">{html.escape(format_rupiah(summary['balance_rp']))}</div>
+            <div class="cb-analytics-sub">Rata-rata 30 hari tidak terpengaruh goal</div>
+        </div>
+        <div class="cb-analytics-card">
+            <div class="cb-analytics-lbl">Total Dana Teralokasi (Earmark)</div>
+            <div class="cb-analytics-val cb-analytics-pos">{html.escape(format_rupiah(summary['total_allocated_rp']))}</div>
+            <div class="cb-analytics-sub">{int(summary['goal_count'])} / {int(summary['max_goals'])} target tabungan aktif</div>
+        </div>
+        <div class="cb-analytics-card">
+            <div class="cb-analytics-lbl">Saldo Bebas Tersedia</div>
+            <div class="cb-analytics-val">{html.escape(format_rupiah(summary['available_unallocated_rp']))}</div>
+            <div class="cb-analytics-sub">Siap dialokasikan ke target baru</div>
+        </div>
+    </div>
+    """
+
+
+def _render_goals_cards_html(summary: dict | None) -> str:
+    if not isinstance(summary, dict) or not summary.get("allowed"):
+        return ""
+    goals = summary.get("goals") or []
+    if not goals:
+        return """
+        <div class="cb-otp-empty">
+            <strong>Belum Ada Target Tabungan</strong><br/>
+            Buat target pertama Anda pada form <em>Buat Target Tabungan Baru</em> di bawah.
+            Dana yang dialokasikan bersifat <em>earmark virtual</em> sehingga tidak mengubah saldo utama maupun rata-rata 30 hari.
+        </div>
+        """
+    cards = []
+    for g in goals:
+        done = bool(g.get("completed"))
+        card_cls = "cb-goal-card cb-goal-card-done" if done else "cb-goal-card"
+        badge_cls = "cb-goal-badge cb-goal-badge-done" if done else "cb-goal-badge"
+        badge_txt = "TERCAPAI" if done else f"{g['progress_pct']:g}%"
+        dl_str = g.get("deadline") or ""
+        if dl_str:
+            dleft = g.get("days_left")
+            dl_info = (
+                f"Tenggat: {html.escape(dl_str)} ({dleft} hari lagi)"
+                if (dleft is not None and dleft >= 0)
+                else f"Tenggat: {html.escape(dl_str)} (lewat {abs(dleft)} hari)"
+                if dleft is not None
+                else f"Tenggat: {html.escape(dl_str)}"
+            )
+        else:
+            dl_info = "Tanpa tenggat waktu"
+        note_html = f"<br/><em>{html.escape(g['note'])}</em>" if g.get("note") else ""
+        cards.append(
+            f'<div class="{card_cls}">'
+            f'<div class="cb-goal-head">'
+            f'<span class="cb-goal-title">{html.escape(g["name"])}</span>'
+            f'<span class="{badge_cls}">{badge_txt}</span>'
+            f'</div>'
+            f'<div class="cb-goal-meta"><strong>{html.escape(format_rupiah(g["allocated_rp"]))}</strong> / {html.escape(format_rupiah(g["target_rp"]))}</div>'
+            f'<div class="cb-goal-progress-track"><div class="cb-goal-progress-fill" style="width:{g["progress_pct"]}%;"></div></div>'
+            f'<div class="cb-goal-meta">Sisa: {html.escape(format_rupiah(g["remaining_rp"]))} &bull; {dl_info}{note_html}</div>'
+            f'</div>'
+        )
+    return f'<div class="cb-goal-grid">{"".join(cards)}</div>'
+
+
+def _goals_dropdown_choices(summary: dict | None) -> list:
+    if not isinstance(summary, dict) or not summary.get("allowed"):
+        return []
+    return [
+        (f"{g['name']} ({format_rupiah(g['allocated_rp'])} / {format_rupiah(g['target_rp'])})", g["goal_id"])
+        for g in summary.get("goals", [])
+    ]
+
+
+def _render_statement_summary_html(stmt: dict | None) -> str:
+    if not isinstance(stmt, dict) or not stmt.get("allowed"):
+        return ""
+    return f"""
+    <div class="cb-stmt-card">
+        <div class="cb-tier-head">
+            <div>
+                <strong style="font-size:1rem;">e-Statement Resmi &mdash; {html.escape(stmt['month_label'])}</strong>
+                <div class="cb-tier-meta">{html.escape(stmt['display_name'])} ({html.escape(stmt['account_number'])}) &bull; Tier {html.escape(stmt['tier_label'])}</div>
+            </div>
+            <div class="cb-tier-meta">{int(stmt['transaction_count'])} transaksi</div>
+        </div>
+        <div class="cb-stmt-grid">
+            <div class="cb-stmt-item"><div class="cb-analytics-lbl">Saldo Awal</div><div class="cb-analytics-val">{html.escape(format_rupiah(stmt['opening_balance_rp']))}</div></div>
+            <div class="cb-stmt-item"><div class="cb-analytics-lbl">Total Uang Masuk</div><div class="cb-analytics-val cb-analytics-pos">+{html.escape(format_rupiah(stmt['total_inflow_rp']))}</div></div>
+            <div class="cb-stmt-item"><div class="cb-analytics-lbl">Total Uang Keluar</div><div class="cb-analytics-val cb-analytics-neg">-{html.escape(format_rupiah(stmt['total_outflow_rp']))}</div></div>
+            <div class="cb-stmt-item"><div class="cb-analytics-lbl">Saldo Akhir</div><div class="cb-analytics-val">{html.escape(format_rupiah(stmt['closing_balance_rp']))}</div></div>
+            <div class="cb-stmt-item"><div class="cb-analytics-lbl">Total Pajak (Terpisah)</div><div class="cb-analytics-val">{html.escape(format_rupiah(stmt['total_tax_rp']))}</div><div class="cb-analytics-sub">Trf: {html.escape(format_rupiah(stmt['transfer_tax_rp']))} • Beli: {html.escape(format_rupiah(stmt['payment_tax_rp']))}</div></div>
+            <div class="cb-stmt-item"><div class="cb-analytics-lbl">Total Biaya Admin</div><div class="cb-analytics-val">{html.escape(format_rupiah(stmt['total_admin_fee_rp']))}</div><div class="cb-analytics-sub">Terpisah dari pajak</div></div>
+            <div class="cb-stmt-item"><div class="cb-analytics-lbl">Cashback Diterima</div><div class="cb-analytics-val cb-analytics-pos">+{html.escape(format_rupiah(stmt['total_cashback_rp']))}</div><div class="cb-analytics-sub">Bruto: {html.escape(format_rupiah(stmt['cashback_gross_rp']))}</div></div>
+        </div>
+    </div>
+    """
+
+
+def _format_statement_rows(stmt: dict | None) -> list:
+    if not isinstance(stmt, dict) or not stmt.get("allowed"):
+        return []
+    rows = []
+    for tx in stmt.get("transactions", []):
+        amt = int(tx.get("amount_rp", 0))
+        amt_str = f"+{format_rupiah(amt)}" if amt > 0 else format_rupiah(amt)
+        rows.append([
+            _format_time_short(tx.get("time", "")),
+            str(tx.get("type", "")),
+            str(tx.get("description", "")),
+            amt_str,
+            format_rupiah(tx.get("balance_after_rp", 0)),
+        ])
+    return rows
+
+
+def _month_dropdown_choices(months: List[str], include_all: bool = False) -> list:
+    choices = [(_format_month_label(mk), mk) for mk in months]
+    if include_all:
+        choices.append(("Semua Bulan", "ALL"))
+    return choices
+
+
+def _build_premium_tabs_tuple(session_token: str, snapshot: dict | None, is_customer: bool) -> tuple:
+    """Bangun tepat 19 output untuk Tab 6 (Analitik), Tab 7 (Goals), dan Tab 8 (Monthly Statement)."""
+    tier_info = (snapshot or {}).get("tier") if is_customer else None
+    tier_id = str((tier_info or {}).get("tier_id", "regular")) if is_customer else "regular"
+
+    # 1. Financial Analytics (5 outputs: 36..40)
+    if is_customer and session_token and has_feature_access(tier_id, FEATURE_ANALYTICS):
+        ok_a, _, rep_a = get_financial_analytics_report(session_token)
+        if ok_a:
+            m_choices = _month_dropdown_choices(rep_a["available_months"], include_all=True)
+            a_tuple = (
+                gr.update(visible=False, value=""),
+                gr.update(visible=True),
+                gr.update(choices=m_choices, value=rep_a["month_key"]),
+                _render_analytics_html(rep_a),
+                _format_analytics_table_rows(rep_a),
+            )
+        else:
+            a_tuple = (
+                gr.update(visible=True, value=_render_locked_feature_html(
+                    "Financial Analytics",
+                    "Pantau ringkasan arus kas bulanan, distribusi kategori transaksi, serta pemisahan tegas antara pajak dan biaya administrasi.",
+                    ["Arus kas masuk vs keluar & tren 6 bulan", "Breakdown kategori transfer, pembelian, pajak, biaya admin & cashback", "Laporan audit-ready siap evaluasi"],
+                    tier_info,
+                )),
+                gr.update(visible=False),
+                gr.update(choices=[], value=None),
+                "",
+                [],
+            )
+    else:
+        a_tuple = (
+            gr.update(visible=bool(is_customer), value=_render_locked_feature_html(
+                "Financial Analytics",
+                "Pantau ringkasan arus kas bulanan, distribusi kategori transaksi, serta pemisahan tegas antara pajak dan biaya administrasi.",
+                ["Arus kas masuk vs keluar & tren 6 bulan", "Breakdown kategori transfer, pembelian, pajak, biaya admin & cashback", "Laporan audit-ready siap evaluasi"],
+                tier_info,
+            ) if is_customer else ""),
+            gr.update(visible=False),
+            gr.update(choices=[], value=None),
+            "",
+            [],
+        )
+
+    # 2. Savings Goals (6 outputs: 41..46)
+    if is_customer and session_token and has_feature_access(tier_id, FEATURE_GOALS):
+        ok_g, _, sum_g = list_savings_goals(session_token)
+        if ok_g:
+            g_choices = _goals_dropdown_choices(sum_g)
+            first_gid = g_choices[0][1] if g_choices else None
+            g_tuple = (
+                gr.update(visible=False, value=""),
+                gr.update(visible=True),
+                _render_goals_summary_html(sum_g),
+                _render_goals_cards_html(sum_g),
+                gr.update(choices=g_choices, value=first_gid),
+                gr.update(choices=g_choices, value=first_gid),
+            )
+        else:
+            g_tuple = (
+                gr.update(visible=True, value=_render_locked_feature_html(
+                    "Savings Goals (Target Tabungan)",
+                    "Buat hingga 20 target tabungan dengan alokasi dana virtual (earmark) tanpa memotong saldo utama maupun rata-rata 30 hari Anda.",
+                    ["Buat, edit, dan hapus target tabungan beserta tenggat waktu", "Alokasi & tarik earmark fleksibel kapan saja", "Saldo utama & perhitungan tier 30 hari tetap 100% utuh"],
+                    tier_info,
+                )),
+                gr.update(visible=False),
+                "",
+                "",
+                gr.update(choices=[], value=None),
+                gr.update(choices=[], value=None),
+            )
+    else:
+        g_tuple = (
+            gr.update(visible=bool(is_customer), value=_render_locked_feature_html(
+                "Savings Goals (Target Tabungan)",
+                "Buat hingga 20 target tabungan dengan alokasi dana virtual (earmark) tanpa memotong saldo utama maupun rata-rata 30 hari Anda.",
+                ["Buat, edit, dan hapus target tabungan beserta tenggat waktu", "Alokasi & tarik earmark fleksibel kapan saja", "Saldo utama & perhitungan tier 30 hari tetap 100% utuh"],
+                tier_info,
+            ) if is_customer else ""),
+            gr.update(visible=False),
+            "",
+            "",
+            gr.update(choices=[], value=None),
+            gr.update(choices=[], value=None),
+        )
+
+    # 3. Monthly Statement (8 outputs: 47..54)
+    if is_customer and session_token and has_feature_access(tier_id, FEATURE_STATEMENT):
+        ok_s, _, html_p, csv_p, stmt = generate_monthly_statement_files(session_token)
+        if ok_s:
+            s_choices = _month_dropdown_choices(stmt["available_months"], include_all=False)
+            s_tuple = (
+                gr.update(visible=False, value=""),
+                gr.update(visible=True),
+                gr.update(choices=s_choices, value=stmt["month_key"]),
+                _render_statement_summary_html(stmt),
+                _format_statement_rows(stmt),
+                gr.update(value=html_p, visible=bool(html_p)),
+                gr.update(value=csv_p, visible=bool(csv_p)),
+                "",
+            )
+        else:
+            s_tuple = (
+                gr.update(visible=True, value=_render_locked_feature_html(
+                    "Monthly Statement (Laporan Bulanan)",
+                    "Akses dan unduh laporan rekening bulanan resmi lengkap dengan saldo awal, arus masuk/keluar, pajak, biaya admin, cashback, dan saldo akhir.",
+                    ["Rekonsiliasi saldo bulanan akurat & siap audit", "Ekspor e-Statement HTML siap cetak / Save-as-PDF", "Ekspor CSV UTF-8 BOM siap dibuka di Excel"],
+                    tier_info,
+                )),
+                gr.update(visible=False),
+                gr.update(choices=[], value=None),
+                "",
+                [],
+                gr.update(value=None, visible=False),
+                gr.update(value=None, visible=False),
+                "",
+            )
+    else:
+        s_tuple = (
+            gr.update(visible=bool(is_customer), value=_render_locked_feature_html(
+                "Monthly Statement (Laporan Bulanan)",
+                "Akses dan unduh laporan rekening bulanan resmi lengkap dengan saldo awal, arus masuk/keluar, pajak, biaya admin, cashback, dan saldo akhir.",
+                ["Rekonsiliasi saldo bulanan akurat & siap audit", "Ekspor e-Statement HTML siap cetak / Save-as-PDF", "Ekspor CSV UTF-8 BOM siap dibuka di Excel"],
+                tier_info,
+            ) if is_customer else ""),
+            gr.update(visible=False),
+            gr.update(choices=[], value=None),
+            "",
+            [],
+            gr.update(value=None, visible=False),
+            gr.update(value=None, visible=False),
+            "",
+        )
+
+    return a_tuple + g_tuple + s_tuple
+
+
+# ═══════════════════════════════════════════════════════════════
+# HELPER RENDER TAHAP 4 (PRIORITY LOUNGE — 5 FITUR EKSKLUSIF)
+# ═══════════════════════════════════════════════════════════════
+
+def _render_priority_locked_html(tier_info: dict | None = None) -> str:
+    tcfg = get_tier_config()
+    prio_min = int((tier_info or {}).get("priority_min_balance_rp", tcfg.get("priority_min_balance_rp", 75_000_000)))
+    cur_label = html.escape(str((tier_info or {}).get("tier_label", "Regular")))
+    avg_bal = int((tier_info or {}).get("avg_balance_30d_rp", 0))
+    need_rp = max(0, (prio_min + 1) - avg_bal)
+    return f"""
+    <div class="cb-locked-card cb-locked-card-priority">
+        <span class="cb-locked-badge">Eksklusif Tier Priority</span>
+        <h3 class="cb-locked-title">Celeste Priority Lounge</h3>
+        <p class="cb-locked-desc">
+            Akses 5 layanan perbankan privat khusus nasabah dengan Total Aset (AUM) rata-rata 30 hari di atas <strong>{html.escape(format_rupiah(prio_min))}</strong>.
+        </p>
+        <div class="cb-locked-list">
+            <span>&#10022; Wealth Dashboard &mdash; total AUM, alokasi aset &amp; pertumbuhan kekayaan</span>
+            <span>&#10022; Multi-Currency Wallet &mdash; dompet virtual USD, SGD, EUR &amp; JPY</span>
+            <span>&#10022; Investment Simulator &mdash; RDPU, Obligasi SBN, Saham &amp; Emas simulasi</span>
+            <span>&#10022; Personal Banking Advisor &mdash; rekomendasi finansial rule-based otomatis</span>
+            <span>&#10022; Advanced Financial Reports &mdash; periode kustom &amp; efisiensi benefit</span>
+        </div>
+        <div class="cb-locked-note">
+            Tier Anda saat ini: <strong>{cur_label}</strong> &bull;
+            Butuh <strong>+{html.escape(format_rupiah(need_rp))}</strong> lagi menuju <strong>Tier Priority</strong> (Infinite Debit).
+        </div>
+    </div>
+    """
+
+
+def _render_wealth_html(rep: dict | None) -> str:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return ""
+    g_delta = int(rep.get("growth_delta_rp", 0))
+    g_pct = float(rep.get("growth_pct", 0.0))
+    g_cls = "cb-pl-pos" if g_delta >= 0 else "cb-pl-neg"
+    g_sign = "+" if g_delta > 0 else ""
+    d_pl = int(rep.get("invest_daily_pl_rp", 0))
+    d_cls = "cb-pl-pos" if d_pl >= 0 else "cb-pl-neg"
+    d_str = f"+{format_rupiah(d_pl)}" if d_pl > 0 else format_rupiah(d_pl)
+
+    alloc_bars = "".join(
+        f'<div class="cb-bar-row">'
+        f'<div class="cb-bar-meta"><span>{html.escape(a["label"])}</span>'
+        f'<strong>{html.escape(format_rupiah(a["amount_rp"]))} ({a["pct"]:g}%)</strong></div>'
+        f'<div class="cb-bar-track"><div class="cb-bar-fill cb-bar-{html.escape(a["color"])}" style="width:{a["pct"]}%;"></div></div>'
+        f'</div>'
+        for a in rep.get("allocations", [])
+    )
+
+    series = rep.get("growth_series", [])
+    s_max = max([1] + [int(x["wealth_rp"]) for x in series])
+    growth_bars = "".join(
+        f'<div class="cb-bar-row">'
+        f'<div class="cb-bar-meta"><span>{html.escape(x["date"])}</span><strong>{html.escape(format_rupiah(x["wealth_rp"]))}</strong></div>'
+        f'<div class="cb-bar-track"><div class="cb-bar-fill cb-bar-tax" style="width:{round((int(x["wealth_rp"]) / s_max) * 100.0, 1)}%;"></div></div>'
+        f'</div>'
+        for x in series
+    ) or '<div class="cb-tier-meta">Snapshot kekayaan harian sedang dikumpulkan.</div>'
+
+    return f"""
+    <div class="cb-wealth-hero">
+        <div class="cb-wealth-lbl">Total Aset Virtual (AUM &bull; Tanpa Double-Counting)</div>
+        <div class="cb-wealth-val">{html.escape(format_rupiah(rep['total_wealth_rp']))}</div>
+        <div class="cb-wealth-sub">
+            Pertumbuhan Periode Snapshot: <strong class="{g_cls}">{g_sign}{html.escape(format_rupiah(g_delta))} ({g_sign}{g_pct:g}%)</strong>
+            &bull; P/L Harian Investasi: <strong class="{d_cls}">{html.escape(d_str)}</strong>
+        </div>
+    </div>
+    <div class="cb-analytics-grid">
+        <div class="cb-analytics-card"><div class="cb-analytics-lbl">Kas IDR Bebas</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep['free_idr_rp']))}</div><div class="cb-analytics-sub">Siap transaksi / investasi</div></div>
+        <div class="cb-analytics-card"><div class="cb-analytics-lbl">Savings Goals (Earmark)</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep['goals_earmark_rp']))}</div><div class="cb-analytics-sub">Di dalam saldo IDR utama</div></div>
+        <div class="cb-analytics-card"><div class="cb-analytics-lbl">Dompet FX (eq. IDR)</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep['fx_value_idr']))}</div><div class="cb-analytics-sub">USD, SGD, EUR &amp; JPY</div></div>
+        <div class="cb-analytics-card"><div class="cb-analytics-lbl">Portofolio Investasi</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep['invest_value_idr']))}</div><div class="cb-analytics-sub">Nilai pasar terkini</div></div>
+    </div>
+    <div class="cb-chart-grid">
+        <div class="cb-chart-box"><div class="cb-chart-title">Persentase Alokasi Aset</div>{alloc_bars}</div>
+        <div class="cb-chart-box"><div class="cb-chart-title">Pertumbuhan Kekayaan (Snapshot Harian)</div>{growth_bars}</div>
+    </div>
+    """
+
+
+def _render_fx_wallets_html(rep: dict | None) -> str:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return ""
+    cards = "".join(
+        f'<div class="cb-fx-card">'
+        f'<div class="cb-fx-code">{html.escape(w["code"])} &mdash; {html.escape(w["name"])}</div>'
+        f'<div class="cb-fx-bal">{html.escape(w["balance_formatted"])}</div>'
+        f'<div class="cb-fx-meta">Nilai eq.: <strong>{html.escape(format_rupiah(w["value_idr"]))}</strong></div>'
+        f'<div class="cb-fx-meta">Kurs referensi: {html.escape(format_rupiah(w["rate_idr"]))} / {html.escape(w["code"])}</div>'
+        f'</div>'
+        for w in rep.get("wallets", [])
+    )
+    return (
+        f'<div class="cb-analytics-grid">'
+        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Saldo IDR Utama</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep.get("balance_idr", 0)))}</div></div>'
+        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Total Dompet Valas (eq. IDR)</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep.get("total_fx_idr", 0)))}</div></div>'
+        f'</div><div class="cb-fx-grid">{cards}</div>'
+    )
+
+
+def _format_fx_tx_rows(rep: dict | None) -> list:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return []
+    return [
+        [_format_time_short(t.get("time", "")), str(t.get("id", "")), str(t.get("direction", "")), format_rupiah(t.get("rate_idr", 0)), format_rupiah(t.get("idr_amount", 0)), str(t.get("fx_formatted", ""))]
+        for t in rep.get("transactions", [])
+    ]
+
+
+def _render_inv_summary_html(rep: dict | None) -> str:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return ""
+    d_pl = int(rep.get("total_daily_pl_rp", 0))
+    u_pl = int(rep.get("total_unrealized_pl_rp", 0))
+    r_pl = int(rep.get("realized_pl_rp", 0))
+    def _pl_fmt(v: int) -> tuple[str, str]:
+        return ("cb-pl-pos" if v >= 0 else "cb-pl-neg"), (f"+{format_rupiah(v)}" if v > 0 else format_rupiah(v))
+    d_cls, d_txt = _pl_fmt(d_pl)
+    u_cls, u_txt = _pl_fmt(u_pl)
+    r_cls, r_txt = _pl_fmt(r_pl)
+
+    cards = []
+    for ins in rep.get("instruments", []):
+        c_cls = "cb-pl-pos" if ins["daily_change_pct"] >= 0 else "cb-pl-neg"
+        c_sign = "+" if ins["daily_change_pct"] > 0 else ""
+        cards.append(
+            f'<div class="cb-inv-card">'
+            f'<div class="cb-fx-code">{html.escape(ins["code"])} &bull; {html.escape(ins["type"])} ({html.escape(ins["risk"])})</div>'
+            f'<div class="cb-fx-bal">{html.escape(format_rupiah(int(round(ins["nav_rp"]))))} <span class="{c_cls}" style="font-size:0.8rem;">{c_sign}{ins["daily_change_pct"]:g}%</span></div>'
+            f'<div class="cb-fx-meta">{html.escape(ins["name"])}</div>'
+            f'<div class="cb-fx-meta">Unit: <strong>{ins["units"]:.4f}</strong> &bull; Nilai: <strong>{html.escape(format_rupiah(ins["market_value_rp"]))}</strong></div>'
+            f'</div>'
+        )
+
+    return (
+        f'<div class="cb-analytics-grid">'
+        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Nilai Pasar Portofolio</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep["total_market_value_rp"]))}</div><div class="cb-analytics-sub">Hari simulasi: +{int(rep["market_day_offset"])} ({html.escape(rep["effective_date"])})</div></div>'
+        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Estimasi P/L Harian</div><div class="cb-analytics-val {d_cls}">{html.escape(d_txt)}</div><div class="cb-analytics-sub">Perubahan dibanding hari pasar sebelumnya</div></div>'
+        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Unrealized P/L</div><div class="cb-analytics-val {u_cls}">{html.escape(u_txt)}</div><div class="cb-analytics-sub">Modal: {html.escape(format_rupiah(rep["total_cost_rp"]))}</div></div>'
+        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Realized P/L</div><div class="cb-analytics-val {r_cls}">{html.escape(r_txt)}</div><div class="cb-analytics-sub">Dari penjualan sebelumnya</div></div>'
+        f'</div><div class="cb-inv-grid">{"".join(cards)}</div>'
+    )
+
+
+def _format_inv_holdings_rows(rep: dict | None) -> list:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return []
+    rows = []
+    for ins in rep.get("instruments", []):
+        u_pl = int(ins["unrealized_pl_rp"])
+        u_str = f"+{format_rupiah(u_pl)}" if u_pl > 0 else format_rupiah(u_pl)
+        d_pl = int(ins["daily_pl_rp"])
+        d_str = f"+{format_rupiah(d_pl)}" if d_pl > 0 else format_rupiah(d_pl)
+        rows.append([
+            ins["code"],
+            ins["name"],
+            f"{ins['units']:.4f}",
+            format_rupiah(int(round(ins["avg_cost_rp"]))),
+            format_rupiah(int(round(ins["nav_rp"]))),
+            format_rupiah(ins["market_value_rp"]),
+            d_str,
+            f"{u_str} ({ins['unrealized_pl_pct']:g}%)",
+        ])
+    return rows
+
+
+def _format_inv_tx_rows(rep: dict | None) -> list:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return []
+    rows = []
+    for t in rep.get("transactions", []):
+        r_pl = int(t.get("realized_pl_rp", 0))
+        r_str = (f"+{format_rupiah(r_pl)}" if r_pl > 0 else format_rupiah(r_pl)) if t.get("action") == "SELL" else "-"
+        rows.append([
+            _format_time_short(t.get("time", "")),
+            str(t.get("action", "")),
+            str(t.get("code", "")),
+            f"{float(t.get('units', 0)):.4f}",
+            format_rupiah(int(round(float(t.get("nav_rp", 0))))),
+            format_rupiah(int(t.get("amount_rp", 0))),
+            r_str,
+        ])
+    return rows
+
+
+def _render_advisor_html(rep: dict | None) -> str:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return ""
+    score = int(rep.get("health_score", 0))
+    grade = html.escape(str(rep.get("health_grade", "Baik")))
+    items_html = []
+    for r in rep.get("recommendations", []):
+        pr = str(r.get("priority", "SARAN")).upper()
+        cls = "cb-adv-high" if pr == "PENTING" else ("cb-adv-opt" if pr == "OPTIMAL" else "cb-adv-mid")
+        items_html.append(
+            f'<div class="cb-advisor-item {cls}">'
+            f'<div class="cb-adv-head"><strong>{html.escape(r["title"])}</strong>'
+            f'<span class="cb-adv-tag">{html.escape(r["category"])} &bull; {html.escape(pr)}</span></div>'
+            f'<div class="cb-tier-meta">{html.escape(r["detail"])}</div>'
+            f'<div class="cb-tier-meta" style="margin-top:3px;"><strong>Saran:</strong> {html.escape(r["action_hint"])}</div>'
+            f'</div>'
+        )
+    return (
+        f'<div class="cb-advisor-score">'
+        f'<div><div class="cb-analytics-lbl">Skor Kesehatan Finansial (Rule-Based)</div>'
+        f'<div style="font-size:1.85rem;font-weight:900;">{score} / 100 <span style="font-size:0.95rem;opacity:0.8;">({grade})</span></div></div>'
+        f'<div class="cb-tier-meta">AUM: <strong>{html.escape(format_rupiah(rep["aum_rp"]))}</strong> &bull; '
+        f'Rasio Tabungan 30h: <strong>{rep["savings_rate_30d_pct"]:g}%</strong></div>'
+        f'</div><div class="cb-advisor-list">{"".join(items_html)}</div>'
+    )
+
+
+def _render_adv_summary_html(rep: dict | None) -> str:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return ""
+    eff = int(rep.get("net_benefit_vs_charges_rp", 0))
+    eff_cls = "cb-pl-pos" if eff >= 0 else "cb-pl-neg"
+    eff_str = f"+{format_rupiah(eff)}" if eff > 0 else format_rupiah(eff)
+    return f"""
+    <div class="cb-adv-box">
+        <div class="cb-tier-head">
+            <strong style="font-size:1rem;">Advanced Financial Report &mdash; {html.escape(rep['start_date'])} s/d {html.escape(rep['end_date'])}</strong>
+            <span class="cb-tier-meta">{int(rep['tx_count'])} transaksi IDR</span>
+        </div>
+        <div class="cb-analytics-grid">
+            <div class="cb-analytics-card"><div class="cb-analytics-lbl">Total AUM</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep['total_wealth_rp']))}</div><div class="cb-analytics-sub">FX: {html.escape(format_rupiah(rep['fx_total_idr']))} • Inv: {html.escape(format_rupiah(rep['invest_market_value_rp']))}</div></div>
+            <div class="cb-analytics-card"><div class="cb-analytics-lbl">Arus Kas Periode</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep['net_cashflow_rp']))}</div><div class="cb-analytics-sub">+{html.escape(format_rupiah(rep['total_inflow_rp']))} / -{html.escape(format_rupiah(rep['total_outflow_rp']))}</div></div>
+            <div class="cb-analytics-card"><div class="cb-analytics-lbl">Total Benefit Tier</div><div class="cb-analytics-val cb-pl-pos">+{html.escape(format_rupiah(rep['total_tier_benefit_rp']))}</div><div class="cb-analytics-sub">Cashback: {html.escape(format_rupiah(rep['cashback_net_rp']))} • Hemat Admin: {html.escape(format_rupiah(rep['estimated_fee_saved_rp']))} ({int(rep['free_transfers_used_period'])} tx)</div></div>
+            <div class="cb-analytics-card"><div class="cb-analytics-lbl">Efisiensi vs Pajak/Biaya</div><div class="cb-analytics-val {eff_cls}">{html.escape(eff_str)}</div><div class="cb-analytics-sub">Pajak: {html.escape(format_rupiah(rep['total_tax_rp']))} • Admin Dibayar: {html.escape(format_rupiah(rep['total_admin_fee_rp']))}</div></div>
+        </div>
+    </div>
+    """
+
+
+def _format_adv_table_rows(rep: dict | None) -> list:
+    if not isinstance(rep, dict) or not rep.get("allowed"):
+        return []
+    return [
+        ["Arus Kas", "Pemasukan Periode", format_rupiah(rep["total_inflow_rp"]), f"{rep['start_date']} s/d {rep['end_date']}"],
+        ["Arus Kas", "Pengeluaran Periode", format_rupiah(rep["total_outflow_rp"]), f"{rep['tx_count']} transaksi"],
+        ["Benefit", "Cashback Bersih Diterima", format_rupiah(rep["cashback_net_rp"]), f"Tier Priority {float(rep.get('cashback_rate_pct', 2.0)):g}%"],
+        ["Benefit", "Penghematan Biaya Admin Transfer", format_rupiah(rep["estimated_fee_saved_rp"]), f"{rep['free_transfers_used_period']} transfer gratis"],
+        ["Beban", "Pajak Transfer + Pembelian (Terpisah)", format_rupiah(rep["total_tax_rp"]), f"Trf {format_rupiah(rep['transfer_tax_rp'])} | Beli {format_rupiah(rep['payment_tax_rp'])}"],
+        ["Beban", "Biaya Admin Transfer Dibayar", format_rupiah(rep["total_admin_fee_rp"]), "Di luar kuota gratis"],
+        ["Portofolio", "Dompet Multi-Mata Uang (eq. IDR)", format_rupiah(rep["fx_total_idr"]), "USD/SGD/EUR/JPY"],
+        ["Portofolio", "Investasi (Nilai Pasar)", format_rupiah(rep["invest_market_value_rp"]), f"Modal {format_rupiah(rep['invest_cost_basis_rp'])}"],
+        ["Portofolio", "Unrealized / Realized P/L", f"{format_rupiah(rep['invest_unrealized_pl_rp'])} / {format_rupiah(rep['invest_realized_pl_rp'])}", f"Daily P/L {format_rupiah(rep['invest_daily_pl_rp'])}"],
+    ]
+
+
+def _build_priority_tab_tuple(session_token: str, snapshot: dict | None, is_customer: bool) -> tuple:
+    """Bangun tepat 16 output untuk Tab 9 Priority Lounge (indices 55..70)."""
+    tier_info = (snapshot or {}).get("tier") if is_customer else None
+    tier_id = str((tier_info or {}).get("tier_id", "regular")) if is_customer else "regular"
+    from datetime import date as _d
+    def_start = _d.today().replace(day=1).isoformat()
+    def_end = _d.today().isoformat()
+
+    if is_customer and session_token and has_feature_access(tier_id, FEATURE_WEALTH):
+        ok_w, _, w_rep = get_wealth_dashboard_report(session_token)
+        ok_f, _, fx_rep = get_fx_wallet_report(session_token)
+        ok_i, _, inv_rep = get_investment_portfolio_report(session_token)
+        ok_ad, _, ad_rep = get_personal_advisor_report(session_token)
+        ok_ar, _, hp, cp, ar_rep = generate_advanced_report_files(session_token, def_start, def_end)
+        return (
+            gr.update(visible=False, value=""),
+            gr.update(visible=True),
+            _render_wealth_html(w_rep if ok_w else None),
+            _render_fx_wallets_html(fx_rep if ok_f else None),
+            _format_fx_tx_rows(fx_rep if ok_f else None),
+            _render_inv_summary_html(inv_rep if ok_i else None),
+            _format_inv_holdings_rows(inv_rep if ok_i else None),
+            _format_inv_tx_rows(inv_rep if ok_i else None),
+            _render_advisor_html(ad_rep if ok_ad else None),
+            def_start,
+            def_end,
+            _render_adv_summary_html(ar_rep if ok_ar else None),
+            _format_adv_table_rows(ar_rep if ok_ar else None),
+            gr.update(value=hp if ok_ar else None, visible=bool(ok_ar and hp)),
+            gr.update(value=cp if ok_ar else None, visible=bool(ok_ar and cp)),
+            "",
+        )
+
+    return (
+        gr.update(visible=bool(is_customer), value=_render_priority_locked_html(tier_info) if is_customer else ""),
+        gr.update(visible=False),
+        "",
+        "",
+        [],
+        "",
+        [],
+        [],
+        "",
+        def_start,
+        def_end,
+        "",
+        [],
+        gr.update(value=None, visible=False),
+        gr.update(value=None, visible=False),
+        "",
+    )
+
+
+AUTH_OUTPUT_COUNT = 71
+
+
+def _build_dashboard_tuple(vault_id: str, session_token: str) -> tuple:
+    user = require_bank_session(session_token)
+    is_bank_admin = (user.get("role") == "bank_admin")
+    switcher_upd, logout_all_upd = _build_bank_switcher_updates(vault_id, user["username"])
+    settings = get_bank_settings()
+
+    if is_bank_admin:
+        header_md = f"**{user['username']}** &bull; Role: `ADMIN BANK` &bull; Otoritas & Kas Bank"
+        admin_stats_html, acc_rows, target_dd, treasury_md, treasury_rows, sub_tax, trf_fee, trf_tax, allow_reg = _build_authority_view(session_token)
+        cust_stats = ""
+        card_html = ""
+        card_info_md = ""
+        recent_rows = []
+        otp_html = ""
+        mut_rows = []
+        toggle_btn = gr.update(visible=False, value="Perlihatkan Nomor & CVV")
+        tier_info = None
+        trf_preview_html = ""
+        snapshot = None
+    else:
+        snapshot = get_bank_snapshot(user["username"], is_token=False)
+        settings = snapshot.get("settings", settings)
+        tier_info = snapshot.get("tier")
+        header_md = (
+            f"**{user['username']}** &bull; Rekening: `{user['account_number']}` &bull; Role: `NASABAH`"
+        )
+        cust_stats = _render_stats_html(snapshot)
+        card_html = _render_debit_card_html(snapshot)
+        card_info_md = _render_card_info_md(snapshot)
+        recent_rows = _format_mutations(snapshot["mutations"], limit=5)
+        otp_html = _render_otp_inbox_html(snapshot["otp_inbox"])
+        mut_rows = _format_mutations(snapshot["mutations"])
+        toggle_btn = _card_toggle_btn_update(snapshot, False)
+        trf_preview_html = _render_transfer_preview_html(_preview_quote_from_snapshot(snapshot, 10_000))
+        admin_stats_html = ""
+        acc_rows, target_dd, treasury_md, treasury_rows = [], gr.update(choices=[], value=None), "", []
+        sub_tax = float(settings.get("subscription_tax_pct", 11.0))
+        trf_fee = int(settings.get("transfer_fee_rp", 2500))
+        trf_tax = float(settings.get("transfer_tax_pct", 0.0))
+        allow_reg = bool(settings.get("allow_bank_registration", True))
+
+    premium_tabs = _build_premium_tabs_tuple(session_token, snapshot, is_customer=(not is_bank_admin))
+    priority_tabs = _build_priority_tab_tuple(session_token, snapshot, is_customer=(not is_bank_admin))
+
+    return (
+        session_token,                                      # 0  bank_session_state
+        gr.update(visible=False),                           # 1  bank_auth_view
+        gr.update(visible=True),                            # 2  bank_app_view
+        header_md,                                          # 3  bank_header_md
+        gr.update(visible=not is_bank_admin),               # 4  bank_customer_view
+        gr.update(visible=is_bank_admin),                   # 5  bank_admin_view
+        cust_stats,                                         # 6  bank_stats_html
+        admin_stats_html,                                   # 7  bank_admin_stats_html
+        card_html,                                          # 8  bank_card_html
+        card_info_md,                                       # 9  bank_card_info_md
+        recent_rows,                                        # 10 bank_recent_table
+        otp_html,                                           # 11 bank_otp_html
+        mut_rows,                                           # 12 bank_mutations_table
+        "",                                                 # 13 bank_card_status
+        "",                                                 # 14 bank_deposit_status
+        "",                                                 # 15 bank_otp_status
+        "",                                                 # 16 bank_transfer_status
+        _render_transfer_policy_md(settings, tier_info),    # 17 bank_transfer_policy_md
+        vault_id,                                           # 18 bank_vault_id_state
+        switcher_upd,                                       # 19 bank_account_switcher_dd
+        logout_all_upd,                                     # 20 bank_logout_all_btn
+        gr.update(visible=False),                           # 21 bank_add_account_panel
+        False,                                              # 22 bank_add_acc_open_state
+        user["username"],                                   # 23 bank_tab_user_box
+        False,                                              # 24 bank_card_revealed_state
+        toggle_btn,                                         # 25 bank_toggle_card_btn
+        acc_rows,                                           # 26 auth_accounts_table
+        target_dd,                                          # 27 auth_target_dd
+        treasury_md,                                        # 28 auth_treasury_md
+        treasury_rows,                                      # 29 auth_treasury_table
+        sub_tax,                                            # 30 auth_sub_tax_input
+        trf_fee,                                            # 31 auth_trf_fee_input
+        trf_tax,                                            # 32 auth_trf_tax_input
+        allow_reg,                                          # 33 auth_allow_reg_cb
+        "",                                                 # 34 auth_status_md
+        trf_preview_html,                                   # 35 bank_transfer_preview_html
+        *premium_tabs,                                      # 36..54 Phase 3 tabs
+        *priority_tabs,                                     # 55..70 Phase 4 Priority Lounge
+    )
+
+
+def _build_logout_tuple(vault_id: str = "") -> tuple:
+    settings = get_bank_settings()
+    empty_premium = _build_premium_tabs_tuple("", None, is_customer=False)
+    empty_priority = _build_priority_tab_tuple("", None, is_customer=False)
+    return (
+        "",
+        gr.update(visible=True),
+        gr.update(visible=False),
+        "",
+        gr.update(visible=False),
+        gr.update(visible=False),
+        "",
+        "",
+        "",
+        "",
+        [],
+        "",
+        [],
+        "",
+        "",
+        "",
+        "",
+        _render_transfer_policy_md(settings),
+        vault_id,
+        gr.update(choices=[], value=None),
+        gr.update(visible=False),
+        gr.update(visible=False),
+        False,
+        "",
+        False,
+        gr.update(visible=False, value="Perlihatkan Nomor & CVV"),
+        [],
+        gr.update(choices=[], value=None),
+        "",
+        [],
+        float(settings.get("subscription_tax_pct", 11.0)),
+        int(settings.get("transfer_fee_rp", 2500)),
+        float(settings.get("transfer_tax_pct", 0.0)),
+        bool(settings.get("allow_bank_registration", True)),
+        "",
+        _render_transfer_preview_html(None),
+        *empty_premium,
+        *empty_priority,
+    )
+
+
+def _no_change_auth() -> tuple:
+    return (gr.update(),) * AUTH_OUTPUT_COUNT
+
+
+# ═══════════════════════════════════════════════════════════════
+# EVENT HANDLERS
+# ═══════════════════════════════════════════════════════════════
+
+def handle_bank_setup(vault_id: str, username: str, display_name: str, password: str, confirm_pw: str):
+    ok, msg, token = setup_first_bank_admin(username, password, confirm_pw, display_name=display_name)
+    if not ok:
+        return _no_change_auth() + (f"**Gagal:** {msg}", "", "")
+    try:
+        new_vid = attach_bank_session_to_vault(vault_id, token)
+        return _build_dashboard_tuple(new_vid, token) + ("", "", "")
+    except Exception:
+        _logger.exception("Gagal membuka tampilan Admin Bank")
+        logout_bank_user(token)
+        return _no_change_auth() + ("**Gagal memuat Admin Bank.** Silakan coba lagi.", "", "")
+
+
+def handle_bank_login(vault_id: str, username: str, password: str):
+    ok, msg, token = login_bank_user(username, password)
+    if not ok:
+        gr.Warning(msg)
+        return _no_change_auth() + (format_status_html(f"**Gagal:** {msg}"), "")
+    try:
+        new_vid = attach_bank_session_to_vault(vault_id, token)
+        return _build_dashboard_tuple(new_vid, token) + ("", "")
+    except Exception:
+        _logger.exception("Gagal membuka tampilan setelah login bank")
+        logout_bank_user(token)
+        gr.Warning("Gagal memuat Celeste Bank. Silakan coba lagi.")
+        return _no_change_auth() + (format_status_html("**Gagal memuat Celeste Bank.** Silakan coba lagi."), "")
+
+
+def handle_bank_register(vault_id: str, username: str, display_name: str, password: str, confirm_pw: str):
+    ok, msg, token = register_bank_customer(username, password, confirm_pw, display_name=display_name)
+    if not ok:
+        gr.Warning(msg)
+        return _no_change_auth() + (format_status_html(f"**Gagal:** {msg}"), "", "")
+    try:
+        new_vid = attach_bank_session_to_vault(vault_id, token)
+        gr.Info("Rekening Celeste Bank berhasil dibuka.")
+        return _build_dashboard_tuple(new_vid, token) + ("", "", "")
+    except Exception:
+        _logger.exception("Gagal membuka tampilan rekening baru")
+        logout_bank_user(token)
+        gr.Warning("Gagal membuka rekening. Silakan coba lagi.")
+        return _no_change_auth() + (format_status_html("**Gagal membuka rekening.** Silakan coba lagi."), "", "")
+
+
+def _format_bank_add_reg_info_md(session_token: str) -> str:
+    settings = get_bank_settings()
+    allow_reg = bool(settings.get("allow_bank_registration", True))
+    actor = get_bank_session_user(session_token)
+    if allow_reg:
+        return (
+            "Pendaftaran nasabah baru **terbuka**. Rekening baru (`8801-XXXX-XXXX`) "
+            "otomatis ditambahkan ke dropdown **Akun Aktif** tanpa keluar dari sesi saat ini."
+        )
+    if actor and actor.get("role") == "bank_admin":
+        return (
+            "Pendaftaran publik sedang **ditutup**, namun sebagai **Admin Bank** "
+            "Anda tetap dapat membuka rekening nasabah baru secara privat."
+        )
+    return "Pendaftaran nasabah baru sedang **ditutup** oleh Admin Celeste Bank."
+
+
+def handle_bank_toggle_add_acc(vault_id: str, session_token: str, is_open: bool):
+    next_open = not bool(is_open)
+    active_user = get_bank_session_user(session_token)
+    active_uname = active_user["username"] if active_user else ""
+    switcher_upd, logout_all_upd = _build_bank_switcher_updates(vault_id, active_uname)
+    return (
+        gr.update(visible=next_open),
+        next_open,
+        switcher_upd,
+        logout_all_upd,
+        "",
+        "",
+        _format_bank_add_reg_info_md(session_token),
+        "",
+        "",
+        "",
+    )
+
+
+def handle_bank_register_in_app(
+    vault_id: str,
+    current_token: str,
+    username: str,
+    display_name: str,
+    password: str,
+    confirm_pw: str,
+    switch_immediately: bool,
+):
+    ok, msg, new_token = register_bank_customer(
+        username, password, confirm_pw,
+        display_name=display_name,
+        actor_session_token=current_token,
+    )
+    if not ok:
+        return _no_change_auth() + (f"**Gagal:** {msg}", gr.update(), gr.update(), "", "")
+    try:
+        if bool(switch_immediately):
+            new_vid = attach_bank_session_to_vault(vault_id, new_token, set_active=True)
+            return _build_dashboard_tuple(new_vid, new_token) + ("", "", "", "", "")
+
+        new_vid = attach_bank_session_to_vault(vault_id, new_token, set_active=False)
+        cur_user = get_bank_session_user(current_token)
+        active_uname = cur_user["username"] if cur_user else ""
+        switcher_upd, logout_all_upd = _build_bank_switcher_updates(new_vid, active_uname)
+        res = list(_no_change_auth())
+        res[18] = new_vid
+        res[19] = switcher_upd
+        res[20] = logout_all_upd
+        if cur_user and cur_user.get("role") == "bank_admin":
+            admin_stats_html, acc_rows, target_dd, *_ = _build_authority_view(current_token)
+            res[7] = admin_stats_html
+            res[26] = acc_rows
+            res[27] = target_dd
+        return tuple(res) + (
+            f"**Berhasil:** {msg} Rekening baru sudah masuk ke dropdown **Akun Aktif**.",
+            "",
+            "",
+            "",
+            "",
+        )
+    except Exception:
+        _logger.exception("Gagal menampilkan rekening tambahan")
+        logout_bank_user(new_token)
+        return _no_change_auth() + ("**Gagal membuka rekening.** Silakan coba lagi.", gr.update(), gr.update(), "", "")
+
+
+def handle_bank_add_account(vault_id: str, username: str, password: str):
+    ok, msg, token = login_bank_user(username, password)
+    if not ok:
+        return _no_change_auth() + (f"**Gagal:** {msg}", gr.update(), "")
+    try:
+        new_vid = attach_bank_session_to_vault(vault_id, token)
+        return _build_dashboard_tuple(new_vid, token) + ("", "", "")
+    except Exception:
+        _logger.exception("Gagal memuat akun bank tambahan")
+        logout_bank_user(token)
+        return _no_change_auth() + ("**Gagal memuat akun.** Silakan coba lagi.", gr.update(), "")
+
+
+def handle_bank_switch_account(vault_id: str, current_token: str, target_username: str):
+    target_token, _ = switch_bank_vault_account(vault_id, target_username)
+    if target_token:
+        try:
+            return _build_dashboard_tuple(vault_id, target_token)
+        except Exception:
+            _logger.exception("Gagal beralih akun bank")
+
+    cur_user = get_bank_session_user(current_token)
+    if cur_user:
+        switcher_upd, logout_all_upd = _build_bank_switcher_updates(vault_id, cur_user["username"])
+        res = list(_no_change_auth())
+        res[19] = switcher_upd
+        res[20] = logout_all_upd
+        return tuple(res)
+    return _build_logout_tuple("")
+
+
+def handle_bank_logout(vault_id: str, session_token: str):
+    next_token, _ = logout_bank_vault_account(vault_id, session_token)
+    if next_token:
+        try:
+            return _build_dashboard_tuple(vault_id, next_token) + ("", "")
+        except Exception:
+            _logger.exception("Gagal membuka sesi bank berikutnya saat logout")
+    return _build_logout_tuple("") + (render_status_html("info", "Anda telah keluar dari sesi Celeste Bank."), "")
+
+
+def handle_bank_logout_all(vault_id: str, session_token: str):
+    logout_all_bank_vault_accounts(vault_id, current_token=session_token)
+    return _build_logout_tuple("") + (render_status_html("info", "Seluruh sesi akun bank telah dikeluarkan dari browser ini."), "")
+
+
+def handle_bank_boot(vault_id: str, preferred_username: str = ""):
+    setup_upd, login_reg_upd, reg_note = _auth_mode_updates()
+    vid, token, _ = resolve_bank_vault_boot(vault_id, preferred_username=preferred_username)
+    if token:
+        try:
+            return _build_dashboard_tuple(vid, token) + (setup_upd, login_reg_upd, reg_note, "", "")
+        except Exception:
+            _logger.exception("Gagal memulihkan sesi saat memuat portal bank")
+    return _build_logout_tuple("") + (setup_upd, login_reg_upd, reg_note, "", "")
+
+
+def handle_refresh_all(vault_id: str, session_token: str, transfer_amount_raw=10_000):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return (gr.update(),) * (23 + 19 + 16)
+    gr.Info("Data rekening berhasil disinkronkan.")
+    user = res_s
+    switcher_upd, logout_all_upd = _build_bank_switcher_updates(vault_id, user["username"])
+    is_bank_admin = (user.get("role") == "bank_admin")
+    settings = get_bank_settings()
+
+    if is_bank_admin:
+        admin_stats_html, acc_rows, target_dd, treasury_md, treasury_rows, sub_tax, trf_fee, trf_tax, allow_reg = _build_authority_view(session_token)
+        cust_stats = ""
+        card_html = ""
+        card_info_md = ""
+        recent_rows = []
+        otp_html = ""
+        mut_rows = []
+        toggle_btn = gr.update(visible=False, value="Perlihatkan Nomor & CVV")
+        tier_info = None
+        trf_preview_html = ""
+        snapshot = None
+    else:
+        snapshot = get_bank_snapshot(user["username"], is_token=False)
+        settings = snapshot.get("settings", settings)
+        tier_info = snapshot.get("tier")
+        cust_stats = _render_stats_html(snapshot)
+        card_html = _render_debit_card_html(snapshot, None)
+        card_info_md = _render_card_info_md(snapshot)
+        recent_rows = _format_mutations(snapshot["mutations"], limit=5)
+        otp_html = _render_otp_inbox_html(snapshot["otp_inbox"])
+        mut_rows = _format_mutations(snapshot["mutations"])
+        toggle_btn = _card_toggle_btn_update(snapshot, False)
+        trf_preview_html = _render_transfer_preview_html(_preview_quote_from_snapshot(snapshot, transfer_amount_raw))
+        admin_stats_html = ""
+        acc_rows, target_dd, treasury_md, treasury_rows = [], gr.update(choices=[], value=None), "", []
+        sub_tax = float(settings.get("subscription_tax_pct", 11.0))
+        trf_fee = int(settings.get("transfer_fee_rp", 2500))
+        trf_tax = float(settings.get("transfer_tax_pct", 0.0))
+        allow_reg = bool(settings.get("allow_bank_registration", True))
+
+    premium_tabs = _build_premium_tabs_tuple(session_token, snapshot, is_customer=(not is_bank_admin))
+    priority_tabs = _build_priority_tab_tuple(session_token, snapshot, is_customer=(not is_bank_admin))
+
+    return (
+        gr.update(visible=not is_bank_admin),
+        gr.update(visible=is_bank_admin),
+        cust_stats,
+        admin_stats_html,
+        card_html,
+        card_info_md,
+        recent_rows,
+        otp_html,
+        mut_rows,
+        _render_transfer_policy_md(settings, tier_info),
+        trf_preview_html,
+        switcher_upd,
+        logout_all_upd,
+        False,
+        toggle_btn,
+        acc_rows,
+        target_dd,
+        treasury_md,
+        treasury_rows,
+        sub_tax,
+        trf_fee,
+        trf_tax,
+        allow_reg,
+        *premium_tabs,
+        *priority_tabs,
+    )
+
+
+def handle_toggle_card_details(session_token: str, currently_revealed: bool):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return False, gr.update(), gr.update(), _bank_session_expired_toast(res_s)
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    if currently_revealed:
+        return False, _render_debit_card_html(snapshot, None), _card_toggle_btn_update(snapshot, False), ""
+    ok, err, details = get_revealed_card_details(session_token)
+    if not ok:
+        gr.Warning(err)
+        return False, _render_debit_card_html(snapshot, None), _card_toggle_btn_update(snapshot, False), format_status_html(f"**Perhatian:** {err}")
+    return True, _render_debit_card_html(snapshot, details), _card_toggle_btn_update(snapshot, True), ""
+
+
+def handle_generate_demo_card(session_token: str, holder_name: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return _bank_session_expired_toast(res_s), gr.update(), gr.update(), gr.update(), False, gr.update()
+    ok, msg, _ = create_demo_card(session_token, holder_name)
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    if ok:
+        gr.Info("Kartu debit virtual berhasil dibuat.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        _render_stats_html(snapshot),
+        _render_debit_card_html(snapshot, None),
+        _render_card_info_md(snapshot),
+        False,
+        _card_toggle_btn_update(snapshot, False),
+    )
+
+
+def handle_link_dummy_card(session_token: str, holder_name: str, card_number: str, expiry: str, cvv: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return _bank_session_expired_toast(res_s), gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), gr.update(), False, gr.update()
+    ok, msg = link_dummy_card(session_token, holder_name, card_number, expiry, cvv)
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    if not ok:
+        gr.Warning(msg)
+        return (
+            format_status_html(f"**Gagal:** {msg}"),
+            _render_stats_html(snapshot),
+            _render_debit_card_html(snapshot, None),
+            _render_card_info_md(snapshot),
+            gr.update(),
+            gr.update(),
+            gr.update(),
+            False,
+            _card_toggle_btn_update(snapshot, False),
+        )
+    gr.Info("Kartu debit dummy berhasil ditautkan.")
+    return (
+        format_status_html(f"**Berhasil:** {msg}"),
+        _render_stats_html(snapshot),
+        _render_debit_card_html(snapshot, None),
+        _render_card_info_md(snapshot),
+        "",
+        "",
+        "",
+        False,
+        _card_toggle_btn_update(snapshot, False),
+    )
+
+
+def handle_transfer_amount_preview(session_token: str, amount_raw):
+    return _render_transfer_preview_html(preview_transfer_quote(session_token, amount_raw))
+
+
+def handle_confirm_transfer(confirmed: bool):
+    return gr.update(interactive=confirmed), f"p2p-{uuid.uuid4().hex}" if confirmed else ""
+
+
+def handle_transfer_p2p(session_token: str, recipient: str, amount_raw, note: str, idempotency_key: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * (10 + 19 + 16)
+    if idempotency_key and idempotency_key.strip():
+        ok, msg = transfer_between_users(session_token, recipient, amount_raw, note, idempotency_key=idempotency_key)
+    else:
+        ok, msg = False, "Konfirmasi transfer terlebih dahulu."
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    premium_tabs = _build_premium_tabs_tuple(session_token, snapshot, is_customer=True)
+    priority_tabs = _build_priority_tab_tuple(session_token, snapshot, is_customer=True)
+    if ok:
+        gr.Info("Transfer P2P berhasil dikirim.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        _render_stats_html(snapshot),
+        _render_debit_card_html(snapshot, None),
+        _format_mutations(snapshot["mutations"], limit=5),
+        _format_mutations(snapshot["mutations"]),
+        _render_transfer_policy_md(snapshot["settings"], snapshot.get("tier")),
+        _render_transfer_preview_html(_preview_quote_from_snapshot(snapshot, amount_raw)),
+        False,
+        _card_toggle_btn_update(snapshot, False),
+        "" if ok else gr.update(),
+        "" if ok else gr.update(),
+        *premium_tabs,
+        *priority_tabs,
+    )
+
+
+def handle_deposit(session_token: str, amount_raw, note: str, transfer_amount_raw=10_000):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * (8 + 19 + 16)
+    ok, msg = deposit_wallet(session_token, amount_raw, note)
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    premium_tabs = _build_premium_tabs_tuple(session_token, snapshot, is_customer=True)
+    priority_tabs = _build_priority_tab_tuple(session_token, snapshot, is_customer=True)
+    if ok:
+        gr.Info("Deposit saldo simulasi berhasil.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        _render_stats_html(snapshot),
+        _render_debit_card_html(snapshot, None),
+        _format_mutations(snapshot["mutations"], limit=5),
+        _format_mutations(snapshot["mutations"]),
+        _render_transfer_policy_md(snapshot["settings"], snapshot.get("tier")),
+        _render_transfer_preview_html(_preview_quote_from_snapshot(snapshot, transfer_amount_raw)),
+        False,
+        _card_toggle_btn_update(snapshot, False),
+        *premium_tabs,
+        *priority_tabs,
+    )
+
+
+# ─── Handlers Tab 9: Priority Lounge ───
+def handle_wealth_refresh(session_token: str):
+    ok, err, rep = get_wealth_dashboard_report(session_token)
+    if not ok:
+        gr.Warning(err or "Gagal memuat Wealth Dashboard.")
+        return render_status_html("danger", f"**Gagal memuat Wealth Dashboard:** {err or 'Akses tidak tersedia atau sesi berakhir.'}")
+    return _render_wealth_html(rep)
+
+
+def handle_advisor_refresh(session_token: str):
+    ok, err, rep = get_personal_advisor_report(session_token)
+    if not ok:
+        gr.Warning(err or "Gagal memuat Personal Advisor.")
+        return render_status_html("danger", f"**Gagal memuat Personal Advisor:** {err or 'Akses tidak tersedia atau sesi berakhir.'}")
+    return _render_advisor_html(rep)
+
+
+def _priority_live_sync(session_token: str, status_html: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    user = res_s
+    snap = get_bank_snapshot(user["username"], is_token=False)
+    ok_w, _, w_rep = get_wealth_dashboard_report(session_token)
+    ok_f, _, fx_rep = get_fx_wallet_report(session_token)
+    ok_i, _, inv_rep = get_investment_portfolio_report(session_token)
+    ok_ad, _, ad_rep = get_personal_advisor_report(session_token)
+    return (
+        status_html,
+        _render_stats_html(snap),
+        _render_debit_card_html(snap, None),
+        _format_mutations(snap["mutations"], limit=5),
+        _format_mutations(snap["mutations"]),
+        _render_wealth_html(w_rep if ok_w else None),
+        _render_fx_wallets_html(fx_rep if ok_f else None),
+        _format_fx_tx_rows(fx_rep if ok_f else None),
+        _render_inv_summary_html(inv_rep if ok_i else None),
+        _format_inv_holdings_rows(inv_rep if ok_i else None),
+        _format_inv_tx_rows(inv_rep if ok_i else None),
+        _render_advisor_html(ad_rep if ok_ad else None),
+    )
+
+
+def handle_fx_convert(session_token: str, currency_code: str, dir_label: str, amount_raw, idem_key: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    direction = "fx_to_idr" if "Valas → IDR" in str(dir_label or "") else "idr_to_fx"
+    ok, msg, _ = convert_currency(session_token, currency_code, direction, amount_raw, idempotency_key=(idem_key or None))
+    if ok:
+        gr.Info("Konversi valas berhasil.")
+    else:
+        gr.Warning(msg)
+    return _priority_live_sync(session_token, format_status_html(f"{'**Berhasil:**' if ok else '**Gagal:**'} {msg}"))
+
+
+def handle_inv_buy(session_token: str, code: str, amount_idr, idem_key: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    ok, msg, _ = trade_investment(session_token, code, "buy", amount_idr, idempotency_key=(idem_key or None))
+    if ok:
+        gr.Info("Pembelian unit investasi berhasil.")
+    else:
+        gr.Warning(msg)
+    return _priority_live_sync(session_token, format_status_html(f"{'**Berhasil:**' if ok else '**Gagal:**'} {msg}"))
+
+
+def handle_inv_sell(session_token: str, code: str, units_raw, sell_all: bool = False, idem_key: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    ok, msg, _ = trade_investment(session_token, code, "sell", units_raw, sell_all=sell_all, idempotency_key=(idem_key or None))
+    if ok:
+        gr.Info("Penjualan unit investasi berhasil.")
+    else:
+        gr.Warning(msg)
+    return _priority_live_sync(session_token, format_status_html(f"{'**Berhasil:**' if ok else '**Gagal:**'} {msg}"))
+
+
+def handle_inv_simulate_day(session_token: str, reset: bool = False):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    ok, msg, _ = advance_market_simulation_day(session_token, step_days=1, reset=reset)
+    if ok:
+        gr.Info(msg)
+    else:
+        gr.Warning(msg)
+    return _priority_live_sync(session_token, format_status_html(f"{'**Berhasil:**' if ok else '**Gagal:**'} {msg}"))
+
+
+def handle_adv_report_refresh(session_token: str, start_date: str, end_date: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return "", [], gr.update(value=None, visible=False), gr.update(value=None, visible=False), _bank_session_expired_toast(res_s)
+    ok, msg, hp, cp, rep = generate_advanced_report_files(session_token, start_date=start_date, end_date=end_date)
+    if not ok:
+        gr.Warning(msg)
+        return "", [], gr.update(value=None, visible=False), gr.update(value=None, visible=False), format_status_html(f"**Gagal:** {msg}")
+    gr.Info("Laporan lanjutan siap diunduh.")
+    return (
+        _render_adv_summary_html(rep),
+        _format_adv_table_rows(rep),
+        gr.update(value=hp, visible=bool(hp)),
+        gr.update(value=cp, visible=bool(cp)),
+        render_status_html("success", f"**Siap diunduh:** {msg}"),
+    )
+
+
+# ─── Handlers Tab 6: Financial Analytics ───
+def handle_analytics_refresh(session_token: str, month_key: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return gr.update(), gr.update(), gr.update(), render_status_html("danger", f"**Sesi berakhir:** {res_s}"), []
+    ok, err, rep = get_financial_analytics_report(session_token, month_key=month_key)
+    if not ok:
+        user = res_s
+        snap = get_bank_snapshot(user["username"], is_token=False)
+        if err:
+            gr.Warning(err)
+        return (
+            gr.update(visible=True, value=_render_locked_feature_html(
+                "Financial Analytics",
+                "Pantau ringkasan arus kas bulanan, distribusi kategori transaksi, serta pemisahan tegas antara pajak dan biaya administrasi.",
+                ["Arus kas masuk vs keluar & tren 6 bulan", "Breakdown kategori transfer, pembelian, pajak, biaya admin & cashback", "Laporan audit-ready siap evaluasi"],
+                snap.get("tier"),
+            )),
+            gr.update(visible=False),
+            gr.update(choices=[], value=None),
+            render_status_html("danger", f"**Gagal memuat analisis:** {err}") if err else "",
+            [],
+        )
+    m_choices = _month_dropdown_choices(rep["available_months"], include_all=True)
+    return (
+        gr.update(visible=False, value=""),
+        gr.update(visible=True),
+        gr.update(choices=m_choices, value=rep["month_key"]),
+        _render_analytics_html(rep),
+        _format_analytics_table_rows(rep),
+    )
+
+
+# ─── Handlers Tab 7: Savings Goals ───
+def _goals_outputs_from_res(ok: bool, msg: str, summary: dict, select_id: str | None = None):
+    if ok:
+        gr.Info(msg)
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    status_html = format_status_html(f"{prefix} {msg}")
+    if not summary or not summary.get("allowed"):
+        return gr.update(), gr.update(), gr.update(), gr.update(), status_html
+    choices = _goals_dropdown_choices(summary)
+    valid_ids = {v for _, v in choices}
+    val = select_id if (select_id in valid_ids) else (choices[0][1] if choices else None)
+    return (
+        _render_goals_summary_html(summary),
+        _render_goals_cards_html(summary),
+        gr.update(choices=choices, value=val),
+        gr.update(choices=choices, value=val),
+        status_html,
+    )
+
+
+def handle_goal_create(session_token: str, name: str, target_rp, deadline: str, note: str):
+    ok, msg, summary = create_savings_goal(session_token, name, target_rp, deadline, note)
+    new_gid = summary["goals"][-1]["goal_id"] if (ok and summary.get("goals")) else None
+    return (*_goals_outputs_from_res(ok, msg, summary, new_gid), "" if ok else gr.update(), "" if ok else gr.update(), "" if ok else gr.update())
+
+
+def handle_goal_select_edit(session_token: str, goal_id: str):
+    ok, _, summary = list_savings_goals(session_token)
+    if not ok or not goal_id:
+        return gr.update(), gr.update(), gr.update(), gr.update()
+    target = next((g for g in summary.get("goals", []) if g["goal_id"] == goal_id), None)
+    if not target:
+        return gr.update(), gr.update(), gr.update(), gr.update()
+    return target["name"], int(target["target_rp"]), target.get("deadline", ""), target.get("note", "")
+
+
+def handle_goal_update(session_token: str, goal_id: str, name: str, target_rp, deadline: str, note: str):
+    ok, msg, summary = update_savings_goal(session_token, goal_id, name, target_rp, deadline, note)
+    return _goals_outputs_from_res(ok, msg, summary, goal_id)
+
+
+def handle_goal_allocate(session_token: str, goal_id: str, amount_rp):
+    ok, msg, summary = allocate_savings_goal(session_token, goal_id, amount_rp, direction="allocate")
+    return _goals_outputs_from_res(ok, msg, summary, goal_id)
+
+
+def handle_goal_withdraw(session_token: str, goal_id: str, amount_rp):
+    ok, msg, summary = allocate_savings_goal(session_token, goal_id, amount_rp, direction="withdraw")
+    return _goals_outputs_from_res(ok, msg, summary, goal_id)
+
+
+def handle_goal_delete(session_token: str, goal_id: str):
+    ok, msg, summary = delete_savings_goal(session_token, goal_id)
+    return _goals_outputs_from_res(ok, msg, summary, None)
+
+
+# ─── Handlers Tab 8: Monthly Statement ───
+def handle_statement_refresh(session_token: str, month_key: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return gr.update(), gr.update(), gr.update(), "", [], gr.update(value=None, visible=False), gr.update(value=None, visible=False), _bank_session_expired_toast(res_s)
+    ok, msg, html_p, csv_p, stmt = generate_monthly_statement_files(session_token, month_key=month_key)
+    if not ok:
+        user = res_s
+        snap = get_bank_snapshot(user["username"], is_token=False)
+        gr.Warning(msg)
+        return (
+            gr.update(visible=True, value=_render_locked_feature_html(
+                "Monthly Statement (Laporan Bulanan)",
+                "Akses dan unduh laporan rekening bulanan resmi lengkap dengan saldo awal, arus masuk/keluar, pajak, biaya admin, cashback, dan saldo akhir.",
+                ["Rekonsiliasi saldo bulanan akurat & siap audit", "Ekspor e-Statement HTML siap cetak / Save-as-PDF", "Ekspor CSV UTF-8 BOM siap dibuka di Excel"],
+                snap.get("tier"),
+            )),
+            gr.update(visible=False),
+            gr.update(choices=[], value=None),
+            "",
+            [],
+            gr.update(value=None, visible=False),
+            gr.update(value=None, visible=False),
+            format_status_html(f"**Gagal:** {msg}"),
+        )
+    s_choices = _month_dropdown_choices(stmt["available_months"], include_all=False)
+    gr.Info("e-Statement bulanan siap diunduh.")
+    return (
+        gr.update(visible=False, value=""),
+        gr.update(visible=True),
+        gr.update(choices=s_choices, value=stmt["month_key"]),
+        _render_statement_summary_html(stmt),
+        _format_statement_rows(stmt),
+        gr.update(value=html_p, visible=bool(html_p)),
+        gr.update(value=csv_p, visible=bool(csv_p)),
+        render_status_html("success", f"**Siap diunduh:** {msg}"),
+    )
+
+
+def handle_refresh_otp(session_token: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return _bank_session_expired_toast(res_s), gr.update(), gr.update()
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    return (
+        render_status_html("info", f"Kotak masuk diperbarui ({snapshot['active_otp_count']} kode OTP aktif)."),
+        _render_otp_inbox_html(snapshot["otp_inbox"]),
+        _render_stats_html(snapshot),
+    )
+
+
+def handle_send_test_otp(session_token: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return _bank_session_expired_toast(res_s), gr.update(), gr.update()
+    msg = push_test_otp(session_token)
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    gr.Info(f"OTP simulasi {msg['code']} dikirim.")
+    return (
+        format_status_html(f"**Berhasil:** Kode OTP simulasi `{msg['code']}` telah dikirim ke kotak masuk Anda."),
+        _render_otp_inbox_html(snapshot["otp_inbox"]),
+        _render_stats_html(snapshot),
+    )
+
+
+def handle_refresh_mutations(session_token: str, keyword: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return []
+    user = res_s
+    snapshot = get_bank_snapshot(user["username"], is_token=False)
+    return _format_mutations(snapshot["mutations"], keyword=keyword)
+
+
+def handle_treasury_filter(session_token: str, keyword: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return gr.update(), gr.update(), []
+    treasury = get_bank_treasury_report(session_token)
+    return (
+        _render_admin_stats_html(treasury),
+        _render_treasury_summary_md(treasury),
+        _format_mutations(treasury["mutations"], keyword=keyword, limit=200),
+    )
+
+
+def handle_authority_refresh(session_token: str, treasury_keyword: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (gr.update(),) * 9 + (_bank_session_expired_toast(res_s),)
+    admin_stats_html, acc_rows, target_dd, treasury_md, treasury_rows, sub_tax, trf_fee, trf_tax, allow_reg = _build_authority_view(
+        session_token, treasury_keyword=treasury_keyword
+    )
+    gr.Info("Data otoritas & kas bank diperbarui.")
+    return (
+        admin_stats_html,
+        acc_rows,
+        target_dd,
+        treasury_md,
+        treasury_rows,
+        sub_tax,
+        trf_fee,
+        trf_tax,
+        allow_reg,
+        render_status_html("info", "Data otoritas & kas bank diperbarui."),
+    )
+
+
+def handle_authority_save_settings(session_token: str, sub_tax, trf_fee, trf_tax, allow_reg: bool):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 6
+    ok, msg, saved = update_bank_settings(session_token, sub_tax, trf_fee, trf_tax, allow_reg)
+    if ok:
+        gr.Info("Kebijakan bank berhasil disimpan.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    reg_note = (
+        "Buka rekening Celeste Bank baru yang terpisah dari akun AI Studio."
+        if saved.get("allow_bank_registration", True)
+        else "Pendaftaran nasabah baru sedang ditutup oleh Admin Celeste Bank."
+    )
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        float(saved["subscription_tax_pct"]),
+        int(saved["transfer_fee_rp"]),
+        float(saved["transfer_tax_pct"]),
+        bool(saved["allow_bank_registration"]),
+        _render_transfer_policy_md(saved),
+        reg_note,
+    )
+
+
+def handle_authority_block(session_token: str, target_user: str, reason: str, treasury_keyword: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (gr.update(),) * 5 + (_bank_session_expired_toast(res_s),)
+    if not target_user:
+        gr.Warning("Pilih akun nasabah terlebih dahulu.")
+        return (gr.update(),) * 5 + (format_status_html("**Gagal:** Pilih akun nasabah terlebih dahulu."),)
+    ok, msg = set_bank_account_block(session_token, target_user, blocked=True, reason=reason)
+    if ok:
+        gr.Info(f"Rekening {target_user} diblokir.")
+    else:
+        gr.Warning(msg)
+    admin_stats_html, acc_rows, target_dd, treasury_md, treasury_rows, *_ = _build_authority_view(
+        session_token, treasury_keyword=treasury_keyword
+    )
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return admin_stats_html, acc_rows, target_dd, treasury_md, treasury_rows, format_status_html(f"{prefix} {msg}")
+
+
+def handle_authority_unblock(session_token: str, target_user: str, treasury_keyword: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (gr.update(),) * 5 + (_bank_session_expired_toast(res_s),)
+    if not target_user:
+        gr.Warning("Pilih akun nasabah terlebih dahulu.")
+        return (gr.update(),) * 5 + (format_status_html("**Gagal:** Pilih akun nasabah terlebih dahulu."),)
+    ok, msg = set_bank_account_block(session_token, target_user, blocked=False, reason="")
+    if ok:
+        gr.Info(f"Blokir rekening {target_user} dibuka.")
+    else:
+        gr.Warning(msg)
+    admin_stats_html, acc_rows, target_dd, treasury_md, treasury_rows, *_ = _build_authority_view(
+        session_token, treasury_keyword=treasury_keyword
+    )
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return admin_stats_html, acc_rows, target_dd, treasury_md, treasury_rows, format_status_html(f"{prefix} {msg}")
+
+
+def _override_target_choices(session_token: str) -> list:
+    choices = []
+    for a in list_bank_accounts_for_authority(session_token):
+        if a["role"] == "bank_admin":
+            continue
+        choices.append((f"{a['username']} ({a['account_number']}) — {format_tier_cell(a)}", a["username"]))
+    return choices
+
+
+def handle_audit_refresh(session_token: str, keyword: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return "", []
+    audit = get_admin_transaction_audit(session_token, keyword=keyword)
+    return render_audit_totals_md(audit), format_audit_rows(audit)
+
+
+def handle_override_tab_load(session_token: str, current_target=None):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return gr.update(choices=[], value=None), []
+    choices = _override_target_choices(session_token)
+    valid = {v for _, v in choices}
+    log_rows = format_override_log_rows(list_admin_audit_log(session_token))
+    return gr.update(choices=choices, value=current_target if current_target in valid else None), log_rows
+
+
+def handle_tier_override(session_token: str, target_user: str, tier_id: str, mode: str, lock_days, reason: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 5
+    if not target_user:
+        gr.Warning("Pilih nasabah terlebih dahulu.")
+        return (format_status_html("**Gagal:** Pilih nasabah terlebih dahulu."), gr.update(), gr.update(), gr.update(), gr.update(), gr.update())
+    ok, msg = override_customer_tier(
+        session_token, target_user, tier_id, lock=(mode == "lock"), reason=reason, lock_days=lock_days,
+    )
+    if ok:
+        gr.Info(f"Override tier {target_user} diterapkan.")
+    else:
+        gr.Warning(msg)
+    admin_stats_html, acc_rows, *_ = _build_authority_view(session_token)
+    dd, log_rows = handle_override_tab_load(session_token, target_user)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        admin_stats_html,
+        acc_rows,
+        dd,
+        log_rows,
+        gr.update(value="") if ok else gr.update(),
+    )
+
+
+def handle_tier_override_release(session_token: str, target_user: str, reason: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 5
+    if not target_user:
+        gr.Warning("Pilih nasabah terlebih dahulu.")
+        return (format_status_html("**Gagal:** Pilih nasabah terlebih dahulu."), gr.update(), gr.update(), gr.update(), gr.update(), gr.update())
+    ok, msg = release_customer_tier_override(session_token, target_user, reason=reason)
+    if ok:
+        gr.Info(f"Override tier {target_user} dilepas.")
+    else:
+        gr.Warning(msg)
+    admin_stats_html, acc_rows, *_ = _build_authority_view(session_token)
+    dd, log_rows = handle_override_tab_load(session_token, target_user)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        admin_stats_html,
+        acc_rows,
+        dd,
+        log_rows,
+        gr.update(value="") if ok else gr.update(),
+    )
+
+
+def _tier_cfg_tuple(cfg: dict, status_msg: str = ""):
+    q = cfg.get("monthly_free_transfers", {})
+    cb = cfg.get("cashback_rate_pct", {})
+    fx = cfg.get("fx_rates_idr", {})
+    return (
+        status_msg,
+        render_tier_config_summary_md(cfg),
+        int(cfg.get("premium_min_balance_rp", 20_000_000)),
+        int(cfg.get("priority_min_balance_rp", 75_000_000)),
+        int(cfg.get("downgrade_grace_days", 30)),
+        int(q.get("regular", 0)),
+        float(cb.get("regular", 0.0)),
+        int(q.get("premium", 20)),
+        float(cb.get("premium", 1.0)),
+        int(q.get("priority", 100)),
+        float(cb.get("priority", 2.0)),
+        int(fx.get("USD", 16_000)),
+        int(fx.get("SGD", 11_900)),
+        int(fx.get("EUR", 17_300)),
+        int(fx.get("JPY", 106)),
+    )
+
+
+def _fx_dropdown_choices(cfg: dict | None = None) -> list:
+    rates = get_fx_reference_rates(cfg)
+    return [(f"{k} — {v['name']} ({format_rupiah(v['rate_idr'])})", k) for k, v in rates.items()]
+
+
+def handle_tier_config_load(session_token: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 15
+    cfg = get_tier_config()
+    return _tier_cfg_tuple(cfg, "") + (gr.update(choices=_fx_dropdown_choices(cfg)),)
+
+
+def handle_tier_config_save(
+    session_token: str,
+    prem_min,
+    prio_min,
+    grace_days,
+    reg_q,
+    reg_cb,
+    prem_q,
+    prem_cb,
+    prio_q,
+    prio_cb,
+    fx_usd,
+    fx_sgd,
+    fx_eur,
+    fx_jpy,
+):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 17
+    raw_cfg = {
+        "premium_min_balance_rp": prem_min,
+        "priority_min_balance_rp": prio_min,
+        "downgrade_grace_days": grace_days,
+        "monthly_free_transfers": {"regular": reg_q, "premium": prem_q, "priority": prio_q},
+        "cashback_rate_pct": {"regular": reg_cb, "premium": prem_cb, "priority": prio_cb},
+        "fx_rates_idr": {"USD": fx_usd, "SGD": fx_sgd, "EUR": fx_eur, "JPY": fx_jpy},
+    }
+    ok, msg, saved = update_tier_config(session_token, raw_cfg)
+    if ok:
+        gr.Info("Konfigurasi tier berhasil disimpan.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    admin_stats_html, acc_rows, *_ = _build_authority_view(session_token)
+    return _tier_cfg_tuple(saved, format_status_html(f"{prefix} {msg}")) + (
+        gr.update(choices=_fx_dropdown_choices(saved)),
+        admin_stats_html,
+        acc_rows,
+    )
+
+
+def handle_tier_config_reset(session_token: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 17
+    ok, msg, saved = reset_tier_config_to_default(session_token)
+    if ok:
+        gr.Info("Konfigurasi tier dikembalikan ke default.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    admin_stats_html, acc_rows, *_ = _build_authority_view(session_token)
+    return _tier_cfg_tuple(saved, format_status_html(f"{prefix} {msg}")) + (
+        gr.update(choices=_fx_dropdown_choices(saved)),
+        admin_stats_html,
+        acc_rows,
+    )
+
+
+def _table_empty_html(rows, title: str, subtitle: str = "") -> str:
+    return "" if rows else render_empty_state_html(title, subtitle)
+
+
+def _sync_bank_empty_banners(session_token: str, mut_kw: str = "", treas_kw: str = "", audit_kw: str = "", stmt_month: str = ""):
+    ok_s, user = _safe_bank_session(session_token)
+    if not ok_s:
+        return ("",) * 10 + (gr.update(interactive=False), gr.update(interactive=False))
+
+    is_admin = (user.get("role") == "bank_admin")
+    if is_admin:
+        treas = get_bank_treasury_report(session_token)
+        t_rows = _format_mutations(treas.get("mutations", []), keyword=treas_kw, limit=200)
+        acc_rows = list_bank_accounts_for_authority(session_token)
+        aud = get_admin_transaction_audit(session_token, keyword=audit_kw)
+        a_rows = format_audit_rows(aud)
+        ovr_rows = format_override_log_rows(list_admin_audit_log(session_token))
+        return (
+            "", "", "", "", "",
+            _table_empty_html(
+                t_rows,
+                "Tidak ada mutasi kas yang cocok" if str(treas_kw or "").strip() else "Belum ada mutasi kas bank",
+                "Pendapatan pajak dan biaya admin akan tercatat otomatis di sini.",
+            ),
+            _table_empty_html(
+                acc_rows,
+                "Belum ada rekening nasabah terdaftar",
+                "Nasabah baru yang mendaftar di /bank/ akan tampil di tabel ini.",
+            ),
+            _table_empty_html(
+                a_rows,
+                "Tidak ada transaksi audit yang cocok" if str(audit_kw or "").strip() else "Belum ada transaksi audit tercatat",
+                "Ubah kata kunci pencarian atau tunggu aktivitas transaksi baru.",
+            ),
+            _table_empty_html(
+                ovr_rows,
+                "Belum ada riwayat override tier",
+                "Setiap override atau pelepasan tier manual oleh Admin Bank tercatat di sini.",
+            ),
+            "",
+            gr.update(interactive=False),
+            gr.update(interactive=False),
+        )
+
+    snap = get_bank_snapshot(user["username"], is_token=False)
+    rec_rows = _format_mutations(snap.get("mutations", []), limit=5)
+    mut_rows = _format_mutations(snap.get("mutations", []), keyword=mut_kw)
+    ok_st, _, stmt_rep = get_monthly_statement_report(session_token, month_key=stmt_month or None)
+    st_rows = _format_statement_rows(stmt_rep) if ok_st and stmt_rep else []
+    ok_fx, _, fx_rep = get_fx_wallet_report(session_token)
+    fx_rows = _format_fx_tx_rows(fx_rep if ok_fx else None)
+    ok_inv, _, inv_rep = get_investment_portfolio_report(session_token)
+    inv_rows = _format_inv_tx_rows(inv_rep if ok_inv else None)
+    ok_g, _, g_sum = list_savings_goals(session_token)
+    g_has = bool(ok_g and g_sum and g_sum.get("allowed") and g_sum.get("goals"))
+    g_empty = (
+        ""
+        if g_has
+        else render_empty_state_html(
+            "Belum ada target tabungan",
+            "Buat target tabungan baru di atas terlebih dahulu sebelum mengalokasikan atau menarik dana virtual.",
+        )
+    )
+    return (
+        _table_empty_html(
+            rec_rows,
+            "Belum ada transaksi terbaru",
+            "Mulai dengan Deposit Saldo Simulasi atau terima transfer dari nasabah lain.",
+        ),
+        _table_empty_html(
+            mut_rows,
+            "Tidak ada mutasi yang cocok" if str(mut_kw or "").strip() else "Belum ada riwayat mutasi",
+            "Ubah kata kunci pencarian atau lakukan transaksi pertama Anda.",
+        ),
+        _table_empty_html(
+            st_rows,
+            "Belum ada mutasi pada periode ini",
+            "Pilih periode bulan lain atau lakukan transaksi untuk melihat rincian e-Statement.",
+        ),
+        _table_empty_html(
+            fx_rows,
+            "Belum ada riwayat konversi valas",
+            "Pilih mata uang dan arah konversi di atas untuk mulai menukar saldo.",
+        ),
+        _table_empty_html(
+            inv_rows,
+            "Belum ada riwayat transaksi investasi",
+            "Beli unit instrumen investasi di atas untuk mulai membangun portofolio virtual.",
+        ),
+        "", "", "", "",
+        g_empty,
+        gr.update(interactive=g_has),
+        gr.update(interactive=g_has),
+    )
+
+
+def _sync_bank_extras(session_token: str):
+    """Bersihkan status & tabel Admin Tahap 5A/5B saat ganti akun/logout & segarkan kurs FX dropdown."""
+    cfg = get_tier_config()
+    fx_upd = gr.update(choices=_fx_dropdown_choices(cfg))
+    return (
+        "",  # goals_status_md
+        "",  # fx_status_md
+        "",  # inv_status_md
+        "",  # ovr_status_md
+        "",  # cfg_status_md
+        "",  # audit_totals_md
+        [],  # audit_table
+        gr.update(choices=[], value=None),  # ovr_target_dd
+        [],  # ovr_log_table
+        fx_upd,  # fx_currency_dd
+    )
+
+
+# ═══════════════════════════════════════════════════════════════
+# ANTARMUKA CELESTE BANK
+# ═══════════════════════════════════════════════════════════════
+
+_blocks_kwargs = {"title": "Celeste Bank — Portal Keuangan & Payment Gateway"}
+if "theme" not in inspect.signature(gr.mount_gradio_app).parameters:
+    _blocks_kwargs["theme"] = BANK_THEME
+    _blocks_kwargs["css"] = BANK_CSS
+    _blocks_kwargs["js"] = UI_ENHANCE_JS
+    _blocks_kwargs["head"] = DARK_MODE_HEAD
+
+with gr.Blocks(**_blocks_kwargs) as bank_demo:
+    bank_vault_id_state = gr.BrowserState(
+        default_value="",
+        storage_key="celeste_bank_vault_id_v1",
+        secret=get_bank_browser_state_secret(),
+    )
+    bank_session_state = gr.State("")
+    bank_tab_user_box = gr.Textbox(value="", visible=False, elem_id="ci-tab-user-bank")
+    bank_add_acc_open_state = gr.State(False)
+    bank_card_revealed_state = gr.State(False)
+    fx_idem_state = gr.State("")
+    inv_idem_state = gr.State("")
+
+    with gr.Column(elem_classes=["cb-shell"]):
+        gr.HTML("""
+            <div class="ci-topbar">
+                <div class="ci-brand-group">
+                    <div class="ci-brand-row">
+                        <span class="ci-brand-name">CELESTE BANK</span>
+                        <span class="ci-brand-tag">Pihak Ketiga Independen</span>
+                    </div>
+                    <p class="ci-brand-sub">Layanan rekening independen, kartu debit virtual, transfer antar nasabah, payment gateway, dan otoritas perbankan.</p>
+                </div>
+                <div class="ci-nav-actions">
+                    <button type="button" class="ci-theme-btn" data-ci-theme-toggle aria-label="Beralih ke mode terang">
+                        <span class="ci-theme-icon"></span>
+                        <span class="ci-theme-label">Mode Terang</span>
+                    </button>
+                    <a class="ci-nav-link ci-nav-link-outline" href="/work/">Work Hub</a>
+                    <a class="ci-nav-link ci-nav-link-outline" href="/app/">AI Studio</a>
+                </div>
+            </div>
+            <div class="ci-notice-banner">
+                <span class="ci-notice-banner-text">
+                    <strong>SISTEM INDEPENDEN (MODE SIMULASI)</strong> &mdash; Akun Celeste Bank terpisah sepenuhnya dari akun AI Studio (<code>/app/</code>). Jangan memasukkan nomor kartu atau CVV asli.
+                </span>
+            </div>
+        """)
+
+        # ═══════════════════════════════════════════════════════
+        #  AUTENTIKASI INDEPENDEN (SETUP ADMIN BANK / LOGIN / DAFTAR)
+        # ═══════════════════════════════════════════════════════
+        with gr.Column(visible=True, elem_classes=["ci-auth-wrapper"]) as bank_auth_view:
+            with gr.Group(visible=False) as bank_setup_group:
+                gr.HTML("""
+                    <div class="ci-auth-header">
+                        <h2 class="ci-auth-title">Inisialisasi Admin Celeste Bank</h2>
+                        <p class="ci-auth-subtitle">Buat akun Admin Bank pertama untuk mengelola tarif pajak, biaya transfer, kas bank, dan otoritas pemblokiran.</p>
+                    </div>
+                """)
+                bank_setup_username = gr.Textbox(label="Username Admin Bank", placeholder="contoh: bankadmin")
+                bank_setup_display = gr.Textbox(label="Nama Tampilan (Opsional)", placeholder="Admin Celeste Bank")
+                bank_setup_password = gr.Textbox(label="Password (min. 6 karakter)", type="password", placeholder="Minimal 6 karakter")
+                bank_setup_confirm = gr.Textbox(label="Konfirmasi Password", type="password", placeholder="Ulangi password")
+                bank_setup_btn = gr.Button("Buat Admin Celeste Bank", variant="primary")
+                bank_setup_status = gr.Markdown("")
+
+            with gr.Group(visible=True) as bank_login_reg_group:
+                gr.HTML("""
+                    <div class="ci-auth-header">
+                        <h2 class="ci-auth-title">Portal Nasabah Celeste Bank</h2>
+                        <p class="ci-auth-subtitle">Gunakan akun Celeste Bank Anda (independen dari akun AI Studio).</p>
+                    </div>
+                """)
+                with gr.Tabs():
+                    with gr.TabItem("Masuk"):
+                        bank_login_username = gr.Textbox(
+                            label="Username atau Nomor Rekening",
+                            placeholder="contoh: budi atau 8801-1234-5678",
+                        )
+                        bank_login_password = gr.Textbox(
+                            label="Password",
+                            type="password",
+                            placeholder="Masukkan password bank",
+                        )
+                        bank_login_btn = gr.Button("Masuk ke Celeste Bank", variant="primary")
+                        bank_login_status = gr.HTML("")
+
+                    with gr.TabItem("Daftar Nasabah Baru"):
+                        bank_reg_note_md = gr.Markdown("Buka rekening Celeste Bank baru yang terpisah dari akun AI Studio.")
+                        bank_reg_username = gr.Textbox(label="Username Baru", placeholder="3–32 karakter huruf/angka")
+                        bank_reg_display = gr.Textbox(label="Nama Pemilik Rekening (Opsional)", placeholder="Nama lengkap / alias")
+                        bank_reg_password = gr.Textbox(label="Password (min. 6 karakter)", type="password", placeholder="Minimal 6 karakter")
+                        bank_reg_confirm = gr.Textbox(label="Konfirmasi Password", type="password", placeholder="Ulangi password")
+                        bank_reg_btn = gr.Button("Buka Rekening Celeste Bank", variant="primary")
+                        bank_reg_status = gr.HTML("")
+
+        # ═══════════════════════════════════════════════════════
+        #  DASHBOARD NASABAH & ADMIN BANK
+        # ═══════════════════════════════════════════════════════
+        with gr.Column(visible=False) as bank_app_view:
+            with gr.Row(elem_classes=["ci-account-bar"]):
+                bank_header_md = gr.Markdown("", scale=2)
+                bank_account_switcher_dd = AccountDropdown(
+                    label="Akun Aktif",
+                    choices=[],
+                    value=None,
+                    allow_custom_value=False,
+                    scale=1,
+                    min_width=185,
+                    container=False,
+                )
+                bank_toggle_add_acc_btn = gr.Button("+ Tambah Akun", variant="secondary", scale=0)
+                bank_refresh_all_btn = gr.Button("Sinkronkan Data", variant="secondary", scale=0)
+                bank_logout_btn = gr.Button("Keluar", variant="secondary", scale=0)
+                bank_logout_all_btn = gr.Button("Keluar Semua", variant="secondary", visible=False, scale=0)
+
+            with gr.Column(visible=False, elem_classes=["ci-card", "ci-add-account-panel"]) as bank_add_account_panel:
+                gr.Markdown(
+                    "#### Tambah atau Daftarkan Akun Bank di Browser Ini\n"
+                    "Masuk ke akun lain atau buka rekening nasabah baru tanpa keluar dari akun aktif. "
+                    "Daftar akun ini **terpisah** dari AI Studio (`/app/`)."
+                )
+                with gr.Tabs():
+                    with gr.TabItem("Masuk Akun Lain"):
+                        with gr.Row():
+                            bank_add_username = gr.Textbox(label="Username / No. Rekening", placeholder="Masukkan akun bank lain", min_width=200)
+                            bank_add_password = gr.Textbox(label="Password", type="password", placeholder="Masukkan password", min_width=200)
+                        with gr.Row():
+                            bank_add_submit_btn = gr.Button("Masuk & Tambah Akun", variant="primary", scale=1)
+                            bank_add_cancel_btn = gr.Button("Tutup", variant="secondary", scale=0)
+                        bank_add_status = gr.Markdown("")
+
+                    with gr.TabItem("Daftar Nasabah Baru"):
+                        bank_add_reg_info_md = gr.Markdown("")
+                        with gr.Row():
+                            bank_add_reg_username = gr.Textbox(label="Username Baru", placeholder="3–32 karakter huruf/angka", min_width=200)
+                            bank_add_reg_display = gr.Textbox(label="Nama Pemilik Rekening (Opsional)", placeholder="Nama lengkap / alias", min_width=200)
+                        with gr.Row():
+                            bank_add_reg_password = gr.Textbox(label="Password (min. 6 karakter)", type="password", placeholder="Minimal 6 karakter", min_width=200)
+                            bank_add_reg_confirm = gr.Textbox(label="Konfirmasi Password", type="password", placeholder="Ulangi password", min_width=200)
+                        bank_add_reg_switch_cb = gr.Checkbox(label="Langsung beralih ke nasabah baru", value=True)
+                        with gr.Row():
+                            bank_add_reg_submit_btn = gr.Button("Buka Rekening & Tambahkan", variant="primary", scale=1)
+                            bank_add_reg_cancel_btn = gr.Button("Tutup", variant="secondary", scale=0)
+                        bank_add_reg_status = gr.Markdown("")
+
+            # ═══════════════════════════════════════════════════
+            #  TAMPILAN NASABAH (Kartu, Transfer, Kerja, OTP, Mutasi)
+            # ═══════════════════════════════════════════════════
+            with gr.Column(visible=False) as bank_customer_view:
+                bank_stats_html = gr.HTML("")
+
+                with gr.Tabs():
+                    # TAB 1: KARTU & RINGKASAN
+                    with gr.TabItem("Kartu & Ringkasan"):
+                        with gr.Row():
+                            with gr.Column(scale=1, min_width=340, elem_classes=["ci-card"]):
+                                bank_card_html = gr.HTML("")
+                                with gr.Row(elem_classes=["cb-card-toggle-wrap"]):
+                                    bank_toggle_card_btn = gr.Button(
+                                        "Perlihatkan Nomor & CVV",
+                                        variant="secondary",
+                                        visible=False,
+                                    )
+                                bank_card_info_md = gr.Markdown("")
+                                bank_card_status = gr.HTML("")
+
+                                with gr.Accordion("Aktivasi Kartu Virtual Otomatis", open=True):
+                                    demo_holder_input = gr.Textbox(
+                                        label="Nama Pemegang Kartu (Opsional)",
+                                        placeholder="Kosongkan untuk menggunakan username akun",
+                                    )
+                                    generate_demo_card_btn = gr.Button("Terbitkan Kartu Virtual Baru", variant="primary")
+
+                                with gr.Accordion("Hubungkan Kartu Simulasi Manual", open=False):
+                                    manual_holder_input = gr.Textbox(label="Nama Pemegang Kartu", placeholder="CONTOH: NAMA NASABAH")
+                                    bank_card_number_input = gr.Textbox(
+                                        label="Nomor Kartu Fiktif (16 digit, wajib diawali 9999)",
+                                        placeholder="9999 1234 5678 4321",
+                                    )
+                                    with gr.Row():
+                                        bank_card_expiry_input = gr.Textbox(label="Masa Berlaku (MM/YY)", placeholder="12/29", min_width=140)
+                                        bank_card_cvv_input = gr.Textbox(label="CVV Simulasi (3 digit)", placeholder="123", type="password", min_width=140)
+                                    link_card_btn = gr.Button("Simpan Kartu Simulasi", variant="secondary")
+
+                            with gr.Column(scale=1, min_width=340, elem_classes=["ci-card"]):
+                                gr.Markdown("#### Lima Transaksi Terakhir")
+                                recent_empty_html = gr.HTML("")
+                                bank_recent_table = gr.Dataframe(
+                                    headers=["Waktu", "Tipe", "Keterangan", "Nominal", "Saldo Akhir"],
+                                    datatype=["str", "str", "str", "str", "str"],
+                                    interactive=False,
+                                    label="Mutasi Terbaru",
+                                    wrap=True,
+                                    elem_classes=["ci-wide-table"],
+                                )
+
+                    # TAB 2: TRANSFER ANTAR NASABAH (P2P)
+                    with gr.TabItem("Transfer Antar Nasabah"):
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown("### Kirim Dana ke Sesama Nasabah Celeste Bank")
+                            bank_transfer_policy_md = gr.Markdown("")
+                            with gr.Row():
+                                transfer_recipient_input = gr.Textbox(
+                                    label="Username atau Nomor Rekening Tujuan",
+                                    placeholder="contoh: admin_studio atau 8801-1234-5678",
+                                    min_width=240,
+                                )
+                                transfer_amount_input = gr.Number(
+                                    value=10_000,
+                                    minimum=1,
+                                    label="Nominal Transfer (Rp)",
+                                    min_width=200,
+                                )
+                            transfer_note_input = gr.Textbox(
+                                label="Berita / Catatan Transfer (Opsional)",
+                                placeholder="Contoh: Bayar patungan / kirim saldo",
+                            )
+                            bank_transfer_preview_html = gr.HTML(_render_transfer_preview_html(None))
+                            transfer_confirm_cb = gr.Checkbox(
+                                value=False,
+                                label="Saya telah memeriksa rekening tujuan, nominal, pajak & biaya transfer di atas",
+                                elem_classes=["ci-confirm-check"],
+                            )
+                            transfer_submit_btn = gr.Button("Kirim Transfer Sekarang", variant="primary", interactive=False)
+                            transfer_idem_key = gr.Textbox(visible=False)
+                            bank_transfer_status = gr.HTML("")
+
+                    # TAB 3: DEPOSIT & SETOR TUNAI SIMULASI
+                    with gr.TabItem("Deposit & Setor Tunai"):
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown(
+                                "### Deposit Saldo Simulasi\n"
+                                "Tambahkan dana simulasi langsung ke rekening virtual Anda untuk menguji transfer antar nasabah maupun pembayaran langganan."
+                            )
+                            with gr.Row():
+                                deposit_amount_input = gr.Number(value=50_000, minimum=1, label="Nominal Deposit (Rp)", min_width=220)
+                                deposit_note_input = gr.Textbox(label="Catatan Transaksi (Opsional)", placeholder="Contoh: Top up simulasi", min_width=260)
+                            with gr.Row():
+                                deposit_preset_25k_btn = gr.Button("Set Rp 25.000", variant="secondary")
+                                deposit_preset_50k_btn = gr.Button("Set Rp 50.000", variant="secondary")
+                                deposit_preset_100k_btn = gr.Button("Set Rp 100.000", variant="secondary")
+                            deposit_btn = gr.Button("Tambahkan Saldo ke Rekening", variant="primary")
+                            bank_deposit_status = gr.HTML("")
+
+                        gr.HTML("""
+                            <div class="ci-notice-banner" style="margin-top: 12px;">
+                                <span class="ci-notice-banner-text">
+                                    <strong>Mencari Misi Kerja, Kuis, Kurasi Prompt &amp; Slot Mini?</strong> &mdash;
+                                    Portal Kerja kini dipisahkan ke halaman mandiri
+                                    <strong>Celeste Work Hub</strong> (<code>/work/</code>).
+                                    Cukup verifikasi dengan Kartu Debit Virtual Anda dari Tab <em>Kartu &amp; Ringkasan</em>.
+                                    <a href="/work/" style="margin-left:8px;font-weight:700;text-decoration:underline;">Buka Celeste Work Hub &rarr;</a>
+                                </span>
+                            </div>
+                        """)
+
+                    # TAB 4: KOTAK MASUK OTP
+                    with gr.TabItem("Kotak Masuk OTP"):
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown(
+                                "### Kotak Masuk Kode Verifikasi (OTP)\n"
+                                "Setiap pembayaran merchant melalui kartu Celeste Bank Anda akan mengirimkan kode OTP 6 digit ke halaman ini."
+                            )
+                            with gr.Row():
+                                otp_refresh_btn = gr.Button("Perbarui Kotak Masuk", variant="secondary", scale=1)
+                                otp_test_btn = gr.Button("Kirim OTP Uji Coba", variant="secondary", scale=1)
+                            bank_otp_status = gr.HTML("")
+                            bank_otp_html = gr.HTML("")
+
+                    # TAB 5: MUTASI REKENING
+                    with gr.TabItem("Mutasi Rekening"):
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown("### Riwayat Mutasi Rekening")
+                            with gr.Row():
+                                mut_search_input = gr.Textbox(
+                                    label="Filter Keterangan, Tipe, atau Tanggal",
+                                    placeholder="Contoh: GAJI, DEPOSIT, PAYMENT, TRANSFER, SETTLEMENT...",
+                                    scale=3,
+                                    min_width=240,
+                                )
+                                mut_refresh_btn = gr.Button("Perbarui Mutasi", variant="secondary", scale=1)
+                            mutations_empty_html = gr.HTML("")
+                            bank_mutations_table = gr.Dataframe(
+                                headers=["Waktu", "Tipe", "Keterangan", "Nominal", "Saldo Akhir"],
+                                datatype=["str", "str", "str", "str", "str"],
+                                interactive=False,
+                                label="Daftar Mutasi Lengkap",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB 6: ANALITIK KEUANGAN (PREMIUM & PRIORITY)
+                    with gr.TabItem("Analitik Keuangan"):
+                        analytics_locked_html = gr.HTML("", visible=True)
+                        with gr.Column(visible=False, elem_classes=["ci-card"]) as analytics_content_group:
+                            with gr.Row():
+                                gr.Markdown("### Analitik Keuangan & Arus Kas", scale=2)
+                                analytics_month_dd = gr.Dropdown(choices=[], value=None, allow_custom_value=False, label="Periode", scale=1, min_width=180)
+                                analytics_refresh_btn = gr.Button("Perbarui Analitik", variant="secondary", scale=0)
+                            analytics_report_html = gr.HTML("")
+                            analytics_table = gr.Dataframe(
+                                headers=["Arus", "Kategori", "Nominal", "Catatan Audit"],
+                                datatype=["str", "str", "str", "str"],
+                                interactive=False,
+                                label="Rincian Kategori Transaksi (Pajak & Biaya Admin Terpisah)",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB 7: TARGET TABUNGAN (PREMIUM & PRIORITY)
+                    with gr.TabItem("Target Tabungan"):
+                        goals_locked_html = gr.HTML("", visible=True)
+                        with gr.Column(visible=False, elem_classes=["ci-card"]) as goals_content_group:
+                            gr.Markdown(
+                                "### Target Tabungan (*Savings Goals*)\n"
+                                "Alokasikan dana sebagai **earmark virtual** tanpa mengurangi saldo utama (`balance_rp`) maupun rata-rata 30 hari."
+                            )
+                            goals_summary_html = gr.HTML("")
+                            goals_cards_html = gr.HTML("")
+
+                            with gr.Accordion("Buat Target Tabungan Baru", open=True):
+                                with gr.Row():
+                                    goal_new_name = gr.Textbox(label="Nama Target", placeholder="Contoh: Dana Darurat / Laptop Baru", scale=2)
+                                    goal_new_target = gr.Number(value=5_000_000, minimum=1_000, label="Nominal Target (Rp)", scale=1)
+                                    goal_new_deadline = gr.Textbox(label="Tenggat (YYYY-MM-DD, Opsional)", placeholder="2027-06-30", scale=1)
+                                goal_new_note = gr.Textbox(label="Catatan (Opsional)", placeholder="Rencana tabungan bulanan")
+                                goal_create_btn = gr.Button("+ Buat Target Tabungan", variant="primary")
+
+                            with gr.Accordion("Alokasi / Tarik Dana Virtual", open=True):
+                                goals_alloc_empty_html = gr.HTML("")
+                                with gr.Row():
+                                    goals_select_dd = gr.Dropdown(choices=[], value=None, allow_custom_value=False, label="Pilih Target", scale=2)
+                                    goal_alloc_amount = gr.Number(value=500_000, minimum=1, label="Nominal Alokasi / Tarik (Rp)", scale=1)
+                                with gr.Row():
+                                    goal_alloc_btn = gr.Button("+ Alokasikan ke Target", variant="primary")
+                                    goal_withdraw_btn = gr.Button("- Tarik ke Saldo Bebas", variant="secondary")
+
+                            with gr.Accordion("Edit atau Hapus Target", open=False):
+                                goals_edit_dd = gr.Dropdown(choices=[], value=None, allow_custom_value=False, label="Pilih Target untuk Edit / Hapus")
+                                with gr.Row():
+                                    goal_edit_name = gr.Textbox(label="Nama Baru", scale=2)
+                                    goal_edit_target = gr.Number(value=5_000_000, minimum=1_000, label="Nominal Target Baru (Rp)", scale=1)
+                                    goal_edit_deadline = gr.Textbox(label="Tenggat Baru (YYYY-MM-DD)", scale=1)
+                                goal_edit_note = gr.Textbox(label="Catatan Baru (Opsional)")
+                                goal_delete_confirm_cb = gr.Checkbox(
+                                    value=False,
+                                    label="Saya yakin ingin menghapus target tabungan yang dipilih",
+                                    elem_classes=["ci-confirm-check"],
+                                )
+                                with gr.Row():
+                                    goal_update_btn = gr.Button("Simpan Perubahan Target", variant="secondary")
+                                    goal_delete_btn = gr.Button("Hapus Target", variant="stop", interactive=False)
+                            goals_status_md = gr.HTML("")
+
+                    # TAB 8: LAPORAN BULANAN (PREMIUM & PRIORITY)
+                    with gr.TabItem("Laporan Bulanan"):
+                        stmt_locked_html = gr.HTML("", visible=True)
+                        with gr.Column(visible=False, elem_classes=["ci-card"]) as stmt_content_group:
+                            with gr.Row():
+                                gr.Markdown("### Laporan Bulanan (e-Statement)", scale=2)
+                                stmt_month_dd = gr.Dropdown(choices=[], value=None, allow_custom_value=False, label="Periode Bulan", scale=1, min_width=180)
+                                stmt_refresh_btn = gr.Button("Muat Laporan", variant="secondary", scale=0)
+                            stmt_summary_html = gr.HTML("")
+                            with gr.Row():
+                                stmt_dl_html_btn = gr.DownloadButton("Unduh e-Statement HTML (Siap Cetak / PDF)", variant="primary", visible=False)
+                                stmt_dl_csv_btn = gr.DownloadButton("Unduh CSV (Excel)", variant="secondary", visible=False)
+                            stmt_status_md = gr.HTML("")
+                            stmt_empty_html = gr.HTML("")
+                            stmt_table = gr.Dataframe(
+                                headers=["Waktu", "Tipe", "Keterangan", "Nominal", "Saldo Akhir"],
+                                datatype=["str", "str", "str", "str", "str"],
+                                interactive=False,
+                                label="Rincian Mutasi Periode Bulanan",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB 9: PRIORITY LOUNGE (5 FITUR EKSKLUSIF PRIORITY)
+                    with gr.TabItem("Priority Lounge"):
+                        prio_locked_html = gr.HTML("", visible=True)
+                        with gr.Column(visible=False, elem_classes=["ci-card"]) as prio_content_group:
+                            with gr.Tabs():
+                                with gr.TabItem("Wealth Dashboard"):
+                                    with gr.Row():
+                                        gr.Markdown("### Ringkasan Total Aset (AUM)", scale=3)
+                                        wealth_refresh_btn = gr.Button("Perbarui Wealth", variant="secondary", scale=0)
+                                    wealth_summary_html = gr.HTML("")
+
+                                with gr.TabItem("Multi-Currency Wallet"):
+                                    gr.Markdown("### Dompet Multi-Mata Uang Virtual (Kurs Referensi Dinamis)")
+                                    fx_wallets_html = gr.HTML("")
+                                    with gr.Row():
+                                        fx_currency_dd = gr.Dropdown(
+                                            choices=_fx_dropdown_choices(DEFAULT_TIER_CONFIG),
+                                            value="USD",
+                                            label="Mata Uang",
+                                            scale=2,
+                                        )
+                                        fx_direction_radio = gr.Radio(
+                                            choices=["IDR → Valas", "Valas → IDR"],
+                                            value="IDR → Valas",
+                                            label="Arah Konversi",
+                                            scale=2,
+                                        )
+                                        fx_amount_input = gr.Number(value=1_000_000, minimum=1, label="Nominal (IDR / Unit Valas)", scale=1)
+                                    fx_convert_btn = gr.Button("Tukar Saldo Sekarang", variant="primary")
+                                    fx_status_md = gr.HTML("")
+                                    fx_empty_html = gr.HTML("")
+                                    fx_tx_table = gr.Dataframe(
+                                        headers=["Waktu", "ID", "Arah", "Kurs", "Nominal IDR", "Perubahan FX"],
+                                        datatype=["str", "str", "str", "str", "str", "str"],
+                                        interactive=False,
+                                        label="Riwayat Konversi Multi-Currency",
+                                        wrap=True,
+                                        elem_classes=["ci-wide-table"],
+                                    )
+
+                                with gr.TabItem("Investment Simulator"):
+                                    with gr.Row():
+                                        gr.Markdown("### Simulator Portofolio Investasi Virtual", scale=2)
+                                        inv_sim_next_btn = gr.Button("Simulasikan Hari Pasar Berikutnya (+1)", variant="secondary", scale=0)
+                                        inv_sim_reset_btn = gr.Button("Reset Hari Pasar", variant="secondary", scale=0)
+                                    inv_summary_html = gr.HTML("")
+                                    with gr.Row():
+                                        inv_code_dd = gr.Dropdown(
+                                            choices=[(f"{k} — {v['name']} ({v['risk']})", k) for k, v in INVESTMENT_INSTRUMENTS.items()],
+                                            value="RDPU",
+                                            label="Pilih Instrumen",
+                                            scale=2,
+                                        )
+                                        inv_buy_amt_input = gr.Number(value=1_000_000, minimum=10_000, label="Nominal Beli (Rp)", scale=1)
+                                        inv_buy_btn = gr.Button("Beli Unit", variant="primary", scale=0)
+                                    inv_sell_all_confirm_cb = gr.Checkbox(
+                                        value=False,
+                                        label="Saya yakin ingin menjual seluruh unit instrumen yang dipilih",
+                                        elem_classes=["ci-confirm-check"],
+                                    )
+                                    with gr.Row():
+                                        inv_sell_units_input = gr.Number(value=10, minimum=0.0001, label="Jumlah Unit Jual", scale=2)
+                                        inv_sell_btn = gr.Button("Jual Unit", variant="secondary", scale=1)
+                                        inv_sell_all_btn = gr.Button("Jual Semua Unit", variant="stop", interactive=False, scale=1)
+                                    inv_status_md = gr.HTML("")
+                                    inv_holdings_table = gr.Dataframe(
+                                        headers=["Kode", "Instrumen", "Unit", "Avg Cost", "NAV Kini", "Nilai Pasar", "P/L Harian", "Unrealized P/L"],
+                                        datatype=["str"] * 8,
+                                        interactive=False,
+                                        label="Kepemilikan Portofolio",
+                                        wrap=True,
+                                        elem_classes=["ci-wide-table"],
+                                    )
+                                    inv_empty_html = gr.HTML("")
+                                    inv_tx_table = gr.Dataframe(
+                                        headers=["Waktu", "Aksi", "Kode", "Unit", "NAV", "Nilai IDR", "Realized P/L"],
+                                        datatype=["str"] * 7,
+                                        interactive=False,
+                                        label="Riwayat Transaksi Investasi",
+                                        wrap=True,
+                                        elem_classes=["ci-wide-table"],
+                                    )
+
+                                with gr.TabItem("Personal Advisor"):
+                                    with gr.Row():
+                                        gr.Markdown("### Personal Banking Advisor (Analisis Otomatis)", scale=3)
+                                        advisor_refresh_btn = gr.Button("Analisis Ulang", variant="secondary", scale=0)
+                                    advisor_report_html = gr.HTML("")
+
+                                with gr.TabItem("Advanced Reports"):
+                                    gr.Markdown("### Laporan Keuangan Lanjutan (*Custom Date Range*)")
+                                    with gr.Row():
+                                        adv_start_input = gr.Textbox(label="Tanggal Mulai (YYYY-MM-DD)", scale=1)
+                                        adv_end_input = gr.Textbox(label="Tanggal Akhir (YYYY-MM-DD)", scale=1)
+                                        adv_refresh_btn = gr.Button("Muat Laporan Lanjutan", variant="primary", scale=0)
+                                    adv_summary_html = gr.HTML("")
+                                    with gr.Row():
+                                        adv_dl_html_btn = gr.DownloadButton("Unduh Laporan HTML (PDF)", variant="primary", visible=False)
+                                        adv_dl_csv_btn = gr.DownloadButton("Unduh Laporan CSV (Excel)", variant="secondary", visible=False)
+                                    adv_status_md = gr.HTML("")
+                                    adv_table = gr.Dataframe(
+                                        headers=["Kelompok", "Indikator", "Nilai", "Keterangan"],
+                                        datatype=["str", "str", "str", "str"],
+                                        interactive=False,
+                                        label="Ringkasan Terpadu (Arus Kas, Benefit vs Pajak/Biaya, Portofolio)",
+                                        wrap=True,
+                                        elem_classes=["ci-wide-table"],
+                                    )
+
+            # ═══════════════════════════════════════════════════
+            #  TAMPILAN ADMIN BANK (Khusus Kas Bank & Otoritas Bank)
+            # ═══════════════════════════════════════════════════
+            with gr.Column(visible=False) as bank_admin_view:
+                bank_admin_stats_html = gr.HTML("")
+
+                with gr.Tabs():
+                    # TAB ADMIN 1: KAS BANK (Read-Only Audit Ledger)
+                    with gr.TabItem("Kas Bank"):
+                        with gr.Column(elem_classes=["ci-card"]):
+                            with gr.Row():
+                                gr.Markdown("### Kas Bank (Treasury) — Pendapatan Pajak & Biaya", scale=3)
+                                auth_treasury_refresh_btn = gr.Button("Perbarui Kas Bank", variant="secondary", scale=0)
+                            auth_treasury_md = gr.Markdown("")
+                            auth_treasury_search = gr.Textbox(
+                                label="Filter Keterangan, Tipe, atau Tanggal Mutasi Kas",
+                                placeholder="Contoh: PAJAK_LANGGANAN, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK...",
+                            )
+                            treasury_empty_html = gr.HTML("")
+                            auth_treasury_table = gr.Dataframe(
+                                headers=["Waktu", "Tipe", "Keterangan", "Nominal", "Saldo Kas Akhir"],
+                                datatype=["str", "str", "str", "str", "str"],
+                                interactive=False,
+                                label="Mutasi Kas Bank (Treasury — Read-Only)",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB ADMIN 2: OTORITAS BANK
+                    with gr.TabItem("Otoritas Bank"):
+                        with gr.Column(elem_classes=["ci-card"]):
+                            with gr.Row():
+                                gr.Markdown("### Panel Otoritas Celeste Bank (Khusus Admin Bank)", scale=3)
+                                auth_refresh_btn = gr.Button("Perbarui Data Otoritas", variant="secondary", scale=0)
+
+                        with gr.Accordion("Pengaturan Tarif Pajak, Biaya Transfer & Pendaftaran", open=True):
+                            with gr.Row():
+                                auth_sub_tax_input = gr.Number(
+                                    value=11.0, minimum=0, maximum=50, step=0.5,
+                                    label="Pajak Pembayaran Langganan — Ditanggung Pembeli (%)",
+                                )
+                                auth_trf_fee_input = gr.Number(
+                                    value=2500, minimum=0, precision=0,
+                                    label="Biaya Admin Transfer P2P (Rp)",
+                                )
+                                auth_trf_tax_input = gr.Number(
+                                    value=0.0, minimum=0, maximum=50, step=0.5,
+                                    label="Pajak Transfer P2P (%)",
+                                )
+                            auth_allow_reg_cb = gr.Checkbox(value=True, label="Izinkan pendaftaran nasabah baru")
+                            auth_save_settings_btn = gr.Button("Simpan Kebijakan Bank", variant="primary")
+
+                        with gr.Accordion("Daftar Nasabah & Otoritas Pemblokiran Akun", open=True):
+                            accounts_empty_html = gr.HTML("")
+                            auth_accounts_table = gr.Dataframe(
+                                headers=["Username", "No. Rekening", "Role", "Tier", "Saldo", "Kartu", "Status"],
+                                datatype=["str", "str", "str", "str", "str", "str", "str"],
+                                interactive=False,
+                                label="Seluruh Rekening Nasabah Celeste Bank",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+                            with gr.Row():
+                                auth_target_dd = AccountDropdown(
+                                    choices=[], value=None, allow_custom_value=False,
+                                    label="Pilih Rekening Nasabah",
+                                    scale=2,
+                                )
+                                auth_block_reason_input = gr.Textbox(
+                                    label="Alasan Pemblokiran (Opsional)",
+                                    placeholder="Contoh: Aktivitas mencurigakan / permintaan kepatuhan",
+                                    scale=2,
+                                )
+                            auth_block_confirm_cb = gr.Checkbox(
+                                value=False,
+                                label="Saya yakin ingin memblokir rekening nasabah yang dipilih",
+                                elem_classes=["ci-confirm-check"],
+                            )
+                            with gr.Row():
+                                auth_block_btn = gr.Button("Blokir Rekening", variant="stop", interactive=False)
+                                auth_unblock_btn = gr.Button("Buka Blokir Rekening", variant="secondary")
+                        auth_status_md = gr.HTML("")
+
+                    # TAB ADMIN 3 (Tahap 5A): AUDIT TRANSAKSI — pajak, biaya admin, cashback terpisah
+                    with gr.TabItem("Audit Transaksi") as admin_audit_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            with gr.Row():
+                                gr.Markdown("### Audit Transaksi — Pajak, Biaya Administrasi & Cashback", scale=3)
+                                audit_refresh_btn = gr.Button("Perbarui Audit", variant="secondary", scale=0)
+                            audit_totals_md = gr.Markdown("")
+                            audit_search = gr.Textbox(
+                                label="Filter ID, Nasabah, Tier, Jenis, atau Status",
+                                placeholder="Contoh: priority, alice, TRANSFER, Gratis, REFUNDED...",
+                            )
+                            audit_empty_html = gr.HTML("")
+                            audit_table = gr.Dataframe(
+                                headers=AUDIT_HEADERS,
+                                datatype=["str"] * len(AUDIT_HEADERS),
+                                interactive=False,
+                                label="Riwayat Transaksi (Pajak | Biaya Administrasi atau Gratis - Kuota Tier | Cashback)",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB ADMIN 4 (Tahap 5A): OVERRIDE TIER MANUAL + LOG AUDIT
+                    with gr.TabItem("Override Tier") as admin_override_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown("### Override Tier Nasabah (Manual)")
+                            gr.Markdown(
+                                "Ubah tier nasabah secara manual. Pilih **kunci tier sementara** agar tidak tertimpa evaluasi "
+                                "otomatis 30 hari, atau berlaku **hanya sampai evaluasi berikutnya**. "
+                                "Setiap tindakan tercatat di log audit."
+                            )
+                            ovr_status_md = gr.HTML("")
+                            with gr.Row():
+                                ovr_target_dd = AccountDropdown(
+                                    choices=[], value=None, allow_custom_value=False,
+                                    label="Pilih Nasabah", scale=3,
+                                )
+                                ovr_tier_radio = gr.Radio(
+                                    choices=TIER_CHOICES, value="premium", label="Tier Tujuan", scale=2,
+                                )
+                            with gr.Row():
+                                ovr_mode_radio = gr.Radio(
+                                    choices=OVERRIDE_MODE_CHOICES, value="lock", label="Mode Override", scale=3,
+                                )
+                                ovr_days_input = gr.Number(
+                                    value=90, minimum=1, maximum=365, precision=0,
+                                    label="Durasi Kunci (hari, mode kunci)", scale=1,
+                                )
+                            ovr_reason_input = gr.Textbox(
+                                label="Alasan Singkat (wajib, untuk audit)",
+                                placeholder="Contoh: Kompensasi gangguan layanan / program loyalitas",
+                                max_lines=2,
+                            )
+                            with gr.Row():
+                                ovr_apply_btn = gr.Button("Terapkan Override Tier", variant="primary")
+                                ovr_release_btn = gr.Button("Lepas Override Aktif", variant="secondary")
+                        with gr.Accordion("Log Audit Override Tier", open=True):
+                            ovr_empty_html = gr.HTML("")
+                            ovr_log_table = gr.Dataframe(
+                                headers=OVERRIDE_LOG_HEADERS,
+                                datatype=["str"] * len(OVERRIDE_LOG_HEADERS),
+                                interactive=False,
+                                label="Waktu • Admin • Tier Lama → Tier Baru • Alasan",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB ADMIN 5 (Tahap 5B): PENGATURAN PARAMETER TIER DINAMIS (NO-CODE CONFIG)
+                    with gr.TabItem("Pengaturan Tier") as admin_tier_cfg_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            with gr.Row():
+                                gr.Markdown("### Pengaturan Parameter Tier Dinamis (No-Code Config)", scale=3)
+                                cfg_reload_btn = gr.Button("Muat Ulang", variant="secondary", scale=0)
+                            cfg_summary_md = gr.Markdown(render_tier_config_summary_md(DEFAULT_TIER_CONFIG))
+
+                        with gr.Accordion("Batas Saldo Rata-Rata 30 Hari & Masa Tenggang (Grace Period)", open=True):
+                            with gr.Row():
+                                cfg_prem_min_input = gr.Number(
+                                    value=20_000_000, minimum=1, precision=0,
+                                    label="Batas Saldo Minimal Premium (Rp)",
+                                )
+                                cfg_prio_min_input = gr.Number(
+                                    value=75_000_000, minimum=2, precision=0,
+                                    label="Batas Saldo Priority — Strict > Nilai Ini (Rp)",
+                                )
+                                cfg_grace_days_input = gr.Number(
+                                    value=30, minimum=1, maximum=365, precision=0,
+                                    label="Durasi Grace Period Downgrade (Hari)",
+                                )
+
+                        with gr.Accordion("Kuota Transfer Gratis & Cashback per Tier", open=True):
+                            with gr.Row():
+                                cfg_reg_quota_input = gr.Number(value=0, minimum=0, maximum=10_000, precision=0, label="Regular — Kuota Transfer Gratis/Bln")
+                                cfg_reg_cb_input = gr.Number(value=0.0, minimum=0.0, maximum=50.0, step=0.25, label="Regular — Cashback (%)")
+                            with gr.Row():
+                                cfg_prem_quota_input = gr.Number(value=20, minimum=0, maximum=10_000, precision=0, label="Premium — Kuota Transfer Gratis/Bln")
+                                cfg_prem_cb_input = gr.Number(value=1.0, minimum=0.0, maximum=50.0, step=0.25, label="Premium — Cashback (%)")
+                            with gr.Row():
+                                cfg_prio_quota_input = gr.Number(value=100, minimum=0, maximum=10_000, precision=0, label="Priority — Kuota Transfer Gratis/Bln")
+                                cfg_prio_cb_input = gr.Number(value=2.0, minimum=0.0, maximum=50.0, step=0.25, label="Priority — Cashback (%)")
+
+                        with gr.Accordion("Kurs Referensi Multi-Currency Wallet (IDR per 1 Unit)", open=True):
+                            with gr.Row():
+                                cfg_fx_usd_input = gr.Number(value=16_000, minimum=1, precision=0, label="USD (Rp)")
+                                cfg_fx_sgd_input = gr.Number(value=11_900, minimum=1, precision=0, label="SGD (Rp)")
+                                cfg_fx_eur_input = gr.Number(value=17_300, minimum=1, precision=0, label="EUR (Rp)")
+                                cfg_fx_jpy_input = gr.Number(value=106, minimum=1, precision=0, label="JPY (Rp)")
+
+                        cfg_reset_confirm_cb = gr.Checkbox(
+                            value=False,
+                            label="Saya yakin ingin mereset seluruh konfigurasi tier & kurs FX ke nilai default",
+                            elem_classes=["ci-confirm-check"],
+                        )
+                        with gr.Row():
+                            cfg_save_btn = gr.Button("Simpan Konfigurasi Tier", variant="primary")
+                            cfg_reset_btn = gr.Button("Reset ke Default", variant="stop", interactive=False)
+                        cfg_status_md = gr.HTML("")
+
+    # ═══════════════════════════════════════════════════════════
+    #  EVENT HANDLERS
+    # ═══════════════════════════════════════════════════════════
+    premium_tab_outputs = [
+        analytics_locked_html,
+        analytics_content_group,
+        analytics_month_dd,
+        analytics_report_html,
+        analytics_table,
+        goals_locked_html,
+        goals_content_group,
+        goals_summary_html,
+        goals_cards_html,
+        goals_select_dd,
+        goals_edit_dd,
+        stmt_locked_html,
+        stmt_content_group,
+        stmt_month_dd,
+        stmt_summary_html,
+        stmt_table,
+        stmt_dl_html_btn,
+        stmt_dl_csv_btn,
+        stmt_status_md,
+    ]
+    priority_tab_outputs = [
+        prio_locked_html,
+        prio_content_group,
+        wealth_summary_html,
+        fx_wallets_html,
+        fx_tx_table,
+        inv_summary_html,
+        inv_holdings_table,
+        inv_tx_table,
+        advisor_report_html,
+        adv_start_input,
+        adv_end_input,
+        adv_summary_html,
+        adv_table,
+        adv_dl_html_btn,
+        adv_dl_csv_btn,
+        adv_status_md,
+    ]
+    auth_transition_outputs = [
+        bank_session_state,
+        bank_auth_view,
+        bank_app_view,
+        bank_header_md,
+        bank_customer_view,
+        bank_admin_view,
+        bank_stats_html,
+        bank_admin_stats_html,
+        bank_card_html,
+        bank_card_info_md,
+        bank_recent_table,
+        bank_otp_html,
+        bank_mutations_table,
+        bank_card_status,
+        bank_deposit_status,
+        bank_otp_status,
+        bank_transfer_status,
+        bank_transfer_policy_md,
+        bank_vault_id_state,
+        bank_account_switcher_dd,
+        bank_logout_all_btn,
+        bank_add_account_panel,
+        bank_add_acc_open_state,
+        bank_tab_user_box,
+        bank_card_revealed_state,
+        bank_toggle_card_btn,
+        auth_accounts_table,
+        auth_target_dd,
+        auth_treasury_md,
+        auth_treasury_table,
+        auth_sub_tax_input,
+        auth_trf_fee_input,
+        auth_trf_tax_input,
+        auth_allow_reg_cb,
+        auth_status_md,
+        bank_transfer_preview_html,
+    ] + premium_tab_outputs + priority_tab_outputs
+
+    _bank_extras_outputs = [
+        goals_status_md,
+        fx_status_md,
+        inv_status_md,
+        ovr_status_md,
+        cfg_status_md,
+        audit_totals_md,
+        audit_table,
+        ovr_target_dd,
+        ovr_log_table,
+        fx_currency_dd,
+    ]
+    _bank_empty_inputs = [
+        bank_session_state,
+        mut_search_input,
+        auth_treasury_search,
+        audit_search,
+        stmt_month_dd,
+    ]
+    _bank_empty_outputs = [
+        recent_empty_html,
+        mutations_empty_html,
+        stmt_empty_html,
+        fx_empty_html,
+        inv_empty_html,
+        treasury_empty_html,
+        accounts_empty_html,
+        audit_empty_html,
+        ovr_empty_html,
+        goals_alloc_empty_html,
+        goal_alloc_btn,
+        goal_withdraw_btn,
+    ]
+
+    bank_demo.load(
+        fn=handle_bank_boot,
+        inputs=[bank_vault_id_state, bank_tab_user_box],
+        outputs=auth_transition_outputs + [bank_setup_group, bank_login_reg_group, bank_reg_note_md, bank_login_status, bank_login_password],
+        js=LOAD_TAB_USER_BANK_JS,
+    ).then(
+        fn=_sync_bank_extras,
+        inputs=[bank_session_state],
+        outputs=_bank_extras_outputs,
+        show_progress="hidden",
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_setup_btn.click(
+        fn=handle_bank_setup,
+        inputs=[bank_vault_id_state, bank_setup_username, bank_setup_display, bank_setup_password, bank_setup_confirm],
+        outputs=auth_transition_outputs + [bank_setup_status, bank_setup_password, bank_setup_confirm],
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_login_btn.click(
+        fn=handle_bank_login,
+        inputs=[bank_vault_id_state, bank_login_username, bank_login_password],
+        outputs=auth_transition_outputs + [bank_login_status, bank_login_password],
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_login_password.submit(
+        fn=handle_bank_login,
+        inputs=[bank_vault_id_state, bank_login_username, bank_login_password],
+        outputs=auth_transition_outputs + [bank_login_status, bank_login_password],
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_reg_btn.click(
+        fn=handle_bank_register,
+        inputs=[bank_vault_id_state, bank_reg_username, bank_reg_display, bank_reg_password, bank_reg_confirm],
+        outputs=auth_transition_outputs + [bank_reg_status, bank_reg_password, bank_reg_confirm],
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_toggle_add_acc_btn.click(
+        fn=handle_bank_toggle_add_acc,
+        inputs=[bank_vault_id_state, bank_session_state, bank_add_acc_open_state],
+        outputs=[
+            bank_add_account_panel,
+            bank_add_acc_open_state,
+            bank_account_switcher_dd,
+            bank_logout_all_btn,
+            bank_add_status,
+            bank_add_password,
+            bank_add_reg_info_md,
+            bank_add_reg_status,
+            bank_add_reg_password,
+            bank_add_reg_confirm,
+        ],
+    )
+    bank_add_cancel_btn.click(
+        fn=lambda: (gr.update(visible=False), False, "", "", "", "", ""),
+        outputs=[
+            bank_add_account_panel,
+            bank_add_acc_open_state,
+            bank_add_status,
+            bank_add_password,
+            bank_add_reg_status,
+            bank_add_reg_password,
+            bank_add_reg_confirm,
+        ],
+    )
+    bank_add_reg_cancel_btn.click(
+        fn=lambda: (gr.update(visible=False), False, "", "", "", "", ""),
+        outputs=[
+            bank_add_account_panel,
+            bank_add_acc_open_state,
+            bank_add_status,
+            bank_add_password,
+            bank_add_reg_status,
+            bank_add_reg_password,
+            bank_add_reg_confirm,
+        ],
+    )
+    bank_add_reg_submit_btn.click(
+        fn=handle_bank_register_in_app,
+        inputs=[
+            bank_vault_id_state,
+            bank_session_state,
+            bank_add_reg_username,
+            bank_add_reg_display,
+            bank_add_reg_password,
+            bank_add_reg_confirm,
+            bank_add_reg_switch_cb,
+        ],
+        outputs=auth_transition_outputs + [
+            bank_add_reg_status,
+            bank_add_reg_username,
+            bank_add_reg_display,
+            bank_add_reg_password,
+            bank_add_reg_confirm,
+        ],
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_add_reg_confirm.submit(
+        fn=handle_bank_register_in_app,
+        inputs=[
+            bank_vault_id_state,
+            bank_session_state,
+            bank_add_reg_username,
+            bank_add_reg_display,
+            bank_add_reg_password,
+            bank_add_reg_confirm,
+            bank_add_reg_switch_cb,
+        ],
+        outputs=auth_transition_outputs + [
+            bank_add_reg_status,
+            bank_add_reg_username,
+            bank_add_reg_display,
+            bank_add_reg_password,
+            bank_add_reg_confirm,
+        ],
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+    bank_add_submit_btn.click(
+        fn=handle_bank_add_account,
+        inputs=[bank_vault_id_state, bank_add_username, bank_add_password],
+        outputs=auth_transition_outputs + [bank_add_status, bank_add_username, bank_add_password],
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_add_password.submit(
+        fn=handle_bank_add_account,
+        inputs=[bank_vault_id_state, bank_add_username, bank_add_password],
+        outputs=auth_transition_outputs + [bank_add_status, bank_add_username, bank_add_password],
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_account_switcher_dd.input(
+        fn=handle_bank_switch_account,
+        inputs=[bank_vault_id_state, bank_session_state, bank_account_switcher_dd],
+        outputs=auth_transition_outputs,
+    ).then(
+        fn=_sync_bank_extras,
+        inputs=[bank_session_state],
+        outputs=_bank_extras_outputs,
+        show_progress="hidden",
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_logout_btn.click(
+        fn=handle_bank_logout,
+        inputs=[bank_vault_id_state, bank_session_state],
+        outputs=auth_transition_outputs + [bank_login_status, bank_login_password],
+    ).then(
+        fn=_sync_bank_extras,
+        inputs=[bank_session_state],
+        outputs=_bank_extras_outputs,
+        show_progress="hidden",
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_logout_all_btn.click(
+        fn=handle_bank_logout_all,
+        inputs=[bank_vault_id_state, bank_session_state],
+        outputs=auth_transition_outputs + [bank_login_status, bank_login_password],
+    ).then(
+        fn=_sync_bank_extras,
+        inputs=[bank_session_state],
+        outputs=_bank_extras_outputs,
+        show_progress="hidden",
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
+
+    bank_refresh_all_btn.click(
+        fn=handle_refresh_all,
+        inputs=[bank_vault_id_state, bank_session_state, transfer_amount_input],
+        outputs=[
+            bank_customer_view,
+            bank_admin_view,
+            bank_stats_html,
+            bank_admin_stats_html,
+            bank_card_html,
+            bank_card_info_md,
+            bank_recent_table,
+            bank_otp_html,
+            bank_mutations_table,
+            bank_transfer_policy_md,
+            bank_transfer_preview_html,
+            bank_account_switcher_dd,
+            bank_logout_all_btn,
+            bank_card_revealed_state,
+            bank_toggle_card_btn,
+            auth_accounts_table,
+            auth_target_dd,
+            auth_treasury_md,
+            auth_treasury_table,
+            auth_sub_tax_input,
+            auth_trf_fee_input,
+            auth_trf_tax_input,
+            auth_allow_reg_cb,
+        ] + premium_tab_outputs + priority_tab_outputs,
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+
+    bank_toggle_card_btn.click(
+        fn=handle_toggle_card_details,
+        inputs=[bank_session_state, bank_card_revealed_state],
+        outputs=[bank_card_revealed_state, bank_card_html, bank_toggle_card_btn, bank_card_status],
+    )
+    generate_demo_card_btn.click(
+        fn=handle_generate_demo_card,
+        inputs=[bank_session_state, demo_holder_input],
+        outputs=[bank_card_status, bank_stats_html, bank_card_html, bank_card_info_md, bank_card_revealed_state, bank_toggle_card_btn],
+    )
+    link_card_btn.click(
+        fn=handle_link_dummy_card,
+        inputs=[bank_session_state, manual_holder_input, bank_card_number_input, bank_card_expiry_input, bank_card_cvv_input],
+        outputs=[
+            bank_card_status,
+            bank_stats_html,
+            bank_card_html,
+            bank_card_info_md,
+            bank_card_number_input,
+            bank_card_expiry_input,
+            bank_card_cvv_input,
+            bank_card_revealed_state,
+            bank_toggle_card_btn,
+        ],
+    )
+
+    def _wire_bank_locked(btn, fn, inputs, outputs, idle_label, busy_label="Memproses...", confirm_cb=None, idem_state=None, idem_prefix="tx"):
+        if idem_state is not None:
+            def _lock_idem():
+                return gr.update(interactive=False, value=busy_label), f"{idem_prefix}-{uuid.uuid4().hex}"
+            def _unlock_idem():
+                if confirm_cb is not None:
+                    return False, gr.update(interactive=False, value=idle_label), ""
+                return gr.update(interactive=True, value=idle_label), ""
+            btn.click(
+                fn=_lock_idem,
+                outputs=[btn, idem_state],
+                show_progress="hidden",
+            ).then(
+                fn=fn,
+                inputs=inputs,
+                outputs=outputs,
+                trigger_mode="once",
+                show_progress="minimal",
+            ).then(
+                fn=_unlock_idem,
+                outputs=([confirm_cb, btn, idem_state] if confirm_cb is not None else [btn, idem_state]),
+                show_progress="hidden",
+            ).then(
+                fn=_sync_bank_empty_banners,
+                inputs=_bank_empty_inputs,
+                outputs=_bank_empty_outputs,
+                show_progress="hidden",
+            )
+            return
+
+        def _unlock():
+            if confirm_cb is not None:
+                return False, gr.update(interactive=False, value=idle_label)
+            return gr.update(interactive=True, value=idle_label)
+
+        btn.click(
+            fn=lambda: gr.update(interactive=False, value=busy_label),
+            outputs=[btn],
+            show_progress="hidden",
+        ).then(
+            fn=fn,
+            inputs=inputs,
+            outputs=outputs,
+            trigger_mode="once",
+            show_progress="minimal",
+        ).then(
+            fn=_unlock,
+            outputs=([confirm_cb, btn] if confirm_cb is not None else [btn]),
+            show_progress="hidden",
+        ).then(
+            fn=_sync_bank_empty_banners,
+            inputs=_bank_empty_inputs,
+            outputs=_bank_empty_outputs,
+            show_progress="hidden",
+        )
+
+    transfer_confirm_cb.change(
+        fn=handle_confirm_transfer,
+        inputs=[transfer_confirm_cb],
+        outputs=[transfer_submit_btn, transfer_idem_key],
+        show_progress="hidden",
+    )
+    gr.on(
+        triggers=[transfer_recipient_input.change, transfer_note_input.change],
+        fn=lambda: (False, gr.update(interactive=False), ""),
+        outputs=[transfer_confirm_cb, transfer_submit_btn, transfer_idem_key],
+        show_progress="hidden",
+    )
+    transfer_amount_input.change(
+        fn=handle_transfer_amount_preview,
+        inputs=[bank_session_state, transfer_amount_input],
+        outputs=[bank_transfer_preview_html],
+    ).then(
+        fn=lambda: (False, gr.update(interactive=False), ""),
+        outputs=[transfer_confirm_cb, transfer_submit_btn, transfer_idem_key],
+        show_progress="hidden",
+    )
+    transfer_submit_btn.click(
+        fn=handle_transfer_p2p,
+        inputs=[bank_session_state, transfer_recipient_input, transfer_amount_input, transfer_note_input, transfer_idem_key],
+        outputs=[
+            bank_transfer_status,
+            bank_stats_html,
+            bank_card_html,
+            bank_recent_table,
+            bank_mutations_table,
+            bank_transfer_policy_md,
+            bank_transfer_preview_html,
+            bank_card_revealed_state,
+            bank_toggle_card_btn,
+            transfer_recipient_input,
+            transfer_note_input,
+        ] + premium_tab_outputs + priority_tab_outputs,
+        trigger_mode="once",
+        show_progress="minimal",
+    ).then(
+        fn=lambda: (False, gr.update(interactive=False), ""),
+        outputs=[transfer_confirm_cb, transfer_submit_btn, transfer_idem_key],
+        show_progress="hidden",
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+
+    deposit_outputs = [
+        bank_deposit_status,
+        bank_stats_html,
+        bank_card_html,
+        bank_recent_table,
+        bank_mutations_table,
+        bank_transfer_policy_md,
+        bank_transfer_preview_html,
+        bank_card_revealed_state,
+        bank_toggle_card_btn,
+    ] + premium_tab_outputs + priority_tab_outputs
+    deposit_preset_25k_btn.click(fn=lambda: 25_000, outputs=[deposit_amount_input])
+    deposit_preset_50k_btn.click(fn=lambda: 50_000, outputs=[deposit_amount_input])
+    deposit_preset_100k_btn.click(fn=lambda: 100_000, outputs=[deposit_amount_input])
+
+    _wire_bank_locked(
+        deposit_btn,
+        handle_deposit,
+        [bank_session_state, deposit_amount_input, deposit_note_input, transfer_amount_input],
+        deposit_outputs,
+        idle_label="Tambahkan Saldo ke Rekening",
+    )
+
+    otp_refresh_btn.click(
+        fn=handle_refresh_otp,
+        inputs=[bank_session_state],
+        outputs=[bank_otp_status, bank_otp_html, bank_stats_html],
+    )
+    otp_test_btn.click(
+        fn=handle_send_test_otp,
+        inputs=[bank_session_state],
+        outputs=[bank_otp_status, bank_otp_html, bank_stats_html],
+    )
+
+    mut_refresh_btn.click(
+        fn=handle_refresh_mutations,
+        inputs=[bank_session_state, mut_search_input],
+        outputs=[bank_mutations_table],
+    ).then(
+        fn=lambda: gr.Info("Daftar mutasi diperbarui."),
+        show_progress="hidden",
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+    mut_search_input.change(
+        fn=handle_refresh_mutations,
+        inputs=[bank_session_state, mut_search_input],
+        outputs=[bank_mutations_table],
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+
+    # Wiring Tab 6: Financial Analytics
+    analytics_outputs = [
+        analytics_locked_html,
+        analytics_content_group,
+        analytics_month_dd,
+        analytics_report_html,
+        analytics_table,
+    ]
+    analytics_refresh_btn.click(
+        fn=handle_analytics_refresh,
+        inputs=[bank_session_state, analytics_month_dd],
+        outputs=analytics_outputs,
+    )
+    analytics_month_dd.input(
+        fn=handle_analytics_refresh,
+        inputs=[bank_session_state, analytics_month_dd],
+        outputs=analytics_outputs,
+    )
+
+    # Wiring Tab 7: Savings Goals
+    goals_outputs = [goals_summary_html, goals_cards_html, goals_select_dd, goals_edit_dd, goals_status_md]
+    _wire_bank_locked(
+        goal_create_btn,
+        handle_goal_create,
+        [bank_session_state, goal_new_name, goal_new_target, goal_new_deadline, goal_new_note],
+        goals_outputs + [goal_new_name, goal_new_deadline, goal_new_note],
+        idle_label="+ Buat Target Tabungan",
+    )
+    goals_edit_dd.change(
+        fn=handle_goal_select_edit,
+        inputs=[bank_session_state, goals_edit_dd],
+        outputs=[goal_edit_name, goal_edit_target, goal_edit_deadline, goal_edit_note],
+    )
+    _wire_bank_locked(
+        goal_update_btn,
+        handle_goal_update,
+        [bank_session_state, goals_edit_dd, goal_edit_name, goal_edit_target, goal_edit_deadline, goal_edit_note],
+        goals_outputs,
+        idle_label="Simpan Perubahan Target",
+    )
+    _wire_bank_locked(
+        goal_alloc_btn,
+        handle_goal_allocate,
+        [bank_session_state, goals_select_dd, goal_alloc_amount],
+        goals_outputs,
+        idle_label="+ Alokasikan ke Target",
+    )
+    _wire_bank_locked(
+        goal_withdraw_btn,
+        handle_goal_withdraw,
+        [bank_session_state, goals_select_dd, goal_alloc_amount],
+        goals_outputs,
+        idle_label="- Tarik ke Saldo Bebas",
+    )
+    goal_delete_confirm_cb.change(
+        fn=lambda ok: gr.update(interactive=bool(ok)),
+        inputs=[goal_delete_confirm_cb],
+        outputs=[goal_delete_btn],
+        show_progress="hidden",
+    )
+    _wire_bank_locked(
+        goal_delete_btn,
+        handle_goal_delete,
+        [bank_session_state, goals_edit_dd],
+        goals_outputs,
+        idle_label="Hapus Target",
+        confirm_cb=goal_delete_confirm_cb,
+    )
+
+    # Wiring Tab 8: Monthly Statement
+    stmt_outputs = [
+        stmt_locked_html,
+        stmt_content_group,
+        stmt_month_dd,
+        stmt_summary_html,
+        stmt_table,
+        stmt_dl_html_btn,
+        stmt_dl_csv_btn,
+        stmt_status_md,
+    ]
+    stmt_refresh_btn.click(
+        fn=handle_statement_refresh,
+        inputs=[bank_session_state, stmt_month_dd],
+        outputs=stmt_outputs,
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+    stmt_month_dd.input(
+        fn=handle_statement_refresh,
+        inputs=[bank_session_state, stmt_month_dd],
+        outputs=stmt_outputs,
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+
+    # Wiring Tab 9: Priority Lounge
+    wealth_refresh_btn.click(fn=handle_wealth_refresh, inputs=[bank_session_state], outputs=[wealth_summary_html])
+    advisor_refresh_btn.click(fn=handle_advisor_refresh, inputs=[bank_session_state], outputs=[advisor_report_html])
+
+    prio_sync_common = [
+        bank_stats_html,
+        bank_card_html,
+        bank_recent_table,
+        bank_mutations_table,
+        wealth_summary_html,
+        fx_wallets_html,
+        fx_tx_table,
+        inv_summary_html,
+        inv_holdings_table,
+        inv_tx_table,
+        advisor_report_html,
+    ]
+    _wire_bank_locked(
+        fx_convert_btn,
+        handle_fx_convert,
+        [bank_session_state, fx_currency_dd, fx_direction_radio, fx_amount_input, fx_idem_state],
+        [fx_status_md] + prio_sync_common,
+        idle_label="Tukar Saldo Sekarang",
+        idem_state=fx_idem_state,
+        idem_prefix="fx",
+    )
+    _wire_bank_locked(
+        inv_buy_btn,
+        handle_inv_buy,
+        [bank_session_state, inv_code_dd, inv_buy_amt_input, inv_idem_state],
+        [inv_status_md] + prio_sync_common,
+        idle_label="Beli Unit",
+        idem_state=inv_idem_state,
+        idem_prefix="invb",
+    )
+    _wire_bank_locked(
+        inv_sell_btn,
+        lambda tok, c, u, ik: handle_inv_sell(tok, c, u, sell_all=False, idem_key=ik),
+        [bank_session_state, inv_code_dd, inv_sell_units_input, inv_idem_state],
+        [inv_status_md] + prio_sync_common,
+        idle_label="Jual Unit",
+        idem_state=inv_idem_state,
+        idem_prefix="invs",
+    )
+    inv_sell_all_confirm_cb.change(
+        fn=lambda ok: gr.update(interactive=bool(ok)),
+        inputs=[inv_sell_all_confirm_cb],
+        outputs=[inv_sell_all_btn],
+        show_progress="hidden",
+    )
+    _wire_bank_locked(
+        inv_sell_all_btn,
+        lambda tok, c, ik: handle_inv_sell(tok, c, 0, sell_all=True, idem_key=ik),
+        [bank_session_state, inv_code_dd, inv_idem_state],
+        [inv_status_md] + prio_sync_common,
+        idle_label="Jual Semua Unit",
+        confirm_cb=inv_sell_all_confirm_cb,
+        idem_state=inv_idem_state,
+        idem_prefix="invall",
+    )
+    inv_sim_next_btn.click(
+        fn=lambda tok: handle_inv_simulate_day(tok, reset=False),
+        inputs=[bank_session_state],
+        outputs=[inv_status_md] + prio_sync_common,
+    )
+    inv_sim_reset_btn.click(
+        fn=lambda tok: handle_inv_simulate_day(tok, reset=True),
+        inputs=[bank_session_state],
+        outputs=[inv_status_md] + prio_sync_common,
+    )
+    adv_refresh_btn.click(
+        fn=handle_adv_report_refresh,
+        inputs=[bank_session_state, adv_start_input, adv_end_input],
+        outputs=[adv_summary_html, adv_table, adv_dl_html_btn, adv_dl_csv_btn, adv_status_md],
+    )
+
+    auth_treasury_refresh_btn.click(
+        fn=handle_treasury_filter,
+        inputs=[bank_session_state, auth_treasury_search],
+        outputs=[bank_admin_stats_html, auth_treasury_md, auth_treasury_table],
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+    auth_treasury_search.change(
+        fn=handle_treasury_filter,
+        inputs=[bank_session_state, auth_treasury_search],
+        outputs=[bank_admin_stats_html, auth_treasury_md, auth_treasury_table],
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+
+    auth_refresh_btn.click(
+        fn=handle_authority_refresh,
+        inputs=[bank_session_state, auth_treasury_search],
+        outputs=[
+            bank_admin_stats_html,
+            auth_accounts_table,
+            auth_target_dd,
+            auth_treasury_md,
+            auth_treasury_table,
+            auth_sub_tax_input,
+            auth_trf_fee_input,
+            auth_trf_tax_input,
+            auth_allow_reg_cb,
+            auth_status_md,
+        ],
+    ).then(
+        fn=_sync_bank_empty_banners,
+        inputs=_bank_empty_inputs,
+        outputs=_bank_empty_outputs,
+        show_progress="hidden",
+    )
+    _wire_bank_locked(
+        auth_save_settings_btn,
+        handle_authority_save_settings,
+        [bank_session_state, auth_sub_tax_input, auth_trf_fee_input, auth_trf_tax_input, auth_allow_reg_cb],
+        [
+            auth_status_md,
+            auth_sub_tax_input,
+            auth_trf_fee_input,
+            auth_trf_tax_input,
+            auth_allow_reg_cb,
+            bank_transfer_policy_md,
+            bank_reg_note_md,
+        ],
+        idle_label="Simpan Kebijakan Bank",
+    )
+    auth_block_confirm_cb.change(
+        fn=lambda ok: gr.update(interactive=bool(ok)),
+        inputs=[auth_block_confirm_cb],
+        outputs=[auth_block_btn],
+        show_progress="hidden",
+    )
+    _wire_bank_locked(
+        auth_block_btn,
+        handle_authority_block,
+        [bank_session_state, auth_target_dd, auth_block_reason_input, auth_treasury_search],
+        [bank_admin_stats_html, auth_accounts_table, auth_target_dd, auth_treasury_md, auth_treasury_table, auth_status_md],
+        idle_label="Blokir Rekening",
+        confirm_cb=auth_block_confirm_cb,
+    )
+    _wire_bank_locked(
+        auth_unblock_btn,
+        handle_authority_unblock,
+        [bank_session_state, auth_target_dd, auth_treasury_search],
+        [bank_admin_stats_html, auth_accounts_table, auth_target_dd, auth_treasury_md, auth_treasury_table, auth_status_md],
+        idle_label="Buka Blokir Rekening",
+    )
+
+    # Wiring Tahap 5A: Audit Transaksi & Override Tier (komponen mandiri, tidak mengubah AUTH_OUTPUT_COUNT)
+    admin_audit_tab.select(
+        fn=handle_audit_refresh, inputs=[bank_session_state, audit_search], outputs=[audit_totals_md, audit_table],
+    ).then(
+        fn=_sync_bank_empty_banners, inputs=_bank_empty_inputs, outputs=_bank_empty_outputs, show_progress="hidden",
+    )
+    audit_refresh_btn.click(
+        fn=handle_audit_refresh, inputs=[bank_session_state, audit_search], outputs=[audit_totals_md, audit_table],
+    ).then(
+        fn=lambda: gr.Info("Log audit transaksi diperbarui."), show_progress="hidden",
+    ).then(
+        fn=_sync_bank_empty_banners, inputs=_bank_empty_inputs, outputs=_bank_empty_outputs, show_progress="hidden",
+    )
+    audit_search.change(
+        fn=handle_audit_refresh, inputs=[bank_session_state, audit_search], outputs=[audit_totals_md, audit_table],
+    ).then(
+        fn=_sync_bank_empty_banners, inputs=_bank_empty_inputs, outputs=_bank_empty_outputs, show_progress="hidden",
+    )
+    admin_override_tab.select(
+        fn=handle_override_tab_load, inputs=[bank_session_state, ovr_target_dd], outputs=[ovr_target_dd, ovr_log_table],
+    ).then(
+        fn=_sync_bank_empty_banners, inputs=_bank_empty_inputs, outputs=_bank_empty_outputs, show_progress="hidden",
+    )
+    _ovr_outputs = [ovr_status_md, bank_admin_stats_html, auth_accounts_table, ovr_target_dd, ovr_log_table, ovr_reason_input]
+    _wire_bank_locked(
+        ovr_apply_btn,
+        handle_tier_override,
+        [bank_session_state, ovr_target_dd, ovr_tier_radio, ovr_mode_radio, ovr_days_input, ovr_reason_input],
+        _ovr_outputs,
+        idle_label="Terapkan Override Tier",
+    )
+    _wire_bank_locked(
+        ovr_release_btn,
+        handle_tier_override_release,
+        [bank_session_state, ovr_target_dd, ovr_reason_input],
+        _ovr_outputs,
+        idle_label="Lepas Override Aktif",
+    )
+
+    # Wiring Tahap 5B: Pengaturan Parameter Tier Dinamis (tidak mengubah AUTH_OUTPUT_COUNT)
+    _cfg_base_outputs = [
+        cfg_status_md,
+        cfg_summary_md,
+        cfg_prem_min_input,
+        cfg_prio_min_input,
+        cfg_grace_days_input,
+        cfg_reg_quota_input,
+        cfg_reg_cb_input,
+        cfg_prem_quota_input,
+        cfg_prem_cb_input,
+        cfg_prio_quota_input,
+        cfg_prio_cb_input,
+        cfg_fx_usd_input,
+        cfg_fx_sgd_input,
+        cfg_fx_eur_input,
+        cfg_fx_jpy_input,
+        fx_currency_dd,
+    ]
+    _cfg_inputs = [
+        bank_session_state,
+        cfg_prem_min_input,
+        cfg_prio_min_input,
+        cfg_grace_days_input,
+        cfg_reg_quota_input,
+        cfg_reg_cb_input,
+        cfg_prem_quota_input,
+        cfg_prem_cb_input,
+        cfg_prio_quota_input,
+        cfg_prio_cb_input,
+        cfg_fx_usd_input,
+        cfg_fx_sgd_input,
+        cfg_fx_eur_input,
+        cfg_fx_jpy_input,
+    ]
+    admin_tier_cfg_tab.select(
+        fn=handle_tier_config_load, inputs=[bank_session_state], outputs=_cfg_base_outputs,
+    )
+    cfg_reload_btn.click(
+        fn=handle_tier_config_load, inputs=[bank_session_state], outputs=_cfg_base_outputs,
+    )
+    _wire_bank_locked(
+        cfg_save_btn,
+        handle_tier_config_save,
+        _cfg_inputs,
+        _cfg_base_outputs + [bank_admin_stats_html, auth_accounts_table],
+        idle_label="Simpan Konfigurasi Tier",
+    )
+    cfg_reset_confirm_cb.change(
+        fn=lambda ok: gr.update(interactive=bool(ok)),
+        inputs=[cfg_reset_confirm_cb],
+        outputs=[cfg_reset_btn],
+        show_progress="hidden",
+    )
+    _wire_bank_locked(
+        cfg_reset_btn,
+        handle_tier_config_reset,
+        [bank_session_state],
+        _cfg_base_outputs + [bank_admin_stats_html, auth_accounts_table],
+        idle_label="Reset ke Default",
+        confirm_cb=cfg_reset_confirm_cb,
+    )

@@ -1,0 +1,3013 @@
+"""
+bank_service.py: Sistem perbankan & payment gateway pihak ketiga independen (Celeste Bank).
+
+Catatan isolasi:
+- Modul ini TIDAK mengimpor auth, credit_system, settings_store, generator, billing, atau ui.
+- Seluruh akun nasabah, sesi, vault browser, buku besar (ledger), kartu virtual, OTP,
+  transfer antar nasabah, kas bank (treasury), dan otoritas blokir dikelola terpisah di DATA_FOLDER:
+  - bank_users.json
+  - bank_sessions.json
+  - .bank_browser_secret
+  - bank_ledger.json
+  - .billing_card_key
+"""
+import calendar
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import threading
+from datetime import date, datetime, timedelta
+from typing import Dict, List, Optional, Tuple
+
+import gradio as gr
+
+from bank_benefits_engine import (
+    apply_purchase_cashback,
+    build_benefits_public_summary,
+    calculate_purchase_cashback,
+    ensure_benefits_schema,
+    has_feature_access,
+    quote_transfer_charges,
+    record_transfer_quota_usage,
+    reverse_purchase_cashback,
+)
+from bank_tier_engine import (
+    DEFAULT_TIER_CONFIG,
+    TIER_DEFINITIONS,
+    apply_manual_tier_override,
+    build_tier_public_summary,
+    ensure_tier_schema,
+    evaluate_customer_tier,
+    release_manual_tier_override,
+    sanitize_tier_config,
+    validate_tier_config,
+)
+from config import DATA_FOLDER
+from file_lock import DynamicCrossProcessRLock, write_json_atomic, write_text_atomic
+from numeric_input import parse_whole_number
+from session_expiry import SESSION_TTL, prune_expired_sessions
+from shop_journal import recover_shop_journal
+
+# Path penyimpanan independen Celeste Bank
+BANK_USERS_PATH = os.path.join(DATA_FOLDER, "bank_users.json")
+BANK_SESSIONS_PATH = os.path.join(DATA_FOLDER, "bank_sessions.json")
+BANK_SECRET_PATH = os.path.join(DATA_FOLDER, ".bank_browser_secret")
+BANK_LEDGER_PATH = os.path.join(DATA_FOLDER, "bank_ledger.json")
+BILLING_KEY_PATH = os.path.join(DATA_FOLDER, ".billing_card_key")
+
+_bank_lock = DynamicCrossProcessRLock(
+    lambda: os.path.join(os.path.dirname(BANK_LEDGER_PATH) or DATA_FOLDER, ".bank.lock")
+)
+_PBKDF2_ITERATIONS = 150_000
+_USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
+_BANK_VAULT_PREFIX = "BVLT-"
+
+MAX_DEPOSIT_PER_TX = 100_000_000
+MAX_TRANSFER_PER_TX = (1 << 53) - 1  # Batas bilangan bulat aman di browser.
+MAX_MUTATIONS = 500
+MAX_TREASURY_MUTATIONS = 1000
+MAX_OTP_MESSAGES = 20
+MAX_PAYMENTS = 2000
+MAX_TRANSFER_IDEMPOTENCY = 2000
+MAX_ADMIN_AUDIT_LOG = 2000
+MAX_TRANSFER_LOG = 2000
+OTP_TTL_SECONDS = 300
+OTP_MAX_ATTEMPTS = 3
+
+DEFAULT_BANK_SETTINGS = {
+    "subscription_tax_pct": 11.0,
+    "transfer_fee_rp": 2500,
+    "transfer_tax_pct": 0.0,
+    "allow_bank_registration": True,
+}
+
+# Daftar pekerjaan klik singkat (simulasi pemasukan nasabah)
+WORK_JOBS: List[dict] = [
+    {
+        "id": "review_prompt",
+        "title": "Review Prompt AI",
+        "desc": "Cek kualitas prompt dan tag gambar batch harian.",
+        "reward": 5_000,
+        "badge": "Cepat",
+    },
+    {
+        "id": "kurasi_gambar",
+        "title": "Kurasi Galeri",
+        "desc": "Pilih hasil render terbaik untuk katalog demo.",
+        "reward": 8_000,
+        "badge": "Santai",
+    },
+    {
+        "id": "desain_mini",
+        "title": "Freelance Desain Mini",
+        "desc": "Kirim konsep poster cepat untuk klien simulasi.",
+        "reward": 15_000,
+        "badge": "Populer",
+    },
+    {
+        "id": "shift_malam",
+        "title": "Shift Operator Render",
+        "desc": "Pantau antrean CPU & selesaikan batch malam.",
+        "reward": 25_000,
+        "badge": "Bonus Besar",
+    },
+]
+_JOB_MAP = {j["id"]: j for j in WORK_JOBS}
+
+
+# ═══════════════════════════════════════════════════════════════
+# UTILITAS FORMAT, VALIDASI, HASHING & ENKRIPSI LOKAL
+# ═══════════════════════════════════════════════════════════════
+
+def format_rupiah(amount: int) -> str:
+    val = int(round(amount))
+    prefix = "-Rp " if val < 0 else "Rp "
+    return f"{prefix}{abs(val):,}".replace(",", ".")
+
+
+def _normalize_username(username: str) -> str:
+    return (username or "").strip().lower()
+
+
+def _digits_only(raw: str) -> str:
+    return re.sub(r"\D+", "", str(raw or ""))
+
+
+def _write_json_atomic(path: str, payload: dict) -> None:
+    write_json_atomic(path, payload)
+
+
+def _hash_secret(raw: str, salt_hex: Optional[str] = None) -> Tuple[str, str]:
+    salt = bytes.fromhex(salt_hex) if salt_hex else secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", raw.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
+    return salt.hex(), digest.hex()
+
+
+def _verify_secret(raw: str, salt_hex: str, expected_hex: str) -> bool:
+    try:
+        _, computed_hex = _hash_secret(raw, salt_hex=salt_hex)
+        return hmac.compare_digest(computed_hex, expected_hex)
+    except Exception:
+        return False
+
+
+def _get_card_cipher_key() -> bytes:
+    """Ambil kunci 32-byte lokal untuk enkripsi terautentikasi kartu simulasi."""
+    with _bank_lock:
+        os.makedirs(DATA_FOLDER, exist_ok=True)
+        if os.path.exists(BILLING_KEY_PATH):
+            try:
+                with open(BILLING_KEY_PATH, "r", encoding="utf-8") as f:
+                    raw_hex = f.read().strip()
+                key = bytes.fromhex(raw_hex)
+                if len(key) == 32:
+                    return key
+            except Exception:
+                pass
+        key = secrets.token_bytes(32)
+        write_text_atomic(BILLING_KEY_PATH, key.hex())
+        return key
+
+
+def _keystream(key: bytes, nonce: bytes, length: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    while len(out) < length:
+        out.extend(hashlib.sha256(key + nonce + counter.to_bytes(4, "big")).digest())
+        counter += 1
+    return bytes(out[:length])
+
+
+def _encrypt_demo_field(plaintext: str) -> str:
+    key = _get_card_cipher_key()
+    nonce = secrets.token_bytes(16)
+    pt = plaintext.encode("utf-8")
+    ks = _keystream(key, nonce, len(pt))
+    ct = bytes(a ^ b for a, b in zip(pt, ks))
+    mac = hmac.new(key, b"ci-card-v1" + nonce + ct, hashlib.sha256).hexdigest()
+    return f"v1:{nonce.hex()}:{ct.hex()}:{mac}"
+
+
+def _decrypt_demo_field(token: Optional[str]) -> Optional[str]:
+    if not token or not isinstance(token, str):
+        return None
+    parts = token.split(":")
+    if len(parts) != 4 or parts[0] != "v1":
+        return None
+    try:
+        nonce = bytes.fromhex(parts[1])
+        ct = bytes.fromhex(parts[2])
+        expected_mac = parts[3]
+        key = _get_card_cipher_key()
+        actual_mac = hmac.new(key, b"ci-card-v1" + nonce + ct, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(actual_mac, expected_mac):
+            return None
+        ks = _keystream(key, nonce, len(ct))
+        pt = bytes(a ^ b for a, b in zip(ct, ks))
+        return pt.decode("utf-8")
+    except Exception:
+        return None
+
+
+def _format_card_number(digits16: str) -> str:
+    return " ".join(digits16[i:i + 4] for i in range(0, 16, 4))
+
+
+def _validate_expiry_str(exp_str: str, check_not_expired: bool = True) -> Tuple[bool, str]:
+    exp_clean = (exp_str or "").strip()
+    m = re.match(r"^(0[1-9]|1[0-2])/(\d{2})$", exp_clean)
+    if not m:
+        return False, "Format masa berlaku harus MM/YY (contoh: 12/29)."
+    if check_not_expired:
+        month = int(m.group(1))
+        year = 2000 + int(m.group(2))
+        last_day = calendar.monthrange(year, month)[1]
+        if date.today() > date(year, month, last_day):
+            return False, "Masa berlaku kartu sudah kedaluwarsa."
+    return True, exp_clean
+
+
+def get_bank_browser_state_secret() -> str:
+    """Ambil/buat secret persisten independen untuk gr.BrowserState portal /bank."""
+    with _bank_lock:
+        os.makedirs(DATA_FOLDER, exist_ok=True)
+        if os.path.exists(BANK_SECRET_PATH):
+            try:
+                with open(BANK_SECRET_PATH, "r", encoding="utf-8") as f:
+                    secret = f.read().strip()
+                if len(secret) >= 32:
+                    return secret
+            except Exception:
+                pass
+        secret = secrets.token_urlsafe(32)
+        write_text_atomic(BANK_SECRET_PATH, secret)
+        return secret
+
+
+# ═══════════════════════════════════════════════════════════════
+# PENYIMPANAN BANK USERS, SESSIONS & LEDGER (ATOMIC)
+# ═══════════════════════════════════════════════════════════════
+
+def _empty_users_store() -> dict:
+    return {"version": 1, "users": {}}
+
+
+def _load_users_unlocked() -> dict:
+    if not os.path.exists(BANK_USERS_PATH):
+        data = _empty_users_store()
+        _write_json_atomic(BANK_USERS_PATH, data)
+        return data
+    try:
+        with open(BANK_USERS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = _empty_users_store()
+        _write_json_atomic(BANK_USERS_PATH, data)
+        return data
+    if not isinstance(data, dict) or not isinstance(data.get("users"), dict):
+        data = _empty_users_store()
+        _write_json_atomic(BANK_USERS_PATH, data)
+        return data
+    return data
+
+
+def _save_users_unlocked(data: dict) -> None:
+    _write_json_atomic(BANK_USERS_PATH, data)
+
+
+def _empty_sessions_store() -> dict:
+    return {"sessions": {}, "vaults": {}}
+
+
+def _load_sessions_unlocked() -> dict:
+    if not os.path.exists(BANK_SESSIONS_PATH):
+        data = _empty_sessions_store()
+        _write_json_atomic(BANK_SESSIONS_PATH, data)
+        return data
+    try:
+        with open(BANK_SESSIONS_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        data = _empty_sessions_store()
+        _write_json_atomic(BANK_SESSIONS_PATH, data)
+        return data
+    if not isinstance(data, dict):
+        data = _empty_sessions_store()
+    if not isinstance(data.get("sessions"), dict):
+        data["sessions"] = {}
+    if not isinstance(data.get("vaults"), dict):
+        data["vaults"] = {}
+
+    expired, changed = prune_expired_sessions(data["sessions"], datetime.now())
+    if expired:
+        for vault_id, vault in list(data["vaults"].items()):
+            accounts = vault.get("accounts") if isinstance(vault, dict) else None
+            if not isinstance(accounts, dict):
+                continue
+            for username, token in list(accounts.items()):
+                if isinstance(token, str) and token in expired:
+                    del accounts[username]
+            if not accounts:
+                del data["vaults"][vault_id]
+            else:
+                last_active = vault.get("last_active")
+                if isinstance(last_active, dict):
+                    active_user = last_active.get("bank")
+                    if not isinstance(active_user, str) or active_user not in accounts:
+                        last_active.pop("bank", None)
+    if changed:
+        _save_sessions_unlocked(data)
+    return data
+
+
+def _save_sessions_unlocked(data: dict) -> None:
+    _write_json_atomic(BANK_SESSIONS_PATH, data)
+
+
+def _sanitize_bank_settings(raw: Optional[dict]) -> dict:
+    cfg = dict(DEFAULT_BANK_SETTINGS)
+    if not isinstance(raw, dict):
+        return cfg
+
+    for key in ("subscription_tax_pct", "transfer_tax_pct"):
+        if key in raw:
+            try:
+                val = float(raw[key])
+                if 0.0 <= val <= 50.0:
+                    cfg[key] = round(val, 2)
+            except (TypeError, ValueError):
+                pass
+
+    if "transfer_fee_rp" in raw:
+        try:
+            fee = int(raw["transfer_fee_rp"])
+            if fee >= 0:
+                cfg["transfer_fee_rp"] = fee
+        except (TypeError, ValueError):
+            pass
+
+    if "allow_bank_registration" in raw:
+        cfg["allow_bank_registration"] = bool(raw["allow_bank_registration"])
+
+    return cfg
+
+
+def _empty_ledger_store() -> dict:
+    return {
+        "version": 1,
+        "settings": dict(DEFAULT_BANK_SETTINGS),
+        "tier_config": sanitize_tier_config(None),
+        "treasury": {"balance_rp": 0, "mutations": [], "totals_by_type": {}},
+        "promo_cashback_total_rp": 0,
+        "transfer_idempotency": {},
+        "admin_audit_log": [],
+        "transfer_log": [],
+        "accounts": {},
+        "payment_intents": {},
+        "payments": [],
+    }
+
+
+def _new_account(username: str) -> dict:
+    acc = {
+        "username": username,
+        "balance_rp": 0,
+        "card": None,
+        "mutations": [],
+        "otp_inbox": [],
+        "savings_goals": [],
+    }
+    ensure_tier_schema(acc)
+    ensure_benefits_schema(acc)
+    return acc
+
+
+def _load_ledger_unlocked(*, strict: bool = False) -> dict:
+    recover_shop_journal(BANK_LEDGER_PATH, os.path.join(os.path.dirname(BANK_LEDGER_PATH), "work_profiles.json"))
+    if not os.path.exists(BANK_LEDGER_PATH):
+        if strict:
+            raise FileNotFoundError(BANK_LEDGER_PATH)
+        data = _empty_ledger_store()
+        _write_json_atomic(BANK_LEDGER_PATH, data)
+        return data
+    try:
+        with open(BANK_LEDGER_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        if strict:
+            raise
+        data = _empty_ledger_store()
+        _write_json_atomic(BANK_LEDGER_PATH, data)
+        return data
+
+    if not isinstance(data, dict) or not isinstance(data.get("accounts"), dict):
+        if strict:
+            raise ValueError("Invalid Bank ledger")
+        data = _empty_ledger_store()
+        _write_json_atomic(BANK_LEDGER_PATH, data)
+        return data
+
+    data.setdefault("version", 1)
+    data["settings"] = _sanitize_bank_settings(data.get("settings"))
+    data["tier_config"] = sanitize_tier_config(data.get("tier_config"))
+    if not isinstance(data.get("treasury"), dict):
+        data["treasury"] = {"balance_rp": 0, "mutations": []}
+    if not isinstance(data["treasury"].get("mutations"), list):
+        data["treasury"]["mutations"] = []
+    if not isinstance(data["treasury"].get("totals_by_type"), dict):
+        # Baseline akumulator pendapatan per tipe (tidak ikut terpangkas batas MAX_TREASURY_MUTATIONS).
+        baseline: Dict[str, int] = {}
+        for m in data["treasury"]["mutations"]:
+            if isinstance(m, dict):
+                t = str(m.get("type", ""))
+                baseline[t] = baseline.get(t, 0) + int(m.get("amount_rp", 0))
+        data["treasury"]["totals_by_type"] = baseline
+    if not isinstance(data.get("admin_audit_log"), list):
+        data["admin_audit_log"] = []
+    if not isinstance(data.get("transfer_log"), list):
+        data["transfer_log"] = []
+    if "promo_cashback_total_rp" not in data:
+        data["promo_cashback_total_rp"] = 0
+    if not isinstance(data.get("transfer_idempotency"), dict):
+        data["transfer_idempotency"] = {}
+    if not isinstance(data.get("payment_intents"), dict):
+        data["payment_intents"] = {}
+    if not isinstance(data.get("payments"), list):
+        data["payments"] = []
+    return data
+
+
+def _save_ledger_unlocked(data: dict) -> None:
+    _write_json_atomic(BANK_LEDGER_PATH, data)
+
+
+def _ensure_account_unlocked(ledger: dict, username: str) -> Tuple[dict, bool]:
+    uname = _normalize_username(username)
+    if uname not in ledger["accounts"]:
+        ledger["accounts"][uname] = _new_account(uname)
+        return ledger["accounts"][uname], True
+    acc = ledger["accounts"][uname]
+    changed = False
+    if not isinstance(acc.get("mutations"), list):
+        acc["mutations"] = []
+        changed = True
+    if not isinstance(acc.get("otp_inbox"), list):
+        acc["otp_inbox"] = []
+        changed = True
+    if not isinstance(acc.get("savings_goals"), list):
+        acc["savings_goals"] = []
+        changed = True
+    if "balance_rp" not in acc:
+        acc["balance_rp"] = 0
+        changed = True
+    if ensure_tier_schema(acc):
+        changed = True
+    if ensure_benefits_schema(acc):
+        changed = True
+    return acc, changed
+
+
+def _compute_effective_tier_balance_rp(account: dict, tier_config: Optional[dict] = None) -> int:
+    """Hitung Total Aset (AUM = Saldo IDR + FX eq. IDR + Investasi) tanpa double-count Savings Goals."""
+    fx_map = account.get("fx_wallets")
+    has_fx = isinstance(fx_map, dict) and any(float(v or 0) > 0 for v in fx_map.values())
+    inv = account.get("investment_portfolio")
+    holdings = inv.get("holdings") if isinstance(inv, dict) else None
+    has_inv = isinstance(holdings, dict) and any(
+        isinstance(h, dict) and float(h.get("units", 0) or 0) > 1e-6 for h in holdings.values()
+    )
+    if not has_fx and not has_inv:
+        return int(account.get("balance_rp", 0))
+    from bank_priority_features import compute_account_total_wealth_rp
+    return compute_account_total_wealth_rp(account, tier_config=tier_config)
+
+
+def _eval_customer_tier(
+    account: dict,
+    as_of: Optional[date] = None,
+    record_snapshot: bool = True,
+    tier_config: Optional[dict] = None,
+) -> dict:
+    return evaluate_customer_tier(
+        account,
+        as_of=as_of,
+        record_snapshot=record_snapshot,
+        effective_balance_rp=_compute_effective_tier_balance_rp(account, tier_config=tier_config),
+        tier_config=tier_config,
+    )
+
+
+def _sync_customer_tier_unlocked(
+    ledger: dict,
+    users_data: Optional[dict],
+    username: str,
+    as_of: Optional[date] = None,
+    record_snapshot: bool = True,
+) -> Optional[dict]:
+    """Evaluasi tier & snapshot harian nasabah berbasis Total AUM (akun bank_admin dikecualikan)."""
+    uname = _normalize_username(username)
+    if users_data is None:
+        users_data = _load_users_unlocked()
+    rec = users_data.get("users", {}).get(uname)
+    if isinstance(rec, dict) and rec.get("role") == "bank_admin":
+        return None
+    acc, _ = _ensure_account_unlocked(ledger, uname)
+    return _eval_customer_tier(
+        acc, as_of=as_of, record_snapshot=record_snapshot, tier_config=ledger.get("tier_config")
+    )
+
+
+def _build_combined_tier_profile(
+    account: dict,
+    as_of: Optional[date] = None,
+    tier_config: Optional[dict] = None,
+) -> dict:
+    summary = build_tier_public_summary(account, as_of=as_of, tier_config=tier_config)
+    benefits = build_benefits_public_summary(account, summary["tier_id"], as_of=as_of, tier_config=tier_config)
+    return {**summary, **benefits}
+
+
+def _append_mutation(account: dict, tx_type: str, description: str, amount_rp: int) -> dict:
+    entry = {
+        "id": f"BTX-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}",
+        "time": datetime.now().isoformat(timespec="seconds"),
+        "type": tx_type,
+        "description": description,
+        "amount_rp": int(amount_rp),
+        "balance_after_rp": int(account["balance_rp"]),
+    }
+    account["mutations"].insert(0, entry)
+    account["mutations"] = account["mutations"][:MAX_MUTATIONS]
+    return entry
+
+
+def _append_treasury_mutation(ledger: dict, tx_type: str, description: str, amount_rp: int) -> dict:
+    treasury = ledger["treasury"]
+    treasury["balance_rp"] = int(treasury.get("balance_rp", 0)) + int(amount_rp)
+    entry = {
+        "id": f"TR-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}",
+        "time": datetime.now().isoformat(timespec="seconds"),
+        "type": tx_type,
+        "description": description,
+        "amount_rp": int(amount_rp),
+        "balance_after_rp": int(treasury["balance_rp"]),
+    }
+    treasury["mutations"].insert(0, entry)
+    treasury["mutations"] = treasury["mutations"][:MAX_TREASURY_MUTATIONS]
+    totals = treasury.setdefault("totals_by_type", {})
+    totals[tx_type] = int(totals.get(tx_type, 0)) + int(amount_rp)
+    return entry
+
+
+def _generate_account_number_unlocked(users_data: dict) -> str:
+    existing = {
+        _digits_only(u.get("account_number", ""))
+        for u in users_data["users"].values()
+        if isinstance(u, dict)
+    }
+    for _ in range(100):
+        mid = f"{secrets.randbelow(10_000):04d}"
+        end = f"{secrets.randbelow(10_000):04d}"
+        candidate = f"8801-{mid}-{end}"
+        if _digits_only(candidate) not in existing:
+            return candidate
+    raise RuntimeError("Gagal membuat nomor rekening unik.")
+
+
+def _find_user_by_identifier_unlocked(users_data: dict, identifier: str) -> Optional[dict]:
+    raw = (identifier or "").strip()
+    if not raw:
+        return None
+    norm_u = _normalize_username(raw)
+    if norm_u in users_data["users"]:
+        return users_data["users"][norm_u]
+    digits = _digits_only(raw)
+    if len(digits) == 12 and digits.startswith("8801"):
+        for rec in users_data["users"].values():
+            if isinstance(rec, dict) and _digits_only(rec.get("account_number", "")) == digits:
+                return rec
+    return None
+
+
+def _public_user(rec: Optional[dict]) -> Optional[dict]:
+    if not isinstance(rec, dict):
+        return None
+    return {
+        "username": rec.get("username", ""),
+        "account_number": rec.get("account_number", ""),
+        "display_name": rec.get("display_name") or rec.get("username", ""),
+        "role": rec.get("role", "customer"),
+        "blocked": bool(rec.get("blocked", False)),
+        "block_reason": rec.get("block_reason", ""),
+        "blocked_at": rec.get("blocked_at"),
+        "blocked_by": rec.get("blocked_by"),
+        "created_at": rec.get("created_at", ""),
+    }
+
+
+def _blocked_message(rec: dict) -> str:
+    reason = (rec.get("block_reason") or "").strip()
+    if reason:
+        return f"Akun bank ini sedang diblokir oleh Otoritas Celeste Bank. Alasan: {reason}"
+    return "Akun bank ini sedang diblokir oleh Otoritas Celeste Bank. Hubungi Admin Bank."
+
+
+# ═══════════════════════════════════════════════════════════════
+# OTP & PAYMENT INTENT HELPERS
+# ═══════════════════════════════════════════════════════════════
+
+def _mark_otp_status_unlocked(account: dict, otp_id: Optional[str], new_status: str) -> None:
+    if not otp_id:
+        return
+    for msg in account.get("otp_inbox", []):
+        if msg.get("id") == otp_id:
+            msg["status"] = new_status
+            break
+
+
+def _refresh_otp_statuses(inbox: List[dict]) -> List[dict]:
+    now = datetime.now()
+    refreshed = []
+    for msg in inbox:
+        item = dict(msg)
+        if item.get("status") == "active":
+            try:
+                if now > datetime.fromisoformat(item["expires_at"]):
+                    item["status"] = "expired"
+            except Exception:
+                item["status"] = "expired"
+        refreshed.append(item)
+    return refreshed
+
+
+def _cleanup_intents_unlocked(ledger: dict) -> bool:
+    now = datetime.now()
+    intents = ledger.get("payment_intents", {})
+    changed = False
+    to_delete = []
+    for iid, intent in intents.items():
+        if not isinstance(intent, dict):
+            to_delete.append(iid)
+            changed = True
+            continue
+        if intent.get("status") == "pending":
+            try:
+                if now > datetime.fromisoformat(intent["expires_at"]):
+                    intent["status"] = "expired"
+                    payer_acc = ledger["accounts"].get(intent.get("payer_username", ""))
+                    if payer_acc:
+                        _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "expired")
+                    changed = True
+            except Exception:
+                intent["status"] = "expired"
+                changed = True
+        else:
+            try:
+                created_dt = datetime.fromisoformat(intent["created_at"])
+                if (now - created_dt) > timedelta(hours=24):
+                    to_delete.append(iid)
+                    changed = True
+            except Exception:
+                to_delete.append(iid)
+                changed = True
+    for iid in to_delete:
+        intents.pop(iid, None)
+    return changed
+
+
+def _push_otp_unlocked(account: dict, title: str, context: str, ttl_seconds: int = OTP_TTL_SECONDS) -> dict:
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    now = datetime.now()
+    expires = now + timedelta(seconds=max(30, int(ttl_seconds)))
+    msg = {
+        "id": f"BOTP-{secrets.token_hex(4).upper()}",
+        "created_at": now.isoformat(timespec="seconds"),
+        "expires_at": expires.isoformat(timespec="seconds"),
+        "title": title,
+        "context": context,
+        "code": code,
+        "status": "active",
+    }
+    account["otp_inbox"].insert(0, msg)
+    account["otp_inbox"] = account["otp_inbox"][:MAX_OTP_MESSAGES]
+    return msg
+
+
+def _public_card(card: Optional[dict]) -> Optional[dict]:
+    if not isinstance(card, dict):
+        return None
+    return {
+        "bank_name": card.get("bank_name", "Celeste Bank"),
+        "holder_name": card.get("holder_name", ""),
+        "last4": card.get("last4", "0000"),
+        "expiry": card.get("expiry", "--/--"),
+        "created_at": card.get("created_at", ""),
+        "card_type": str(card.get("card_type", "STANDARD")).upper(),
+        "card_tier": str(card.get("card_tier", "regular")).lower(),
+        "has_full_details": bool(card.get("card_number_enc") and card.get("cvv_enc")),
+    }
+
+
+def _public_intent(intent: Optional[dict]) -> Optional[dict]:
+    if not isinstance(intent, dict):
+        return None
+    base_rp = int(intent.get("base_amount_rp", intent.get("net_merchant_rp", intent.get("gross_amount_rp", 0))))
+    tax_rp = int(intent.get("tax_rp", 0))
+    total_charged = int(intent.get("total_charged_rp", intent.get("gross_amount_rp", base_rp + tax_rp)))
+    merchant_amt = int(intent.get("merchant_amount_rp", intent.get("net_merchant_rp", base_rp)))
+    return {
+        "intent_id": intent.get("intent_id"),
+        "payer_username": intent.get("payer_username"),
+        "merchant_username": intent.get("merchant_username"),
+        "merchant_account_number": intent.get("merchant_account_number"),
+        "base_amount_rp": base_rp,
+        "tax_pct": float(intent.get("tax_pct", 0.0)),
+        "tax_rp": tax_rp,
+        "total_charged_rp": total_charged,
+        "merchant_amount_rp": merchant_amt,
+        # Alias kompatibilitas
+        "gross_amount_rp": total_charged,
+        "net_merchant_rp": merchant_amt,
+        "card_last4": intent.get("card_last4", "0000"),
+        "payer_tier": intent.get("payer_tier", "regular"),
+        "payer_tier_label": intent.get("payer_tier_label", "Regular"),
+        "estimated_cashback_rate_pct": float(intent.get("estimated_cashback_rate_pct", 0.0)),
+        "estimated_cashback_rp": int(intent.get("estimated_cashback_rp", 0)),
+        "description": intent.get("description", ""),
+        "attempts_left": int(intent.get("attempts_left", 0)),
+        "created_at": intent.get("created_at"),
+        "expires_at": intent.get("expires_at"),
+        "status": intent.get("status", "pending"),
+    }
+
+
+def _compute_tax_rp(base_amount_rp: int, tax_pct: float) -> int:
+    base = max(0, int(base_amount_rp))
+    pct = max(0.0, float(tax_pct))
+    return max(0, int(round(base * pct / 100.0)))
+
+
+def _execute_three_way_settlement_unlocked(
+    ledger: dict,
+    payer_username: str,
+    merchant_username: str,
+    base_amount_rp: int,
+    tax_pct: float,
+    tax_rp: int,
+    total_charged_rp: int,
+    card_last4: str,
+    description: str,
+    intent_id: Optional[str] = None,
+) -> dict:
+    """Eksekusi settlement 3-arah atomik (tax-exclusive): payer -(base+tax), treasury (+tax), merchant (+base)."""
+    payer_acc, _ = _ensure_account_unlocked(ledger, payer_username)
+    merchant_acc, _ = _ensure_account_unlocked(ledger, merchant_username)
+
+    now = datetime.now()
+    payment_id = f"BPAY-{now.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+    base = int(base_amount_rp)
+    tax = int(tax_rp)
+    total_charged = int(total_charged_rp)
+    desc_clean = (description or "Pembayaran Merchant").strip()[:80]
+
+    # Kurangi saldo pembayar (harga paket + pajak bank)
+    payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) - total_charged
+    pay_detail = (
+        f"{desc_clean} (harga {format_rupiah(base)} + pajak {format_rupiah(tax)}) • {payment_id}"
+        if tax > 0
+        else f"{desc_clean} ({payment_id})"
+    )
+    _append_mutation(
+        payer_acc,
+        "PAYMENT",
+        pay_detail,
+        -total_charged,
+    )
+
+    if tax > 0:
+        _append_treasury_mutation(
+            ledger,
+            "PAJAK_LANGGANAN",
+            f"Pajak {tax_pct:g}% {desc_clean} ({payment_id})",
+            tax,
+        )
+
+    # Kredit penuh harga paket (100%) ke rekening merchant Admin /app
+    merchant_acc["balance_rp"] = int(merchant_acc.get("balance_rp", 0)) + base
+    _append_mutation(
+        merchant_acc,
+        "SETTLEMENT",
+        f"Terima penuh {desc_clean} • {payment_id}",
+        base,
+    )
+
+    # Evaluasi tier pembayar & terapkan cashback pembelian/langganan secara idempotent (di luar saldo Kas Bank)
+    tcfg = ledger.get("tier_config")
+    payer_eval = _eval_customer_tier(payer_acc, record_snapshot=False, tier_config=tcfg)
+    payer_tier = payer_eval["tier_id"]
+    cb_applied, cashback_rp, cb_rec = apply_purchase_cashback(
+        payer_acc,
+        payer_tier,
+        payment_id,
+        base,
+        description=desc_clean,
+        tx_category="subscription",
+        tier_config=tcfg,
+    )
+    if cb_applied and cashback_rp > 0:
+        payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) + cashback_rp
+        _append_mutation(
+            payer_acc,
+            "CASHBACK",
+            f"Cashback {cb_rec['rate_pct']:g}% ({payer_eval['tier_label']}) • {desc_clean} • {payment_id}",
+            cashback_rp,
+        )
+        ledger["promo_cashback_total_rp"] = int(ledger.get("promo_cashback_total_rp", 0)) + cashback_rp
+
+    # Perbarui snapshot harian & evaluasi tier kedua pihak setelah transaksi selesai
+    _eval_customer_tier(payer_acc, tier_config=tcfg)
+    _eval_customer_tier(merchant_acc, tier_config=tcfg)
+
+    record = {
+        "payment_id": payment_id,
+        "intent_id": intent_id,
+        "time": now.isoformat(timespec="seconds"),
+        "payer_username": payer_username,
+        "payer_tier": payer_tier,
+        "merchant_username": merchant_username,
+        "card_last4": card_last4,
+        "description": desc_clean,
+        "base_amount_rp": base,
+        "tax_pct": float(tax_pct),
+        "tax_rp": tax,
+        "total_charged_rp": total_charged,
+        "merchant_amount_rp": base,
+        "cashback_rate_pct": float(cb_rec.get("rate_pct", 0.0)) if cashback_rp > 0 else 0.0,
+        "cashback_rp": int(cashback_rp),
+        # Alias kompatibilitas
+        "gross_amount_rp": total_charged,
+        "net_merchant_rp": base,
+        "status": "SETTLED",
+        "refund_reason": None,
+        "refunded_at": None,
+    }
+    ledger["payments"].insert(0, record)
+    ledger["payments"] = ledger["payments"][:MAX_PAYMENTS]
+    return dict(record)
+
+
+# ═══════════════════════════════════════════════════════════════
+# AUTENTIKASI & VAULT MULTI-AKUN INDEPENDEN CELESTE BANK
+# ═══════════════════════════════════════════════════════════════
+
+def has_bank_admin() -> bool:
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        return any(
+            isinstance(u, dict) and u.get("role") == "bank_admin"
+            for u in users_data["users"].values()
+        )
+
+
+def _create_bank_user_unlocked(
+    users_data: dict,
+    ledger: dict,
+    username: str,
+    password: str,
+    role: str = "customer",
+    display_name: str = "",
+) -> Tuple[bool, str, Optional[dict]]:
+    uname = _normalize_username(username)
+    if not _USERNAME_RE.match(uname):
+        return False, "Username bank harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau strip).", None
+    if uname in users_data["users"]:
+        return False, f"Username bank `{uname}` sudah terdaftar.", None
+    if not password or len(password) < 6:
+        return False, "Password minimal 6 karakter.", None
+
+    salt, pw_hash = _hash_secret(password)
+    acc_num = _generate_account_number_unlocked(users_data)
+    clean_display = (display_name or uname).strip()[:40] or uname
+    rec = {
+        "username": uname,
+        "account_number": acc_num,
+        "display_name": clean_display,
+        "role": role,
+        "password_salt": salt,
+        "password_hash": pw_hash,
+        "blocked": False,
+        "block_reason": "",
+        "blocked_at": None,
+        "blocked_by": None,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    users_data["users"][uname] = rec
+    _ensure_account_unlocked(ledger, uname)
+    _save_users_unlocked(users_data)
+    _save_ledger_unlocked(ledger)
+    return True, "Akun bank berhasil dibuat.", _public_user(rec)
+
+
+def _create_session_unlocked(sessions_data: dict, username: str) -> str:
+    token = secrets.token_urlsafe(32)
+    now = datetime.now()
+    now_iso = now.isoformat(timespec="seconds")
+    sessions_data["sessions"][token] = {
+        "username": username,
+        "created_at": now_iso,
+        "last_seen": now_iso,
+        "expires_at": (now + SESSION_TTL).isoformat(timespec="seconds"),
+    }
+    _save_sessions_unlocked(sessions_data)
+    return token
+
+
+def _revoke_user_sessions_unlocked(sessions_data: dict, username: str) -> int:
+    uname = _normalize_username(username)
+    tokens_to_drop = [
+        tok for tok, meta in sessions_data["sessions"].items()
+        if isinstance(meta, dict) and meta.get("username") == uname
+    ]
+    for tok in tokens_to_drop:
+        sessions_data["sessions"].pop(tok, None)
+
+    for vid, vault in list(sessions_data["vaults"].items()):
+        if not isinstance(vault, dict):
+            sessions_data["vaults"].pop(vid, None)
+            continue
+        accounts = vault.get("accounts", {})
+        if isinstance(accounts, dict):
+            if uname in accounts:
+                accounts.pop(uname, None)
+            for acc_u, acc_tok in list(accounts.items()):
+                if acc_tok in tokens_to_drop:
+                    accounts.pop(acc_u, None)
+        last_active = vault.get("last_active", {})
+        if isinstance(last_active, dict):
+            for p_key, p_val in list(last_active.items()):
+                if p_val == uname:
+                    remaining = list(accounts.keys()) if isinstance(accounts, dict) else []
+                    if remaining:
+                        last_active[p_key] = remaining[0]
+                    else:
+                        last_active.pop(p_key, None)
+        if not accounts:
+            sessions_data["vaults"].pop(vid, None)
+
+    if tokens_to_drop:
+        _save_sessions_unlocked(sessions_data)
+    return len(tokens_to_drop)
+
+
+def _sync_to_dev_vault(username: str, password: str) -> None:
+    try:
+        from dev_vault import stage_credential
+        stage_credential("bank", username, password)
+    except Exception:
+        pass
+
+
+def setup_first_bank_admin(username: str, password: str, confirm_password: str, display_name: str = "") -> Tuple[bool, str, Optional[str]]:
+    if password != confirm_password:
+        return False, "Konfirmasi password tidak cocok.", None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        if any(isinstance(u, dict) and u.get("role") == "bank_admin" for u in users_data["users"].values()):
+            return False, "Akun Admin Bank sudah pernah dibuat.", None
+        ledger = _load_ledger_unlocked()
+        ok, msg, pub = _create_bank_user_unlocked(
+            users_data, ledger, username, password, role="bank_admin", display_name=display_name or "Admin Celeste Bank"
+        )
+        if not ok or not pub:
+            return False, msg, None
+        sessions_data = _load_sessions_unlocked()
+        token = _create_session_unlocked(sessions_data, pub["username"])
+        sync_uname = pub["username"]
+        sync_acc = pub["account_number"]
+    _sync_to_dev_vault(sync_uname, password)
+    return True, f"Admin Bank **{sync_uname}** (`{sync_acc}`) berhasil dibuat!", token
+
+
+def register_bank_customer(
+    username: str,
+    password: str,
+    confirm_password: str,
+    display_name: str = "",
+    actor_session_token: Optional[str] = None,
+) -> Tuple[bool, str, Optional[str]]:
+    if password != confirm_password:
+        return False, "Konfirmasi password tidak cocok.", None
+
+    actor = get_bank_session_user(actor_session_token) if actor_session_token else None
+    is_bank_admin_override = bool(actor and actor.get("role") == "bank_admin")
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        if not any(isinstance(u, dict) and u.get("role") == "bank_admin" for u in users_data["users"].values()):
+            return False, "Sistem Celeste Bank belum diinisialisasi oleh Admin Bank.", None
+        ledger = _load_ledger_unlocked()
+        if not ledger["settings"].get("allow_bank_registration", True) and not is_bank_admin_override:
+            return False, "Pendaftaran nasabah baru sedang ditutup oleh Admin Celeste Bank.", None
+        ok, msg, pub = _create_bank_user_unlocked(
+            users_data, ledger, username, password, role="customer", display_name=display_name
+        )
+        if not ok or not pub:
+            return False, msg, None
+        sessions_data = _load_sessions_unlocked()
+        token = _create_session_unlocked(sessions_data, pub["username"])
+        sync_uname = pub["username"]
+        sync_acc = pub["account_number"]
+    _sync_to_dev_vault(sync_uname, password)
+    return True, f"Rekening **{sync_uname}** (`{sync_acc}`) berhasil dibuka!", token
+
+
+def login_bank_user(username: str, password: str) -> Tuple[bool, str, Optional[str]]:
+    uname = _normalize_username(username)
+    if not uname or not password:
+        return False, "Username dan password wajib diisi.", None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        rec = _find_user_by_identifier_unlocked(users_data, uname)
+        if not rec:
+            return False, "Username atau nomor rekening bank tidak ditemukan.", None
+        if not _verify_secret(password, rec.get("password_salt", ""), rec.get("password_hash", "")):
+            return False, "Password salah.", None
+        if rec.get("blocked"):
+            return False, _blocked_message(rec), None
+        sessions_data = _load_sessions_unlocked()
+        token = _create_session_unlocked(sessions_data, rec["username"])
+        sync_uname = rec["username"]
+        sync_acc = rec["account_number"]
+    _sync_to_dev_vault(sync_uname, password)
+    return True, f"Selamat datang, **{sync_uname}** (`{sync_acc}`).", token
+
+
+def logout_bank_user(session_token: Optional[str]) -> None:
+    if not session_token:
+        return
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        if sessions_data["sessions"].pop(session_token, None) is not None:
+            _save_sessions_unlocked(sessions_data)
+
+
+def get_bank_session_user(session_token: Optional[str]) -> Optional[dict]:
+    if not session_token:
+        return None
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        meta = sessions_data["sessions"].get(session_token)
+        if not isinstance(meta, dict):
+            return None
+        uname = meta.get("username", "")
+        users_data = _load_users_unlocked()
+        rec = users_data["users"].get(uname)
+        if not isinstance(rec, dict) or rec.get("blocked"):
+            sessions_data["sessions"].pop(session_token, None)
+            _save_sessions_unlocked(sessions_data)
+            return None
+        return _public_user(rec)
+
+
+def require_bank_session(session_token: Optional[str]) -> dict:
+    user = get_bank_session_user(session_token)
+    if not user:
+        raise gr.Error("Sesi Celeste Bank tidak valid, telah berakhir, atau akun Anda sedang diblokir.")
+    return user
+
+
+def _new_bank_vault_id() -> str:
+    return f"{_BANK_VAULT_PREFIX}{secrets.token_urlsafe(24)}"
+
+
+def _prune_bank_vault_unlocked(sessions_data: dict, users_data: dict, vault_id: str) -> Optional[dict]:
+    vault = sessions_data["vaults"].get(vault_id)
+    if not isinstance(vault, dict):
+        return None
+    accounts = vault.get("accounts")
+    if not isinstance(accounts, dict):
+        accounts = {}
+        vault["accounts"] = accounts
+    changed = False
+    for uname, tok in list(accounts.items()):
+        meta = sessions_data["sessions"].get(tok)
+        rec = users_data["users"].get(uname)
+        if (
+            not isinstance(meta, dict)
+            or meta.get("username") != uname
+            or not isinstance(rec, dict)
+            or rec.get("blocked")
+        ):
+            accounts.pop(uname, None)
+            changed = True
+    if not accounts:
+        sessions_data["vaults"].pop(vault_id, None)
+        return None
+    if not isinstance(vault.get("last_active"), dict):
+        vault["last_active"] = {}
+        changed = True
+    if changed:
+        _save_sessions_unlocked(sessions_data)
+    return vault
+
+
+def attach_bank_session_to_vault(
+    vault_id: Optional[str],
+    session_token: str,
+    set_active: bool = True,
+) -> str:
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        users_data = _load_users_unlocked()
+        meta = sessions_data["sessions"].get(session_token)
+        if not isinstance(meta, dict):
+            raise ValueError("Token sesi bank tidak valid.")
+        uname = meta["username"]
+        vid = (vault_id or "").strip()
+        if not vid or not vid.startswith(_BANK_VAULT_PREFIX):
+            vid = _new_bank_vault_id()
+        vault = sessions_data["vaults"].get(vid)
+        if not isinstance(vault, dict):
+            vault = {"accounts": {}, "last_active": {}, "updated_at": ""}
+            sessions_data["vaults"][vid] = vault
+        vault.setdefault("accounts", {})[uname] = session_token
+        last_active = vault.setdefault("last_active", {})
+        if set_active or not last_active.get("bank"):
+            last_active["bank"] = uname
+        vault["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_sessions_unlocked(sessions_data)
+        return vid
+
+
+def list_bank_vault_accounts(vault_id: Optional[str]) -> List[dict]:
+    vid = (vault_id or "").strip()
+    if not vid:
+        return []
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        users_data = _load_users_unlocked()
+        vault = _prune_bank_vault_unlocked(sessions_data, users_data, vid)
+        if not vault:
+            return []
+        result = []
+        for uname in vault["accounts"].keys():
+            rec = users_data["users"].get(uname)
+            if not isinstance(rec, dict) or rec.get("blocked"):
+                continue
+            role_lbl = "ADMIN BANK" if rec.get("role") == "bank_admin" else "NASABAH"
+            result.append({
+                "username": uname,
+                "account_number": rec.get("account_number", ""),
+                "role": rec.get("role", "customer"),
+                "label": f"{uname} ({role_lbl})",
+            })
+        return result
+
+
+def resolve_bank_vault_boot(vault_id: Optional[str], preferred_username: str = "") -> Tuple[str, Optional[str], Optional[str]]:
+    vid = (vault_id or "").strip()
+    pref = _normalize_username(preferred_username)
+    if not vid:
+        return "", None, None
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        users_data = _load_users_unlocked()
+        vault = _prune_bank_vault_unlocked(sessions_data, users_data, vid)
+        if not vault:
+            return "", None, None
+        accounts = vault["accounts"]
+        target = None
+        if pref and pref in accounts:
+            target = pref
+        else:
+            last = vault.get("last_active", {}).get("bank")
+            if last and last in accounts:
+                target = last
+            else:
+                target = next(iter(accounts.keys()), None)
+        if not target:
+            return "", None, None
+        vault.setdefault("last_active", {})["bank"] = target
+        vault["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_sessions_unlocked(sessions_data)
+        return vid, accounts[target], target
+
+
+def switch_bank_vault_account(vault_id: Optional[str], target_username: str) -> Tuple[Optional[str], Optional[str]]:
+    vid = (vault_id or "").strip()
+    target = _normalize_username(target_username)
+    if not vid or not target:
+        return None, None
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        users_data = _load_users_unlocked()
+        vault = _prune_bank_vault_unlocked(sessions_data, users_data, vid)
+        if not vault or target not in vault["accounts"]:
+            return None, None
+        vault.setdefault("last_active", {})["bank"] = target
+        vault["updated_at"] = datetime.now().isoformat(timespec="seconds")
+        _save_sessions_unlocked(sessions_data)
+        return vault["accounts"][target], target
+
+
+def logout_bank_vault_account(vault_id: Optional[str], current_token: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    vid = (vault_id or "").strip()
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        users_data = _load_users_unlocked()
+        removed_user = None
+        if current_token:
+            meta = sessions_data["sessions"].pop(current_token, None)
+            if isinstance(meta, dict):
+                removed_user = meta.get("username")
+        if not vid or vid not in sessions_data["vaults"]:
+            _save_sessions_unlocked(sessions_data)
+            return None, None
+        vault = sessions_data["vaults"][vid]
+        accounts = vault.get("accounts", {})
+        if removed_user and removed_user in accounts and accounts[removed_user] == current_token:
+            accounts.pop(removed_user, None)
+        for u, t in list(accounts.items()):
+            if t == current_token:
+                accounts.pop(u, None)
+        vault = _prune_bank_vault_unlocked(sessions_data, users_data, vid)
+        if not vault:
+            _save_sessions_unlocked(sessions_data)
+            return None, None
+        next_user = next(iter(vault["accounts"].keys()), None)
+        if next_user:
+            vault.setdefault("last_active", {})["bank"] = next_user
+            vault["updated_at"] = datetime.now().isoformat(timespec="seconds")
+            _save_sessions_unlocked(sessions_data)
+            return vault["accounts"][next_user], next_user
+        _save_sessions_unlocked(sessions_data)
+        return None, None
+
+
+def logout_all_bank_vault_accounts(vault_id: Optional[str], current_token: Optional[str] = None) -> None:
+    vid = (vault_id or "").strip()
+    with _bank_lock:
+        sessions_data = _load_sessions_unlocked()
+        if vid and vid in sessions_data["vaults"]:
+            vault = sessions_data["vaults"].pop(vid, None)
+            if isinstance(vault, dict):
+                for tok in vault.get("accounts", {}).values():
+                    sessions_data["sessions"].pop(tok, None)
+        if current_token:
+            sessions_data["sessions"].pop(current_token, None)
+        _save_sessions_unlocked(sessions_data)
+
+
+# ═══════════════════════════════════════════════════════════════
+# API NASABAH CELESTE BANK (Kartu, Saldo, Kerja, OTP, Transfer P2P)
+# ═══════════════════════════════════════════════════════════════
+
+def get_bank_snapshot(session_or_username: str, is_token: bool = False) -> dict:
+    """Ambil ringkasan rekening nasabah tanpa membocorkan hash/salt/plaintext CVV."""
+    if is_token:
+        user = require_bank_session(session_or_username)
+        uname = user["username"]
+    else:
+        uname = _normalize_username(session_or_username)
+        with _bank_lock:
+            users_data = _load_users_unlocked()
+            user = _public_user(users_data["users"].get(uname))
+
+    today_prefix = date.today().isoformat()
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc, changed = _ensure_account_unlocked(ledger, uname)
+        if _cleanup_intents_unlocked(ledger):
+            changed = True
+
+        tier_info = None
+        if not (user and user.get("role") == "bank_admin"):
+            tcfg = ledger.get("tier_config")
+            eval_res = _eval_customer_tier(acc, tier_config=tcfg)
+            if eval_res.get("changed"):
+                changed = True
+            tier_info = _build_combined_tier_profile(acc, tier_config=tcfg)
+
+        if changed:
+            _save_ledger_unlocked(ledger)
+
+        mutations = list(acc.get("mutations", []))
+        inbox = _refresh_otp_statuses(acc.get("otp_inbox", []))
+        active_otp_count = sum(1 for m in inbox if m.get("status") == "active")
+        settings = dict(ledger["settings"])
+        if user and user.get("role") == "bank_admin":
+            treasury = ledger.get("treasury", {})
+            balance_rp = int(treasury.get("balance_rp", 0))
+            earned_today = sum(
+                int(m.get("amount_rp", 0))
+                for m in treasury.get("mutations", [])
+                if int(m.get("amount_rp", 0)) > 0 and str(m.get("time", "")).startswith(today_prefix)
+            )
+        else:
+            balance_rp = int(acc.get("balance_rp", 0))
+            earned_today = sum(
+                int(m.get("amount_rp", 0))
+                for m in mutations
+                if int(m.get("amount_rp", 0)) > 0 and str(m.get("time", "")).startswith(today_prefix)
+            )
+
+    return {
+        "username": uname,
+        "account_number": user.get("account_number", "-") if user else "-",
+        "display_name": user.get("display_name", uname) if user else uname,
+        "role": user.get("role", "customer") if user else "customer",
+        "blocked": bool(user.get("blocked", False)) if user else False,
+        "block_reason": user.get("block_reason", "") if user else "",
+        "balance_rp": balance_rp,
+        "earned_today_rp": earned_today,
+        "card": _public_card(acc.get("card")),
+        "tier": tier_info,
+        "mutations": mutations,
+        "otp_inbox": inbox,
+        "active_otp_count": active_otp_count,
+        "settings": settings,
+    }
+
+
+def get_customer_tier_profile(
+    session_or_username: str,
+    is_token: bool = False,
+    as_of: Optional[date] = None,
+) -> Optional[dict]:
+    """Ambil & evaluasi profil tier + kuota benefit + feature flags nasabah."""
+    if is_token:
+        user = require_bank_session(session_or_username)
+        if user.get("role") == "bank_admin":
+            return None
+        uname = user["username"]
+    else:
+        uname = _normalize_username(session_or_username)
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        rec = users_data["users"].get(uname)
+        if not isinstance(rec, dict) or rec.get("role") == "bank_admin":
+            return None
+        ledger = _load_ledger_unlocked()
+        tcfg = ledger.get("tier_config")
+        acc, changed = _ensure_account_unlocked(ledger, uname)
+        eval_res = _eval_customer_tier(acc, as_of=as_of, tier_config=tcfg)
+        if changed or eval_res.get("changed"):
+            _save_ledger_unlocked(ledger)
+        return _build_combined_tier_profile(acc, as_of=as_of, tier_config=tcfg)
+
+
+def check_customer_feature_access(
+    session_or_username: str,
+    feature_key: str,
+    is_token: bool = False,
+) -> bool:
+    """Cek apakah nasabah memiliki akses ke fitur lanjutan berdasarkan tier aktif."""
+    profile = get_customer_tier_profile(session_or_username, is_token=is_token)
+    if not profile:
+        return False
+    return has_feature_access(profile["tier_id"], feature_key)
+
+
+def preview_transfer_quote(session_token: Optional[str], amount_raw) -> Optional[dict]:
+    """Hitung estimasi biaya admin, kuota gratis tier, & pajak transfer secara read-only."""
+    user = get_bank_session_user(session_token)
+    if not user or user.get("role") == "bank_admin":
+        return None
+    if amount_raw is None or str(amount_raw).strip() == "":
+        return None
+    try:
+        amount = parse_whole_number(amount_raw)
+    except ValueError:
+        return None
+    if not 1 <= amount <= MAX_TRANSFER_PER_TX:
+        return None
+
+    uname = user["username"]
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        settings = ledger["settings"]
+        tcfg = ledger.get("tier_config")
+        base_fee_rp = max(0, int(settings.get("transfer_fee_rp", 0)))
+        tax_pct = max(0.0, float(settings.get("transfer_tax_pct", 0.0)))
+        eval_res = _eval_customer_tier(acc, record_snapshot=False, tier_config=tcfg)
+        quote = quote_transfer_charges(acc, eval_res["tier_id"], amount, base_fee_rp, tax_pct, tier_config=tcfg)
+        return {
+            **quote,
+            "tier_id": eval_res["tier_id"],
+            "tier_label": eval_res["tier_label"],
+        }
+
+
+def create_demo_card(session_token: Optional[str], holder_name: str = "") -> Tuple[bool, str, Optional[str]]:
+    user = require_bank_session(session_token)
+    if user.get("role") == "bank_admin":
+        return False, "Akun Admin Bank tidak memiliki layanan kartu debit nasabah.", None
+    uname = user["username"]
+    clean_holder = (holder_name or uname).strip()[:28].upper() or uname.upper()
+
+    full_number = "9999" + "".join(str(secrets.randbelow(10)) for _ in range(12))
+    last4 = full_number[-4:]
+    dummy_cvv = f"{secrets.randbelow(1_000):03d}"
+    now = datetime.now()
+    expiry = f"{now.month:02d}/{(now.year + 3) % 100:02d}"
+    cvv_salt, cvv_hash = _hash_secret(dummy_cvv)
+    card_number_enc = _encrypt_demo_field(full_number)
+    cvv_enc = _encrypt_demo_field(dummy_cvv)
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        acc["card"] = {
+            "bank_name": "Celeste Bank",
+            "holder_name": clean_holder,
+            "last4": last4,
+            "expiry": expiry,
+            "cvv_salt": cvv_salt,
+            "cvv_hash": cvv_hash,
+            "card_number_enc": card_number_enc,
+            "cvv_enc": cvv_enc,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+
+    return (
+        True,
+        f"Kartu virtual `9999 •••• •••• {last4}` berhasil diterbitkan! "
+        "Klik **Perlihatkan Nomor & CVV** kapan saja di bawah kartu untuk melihat nomor 16 digit & CVV lengkap.",
+        dummy_cvv,
+    )
+
+
+def link_dummy_card(
+    session_token: Optional[str],
+    holder_name: str,
+    card_number: str,
+    expiry: str,
+    cvv: str,
+) -> Tuple[bool, str]:
+    user = require_bank_session(session_token)
+    if user.get("role") == "bank_admin":
+        return False, "Akun Admin Bank tidak memiliki layanan kartu debit nasabah."
+    uname = user["username"]
+    clean_holder = (holder_name or uname).strip()[:28].upper()
+    digits = re.sub(r"[\s-]+", "", card_number or "")
+    cvv_clean = (cvv or "").strip()
+
+    if not digits.isdigit() or len(digits) != 16:
+        return False, "Nomor kartu simulasi harus tepat 16 digit angka."
+    if not digits.startswith("9999"):
+        return False, "Demi keamanan simulasi, gunakan nomor fiktif 16 digit yang diawali 9999."
+    ok_exp, exp_or_err = _validate_expiry_str(expiry, check_not_expired=True)
+    if not ok_exp:
+        return False, exp_or_err
+    if not cvv_clean.isdigit() or len(cvv_clean) != 3:
+        return False, "CVV simulasi harus tepat 3 digit angka."
+
+    last4 = digits[-4:]
+    cvv_salt, cvv_hash = _hash_secret(cvv_clean)
+    card_number_enc = _encrypt_demo_field(digits)
+    cvv_enc = _encrypt_demo_field(cvv_clean)
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        acc["card"] = {
+            "bank_name": "Celeste Bank",
+            "holder_name": clean_holder,
+            "last4": last4,
+            "expiry": exp_or_err,
+            "cvv_salt": cvv_salt,
+            "cvv_hash": cvv_hash,
+            "card_number_enc": card_number_enc,
+            "cvv_enc": cvv_enc,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+
+    return True, f"Kartu simulasi `9999 •••• •••• {last4}` berhasil dihubungkan."
+
+
+def get_revealed_card_details(session_token: Optional[str]) -> Tuple[bool, str, Optional[dict]]:
+    user = require_bank_session(session_token)
+    if user.get("role") == "bank_admin":
+        return False, "Akun Admin Bank tidak memiliki kartu debit nasabah.", None
+    uname = user["username"]
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc = ledger["accounts"].get(uname)
+        card = acc.get("card") if isinstance(acc, dict) else None
+        if not isinstance(card, dict):
+            return False, "Anda belum memiliki kartu debit virtual.", None
+        enc_num = card.get("card_number_enc")
+        enc_cvv = card.get("cvv_enc")
+        expiry = card.get("expiry", "--/--")
+        holder = card.get("holder_name", uname.upper())
+        last4 = card.get("last4", "0000")
+
+    if not enc_num or not enc_cvv:
+        return (
+            False,
+            "Kartu Anda belum memiliki detail terenkripsi lengkap. Silakan terbitkan ulang atau simpan ulang kartu manual.",
+            None,
+        )
+    full_num = _decrypt_demo_field(enc_num)
+    cvv_val = _decrypt_demo_field(enc_cvv)
+    if not full_num or not cvv_val or len(full_num) != 16:
+        return False, "Detail kartu tidak dapat dibaca. Silakan terbitkan ulang kartu Anda.", None
+
+    return True, "", {
+        "card_number_raw": full_num,
+        "card_number_formatted": _format_card_number(full_num),
+        "cvv": cvv_val,
+        "expiry": expiry,
+        "holder_name": holder,
+        "last4": last4,
+    }
+
+
+def claim_work_job(session_token: Optional[str], job_id: str) -> Tuple[bool, str]:
+    user = require_bank_session(session_token)
+    if user.get("role") == "bank_admin":
+        return False, "Akun Admin Bank tidak dapat menggunakan Portal Kerja nasabah."
+    job = _JOB_MAP.get(job_id)
+    if not job:
+        return False, "Pekerjaan tidak ditemukan."
+    uname = user["username"]
+    reward = int(job["reward"])
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        acc["balance_rp"] = int(acc.get("balance_rp", 0)) + reward
+        _append_mutation(acc, "GAJI", f"Misi Kerja: {job['title']}", reward)
+        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+        new_bal = int(acc["balance_rp"])
+
+    return True, f"Berhasil menyelesaikan **{job['title']}**! +{format_rupiah(reward)} → Saldo: **{format_rupiah(new_bal)}**."
+
+
+def deposit_wallet(session_token: Optional[str], amount_raw, note: str = "") -> Tuple[bool, str]:
+    user = require_bank_session(session_token)
+    if user.get("role") == "bank_admin":
+        return False, "Akun Admin Bank tidak memiliki saldo rekening pribadi; pendapatan bank dicatat otomatis di Kas Bank."
+    if amount_raw is None or str(amount_raw).strip() == "":
+        return False, "Masukkan nominal Rupiah terlebih dahulu."
+    try:
+        amount = parse_whole_number(amount_raw)
+    except ValueError:
+        return False, "Nominal harus berupa angka bulat."
+    if amount <= 0:
+        return False, "Nominal deposit harus lebih dari Rp 0."
+    if amount > MAX_DEPOSIT_PER_TX:
+        return False, f"Batas maksimal satu kali deposit adalah {format_rupiah(MAX_DEPOSIT_PER_TX)}."
+
+    uname = user["username"]
+    desc = (note or "").strip()[:60] or "Deposit Bebas (Simulasi)"
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        acc["balance_rp"] = int(acc.get("balance_rp", 0)) + amount
+        _append_mutation(acc, "DEPOSIT", desc, amount)
+        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+        new_bal = int(acc["balance_rp"])
+
+    return True, f"Deposit berhasil: +{format_rupiah(amount)} → Saldo: **{format_rupiah(new_bal)}**."
+
+
+def push_test_otp(session_token: Optional[str]) -> dict:
+    user = require_bank_session(session_token)
+    if user.get("role") == "bank_admin":
+        raise gr.Error("Akun Admin Bank tidak memiliki Kotak Masuk OTP nasabah.")
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, user["username"])
+        msg = _push_otp_unlocked(
+            acc,
+            title="Uji Coba Verifikasi OTP Celeste Bank",
+            context="Simulasi kode verifikasi pembayaran (berlaku selama 5 menit).",
+            ttl_seconds=OTP_TTL_SECONDS,
+        )
+        _save_ledger_unlocked(ledger)
+    return msg
+
+
+def transfer_between_users(
+    session_token: Optional[str],
+    recipient_identifier: str,
+    amount_raw,
+    note: str = "",
+    idempotency_key: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """
+    Transfer P2P antar nasabah Celeste Bank (mendukung username atau nomor rekening 8801-XXXX-XXXX).
+    - Memisahkan mutasi pengirim: TRANSFER_OUT (pokok), BIAYA_TRANSFER (admin), dan PAJAK_TRANSFER (pajak).
+    - Kuota transfer gratis tier (Premium 20/bln, Priority 100/bln) hanya membebaskan biaya admin;
+      pajak transfer tetap berlaku dan dicatat terpisah.
+    - Mendukung `idempotency_key` opsional untuk mencegah eksekusi & pemotongan ganda.
+    """
+    sender = require_bank_session(session_token)
+    if sender.get("role") == "bank_admin":
+        return False, "Akun Admin Bank tidak dapat melakukan transfer antar nasabah."
+    sender_uname = sender["username"]
+
+    if amount_raw is None or str(amount_raw).strip() == "":
+        return False, "Masukkan nominal transfer terlebih dahulu."
+    try:
+        amount = parse_whole_number(amount_raw)
+    except ValueError:
+        return False, "Nominal transfer harus berupa angka bulat."
+    if amount <= 0:
+        return False, "Nominal transfer harus lebih dari Rp 0."
+    if amount > MAX_TRANSFER_PER_TX:
+        return False, "Nominal transfer melebihi batas."
+
+    clean_note = (note or "").strip()[:60]
+    clean_idem = (idempotency_key or "").strip()[:80]
+    scoped_idem_key = f"{sender_uname}:{clean_idem}" if clean_idem else ""
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        if scoped_idem_key:
+            cached = ledger.get("transfer_idempotency", {}).get(scoped_idem_key)
+            if isinstance(cached, dict):
+                return bool(cached.get("ok", True)), str(cached.get("message", "Transfer sudah diproses sebelumnya."))
+
+        users_data = _load_users_unlocked()
+        sender_rec = users_data["users"].get(sender_uname)
+        if not isinstance(sender_rec, dict) or sender_rec.get("blocked"):
+            return False, "Rekening pengirim sedang diblokir."
+
+        recipient_rec = _find_user_by_identifier_unlocked(users_data, recipient_identifier)
+        if not recipient_rec:
+            return False, "Rekening penerima tidak ditemukan. Masukkan username atau nomor rekening `8801-XXXX-XXXX` yang valid."
+        if recipient_rec.get("role") == "bank_admin":
+            return False, "Transfer ditolak: akun Admin Bank tidak dapat menerima transfer antar nasabah."
+        recipient_uname = recipient_rec["username"]
+        if recipient_uname == sender_uname:
+            return False, "Tidak dapat melakukan transfer ke rekening sendiri."
+        if recipient_rec.get("blocked"):
+            return False, f"Transfer ditolak: rekening penerima `{recipient_uname}` sedang diblokir oleh Otoritas Celeste Bank."
+
+        settings = ledger["settings"]
+        base_fee_rp = max(0, int(settings.get("transfer_fee_rp", 0)))
+        tax_pct = max(0.0, float(settings.get("transfer_tax_pct", 0.0)))
+
+        sender_acc, _ = _ensure_account_unlocked(ledger, sender_uname)
+        recipient_acc, _ = _ensure_account_unlocked(ledger, recipient_uname)
+
+        tcfg = ledger.get("tier_config")
+        sender_eval = _eval_customer_tier(sender_acc, record_snapshot=False, tier_config=tcfg)
+        sender_tier = sender_eval["tier_id"]
+        quote = quote_transfer_charges(sender_acc, sender_tier, amount, base_fee_rp, tax_pct, tier_config=tcfg)
+        fee_waived = bool(quote["fee_waived"])
+        fee_rp = int(quote["effective_fee_rp"])
+        tax_rp = int(quote["tax_rp"])
+        total_debit = int(quote["total_debit_rp"])
+
+        sender_bal = int(sender_acc.get("balance_rp", 0))
+        if sender_bal < total_debit:
+            return (
+                False,
+                f"Saldo tidak cukup ({format_rupiah(sender_bal)} / butuh {format_rupiah(total_debit)} "
+                f"termasuk biaya admin {format_rupiah(fee_rp)} & pajak {format_rupiah(tax_rp)}).",
+            )
+
+        transfer_id = f"BTR-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}"
+        note_suffix = f" ({clean_note})" if clean_note else ""
+
+        # Pencatatan mutasi pengirim terpisah: pokok, biaya admin, dan pajak
+        sender_acc["balance_rp"] = sender_bal - amount
+        _append_mutation(
+            sender_acc,
+            "TRANSFER_OUT",
+            f"Transfer ke {recipient_uname} [{recipient_rec['account_number']}]{note_suffix} • {transfer_id}",
+            -amount,
+        )
+        if fee_rp > 0:
+            sender_acc["balance_rp"] = int(sender_acc["balance_rp"]) - fee_rp
+            _append_mutation(
+                sender_acc,
+                "BIAYA_TRANSFER",
+                f"Biaya admin transfer ke {recipient_uname} • {transfer_id}",
+                -fee_rp,
+            )
+        if tax_rp > 0:
+            sender_acc["balance_rp"] = int(sender_acc["balance_rp"]) - tax_rp
+            _append_mutation(
+                sender_acc,
+                "PAJAK_TRANSFER",
+                f"Pajak transfer {tax_pct:g}% ke {recipient_uname} • {transfer_id}",
+                -tax_rp,
+            )
+
+        record_transfer_quota_usage(sender_acc, sender_tier, transfer_id, fee_waived)
+
+        # Log audit transfer untuk panel Admin (pokok, pajak, biaya admin / gratis kuota tier)
+        transfer_log = ledger.setdefault("transfer_log", [])
+        transfer_log.insert(0, {
+            "transfer_id": transfer_id,
+            "time": datetime.now().isoformat(timespec="seconds"),
+            "sender_username": sender_uname,
+            "recipient_username": recipient_uname,
+            "sender_tier": sender_tier,
+            "amount_rp": int(amount),
+            "tax_pct": float(tax_pct),
+            "tax_rp": int(tax_rp),
+            "base_fee_rp": int(base_fee_rp),
+            "fee_rp": int(fee_rp),
+            "fee_waived": bool(fee_waived),
+        })
+        del transfer_log[MAX_TRANSFER_LOG:]
+
+        recipient_acc["balance_rp"] = int(recipient_acc.get("balance_rp", 0)) + amount
+        _append_mutation(
+            recipient_acc,
+            "TRANSFER_IN",
+            f"Transfer dari {sender_uname} [{sender_rec['account_number']}]{note_suffix} • {transfer_id}",
+            amount,
+        )
+
+        if fee_rp > 0:
+            _append_treasury_mutation(
+                ledger,
+                "BIAYA_TRANSFER",
+                f"Biaya transfer {sender_uname} → {recipient_uname} ({transfer_id})",
+                fee_rp,
+            )
+        if tax_rp > 0:
+            _append_treasury_mutation(
+                ledger,
+                "PAJAK_TRANSFER",
+                f"Pajak transfer {tax_pct:g}% {sender_uname} → {recipient_uname} ({transfer_id})",
+                tax_rp,
+            )
+
+        _eval_customer_tier(sender_acc, tier_config=tcfg)
+        _eval_customer_tier(recipient_acc, tier_config=tcfg)
+
+        new_sender_bal = int(sender_acc["balance_rp"])
+        rem_quota = max(0, int(quote["quota"]["remaining"]) - (1 if fee_waived else 0))
+        if fee_waived:
+            fee_note = f"biaya admin **GRATIS** (kuota {sender_eval['tier_label']}, sisa {rem_quota}/{quote['quota']['limit']})"
+        elif fee_rp > 0:
+            fee_note = f"biaya admin {format_rupiah(fee_rp)}"
+        else:
+            fee_note = "biaya admin Rp 0"
+        tax_note = f", pajak {format_rupiah(tax_rp)}" if tax_rp > 0 else ""
+        msg = (
+            f"Transfer **{format_rupiah(amount)}** ke **{recipient_uname}** (`{recipient_rec['account_number']}`) "
+            f"berhasil ({fee_note}{tax_note}). Saldo Anda sekarang: **{format_rupiah(new_sender_bal)}**."
+        )
+
+        if scoped_idem_key:
+            idem_map = ledger.setdefault("transfer_idempotency", {})
+            idem_map[scoped_idem_key] = {
+                "ok": True,
+                "transfer_id": transfer_id,
+                "message": msg,
+                "created_at": datetime.now().isoformat(timespec="seconds"),
+            }
+            if len(idem_map) > MAX_TRANSFER_IDEMPOTENCY:
+                for old_k in list(idem_map.keys())[:len(idem_map) - MAX_TRANSFER_IDEMPOTENCY]:
+                    idem_map.pop(old_k, None)
+
+        _save_ledger_unlocked(ledger)
+
+    return True, msg
+
+
+# ═══════════════════════════════════════════════════════════════
+# OTORITAS BANK (KHUSUS role == 'bank_admin')
+# ═══════════════════════════════════════════════════════════════
+
+def _require_bank_admin(session_token: Optional[str]) -> dict:
+    user = require_bank_session(session_token)
+    if user.get("role") != "bank_admin":
+        raise gr.Error("Akses ditolak: fitur ini khusus Admin Celeste Bank.")
+    return user
+
+
+def get_bank_settings() -> dict:
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        return dict(ledger["settings"])
+
+
+def update_bank_settings(
+    session_token: Optional[str],
+    subscription_tax_pct,
+    transfer_fee_rp,
+    transfer_tax_pct,
+    allow_bank_registration: bool,
+) -> Tuple[bool, str, dict]:
+    _require_bank_admin(session_token)
+    try:
+        sub_tax = float(subscription_tax_pct)
+        fee_rp = int(transfer_fee_rp)
+        trf_tax = float(transfer_tax_pct)
+    except (TypeError, ValueError):
+        return False, "Input tarif pajak atau biaya transfer tidak valid.", get_bank_settings()
+
+    if not (0.0 <= sub_tax <= 50.0):
+        return False, "Tarif pajak langganan harus di antara 0% dan 50%.", get_bank_settings()
+    if fee_rp < 0:
+        return False, "Biaya admin transfer tidak boleh bernilai negatif.", get_bank_settings()
+    if not (0.0 <= trf_tax <= 50.0):
+        return False, "Tarif pajak transfer harus di antara 0% dan 50%.", get_bank_settings()
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        ledger["settings"] = {
+            "subscription_tax_pct": round(sub_tax, 2),
+            "transfer_fee_rp": fee_rp,
+            "transfer_tax_pct": round(trf_tax, 2),
+            "allow_bank_registration": bool(allow_bank_registration),
+        }
+        _save_ledger_unlocked(ledger)
+        saved = dict(ledger["settings"])
+
+    return (
+        True,
+        f"Kebijakan Bank diperbarui: Pajak Langganan **{saved['subscription_tax_pct']:g}%**, "
+        f"Biaya Transfer **{format_rupiah(saved['transfer_fee_rp'])}**, "
+        f"Pajak Transfer **{saved['transfer_tax_pct']:g}%**.",
+        saved,
+    )
+
+
+def list_bank_accounts_for_authority(session_token: Optional[str]) -> List[dict]:
+    _require_bank_admin(session_token)
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        items = []
+        changed = False
+        for uname, rec in sorted(users_data["users"].items()):
+            if not isinstance(rec, dict):
+                continue
+            acc, c_acc = _ensure_account_unlocked(ledger, uname)
+            if c_acc:
+                changed = True
+            card = acc.get("card") if isinstance(acc, dict) else None
+            if rec.get("role") == "bank_admin":
+                tier_id = "-"
+                tier_label = "-"
+                tier_info: dict = {}
+            else:
+                tcfg = ledger.get("tier_config")
+                eval_res = _eval_customer_tier(acc, tier_config=tcfg)
+                if eval_res.get("changed"):
+                    changed = True
+                tier_id = eval_res["tier_id"]
+                tier_label = eval_res["tier_label"]
+                tier_info = build_tier_public_summary(acc, tier_config=tcfg)
+            items.append({
+                "username": uname,
+                "account_number": rec.get("account_number", "-"),
+                "display_name": rec.get("display_name", uname),
+                "role": rec.get("role", "customer"),
+                "tier": tier_id,
+                "tier_label": tier_label,
+                "grace_pending_tier": tier_info.get("downgrade_pending_tier"),
+                "grace_pending_label": tier_info.get("downgrade_pending_label"),
+                "grace_days_remaining": int(tier_info.get("grace_days_remaining", 0) or 0),
+                "grace_expires_at": tier_info.get("downgrade_grace_expires_at"),
+                "override_active": bool(tier_info.get("manual_override_active", False)),
+                "override_locked": bool(tier_info.get("manual_override_locked", False)),
+                "override_expires_at": tier_info.get("manual_override_expires_at"),
+                "override_days_remaining": int(tier_info.get("manual_override_days_remaining", 0) or 0),
+                "avg_balance_30d_rp": int(tier_info.get("avg_balance_30d_rp", 0) or 0),
+                "balance_rp": int(acc.get("balance_rp", 0)) if isinstance(acc, dict) else 0,
+                "has_card": bool(isinstance(card, dict)),
+                "card_last4": card.get("last4", "-") if isinstance(card, dict) else "-",
+                "blocked": bool(rec.get("blocked", False)),
+                "block_reason": rec.get("block_reason", ""),
+                "created_at": rec.get("created_at", ""),
+            })
+        if changed:
+            _save_ledger_unlocked(ledger)
+        return items
+
+
+def set_bank_account_block(
+    session_token: Optional[str],
+    target_identifier: str,
+    blocked: bool,
+    reason: str = "",
+) -> Tuple[bool, str]:
+    admin = _require_bank_admin(session_token)
+    clean_reason = (reason or "").strip()[:160]
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        target = _find_user_by_identifier_unlocked(users_data, target_identifier)
+        if not target:
+            return False, "Akun nasabah tidak ditemukan."
+        if target.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak dapat diblokir."
+
+        target_uname = target["username"]
+        target["blocked"] = bool(blocked)
+        if blocked:
+            target["block_reason"] = clean_reason or "Pelanggaran kebijakan Celeste Bank"
+            target["blocked_at"] = datetime.now().isoformat(timespec="seconds")
+            target["blocked_by"] = admin["username"]
+            _save_users_unlocked(users_data)
+
+            # Cabut seluruh sesi aktif & vault
+            sessions_data = _load_sessions_unlocked()
+            revoked_sessions = _revoke_user_sessions_unlocked(sessions_data, target_uname)
+
+            # Batalkan seluruh payment intent pending terkait nasabah ini (sebagai payer atau merchant)
+            ledger = _load_ledger_unlocked()
+            cancelled_intents = 0
+            for intent in ledger.get("payment_intents", {}).values():
+                if not isinstance(intent, dict) or intent.get("status") != "pending":
+                    continue
+                if intent.get("payer_username") == target_uname or intent.get("merchant_username") == target_uname:
+                    intent["status"] = "cancelled"
+                    payer_acc = ledger["accounts"].get(intent.get("payer_username", ""))
+                    if payer_acc:
+                        _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "expired")
+                    cancelled_intents += 1
+            if cancelled_intents > 0:
+                _save_ledger_unlocked(ledger)
+
+            return (
+                True,
+                f"Akun **{target_uname}** (`{target['account_number']}`) **DIBLOKIR**. "
+                f"Sesi dicabut: **{revoked_sessions}**, transaksi pending dibatalkan: **{cancelled_intents}**.",
+            )
+        else:
+            target["block_reason"] = ""
+            target["blocked_at"] = None
+            target["blocked_by"] = None
+            _save_users_unlocked(users_data)
+            return (
+                True,
+                f"Blokir akun **{target_uname}** (`{target['account_number']}`) telah **DIBUKA**. "
+                "Nasabah dapat kembali masuk dan bertransaksi.",
+            )
+
+
+def get_bank_treasury_report(session_token: Optional[str]) -> dict:
+    _require_bank_admin(session_token)
+    today_prefix = date.today().isoformat()
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        treasury = ledger.get("treasury", {})
+        mutations = list(treasury.get("mutations", []))
+        payments = [dict(p) for p in ledger.get("payments", []) if isinstance(p, dict)]
+        # Pendapatan kumulatif memakai akumulator per tipe (tidak terpangkas batas riwayat mutasi kas).
+        totals = treasury.get("totals_by_type") if isinstance(treasury.get("totals_by_type"), dict) else {}
+        tax_total = int(totals.get("PAJAK_LANGGANAN", 0)) + int(totals.get("REFUND_PAJAK", 0))
+        fee_total = int(totals.get("BIAYA_TRANSFER", 0))
+        trf_tax_total = int(totals.get("PAJAK_TRANSFER", 0))
+        earned_today = sum(
+            int(m.get("amount_rp", 0))
+            for m in mutations
+            if int(m.get("amount_rp", 0)) > 0 and str(m.get("time", "")).startswith(today_prefix)
+        )
+        customers = [
+            u for u in users_data["users"].values()
+            if isinstance(u, dict) and u.get("role") != "bank_admin"
+        ]
+        active_customers = sum(1 for u in customers if not u.get("blocked"))
+        blocked_customers = sum(1 for u in customers if u.get("blocked"))
+
+        # Distribusi tier nasabah (akun bank_admin dikecualikan)
+        tier_counts = {tid: 0 for tid in TIER_DEFINITIONS}
+        grace_count = 0
+        override_count = 0
+        ledger_changed = False
+        for rec in customers:
+            acc, c_acc = _ensure_account_unlocked(ledger, rec.get("username", ""))
+            if c_acc:
+                ledger_changed = True
+            tcfg = ledger.get("tier_config")
+            ev = _eval_customer_tier(acc, tier_config=tcfg)
+            if ev.get("changed"):
+                ledger_changed = True
+            tier_counts[ev["tier_id"]] = tier_counts.get(ev["tier_id"], 0) + 1
+            info = build_tier_public_summary(acc, tier_config=tcfg)
+            if info.get("downgrade_pending_tier"):
+                grace_count += 1
+            if info.get("manual_override_active"):
+                override_count += 1
+        if ledger_changed:
+            _save_ledger_unlocked(ledger)
+
+        tax_income_rp = tax_total + trf_tax_total
+        cashback_paid_rp = int(ledger.get("promo_cashback_total_rp", 0))
+        income_total_rp = tax_income_rp + fee_total
+        return {
+            "balance_rp": int(treasury.get("balance_rp", 0)),
+            "earned_today_rp": earned_today,
+            "subscription_tax_total_rp": tax_total,
+            "transfer_fee_total_rp": fee_total,
+            "transfer_tax_total_rp": trf_tax_total,
+            "promo_cashback_total_rp": cashback_paid_rp,
+            "tax_income_total_rp": tax_income_rp,
+            "admin_fee_income_total_rp": fee_total,
+            "tax_and_fee_income_total_rp": income_total_rp,
+            "cashback_paid_total_rp": cashback_paid_rp,
+            "net_after_cashback_rp": income_total_rp - cashback_paid_rp,
+            "tier_counts": tier_counts,
+            "grace_customers_count": grace_count,
+            "override_customers_count": override_count,
+            "active_customers_count": active_customers,
+            "blocked_customers_count": blocked_customers,
+            "total_customers_count": len(customers),
+            "mutations": mutations,
+            "payments": payments,
+        }
+
+
+# ═══════════════════════════════════════════════════════════════
+# TAHAP 5A: OVERRIDE TIER MANUAL, LOG AUDIT ADMIN & AUDIT TRANSAKSI
+# ═══════════════════════════════════════════════════════════════
+
+def _append_admin_audit_unlocked(ledger: dict, entry: dict) -> dict:
+    rec = {
+        "id": f"AUD-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}",
+        "time": datetime.now().isoformat(timespec="seconds"),
+        **entry,
+    }
+    log = ledger.setdefault("admin_audit_log", [])
+    log.insert(0, rec)
+    del log[MAX_ADMIN_AUDIT_LOG:]
+    return rec
+
+
+def _tier_label_of(tier_id: str) -> str:
+    return TIER_DEFINITIONS.get(str(tier_id), {}).get("label", str(tier_id))
+
+
+def override_customer_tier(
+    session_token: Optional[str],
+    target_identifier: str,
+    new_tier: str,
+    lock: bool = False,
+    reason: str = "",
+    lock_days=None,
+) -> Tuple[bool, str]:
+    """
+    Override tier nasabah secara manual oleh Admin Bank.
+    - lock=True  : tier dikunci sementara (default 90 hari) & tidak tertimpa evaluasi otomatis 30 hari.
+    - lock=False : berlaku sampai evaluasi berikutnya (1 siklus 30 hari), lalu kembali otomatis.
+    Setiap override dicatat ke log audit Admin (waktu, admin, nasabah, tier lama, tier baru, alasan).
+    """
+    admin = _require_bank_admin(session_token)
+    tid = str(new_tier or "").strip().lower()
+    if tid not in TIER_DEFINITIONS:
+        return False, "Tier tujuan tidak valid. Pilih Regular, Premium, atau Priority."
+    clean_reason = (reason or "").strip()[:120]
+    if len(clean_reason) < 3:
+        return False, "Alasan override wajib diisi (minimal 3 karakter) untuk keperluan audit."
+    days_arg = None
+    if lock and lock_days not in (None, ""):
+        try:
+            days_arg = int(lock_days)
+        except (TypeError, ValueError):
+            return False, "Durasi kunci tier harus berupa angka hari."
+        if days_arg < 1:
+            return False, "Durasi kunci tier minimal 1 hari."
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        target = _find_user_by_identifier_unlocked(users_data, target_identifier)
+        if not target:
+            return False, "Akun nasabah tidak ditemukan."
+        if target.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak memiliki tier nasabah."
+        uname = target["username"]
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))  # pastikan tier lama mencerminkan kondisi terbaru
+        res = apply_manual_tier_override(
+            acc, tid, bool(lock), admin["username"], clean_reason, lock_days=days_arg,
+        )
+        mode = "KUNCI_SEMENTARA" if lock else "SAMPAI_EVALUASI_BERIKUTNYA"
+        _append_admin_audit_unlocked(ledger, {
+            "action": "TIER_OVERRIDE",
+            "admin": admin["username"],
+            "target_username": uname,
+            "old_tier": res["old_tier"],
+            "new_tier": res["new_tier"],
+            "mode": mode,
+            "expires_at": res["expires_at"],
+            "reason": clean_reason,
+        })
+        _save_ledger_unlocked(ledger)
+
+    mode_txt = (
+        f"**dikunci sementara {res['days']} hari** (hingga {res['expires_at']}, tidak tertimpa evaluasi otomatis)"
+        if lock
+        else f"berlaku **sampai evaluasi berikutnya** ({res['expires_at']})"
+    )
+    return (
+        True,
+        f"Tier **{uname}** diubah **{_tier_label_of(res['old_tier'])} → {_tier_label_of(res['new_tier'])}** "
+        f"({mode_txt}). Tindakan tercatat di log audit.",
+    )
+
+
+def release_customer_tier_override(
+    session_token: Optional[str],
+    target_identifier: str,
+    reason: str = "",
+) -> Tuple[bool, str]:
+    """Lepas override tier aktif sehingga tier kembali mengikuti evaluasi otomatis (tercatat di log audit)."""
+    admin = _require_bank_admin(session_token)
+    clean_reason = (reason or "").strip()[:120]
+    if len(clean_reason) < 3:
+        return False, "Alasan pelepasan override wajib diisi (minimal 3 karakter) untuk keperluan audit."
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        target = _find_user_by_identifier_unlocked(users_data, target_identifier)
+        if not target:
+            return False, "Akun nasabah tidak ditemukan."
+        if target.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak memiliki tier nasabah."
+        uname = target["username"]
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        tcfg = ledger.get("tier_config")
+        ev = _eval_customer_tier(acc, tier_config=tcfg)
+        if not build_tier_public_summary(acc, tier_config=tcfg).get("manual_override_active"):
+            if ev.get("changed"):
+                _save_ledger_unlocked(ledger)
+            return False, f"Nasabah **{uname}** tidak memiliki override tier yang aktif."
+        res = release_manual_tier_override(acc, admin["username"], clean_reason, ev["eligible_tier"])
+        _append_admin_audit_unlocked(ledger, {
+            "action": "TIER_OVERRIDE_RELEASE",
+            "admin": admin["username"],
+            "target_username": uname,
+            "old_tier": res["old_tier"],
+            "new_tier": res["new_tier"],
+            "mode": "DILEPAS",
+            "expires_at": None,
+            "reason": clean_reason,
+        })
+        _save_ledger_unlocked(ledger)
+    return (
+        True,
+        f"Override tier **{uname}** dilepas: **{_tier_label_of(res['old_tier'])} → {_tier_label_of(res['new_tier'])}** "
+        "(mengikuti evaluasi otomatis). Tindakan tercatat di log audit.",
+    )
+
+
+def list_admin_audit_log(session_token: Optional[str], limit: int = 200) -> List[dict]:
+    _require_bank_admin(session_token)
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        return [dict(e) for e in ledger.get("admin_audit_log", [])[:max(1, int(limit))] if isinstance(e, dict)]
+
+
+def get_admin_transaction_audit(session_token: Optional[str], keyword: str = "", limit: int = 300) -> dict:
+    """
+    Audit transaksi untuk Admin: memisahkan pajak, biaya administrasi (atau Gratis - Kuota Tier), dan cashback.
+    Sumber: `transfer_log` (transfer P2P) + `payments` (pembelian/langganan via gateway).
+    `totals` hanya menghitung transaksi non-refund sehingga dapat direkonsiliasi dengan laporan Kas Bank.
+    """
+    _require_bank_admin(session_token)
+    kw = (keyword or "").strip().lower()
+    rows: List[dict] = []
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        for t in ledger.get("transfer_log", []):
+            if not isinstance(t, dict):
+                continue
+            waived = bool(t.get("fee_waived"))
+            rows.append({
+                "kind": "TRANSFER",
+                "id": t.get("transfer_id", ""),
+                "time": t.get("time", ""),
+                "customer": t.get("sender_username", ""),
+                "counterparty": t.get("recipient_username", ""),
+                "tier": t.get("sender_tier", "regular"),
+                "principal_rp": int(t.get("amount_rp", 0)),
+                "tax_rp": int(t.get("tax_rp", 0)),
+                "admin_fee_rp": int(t.get("fee_rp", 0)),
+                "fee_waived": waived,
+                "fee_label": "Gratis - Kuota Tier" if waived else format_rupiah(int(t.get("fee_rp", 0))),
+                "cashback_rp": 0,
+                "cashback_reversed_rp": 0,
+                "status": "SELESAI",
+            })
+        for p in ledger.get("payments", []):
+            if not isinstance(p, dict):
+                continue
+            refunded = p.get("status") == "REFUNDED"
+            rows.append({
+                "kind": "PEMBELIAN",
+                "id": p.get("payment_id", ""),
+                "time": p.get("time", ""),
+                "customer": p.get("payer_username", ""),
+                "counterparty": p.get("merchant_username", ""),
+                "tier": p.get("payer_tier", "regular"),
+                "principal_rp": int(p.get("base_amount_rp", 0)),
+                "tax_rp": int(p.get("tax_rp", 0)),
+                "admin_fee_rp": 0,
+                "fee_waived": False,
+                "fee_label": "-",
+                "cashback_rp": int(p.get("cashback_rp", 0)),
+                "cashback_reversed_rp": int(p.get("cashback_reversed_rp", 0)),
+                "status": "REFUNDED" if refunded else "SELESAI",
+            })
+
+    rows.sort(key=lambda r: str(r.get("time", "")), reverse=True)
+    for r in rows:
+        r["tier_label"] = _tier_label_of(r["tier"])
+    if kw:
+        rows = [
+            r for r in rows
+            if kw in " ".join(str(r.get(k, "")) for k in ("id", "customer", "counterparty", "kind", "tier_label", "status", "fee_label")).lower()
+        ]
+
+    live = [r for r in rows if r["status"] != "REFUNDED"]
+    totals = {
+        "count": len(rows),
+        "tax_rp": sum(r["tax_rp"] for r in live),
+        "admin_fee_rp": sum(r["admin_fee_rp"] for r in live),
+        "free_fee_count": sum(1 for r in live if r["fee_waived"]),
+        "cashback_rp": sum(r["cashback_rp"] for r in live),
+    }
+    return {"rows": rows[:max(1, int(limit))], "totals": totals}
+
+
+# ═══════════════════════════════════════════════════════════════
+# TAHAP 5B: KONFIGURASI PARAMETER TIER DINAMIS (NO-CODE CONFIG)
+# ═══════════════════════════════════════════════════════════════
+
+def get_tier_config() -> dict:
+    """Ambil salinan read-only konfigurasi parameter tier aktif."""
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        return sanitize_tier_config(ledger.get("tier_config"))
+
+
+def _summarize_tier_config_changes(old_cfg: dict, new_cfg: dict) -> str:
+    parts = []
+    if old_cfg.get("premium_min_balance_rp") != new_cfg.get("premium_min_balance_rp"):
+        parts.append(f"Premium min {format_rupiah(new_cfg['premium_min_balance_rp'])}")
+    if old_cfg.get("priority_min_balance_rp") != new_cfg.get("priority_min_balance_rp"):
+        parts.append(f"Priority > {format_rupiah(new_cfg['priority_min_balance_rp'])}")
+    if old_cfg.get("downgrade_grace_days") != new_cfg.get("downgrade_grace_days"):
+        parts.append(f"Grace {new_cfg['downgrade_grace_days']} hr")
+    for tid in ("regular", "premium", "priority"):
+        if old_cfg.get("monthly_free_transfers", {}).get(tid) != new_cfg.get("monthly_free_transfers", {}).get(tid):
+            parts.append(f"Kuota {tid}={new_cfg['monthly_free_transfers'][tid]}")
+        if old_cfg.get("cashback_rate_pct", {}).get(tid) != new_cfg.get("cashback_rate_pct", {}).get(tid):
+            parts.append(f"CB {tid}={new_cfg['cashback_rate_pct'][tid]:g}%")
+    for code in ("USD", "SGD", "EUR", "JPY"):
+        if old_cfg.get("fx_rates_idr", {}).get(code) != new_cfg.get("fx_rates_idr", {}).get(code):
+            parts.append(f"FX {code}={format_rupiah(new_cfg['fx_rates_idr'][code])}")
+    return (", ".join(parts) if parts else "Tanpa perubahan nilai")[:120]
+
+
+def update_tier_config(
+    session_token: Optional[str],
+    raw_config: dict,
+    reason_override: str = "",
+) -> Tuple[bool, str, dict]:
+    """
+    Simpan konfigurasi tier dinamis (admin-only, validasi ketat, forward-only).
+    Tidak mengubah riwayat transaksi, saldo, cashback lama, atau tanggal grace period yang sedang aktif.
+    """
+    admin = _require_bank_admin(session_token)
+    ok, err, clean_cfg = validate_tier_config(raw_config)
+    if not ok:
+        return False, err, get_tier_config()
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        old_cfg = sanitize_tier_config(ledger.get("tier_config"))
+        ledger["tier_config"] = clean_cfg
+        summary = (reason_override or "").strip()[:120] or _summarize_tier_config_changes(old_cfg, clean_cfg)
+        _append_admin_audit_unlocked(ledger, {
+            "action": "TIER_CONFIG_UPDATE",
+            "admin": admin["username"],
+            "target_username": "-",
+            "old_tier": "-",
+            "new_tier": "-",
+            "mode": "CONFIG",
+            "expires_at": None,
+            "reason": summary,
+        })
+        _save_ledger_unlocked(ledger)
+        saved = sanitize_tier_config(ledger["tier_config"])
+
+    return (
+        True,
+        "Konfigurasi parameter tier berhasil diperbarui (berlaku ke depan tanpa mengubah riwayat lama). "
+        f"Perubahan: **{summary}**.",
+        saved,
+    )
+
+
+def reset_tier_config_to_default(session_token: Optional[str]) -> Tuple[bool, str, dict]:
+    """Kembalikan seluruh parameter tier & kurs FX ke nilai default (tercatat di log audit)."""
+    return update_tier_config(
+        session_token,
+        DEFAULT_TIER_CONFIG,
+        reason_override="Reset konfigurasi tier ke nilai default",
+    )
+
+
+# ═══════════════════════════════════════════════════════════════
+# KONTRAK PAYMENT GATEWAY (dipanggil oleh billing.py & main.py)
+# ═══════════════════════════════════════════════════════════════
+
+def gateway_get_tax_info() -> dict:
+    """Informasi tarif pajak, biaya & cashback tier publik (read-only) untuk merchant/pengunjung."""
+    settings = get_bank_settings()
+    tcfg = get_tier_config()
+    return {
+        "subscription_tax_pct": float(settings.get("subscription_tax_pct", 11.0)),
+        "transfer_fee_rp": int(settings.get("transfer_fee_rp", 2500)),
+        "transfer_tax_pct": float(settings.get("transfer_tax_pct", 0.0)),
+        "allow_bank_registration": bool(settings.get("allow_bank_registration", True)),
+        "cashback_rate_pct": dict(tcfg.get("cashback_rate_pct", {})),
+    }
+
+
+def gateway_validate_merchant_account(identifier: str) -> dict:
+    raw = (identifier or "").strip()
+    if not raw:
+        return {
+            "valid": False,
+            "reason": "Rekening merchant belum ditautkan oleh Admin /app.",
+            "username": "",
+            "account_number": "",
+            "display_name": "",
+            "blocked": False,
+        }
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        rec = _find_user_by_identifier_unlocked(users_data, raw)
+        if not rec:
+            return {
+                "valid": False,
+                "reason": f"Rekening bank `{raw}` tidak ditemukan di Celeste Bank.",
+                "username": "",
+                "account_number": "",
+                "display_name": "",
+                "blocked": False,
+            }
+        if rec.get("role") == "bank_admin":
+            return {
+                "valid": False,
+                "reason": "Rekening Admin Bank tidak dapat ditautkan sebagai rekening merchant. Buat akun nasabah biasa di Celeste Bank (/bank/) untuk menampung dana langganan.",
+                "username": rec["username"],
+                "account_number": rec["account_number"],
+                "display_name": rec.get("display_name", rec["username"]),
+                "blocked": False,
+            }
+        if rec.get("blocked"):
+            return {
+                "valid": False,
+                "reason": f"Rekening bank `{rec['username']}` ({rec['account_number']}) sedang diblokir oleh Otoritas Bank.",
+                "username": rec["username"],
+                "account_number": rec["account_number"],
+                "display_name": rec.get("display_name", rec["username"]),
+                "blocked": True,
+            }
+        return {
+            "valid": True,
+            "reason": "",
+            "username": rec["username"],
+            "account_number": rec["account_number"],
+            "display_name": rec.get("display_name", rec["username"]),
+            "blocked": False,
+        }
+
+
+def _find_card_owner_unlocked(ledger: dict, card_digits16: str) -> Tuple[Optional[str], Optional[dict]]:
+    for uname, acc in ledger.get("accounts", {}).items():
+        if not isinstance(acc, dict):
+            continue
+        card = acc.get("card")
+        if not isinstance(card, dict):
+            continue
+        enc_num = card.get("card_number_enc")
+        if not enc_num:
+            continue
+        decrypted = _decrypt_demo_field(enc_num)
+        if decrypted and len(decrypted) == 16 and hmac.compare_digest(card_digits16, decrypted):
+            return uname, card
+    return None, None
+
+
+def gateway_initiate_payment(
+    card_number: str,
+    expiry: str,
+    cvv: str,
+    base_amount_rp: int,
+    merchant_identifier: str,
+    description: str,
+    require_otp: bool = True,
+) -> Tuple[bool, str, Optional[dict], Optional[dict]]:
+    """
+    Gateway pembayaran kartu untuk merchant eksternal (seperti AI Studio /app).
+    - Mencari pemilik kartu di buku besar Celeste Bank (independen dari username /app).
+    - Memvalidasi status blokir & peran (bank_admin tidak dapat menjadi merchant/pembayar).
+    - Skema pajak tax-exclusive (ditanggung pembeli):
+      pembayar terdebit (base + tax_rp), Kas Bank menerima tax_rp, merchant menerima penuh base.
+    """
+    digits = re.sub(r"[\s-]+", "", card_number or "")
+    if not digits.isdigit() or len(digits) != 16:
+        return False, "Nomor kartu debit harus tepat 16 digit angka.", None, None
+    if not digits.startswith("9999"):
+        return False, "Demi keamanan simulasi, gunakan kartu fiktif Celeste Bank yang diawali 9999.", None, None
+    ok_exp, exp_or_err = _validate_expiry_str(expiry, check_not_expired=True)
+    if not ok_exp:
+        return False, exp_or_err, None, None
+    cvv_clean = (cvv or "").strip()
+    if not cvv_clean.isdigit() or len(cvv_clean) != 3:
+        return False, "CVV simulasi harus tepat 3 digit angka.", None, None
+
+    base = int(base_amount_rp)
+    if base < 0:
+        return False, "Nominal tagihan tidak valid.", None, None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        merchant_rec = _find_user_by_identifier_unlocked(users_data, merchant_identifier)
+        if not merchant_rec:
+            return False, "Rekening tujuan merchant belum ditautkan atau tidak ditemukan di Celeste Bank.", None, None
+        if merchant_rec.get("role") == "bank_admin":
+            return False, "Rekening Admin Bank tidak dapat ditautkan sebagai rekening merchant. Gunakan akun nasabah biasa di Celeste Bank (/bank/).", None, None
+        if merchant_rec.get("blocked"):
+            return False, "Pembayaran sementara tidak tersedia: rekening merchant sedang diblokir oleh Otoritas Bank.", None, None
+        merchant_uname = merchant_rec["username"]
+
+        ledger = _load_ledger_unlocked()
+        _cleanup_intents_unlocked(ledger)
+
+        payer_uname, card = _find_card_owner_unlocked(ledger, digits)
+        if not payer_uname or not isinstance(card, dict):
+            return False, "Nomor kartu debit tidak ditemukan atau belum diterbitkan di Celeste Bank (/bank/).", None, None
+
+        payer_rec = users_data["users"].get(payer_uname)
+        if not isinstance(payer_rec, dict):
+            return False, "Akun pemilik kartu tidak valid di Celeste Bank.", None, None
+        if payer_rec.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak dapat digunakan untuk transaksi kartu.", None, None
+        if payer_rec.get("blocked"):
+            return False, f"Transaksi ditolak: {_blocked_message(payer_rec)}", None, None
+
+        if str(card.get("expiry", "")).strip() != exp_or_err:
+            return False, "Tanggal kedaluwarsa (MM/YY) kartu tidak cocok.", None, None
+        if not _verify_secret(cvv_clean, card.get("cvv_salt", ""), card.get("cvv_hash", "")):
+            return False, "CVV kartu tidak cocok.", None, None
+
+        tax_pct = float(ledger["settings"].get("subscription_tax_pct", 11.0))
+        tax_rp = _compute_tax_rp(base, tax_pct)
+        total_charged_rp = base + tax_rp
+        card_last4 = str(card.get("last4", "0000"))
+
+        payer_acc, _ = _ensure_account_unlocked(ledger, payer_uname)
+        payer_bal = int(payer_acc.get("balance_rp", 0))
+        if payer_bal < total_charged_rp:
+            return (
+                False,
+                f"Saldo rekening Celeste Bank pemilik kartu tidak cukup "
+                f"({format_rupiah(payer_bal)} / butuh {format_rupiah(total_charged_rp)}: "
+                f"harga {format_rupiah(base)} + pajak {format_rupiah(tax_rp)}).",
+                None,
+                None,
+            )
+
+        if require_otp:
+            # Batalkan intent pending sebelumnya milik pembayar agar OTP tetap jelas
+            for prev in ledger["payment_intents"].values():
+                if isinstance(prev, dict) and prev.get("payer_username") == payer_uname and prev.get("status") == "pending":
+                    prev["status"] = "cancelled"
+                    _mark_otp_status_unlocked(payer_acc, prev.get("otp_id"), "expired")
+
+            tcfg = ledger.get("tier_config")
+            payer_eval = _eval_customer_tier(payer_acc, record_snapshot=False, tier_config=tcfg)
+            cb_rate, est_cb_rp = calculate_purchase_cashback(
+                payer_eval["tier_id"], base, tx_category="subscription", tier_config=tcfg
+            )
+            cb_pct = round(cb_rate * 100.0, 2)
+            cb_otp_note = (
+                f" • Estimasi Cashback {payer_eval['tier_label']} {cb_pct:g}%: +{format_rupiah(est_cb_rp)}"
+                if est_cb_rp > 0
+                else ""
+            )
+
+            now = datetime.now()
+            intent_id = f"BPI-{secrets.token_hex(4).upper()}"
+            expires_at = (now + timedelta(seconds=OTP_TTL_SECONDS)).isoformat(timespec="seconds")
+            otp_msg = _push_otp_unlocked(
+                payer_acc,
+                title="OTP Otorisasi Pembayaran Merchant",
+                context=(
+                    f"{description} • Harga {format_rupiah(base)} + Pajak {tax_pct:g}% ({format_rupiah(tax_rp)}) "
+                    f"= Total {format_rupiah(total_charged_rp)}{cb_otp_note} • "
+                    f"Kartu •••• {card_last4} • ID: {intent_id}. Berlaku 5 menit."
+                ),
+                ttl_seconds=OTP_TTL_SECONDS,
+            )
+            otp_salt, otp_hash = _hash_secret(otp_msg["code"])
+            intent = {
+                "intent_id": intent_id,
+                "payer_username": payer_uname,
+                "payer_tier": payer_eval["tier_id"],
+                "payer_tier_label": payer_eval["tier_label"],
+                "estimated_cashback_rate_pct": cb_pct,
+                "estimated_cashback_rp": int(est_cb_rp),
+                "merchant_username": merchant_uname,
+                "merchant_account_number": merchant_rec["account_number"],
+                "base_amount_rp": base,
+                "tax_pct": tax_pct,
+                "tax_rp": tax_rp,
+                "total_charged_rp": total_charged_rp,
+                "merchant_amount_rp": base,
+                "gross_amount_rp": total_charged_rp,
+                "net_merchant_rp": base,
+                "card_last4": card_last4,
+                "description": (description or "Pembayaran Merchant")[:80],
+                "otp_id": otp_msg["id"],
+                "otp_salt": otp_salt,
+                "otp_hash": otp_hash,
+                "attempts_left": OTP_MAX_ATTEMPTS,
+                "created_at": now.isoformat(timespec="seconds"),
+                "expires_at": expires_at,
+                "status": "pending",
+            }
+            ledger["payment_intents"][intent_id] = intent
+            _save_ledger_unlocked(ledger)
+            return (
+                True,
+                f"Kode OTP 6 digit telah dikirim ke **Kotak Masuk Celeste Bank** pemilik kartu (**{payer_uname}**). "
+                f"Berlaku 5 menit (ID Gateway: `{intent_id}`).",
+                _public_intent(intent),
+                None,
+            )
+
+        payment_record = _execute_three_way_settlement_unlocked(
+            ledger=ledger,
+            payer_username=payer_uname,
+            merchant_username=merchant_uname,
+            base_amount_rp=base,
+            tax_pct=tax_pct,
+            tax_rp=tax_rp,
+            total_charged_rp=total_charged_rp,
+            card_last4=card_last4,
+            description=description,
+        )
+        _save_ledger_unlocked(ledger)
+        return (
+            True,
+            f"Pembayaran berhasil diproses Celeste Bank (`{payment_record['payment_id']}`).",
+            None,
+            payment_record,
+        )
+
+
+def gateway_confirm_payment(intent_id: str, otp_code: str) -> Tuple[bool, str, Optional[dict]]:
+    iid = (intent_id or "").strip()
+    otp_clean = re.sub(r"\s+", "", otp_code or "")
+    if not iid:
+        return False, "ID transaksi gateway tidak ditemukan.", None
+    if not otp_clean.isdigit() or len(otp_clean) != 6:
+        return False, "Kode OTP harus berupa 6 digit angka.", None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        _cleanup_intents_unlocked(ledger)
+
+        intent = ledger["payment_intents"].get(iid)
+        if not isinstance(intent, dict):
+            return False, "Transaksi gateway tidak ditemukan.", None
+        if intent.get("status") != "pending":
+            return False, f"Transaksi tidak lagi aktif (status: {intent.get('status')}).", None
+
+        payer_uname = intent["payer_username"]
+        merchant_uname = intent["merchant_username"]
+        payer_rec = users_data["users"].get(payer_uname)
+        merchant_rec = users_data["users"].get(merchant_uname)
+        payer_acc, _ = _ensure_account_unlocked(ledger, payer_uname)
+
+        if not isinstance(payer_rec, dict) or payer_rec.get("role") == "bank_admin" or payer_rec.get("blocked"):
+            intent["status"] = "cancelled"
+            _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "expired")
+            _save_ledger_unlocked(ledger)
+            return False, "Transaksi dibatalkan: akun pemilik kartu tidak valid atau sedang diblokir oleh Otoritas Bank.", None
+
+        if not isinstance(merchant_rec, dict) or merchant_rec.get("role") == "bank_admin" or merchant_rec.get("blocked"):
+            intent["status"] = "cancelled"
+            _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "expired")
+            _save_ledger_unlocked(ledger)
+            return False, "Transaksi dibatalkan: rekening merchant tidak valid atau sedang diblokir oleh Otoritas Bank.", None
+
+        if not _verify_secret(otp_clean, intent.get("otp_salt", ""), intent.get("otp_hash", "")):
+            left = max(0, int(intent.get("attempts_left", 1)) - 1)
+            intent["attempts_left"] = left
+            if left <= 0:
+                intent["status"] = "failed"
+                _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "expired")
+                _save_ledger_unlocked(ledger)
+                return False, "OTP salah 3 kali. Transaksi dibatalkan, silakan ulangi dari awal.", None
+            _save_ledger_unlocked(ledger)
+            return False, f"Kode OTP salah. Sisa percobaan: **{left}**.", None
+
+        base_rp = int(intent.get("base_amount_rp", intent.get("net_merchant_rp", intent.get("gross_amount_rp", 0))))
+        tax_rp = int(intent.get("tax_rp", 0))
+        total_charged_rp = int(intent.get("total_charged_rp", intent.get("gross_amount_rp", base_rp + tax_rp)))
+
+        payer_bal = int(payer_acc.get("balance_rp", 0))
+        if payer_bal < total_charged_rp:
+            intent["status"] = "failed"
+            _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "expired")
+            _save_ledger_unlocked(ledger)
+            return (
+                False,
+                f"Saldo pemilik kartu ({format_rupiah(payer_bal)}) tidak cukup untuk total tagihan "
+                f"{format_rupiah(total_charged_rp)} (harga {format_rupiah(base_rp)} + pajak {format_rupiah(tax_rp)}).",
+                None,
+            )
+
+        payment_record = _execute_three_way_settlement_unlocked(
+            ledger=ledger,
+            payer_username=payer_uname,
+            merchant_username=merchant_uname,
+            base_amount_rp=base_rp,
+            tax_pct=float(intent["tax_pct"]),
+            tax_rp=tax_rp,
+            total_charged_rp=total_charged_rp,
+            card_last4=str(intent.get("card_last4", "0000")),
+            description=str(intent.get("description", "Pembayaran Merchant")),
+            intent_id=iid,
+        )
+        intent["status"] = "completed"
+        _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "used")
+        _save_ledger_unlocked(ledger)
+
+    return True, f"Pembayaran berhasil diproses (`{payment_record['payment_id']}`).", payment_record
+
+
+def gateway_cancel_payment(intent_id: str) -> Tuple[bool, str]:
+    iid = (intent_id or "").strip()
+    if not iid:
+        return False, "ID transaksi gateway kosong."
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        intent = ledger["payment_intents"].get(iid)
+        if not isinstance(intent, dict):
+            return False, "Transaksi gateway tidak ditemukan."
+        if intent.get("status") != "pending":
+            return False, f"Transaksi sudah berstatus '{intent.get('status')}'."
+        intent["status"] = "cancelled"
+        payer_acc = ledger["accounts"].get(intent.get("payer_username", ""))
+        if payer_acc:
+            _mark_otp_status_unlocked(payer_acc, intent.get("otp_id"), "expired")
+        _save_ledger_unlocked(ledger)
+    return True, f"Transaksi gateway `{iid}` dibatalkan."
+
+
+def gateway_refund_payment(payment_id: str, reason: str = "Refund merchant") -> Tuple[bool, str]:
+    """Kembalikan settlement 3-arah secara atomik bila aktivasi merchant gagal."""
+    pid = (payment_id or "").strip()
+    if not pid:
+        return False, "ID pembayaran kosong."
+    clean_reason = (reason or "Refund merchant").strip()[:80]
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        target = None
+        for p in ledger.get("payments", []):
+            if isinstance(p, dict) and p.get("payment_id") == pid:
+                target = p
+                break
+        if not target:
+            return False, f"Pembayaran `{pid}` tidak ditemukan."
+        if target.get("status") == "REFUNDED":
+            return False, f"Pembayaran `{pid}` sudah pernah direfund."
+
+        payer_uname = target["payer_username"]
+        merchant_uname = target["merchant_username"]
+        merchant_amt = int(target.get("merchant_amount_rp", target.get("net_merchant_rp", 0)))
+        tax = int(target.get("tax_rp", 0))
+        total_charged = int(target.get("total_charged_rp", target.get("gross_amount_rp", merchant_amt + tax)))
+
+        merchant_acc, _ = _ensure_account_unlocked(ledger, merchant_uname)
+        payer_acc, _ = _ensure_account_unlocked(ledger, payer_uname)
+
+        # Validasi kecukupan saldo sebelum mutasi agar saldo tidak pernah menjadi negatif.
+        merchant_bal = int(merchant_acc.get("balance_rp", 0))
+        payer_bal = int(payer_acc.get("balance_rp", 0))
+        treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0))
+        applied_cb = (
+            payer_acc.get("benefit_usage", {})
+            .get("applied_benefits", {})
+            .get(f"cashback:{pid}")
+        )
+        expected_cb_rp = (
+            max(0, int(applied_cb.get("cashback_rp", 0)))
+            if isinstance(applied_cb, dict) and applied_cb.get("status") == "APPLIED"
+            else 0
+        )
+        payer_projected_before_cb = (
+            payer_bal
+            - (merchant_amt if payer_uname == merchant_uname else 0)
+            + total_charged
+        )
+
+        issues: List[str] = []
+        if merchant_amt > 0 and merchant_bal < merchant_amt:
+            issues.append(
+                f"saldo merchant `{merchant_uname}` tidak cukup ({format_rupiah(merchant_bal)} / butuh {format_rupiah(merchant_amt)})"
+            )
+        if tax > 0 and treasury_bal < tax:
+            issues.append(
+                f"saldo Kas Bank tidak cukup untuk reversal pajak ({format_rupiah(treasury_bal)} / butuh {format_rupiah(tax)})"
+            )
+        if expected_cb_rp > 0 and payer_projected_before_cb < expected_cb_rp:
+            issues.append(
+                f"saldo proyeksi pembayar `{payer_uname}` tidak cukup untuk reversal cashback "
+                f"({format_rupiah(payer_projected_before_cb)} / butuh {format_rupiah(expected_cb_rp)})"
+            )
+
+        if issues:
+            target["needs_reconciliation"] = True
+            target["refund_reconciliation"] = {
+                "recorded_at": datetime.now().isoformat(timespec="seconds"),
+                "reason": clean_reason,
+                "issues": issues,
+                "merchant_balance_rp": merchant_bal,
+                "merchant_required_rp": merchant_amt,
+                "payer_balance_rp": payer_bal,
+                "cashback_reversal_required_rp": expected_cb_rp,
+                "treasury_balance_rp": treasury_bal,
+                "tax_required_rp": tax,
+            }
+            _append_admin_audit_unlocked(ledger, {
+                "action": "REFUND_RECONCILIATION_REQUIRED",
+                "admin": "system",
+                "target_username": merchant_uname,
+                "old_tier": "-",
+                "new_tier": "-",
+                "mode": "RECONCILIATION",
+                "expires_at": None,
+                "reason": f"Refund {pid} ditahan: {'; '.join(issues)}"[:120],
+            })
+            _save_ledger_unlocked(ledger)
+            return False, "Refund ditahan untuk rekonsiliasi Admin Bank agar saldo tidak minus: " + "; ".join(issues)
+
+        merchant_acc["balance_rp"] = merchant_bal - merchant_amt
+        _append_mutation(merchant_acc, "REFUND_OUT", f"Reversal {pid}: {clean_reason}", -merchant_amt)
+
+        if tax > 0:
+            _append_treasury_mutation(ledger, "REFUND_PAJAK", f"Reversal pajak {pid}: {clean_reason}", -tax)
+
+        payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) + total_charged
+        _append_mutation(payer_acc, "REFUND", f"Refund {pid}: {clean_reason}", total_charged)
+
+        rev_ok, rev_cb_rp, _ = reverse_purchase_cashback(payer_acc, pid, clean_reason)
+        if rev_ok and rev_cb_rp > 0:
+            payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) - rev_cb_rp
+            _append_mutation(payer_acc, "CASHBACK_REVERSAL", f"Pembatalan cashback {pid}: {clean_reason}", -rev_cb_rp)
+            ledger["promo_cashback_total_rp"] = max(0, int(ledger.get("promo_cashback_total_rp", 0)) - rev_cb_rp)
+            target["cashback_reversed_rp"] = int(rev_cb_rp)
+
+        tcfg = ledger.get("tier_config")
+        _eval_customer_tier(payer_acc, tier_config=tcfg)
+        _eval_customer_tier(merchant_acc, tier_config=tcfg)
+
+        refunded_at = datetime.now().isoformat(timespec="seconds")
+        target["status"] = "REFUNDED"
+        target["refund_reason"] = clean_reason
+        target["refunded_at"] = refunded_at
+        if target.get("needs_reconciliation"):
+            target["needs_reconciliation"] = False
+            if isinstance(target.get("refund_reconciliation"), dict):
+                target["refund_reconciliation"]["reconciled_at"] = refunded_at
+        _save_ledger_unlocked(ledger)
+
+    return True, f"Refund `{pid}` sebesar {format_rupiah(total_charged)} berhasil diproses."
+
+
+# ═══════════════════════════════════════════════════════════════
+# GATEWAY KARTU DEBIT UNTUK PORTAL KERJA (/work/)
+# ═══════════════════════════════════════════════════════════════
+
+def _card_fingerprint(card: dict) -> str:
+    raw = (
+        f"{card.get('last4', '')}|{card.get('expiry', '')}|"
+        f"{card.get('cvv_hash', '')}|{card.get('created_at', '')}"
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _validate_card_binding_unlocked(
+    users_data: dict,
+    ledger: dict,
+    bank_username: str,
+    card_fingerprint: str,
+) -> Tuple[bool, str, Optional[dict], Optional[dict]]:
+    uname = _normalize_username(bank_username)
+    rec = users_data.get("users", {}).get(uname)
+    if not isinstance(rec, dict):
+        return False, "Akun pemilik kartu tidak ditemukan di Celeste Bank.", None, None
+    if rec.get("role") == "bank_admin":
+        return False, "Akun Admin Bank tidak dapat digunakan pada Portal Kerja nasabah.", None, None
+    if rec.get("blocked"):
+        return False, f"Akses ditolak: {_blocked_message(rec)}", None, None
+
+    acc, _ = _ensure_account_unlocked(ledger, uname)
+    card = acc.get("card")
+    if not isinstance(card, dict):
+        return False, "Kartu debit virtual sudah tidak aktif atau belum diterbitkan di Celeste Bank (/bank/). Silakan verifikasi ulang kartu Anda.", None, None
+
+    ok_exp, _ = _validate_expiry_str(card.get("expiry", ""), check_not_expired=True)
+    if not ok_exp:
+        return False, "Masa berlaku kartu debit Anda telah kedaluwarsa. Perbarui kartu di Celeste Bank (/bank/).", None, None
+
+    expected_fp = _card_fingerprint(card)
+    if not card_fingerprint or not hmac.compare_digest(expected_fp, str(card_fingerprint)):
+        return False, "Kartu debit Anda telah diganti atau diterbitkan ulang di Celeste Bank (/bank/). Silakan verifikasi ulang dengan kartu terbaru.", None, None
+
+    return True, "", rec, acc
+
+
+def gateway_verify_debit_card(
+    card_number: str,
+    expiry: str,
+    cvv: str,
+) -> Tuple[bool, str, Optional[dict]]:
+    """Verifikasi kartu debit virtual Celeste Bank untuk login Portal Kerja (/work/)."""
+    digits = re.sub(r"[\s-]+", "", card_number or "")
+    if not digits.isdigit() or len(digits) != 16:
+        return False, "Nomor kartu debit harus tepat 16 digit angka.", None
+    if not digits.startswith("9999"):
+        return False, "Demi keamanan simulasi, gunakan kartu fiktif Celeste Bank yang diawali 9999.", None
+    ok_exp, exp_or_err = _validate_expiry_str(expiry, check_not_expired=True)
+    if not ok_exp:
+        return False, exp_or_err, None
+    cvv_clean = (cvv or "").strip()
+    if not cvv_clean.isdigit() or len(cvv_clean) != 3:
+        return False, "CVV simulasi harus tepat 3 digit angka.", None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        uname, card = _find_card_owner_unlocked(ledger, digits)
+        if not uname or not isinstance(card, dict):
+            return False, "Nomor kartu debit tidak ditemukan atau belum diterbitkan di Celeste Bank (/bank/).", None
+
+        rec = users_data.get("users", {}).get(uname)
+        if not isinstance(rec, dict):
+            return False, "Akun pemilik kartu tidak valid di Celeste Bank.", None
+        if rec.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak dapat digunakan pada Portal Kerja nasabah.", None
+        if rec.get("blocked"):
+            return False, f"Akses ditolak: {_blocked_message(rec)}", None
+
+        if str(card.get("expiry", "")).strip() != exp_or_err:
+            return False, "Tanggal kedaluwarsa (MM/YY) kartu tidak cocok.", None
+        if not _verify_secret(cvv_clean, card.get("cvv_salt", ""), card.get("cvv_hash", "")):
+            return False, "CVV kartu tidak cocok.", None
+
+        acc, changed = _ensure_account_unlocked(ledger, uname)
+        if changed:
+            _save_ledger_unlocked(ledger)
+
+        return True, "Kartu debit terverifikasi.", {
+            "bank_username": uname,
+            "account_number": rec.get("account_number", "-"),
+            "display_name": rec.get("display_name") or uname,
+            "holder_name": card.get("holder_name") or uname.upper(),
+            "card_last4": str(card.get("last4", "0000")),
+            "card_expiry": str(card.get("expiry", "")),
+            "card_fingerprint": _card_fingerprint(card),
+            "balance_rp": int(acc.get("balance_rp", 0)),
+        }
+
+
+def gateway_check_card_binding(
+    bank_username: str,
+    card_fingerprint: str,
+) -> Tuple[bool, str, Optional[dict]]:
+    """Validasi ulang keterikatan kartu debit & status rekening untuk sesi Portal Kerja."""
+    today_prefix = date.today().isoformat()
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked(strict=True)
+        ok, err, rec, acc = _validate_card_binding_unlocked(
+            users_data, ledger, bank_username, card_fingerprint
+        )
+        if not ok or rec is None or acc is None:
+            return False, err, None
+
+        card = acc["card"]
+        mutations = list(acc.get("mutations", []))
+        earned_today = sum(
+            int(m.get("amount_rp", 0))
+            for m in mutations
+            if int(m.get("amount_rp", 0)) > 0 and str(m.get("time", "")).startswith(today_prefix)
+        )
+        uname = rec["username"]
+        return True, "", {
+            "bank_username": uname,
+            "account_number": rec.get("account_number", "-"),
+            "display_name": rec.get("display_name") or uname,
+            "holder_name": card.get("holder_name") or uname.upper(),
+            "card_last4": str(card.get("last4", "0000")),
+            "card_expiry": str(card.get("expiry", "")),
+            "card_fingerprint": _card_fingerprint(card),
+            "balance_rp": int(acc.get("balance_rp", 0)),
+            "earned_today_rp": earned_today,
+        }
+
+
+def gateway_credit_work_reward(
+    bank_username: str,
+    card_fingerprint: str,
+    amount_rp: int,
+    tx_type: str,
+    description: str,
+) -> Tuple[bool, str, Optional[int]]:
+    """Kreditkan upah kerja / bonus misi / kemenangan slot tiket secara atomik ke rekening bank."""
+    amt = int(amount_rp)
+    if amt <= 0:
+        return False, "Nominal kredit harus lebih dari Rp 0.", None
+    clean_type = (tx_type or "MISI_KERJA").strip().upper()[:24]
+    clean_desc = (description or "Pendapatan Portal Kerja").strip()[:90]
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        ok, err, _rec, acc = _validate_card_binding_unlocked(
+            users_data, ledger, bank_username, card_fingerprint
+        )
+        if not ok or acc is None:
+            return False, err, None
+
+        acc["balance_rp"] = int(acc.get("balance_rp", 0)) + amt
+        _append_mutation(acc, clean_type, clean_desc, amt)
+        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+        return True, "", int(acc["balance_rp"])
+
+
+def gateway_execute_slot_wager(
+    bank_username: str,
+    card_fingerprint: str,
+    bet_rp: int,
+    payout_rp: int,
+    bet_desc: str,
+    win_desc: str,
+) -> Tuple[bool, str, Optional[int]]:
+    """Eksekusi taruhan & hadiah Slot Mini secara atomik dalam satu kunci ledger."""
+    bet = int(bet_rp)
+    payout = int(payout_rp)
+    if bet <= 0:
+        return False, "Nominal taruhan harus lebih dari Rp 0.", None
+    if payout < 0:
+        return False, "Nominal hadiah tidak valid.", None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        ok, err, _rec, acc = _validate_card_binding_unlocked(
+            users_data, ledger, bank_username, card_fingerprint
+        )
+        if not ok or acc is None:
+            return False, err, None
+
+        current_bal = int(acc.get("balance_rp", 0))
+        if current_bal < bet:
+            return (
+                False,
+                f"Saldo rekening Celeste Bank tidak cukup ({format_rupiah(current_bal)} / butuh {format_rupiah(bet)}).",
+                None,
+            )
+
+        acc["balance_rp"] = current_bal - bet
+        _append_mutation(acc, "SLOT_BET", (bet_desc or "Taruhan Slot Mini").strip()[:90], -bet)
+        if payout > 0:
+            acc["balance_rp"] = int(acc["balance_rp"]) + payout
+            _append_mutation(acc, "SLOT_WIN", (win_desc or "Hadiah Slot Mini").strip()[:90], payout)
+
+        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+        return True, "", int(acc["balance_rp"])
