@@ -23,6 +23,10 @@ class WorkPortalV2Tests(unittest.TestCase):
         self.work = fixture.work
         sys.modules["config"].ENABLE_LAN = False
         sys.modules.pop("work_portal", None)
+        # Reimporting IPython under the isolated module fixture can race on Python 3.10.
+        colab = patch.object(gradio.utils, "colab_check", return_value=False)
+        colab.start()
+        self.addCleanup(colab.stop)
         self.portal = importlib.import_module("work_portal")
         self.state = SessionState(self.portal.work_demo)
 
@@ -33,10 +37,10 @@ class WorkPortalV2Tests(unittest.TestCase):
     def transition_value(self, result, component):
         return self.output(self.portal.transition_outputs, result, component)
 
-    def run_event(self, handler, inputs):
+    def run_event(self, handler, inputs, *, event_data=None):
         demo = self.portal.work_demo
         event = next(fn for fn in demo.fns.values() if fn.fn is handler)
-        response = asyncio.run(demo.process_api(event, inputs, state=self.state))
+        response = asyncio.run(demo.process_api(event, inputs, state=self.state, event_data=event_data))
         self.assertEqual(len(response["data"]), len(event.outputs))
         return response["data"]
 
@@ -227,6 +231,211 @@ class WorkPortalV2Tests(unittest.TestCase):
         html = p._render_batch_html({**snap, "batch_challenge": fallback})
         self.assertIn("&lt;synthetic&gt;", html)
         self.assertNotIn("<synthetic>", html)
+
+    def test_admin_coin_adjustment_requires_confirmation_and_updates_audit(self):
+        p = self.portal
+        self.fixture.worker()
+        admin = self.fixture.admin()
+        boot = self.run_event(p.handle_boot, [admin, None, None])
+        choices = self.transition_value(boot, p.adm_coin_target)["choices"]
+        self.assertEqual([choice[1] for choice in choices], ["alice"])
+        self.assertEqual(self.transition_value(boot, p.adm_coin_confirmation), "")
+
+        events = {fn.fn: fn for fn in p.work_demo.fns.values() if fn.fn}
+        self.assertEqual(events[p.handle_admin_preview_coin_adjustment].targets, [(p.adm_coin_submit._id, "click")])
+        self.assertEqual(events[p.handle_admin_cancel_coin_adjustment].targets, [(p.adm_coin_confirmation._id, "click")])
+        self.assertEqual(events[p.handle_admin_adjust_coin].targets, [(p.adm_coin_confirmation._id, "submit")])
+
+        preview_inputs = [None, "alice", "Tambah", "12", "Bonus"]
+        confirm_inputs = [None, None, "", None]
+        with patch.object(p, "admin_adjust_coin_balance", wraps=self.work.admin_adjust_coin_balance) as adjust:
+            dialog, _, status = self.run_event(p.handle_admin_preview_coin_adjustment, preview_inputs)
+            self.assertEqual(status, "")
+            self.assertIn("<dialog", dialog)
+            self.assertIn("Batal", dialog)
+            self.assertIn("Tetap Kirim Coin", dialog)
+            self.assertEqual(self.fixture.profile()["celeste_coin"], 25)
+            self.assertEqual(self.run_event(p.handle_admin_cancel_coin_adjustment, [None]), ["", None])
+            self.assertIsNone(self.state[p.adm_coin_pending._id])
+            self.run_event(p.handle_admin_adjust_coin, confirm_inputs)
+            adjust.assert_not_called()
+            self.assertEqual(self.fixture.profile()["celeste_coin"], 25)
+
+            self.run_event(p.handle_admin_preview_coin_adjustment, preview_inputs)
+            result = self.run_event(p.handle_admin_adjust_coin, confirm_inputs)
+            self.run_event(p.handle_admin_adjust_coin, confirm_inputs)
+            adjust.assert_called_once_with(admin, "alice", "Tambah", 12, "Bonus")
+
+        components = events[p.handle_admin_adjust_coin].outputs
+        self.assertIn("Saldo sebelum 25 Coin, saldo sesudah 37 Coin.", self.output(components, result, p.adm_coin_status))
+        history = self.output(components, result, p.adm_coin_history)["data"]
+        self.assertEqual(history[0][1:], ["alice", "work_admin", "+12 Coin", "Bonus", "37 Coin"])
+        audit = self.output(components, result, p.work_admin_audit_table)["data"]
+        self.assertEqual(audit[0][1:3], ["alice", "admin_adjust"])
+        for component in (p.adm_coin_amount, p.adm_coin_reason, p.adm_coin_confirmation):
+            self.assertEqual(self.output(components, result, component), "")
+        self.assertIsNone(self.state[p.adm_coin_pending._id])
+        self.assertEqual(self.fixture.profile()["celeste_coin"], 37)
+
+    def test_invalid_adjustment_input_does_not_open_confirmation(self):
+        p = self.portal
+        self.fixture.worker()
+        self.run_event(p.handle_boot, [self.fixture.admin(), None, None])
+        cases = [
+            (None, "Tambah", "12", "Bonus", "Pilih pekerja"),
+            ("alice", "Lainnya", "12", "Bonus", "Pilih pekerja"),
+            ("alice", "Tambah", "12", "   ", "wajib diisi"),
+            ("alice", "Kurang", "1.5", "Koreksi", "bilangan bulat positif"),
+            ("alice", "Tambah", "0", "Bonus", "bilangan bulat positif"),
+        ]
+        with patch.object(p, "preview_admin_coin_adjustment") as preview:
+            for target, action, amount, reason, expected in cases:
+                with self.subTest(target=target, action=action, amount=amount, reason=reason):
+                    dialog, _, status = self.run_event(
+                        p.handle_admin_preview_coin_adjustment, [None, target, action, amount, reason],
+                    )
+                    self.assertEqual(dialog, "")
+                    self.assertIsNone(self.state[p.adm_coin_pending._id])
+                    self.assertIn(expected, status)
+            preview.assert_not_called()
+        self.assertEqual(self.fixture.profile()["celeste_coin"], 25)
+
+    def test_monetary_advisory_displays_metrics_without_gating_adjustment(self):
+        p = self.portal
+        self.fixture.inbox_workers()
+        self.run_event(p.handle_boot, [self.fixture.admin(), None, None])
+        dialog, _, _ = self.run_event(p.handle_admin_preview_coin_adjustment, [None, "alice", "Tambah", "25", "Insentif"])
+        for snippet in (
+            'cw-coin-risk critical', "KRITIS · +50,00%", "Suplai Beredar", "50 → 75 Coin",
+            "Nilai Buku", "+Rp 25.000", "Porsi Target", "50,00% → 66,67%",
+            "Advisory saja — tidak membatasi eksekusi admin.", "potongan 10%",
+        ):
+            self.assertIn(snippet, dialog)
+        self.run_event(p.handle_admin_cancel_coin_adjustment, [None])
+
+        dialog, _, _ = self.run_event(p.handle_admin_preview_coin_adjustment, [None, "bob", "Kurang", "5", "Koreksi"])
+        self.assertIn('cw-coin-risk neutral', dialog)
+        self.assertIn("NETRAL · -10,00%", dialog)
+        self.assertIn("50,00% → 44,44%", dialog)
+        self.run_event(p.handle_admin_cancel_coin_adjustment, [None])
+
+        with patch.object(p, "preview_admin_coin_adjustment", return_value=(False, "Pratinjau tidak tersedia.", None)):
+            dialog, _, _ = self.run_event(
+                p.handle_admin_preview_coin_adjustment, [None, "alice", "Tambah", "25", "Insentif"],
+            )
+        self.assertIn("Pratinjau tidak tersedia.", dialog)
+        self.assertIn("Tetap Kirim Coin", dialog)
+        self.run_event(p.handle_admin_adjust_coin, [None, None, "", None])
+        self.assertEqual(self.fixture.profile()["celeste_coin"], 50)
+
+    def test_worker_inbox_is_in_header_and_only_admin_has_inbox_tab(self):
+        p = self.portal
+        tabs = p.work_worker_view.children[-1]
+        self.assertEqual([tab.label for tab in tabs.children], [
+            "Slot Mini", "Tugas Cepat", "Kurasi Prompt AI", "Kuis Kreatif",
+            "Verifikasi Kode Batch", "Profil & Riwayat", "Shop",
+        ])
+        self.assertIn(p.worker_inbox_html, p.work_header_md.parent.children)
+        self.assertEqual(p.adm_inbox_tab.label, "Inbox")
+        event = next(fn for fn in p.work_demo.fns.values() if fn.fn is p.handle_inbox_action)
+        self.assertEqual(event.targets, [(p.worker_inbox_html._id, "click")])
+        self.assertEqual(event.inputs, [p.work_session_state])
+        self.assertEqual(event.outputs, [p.worker_inbox_html])
+
+    def test_inbox_callbacks_render_and_mark_messages(self):
+        self.fixture.use_ordered_inbox_timestamps()
+        p = self.portal
+        worker, admin = self.fixture.worker(), self.fixture.admin()
+        boot = self.run_event(p.handle_boot, [admin, None, None])
+        self.assertFalse(self.transition_value(boot, p.worker_inbox_html)["visible"])
+        picker = self.transition_value(boot, p.adm_inbox_worker)
+        self.assertFalse(picker["interactive"])
+        self.assertEqual([choice[1] for choice in picker["choices"]], ["alice"])
+
+        result = self.run_event(p.handle_admin_send_inbox, [admin, "global", None, "Halo", "<b>Isi</b>"])
+        self.assertIn("berhasil dikirim", result[2])
+        self.assertEqual(result[1]["data"][0][1:5], ["Global", "Pengumuman", "work_admin", "Halo"])
+        self.assertEqual(result[1]["data"][0][5], "<b>Isi</b>")
+        self.assertFalse(p.adm_inbox_history.wrap)
+        self.assertEqual(len(p.adm_inbox_history.column_widths), 6)
+        self.assertEqual(result[3:], ["", ""])
+        result = self.run_event(p.handle_admin_send_inbox, [admin, "private", "alice", "Pesan privat", "Isi"])
+        self.assertEqual(result[1]["data"][0][1], "alice")
+        self.assertTrue(result[0]["interactive"])
+
+        boot = self.run_event(p.handle_boot, [worker, None, None])
+        header = self.transition_value(boot, p.worker_inbox_html)
+        self.assertTrue(header["visible"])
+        self.assertIn('data-inbox-action="open"', header["value"])
+        self.assertIn('class="cw-inbox-badge" aria-hidden="true">2</span>', header["value"])
+
+        def inbox_action(action, **payload):
+            event_data = gradio.EventData(p.worker_inbox_html, {"action": action, **payload})
+            panel, = self.run_event(p.handle_inbox_action, [None], event_data=event_data)
+            return panel
+
+        panel = inbox_action("open")
+        self.assertIn('<dialog class="cw-inbox-drawer"', panel)
+        self.assertIn('data-inbox-action="close"', panel)
+        self.assertIn('data-inbox-action="refresh"', panel)
+        self.assertIn("2 pesan belum dibaca", panel)
+        self.assertEqual(panel.count("<strong>Belum Dibaca</strong>"), 2)
+        self.assertLess(panel.index("<h3>Pesan privat</h3>"), panel.index("<h3>Halo</h3>"))
+        self.assertRegex(panel, r'Pengumuman · <span title="UTC">\d{2} [A-Z][a-z]{2} \d{2}:\d{2}</span> · work_admin')
+        self.assertEqual(p._fmt_inbox_time("2026-12-24T15:43:00+00:00"), "24 Des 15:43")
+        self.assertIn("&lt;b&gt;Isi&lt;/b&gt;", panel)
+        self.assertNotIn("<b>Isi</b>", panel)
+        self.assertEqual(inbox_action("refresh"), panel)
+
+        messages = self.fixture.check_ok(self.work.get_worker_work_inbox(worker))["messages"]
+        latest_id = messages[0]["id"]
+        self.assertIn(f'data-inbox-action="mark-one" data-message-id="{latest_id}"', panel)
+        panel = inbox_action("mark-one", message_id=latest_id)
+        self.assertIn('class="cw-inbox-badge" aria-hidden="true">1</span>', panel)
+        self.assertIn("1 pesan belum dibaca", panel)
+        private_card, global_card = panel.split("</article>")[:2]
+        self.assertIn('<article class="cw-inbox-card">', private_card)
+        self.assertNotIn("<strong>Belum Dibaca</strong>", private_card)
+        self.assertNotIn('data-inbox-action="mark-one"', private_card)
+        self.assertIn("<strong>Belum Dibaca</strong>", global_card)
+
+        panel = inbox_action("mark-all")
+        self.assertIn("0 pesan belum dibaca", panel)
+        self.assertNotIn('class="cw-inbox-badge"', panel)
+        self.assertNotIn("<strong>Belum Dibaca</strong>", panel)
+        self.assertNotIn("<strong>Dibaca</strong>", panel)
+        self.assertEqual(panel.count('<article class="cw-inbox-card">'), 2)
+        self.assertIn('data-inbox-action="mark-all" disabled', panel)
+        self.assertEqual(inbox_action("open"), panel)
+        locked = self.run_event(p.handle_logout, [None])
+        header = self.transition_value(locked, p.worker_inbox_html)
+        self.assertFalse(header["visible"])
+        self.assertEqual(header["value"], "")
+        self.assertEqual(self.transition_value(locked, p.adm_inbox_history)["data"], [])
+
+    def test_inbox_deletes_private_card_and_updates_unread_badge(self):
+        self.fixture.use_ordered_inbox_timestamps()
+        p = self.portal
+        worker, admin = self.fixture.worker(), self.fixture.admin()
+        self.fixture.check_ok(self.work.admin_send_work_inbox(admin, "global", None, "Global", "Isi"))
+        self.fixture.check_ok(self.work.admin_send_work_inbox(admin, "private", "alice", "Privat", "Isi"))
+        self.run_event(p.handle_boot, [worker, None, None])
+
+        event = gradio.EventData(p.worker_inbox_html, {"action": "open"})
+        panel, = self.run_event(p.handle_inbox_action, [None], event_data=event)
+        private_card, global_card = panel.split("</article>")[:2]
+        self.assertIn('data-inbox-action="mark-one"', private_card)
+        private_id = self.fixture.profile()["inbox_messages"][0]["id"]
+        self.assertIn(f'data-inbox-action="delete" data-message-id="{private_id}">Hapus</button>', private_card)
+        self.assertNotIn('data-inbox-action="delete"', global_card)
+        self.assertIn('class="cw-inbox-badge" aria-hidden="true">2</span>', panel)
+
+        event = gradio.EventData(p.worker_inbox_html, {"action": "delete", "message_id": private_id})
+        panel, = self.run_event(p.handle_inbox_action, [None], event_data=event)
+        self.assertNotIn("<h3>Privat</h3>", panel)
+        self.assertIn("<h3>Global</h3>", panel)
+        self.assertIn('class="cw-inbox-badge" aria-hidden="true">1</span>', panel)
+        self.assertIn("1 pesan belum dibaca", panel)
 
     def test_admin_economy_rtp_and_monitoring(self):
         p = self.portal

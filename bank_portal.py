@@ -625,6 +625,8 @@ def _render_treasury_summary_md(treasury: dict) -> str:
         f"- Total Pajak Langganan (Ditanggung Pembeli): **{format_rupiah(treasury.get('subscription_tax_total_rp', 0))}**\n"
         f"- Total Biaya Admin Transfer P2P: **{format_rupiah(treasury.get('transfer_fee_total_rp', 0))}**\n"
         f"- Total Pajak Transfer P2P: **{format_rupiah(treasury.get('transfer_tax_total_rp', 0))}**\n"
+        f"- Total Potongan Fee Cashout Shop: **{format_rupiah(treasury.get('shop_cashout_fee_total_rp', 0))}**\n"
+        f"- Total Spread Top-up Shop: **{format_rupiah(treasury.get('shop_topup_spread_total_rp', 0))}**\n"
         f"- Beban Promo Cashback Tier *(terpisah dari Kas Bank)*: **{format_rupiah(treasury.get('promo_cashback_total_rp', 0))}**"
     )
 
@@ -3172,7 +3174,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             auth_treasury_md = gr.Markdown("")
                             auth_treasury_search = gr.Textbox(
                                 label="Filter Keterangan, Tipe, atau Tanggal Mutasi Kas",
-                                placeholder="Contoh: PAJAK_LANGGANAN, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK...",
+                                placeholder="Contoh: PAJAK_LANGGANAN, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE...",
                             )
                             treasury_empty_html = gr.HTML("")
                             auth_treasury_table = gr.Dataframe(

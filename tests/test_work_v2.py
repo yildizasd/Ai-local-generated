@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -39,6 +39,8 @@ class WorkV2Tests(unittest.TestCase):
                 {"id": job, "title": job, "desc": "Synthetic quick job", "badge": "TEST", "reward": 5000}
                 for job in JOBS
             ],
+            BANK_GATEWAY_UNAVAILABLE_MSG="Layanan transaksi Celeste Bank sedang tidak tersedia sementara. Silakan coba lagi nanti.",
+            is_bank_gateway_available=Mock(return_value=True),
             gateway_verify_debit_card=Mock(return_value=(True, "", CARD)),
             gateway_check_card_binding=Mock(return_value=(True, "", CARD)),
             gateway_credit_work_reward=Mock(side_effect=AssertionError("Bank settlement called")),
@@ -139,6 +141,399 @@ class WorkV2Tests(unittest.TestCase):
         self.assertFalse(self.work.spin_mini_slot(worker, bet_amount_coin=True)[0])
         self.assertEqual(parse_whole_number("9007199254740993"), 9007199254740993)
         self.assertEqual(self.profile()["celeste_coin"], 25)
+
+    def test_monetary_preview_expansion_thresholds_and_snapshot(self):
+        self.inbox_workers()
+        admin = self.admin()
+        store = self.read(self.profiles)
+        store["profiles"]["bob"].update(celeste_coin=175, suspended=True)
+        self.write(self.profiles, store)
+        sessions = self.read(self.sessions)
+        sessions["sessions"][admin]["last_seen"] = "2000-01-01T00:00:00"
+        self.write(self.sessions, sessions)
+        original = {path: path.read_bytes() for path in (self.profiles, self.sessions)}
+
+        for amount, risk in (
+            (3, "RENDAH"), (4, "MODERAT"), (19, "MODERAT"), (20, "TINGGI"), (49, "TINGGI"), (50, "KRITIS"),
+        ):
+            with self.subTest(amount=amount):
+                preview = self.check_ok(self.work.preview_admin_coin_adjustment(admin, "Tambah", " ALICE ", str(amount)))
+                self.assertEqual(preview["risk_level"], risk)
+                self.assertTrue(preview["risk_message"])
+                self.assertEqual(preview["total_supply_before"], 200)
+                self.assertEqual(preview["total_supply_after"], 200 + amount)
+                self.assertEqual(preview["delta"], amount)
+                self.assertEqual(preview["pct_change"], amount / 2)
+                self.assertEqual(preview["book_value_delta_rp"], amount * 1000)
+                self.assertEqual(preview["target_balance_before"], 25)
+                self.assertEqual(preview["target_balance_after"], 25 + amount)
+                self.assertEqual(preview["target_share_before_pct"], 12.5)
+                self.assertAlmostEqual(float(preview["target_share_after_pct"]), (25 + amount) * 100 / (200 + amount))
+
+        self.assertEqual({path: path.read_bytes() for path in original}, original)
+
+    def test_monetary_preview_contraction_can_reduce_supply_to_zero(self):
+        self.worker()
+        admin = self.admin()
+        preview = self.check_ok(self.work.preview_admin_coin_adjustment(admin, "Kurang", "alice", "25"))
+        self.assertEqual(preview["risk_level"], "NETRAL")
+        self.assertEqual(preview["total_supply_before"], 25)
+        self.assertEqual(preview["total_supply_after"], 0)
+        self.assertEqual(preview["delta"], -25)
+        self.assertEqual(preview["pct_change"], -100)
+        self.assertEqual(preview["book_value_delta_rp"], -25000)
+        self.assertEqual(preview["target_balance_after"], 0)
+        self.assertEqual(preview["target_share_before_pct"], 100)
+        self.assertEqual(preview["target_share_after_pct"], 0)
+        self.assertEqual(self.profile()["celeste_coin"], 25)
+
+    def test_monetary_preview_expansion_from_zero_supply(self):
+        self.worker()
+        admin = self.admin()
+        self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Kurang", 25, "Koreksi"))
+        preview = self.check_ok(self.work.preview_admin_coin_adjustment(admin, "Tambah", "alice", 8))
+        self.assertEqual(preview["total_supply_before"], 0)
+        self.assertEqual(preview["total_supply_after"], 8)
+        self.assertIsNone(preview["pct_change"])
+        self.assertEqual(preview["risk_level"], "KRITIS")
+        self.assertEqual(preview["target_share_before_pct"], 0)
+        self.assertEqual(preview["target_share_after_pct"], 100)
+        self.assertEqual(self.profile()["celeste_coin"], 0)
+
+    def test_monetary_preview_unready_input_and_overdraw_are_neutral(self):
+        self.worker()
+        admin = self.admin()
+        for mode, target, amount in (
+            *(("Tambah", "alice", value) for value in (*INVALID, None, "", " ", "abc", 0)),
+            ("Tambah", None, 1),
+            ("Tambah", "ghost", 1),
+            ("Ganti", "alice", 1),
+            ("Kurang", "alice", 26),
+        ):
+            with self.subTest(mode=mode, target=target, amount=amount):
+                ok, message, preview = self.work.preview_admin_coin_adjustment(admin, mode, target, amount)
+                self.assertTrue(ok)
+                self.assertTrue(message)
+                self.assertIsNone(preview)
+
+    def test_monetary_preview_requires_an_active_admin_session(self):
+        worker, admin = self.worker(), self.admin()
+        sessions = self.read(self.sessions)
+        sessions["sessions"][admin]["expires_at"] = "2000-01-01T00:00:00"
+        self.write(self.sessions, sessions)
+        original = self.sessions.read_bytes()
+        for token in ("", worker, admin):
+            self.assertEqual(
+                self.work.preview_admin_coin_adjustment(token, "Tambah", "alice", 10),
+                (False, "Akses khusus Admin Work Hub.", None),
+            )
+        self.assertEqual(self.sessions.read_bytes(), original)
+
+    def test_admin_coin_adjustments_update_balance_and_history_without_work_rewards(self):
+        worker, admin = self.worker(), self.admin()
+        store = self.read(self.profiles)
+        store["profiles"]["alice"]["daily"]["reward_coin"] = 49
+        self.write(self.profiles, store)
+        bank_ledger = self.data / "bank_ledger.json"
+        bank_before = b'{"accounts":{"alice":{"benefit_usage":{"cashback_today_rp":1000}}}}'
+        bank_ledger.write_bytes(bank_before)
+
+        for action, amount, reason, before, after in (
+            ("Tambah", "30", "  Bonus  ", 25, 55),
+            ("Kurang", 12, "Koreksi", 55, 43),
+        ):
+            balances = self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", action, amount, reason))
+            self.assertEqual(balances, {"balance_before_coin": before, "balance_after_coin": after})
+            updated = self.read(self.profiles)
+            profile = updated["profiles"]["alice"]
+            self.assertEqual(profile["celeste_coin"], after)
+            entry = profile["recent_activity"][0]
+            expected = {
+                "category": "admin_adjust", "admin_username": "work_admin", "net_coin": after - before,
+                "reason": reason.strip(), "xp": 0, **balances,
+            }
+            self.assertEqual({key: entry[key] for key in expected}, expected)
+            self.assertEqual(updated["audit_log"][0], {**entry, "worker": "alice"})
+            self.assertEqual(updated["stats"], store["stats"])
+            for key in ("daily", "total_reward_coin", "xp", "last_seen"):
+                self.assertEqual(profile[key], store["profiles"]["alice"][key])
+
+        self.assertEqual(bank_ledger.read_bytes(), bank_before)
+        self.assertEqual(self.check_ok(self.work.get_worker_snapshot(worker))["celeste_coin"], 43)
+        self.check_ok(self.work.claim_quick_job(worker, JOBS[0]))
+        self.assertEqual(self.profile()["daily"]["reward_coin"], 50)
+        self.now += 15
+        self.assertIn("Plafon", self.work.claim_quick_job(worker, JOBS[0])[1])
+
+    def test_admin_coin_subtraction_rejects_overdraw_and_allows_zero_balance(self):
+        self.worker()
+        admin = self.admin()
+        original = self.profiles.read_bytes()
+        result = self.work.admin_adjust_coin_balance(admin, "alice", "Kurang", 26, "Koreksi")
+        self.assertEqual(result, (False, "Saldo Celeste Coin tidak cukup.", None))
+        self.assertEqual(self.profiles.read_bytes(), original)
+        self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Kurang", 25, "Koreksi"))
+        self.assertEqual(self.profile()["celeste_coin"], 0)
+
+    def test_admin_coin_adjustment_rejects_non_admin_and_revoked_session(self):
+        worker, admin = self.worker(), self.admin()
+        self.work.logout_work_session(admin)
+        original = self.profiles.read_bytes()
+        for token in ("", worker, admin):
+            with self.subTest(token_type=token.split("-")[0]):
+                result = self.work.admin_adjust_coin_balance(token, "alice", "Tambah", 10, "Bonus")
+                self.assertEqual(result, (False, "Akses khusus Admin Work Hub.", None))
+        self.assertEqual(self.profiles.read_bytes(), original)
+
+    def test_admin_coin_adjustment_rejects_invalid_input(self):
+        self.worker()
+        admin = self.admin()
+        original = self.profiles.read_bytes()
+        for target, action, amount, reason in (
+            *(("alice", "Tambah", value, "Bonus") for value in (*INVALID, 0, "0")),
+            ("alice", "Tambah", 1, ""),
+            ("alice", "Tambah", 1, " \t\n"),
+            ("alice", "Tambah", 1, True),
+            ("ghost", "Tambah", 1, "Bonus"),
+            ("alice", "Ganti", 1, "Bonus"),
+        ):
+            with self.subTest(target=target, action=action, amount=amount, reason=reason):
+                result = self.work.admin_adjust_coin_balance(admin, target, action, amount, reason)
+                self.assertFalse(result[0])
+                self.assertIsNone(result[2])
+        self.assertEqual(self.profiles.read_bytes(), original)
+
+    def test_admin_coin_adjustment_failed_commit_preserves_balance_and_audit(self):
+        self.worker()
+        admin = self.admin()
+        original = self.profiles.read_bytes()
+        write_json = self.work.write_json_atomic
+
+        def fail_profile_write(path, data):
+            if Path(path) == self.profiles:
+                raise OSError("synthetic write failure")
+            return write_json(path, data)
+
+        with patch.object(self.work, "write_json_atomic", side_effect=fail_profile_write):
+            with self.assertLogs("work_service", level="ERROR"):
+                result = self.work.admin_adjust_coin_balance(admin, "alice", "Tambah", 10, "Bonus")
+        self.assertEqual(result, (False, "Work Hub sementara tidak tersedia.", None))
+        self.assertEqual(self.profiles.read_bytes(), original)
+
+    def inbox_workers(self):
+        alice = self.worker()
+        bob_card = {**CARD, "bank_username": "bob", "holder_name": "BOB", "account_number": "5678"}
+        with patch.object(self.bank.gateway_verify_debit_card, "return_value", (True, "", bob_card)):
+            bob = self.worker()
+        cards = {"alice": CARD, "bob": bob_card}
+        self.bank.gateway_check_card_binding.side_effect = lambda username, _: (True, "", cards[username])
+        return alice, bob
+
+    def use_ordered_inbox_timestamps(self):
+        # Windows may return the same timestamp for consecutive messages.
+        start = datetime.now(timezone.utc)
+        ticks = itertools.count()
+
+        class OrderedDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                current = start + timedelta(microseconds=next(ticks))
+                return current.astimezone(tz) if tz is not None else current.astimezone().replace(tzinfo=None)
+
+        self.enter(patch.object(self.work, "datetime", OrderedDatetime))
+
+    def test_inbox_delivery_privacy_and_recent_admin_history(self):
+        self.use_ordered_inbox_timestamps()
+        alice, bob = self.inbox_workers()
+        admin = self.admin()
+        for index in range(11):
+            self.check_ok(self.work.admin_send_work_inbox(admin, "global", "bob", f"Global {index}", "Isi"))
+        self.check_ok(self.work.admin_send_work_inbox(admin, "private", " ALICE ", "Privat", "Isi privat"))
+
+        alice_messages = self.check_ok(self.work.get_worker_work_inbox(alice))
+        bob_messages = self.check_ok(self.work.get_worker_work_inbox(bob))
+        self.assertEqual(alice_messages["unread_count"], 12)
+        self.assertEqual(bob_messages["unread_count"], 11)
+        private = alice_messages["messages"][0]
+        self.assertEqual(
+            {key: private[key] for key in ("target_type", "target_username", "title", "body", "category", "sender_admin")},
+            {"target_type": "private", "target_username": "alice", "title": "Privat", "body": "Isi privat",
+             "category": "announcement", "sender_admin": "work_admin"},
+        )
+        self.assertIsNotNone(datetime.fromisoformat(private["created_at"]).tzinfo)
+        self.assertEqual([row["title"] for row in bob_messages["messages"]], [f"Global {i}" for i in range(10, -1, -1)])
+        self.assertTrue(all(row["target_type"] == "global" and row["target_username"] is None
+                            for row in bob_messages["messages"]))
+        self.assertFalse(self.work.mark_work_inbox_read(bob, private["id"])[0])
+
+        sent = self.check_ok(self.work.get_admin_work_inbox(admin))["messages"]
+        self.assertEqual([row["id"] for row in sent], [row["id"] for row in alice_messages["messages"][:10]])
+
+    def test_inbox_read_status_is_per_worker_and_bulk_marks_only_current_messages(self):
+        alice, bob = self.inbox_workers()
+        admin = self.admin()
+        self.check_ok(self.work.admin_send_work_inbox(admin, "global", None, "Pengumuman", "Isi"))
+        self.check_ok(self.work.admin_send_work_inbox(admin, "private", "alice", "Privat", "Isi"))
+        messages = self.check_ok(self.work.get_worker_work_inbox(alice))["messages"]
+        global_id = next(message["id"] for message in messages if message["target_type"] == "global")
+        self.assertFalse(self.work.mark_work_inbox_read(alice)[0])
+        for _ in range(2):
+            marked = self.check_ok(self.work.mark_work_inbox_read(alice, global_id))
+            self.assertEqual(marked["unread_count"], 1)
+            global_message = next(message for message in marked["messages"] if message["id"] == global_id)
+            self.assertFalse(global_message["unread"])
+        bulk = self.check_ok(self.work.mark_work_inbox_read(alice, all_messages=True))
+        self.assertEqual(bulk["unread_count"], 0)
+        self.assertEqual(self.check_ok(self.work.get_worker_work_inbox(bob))["unread_count"], 1)
+
+        self.check_ok(self.work.admin_send_work_inbox(admin, "global", None, "Baru", "Isi"))
+        self.assertEqual(self.check_ok(self.work.get_worker_work_inbox(alice))["unread_count"], 1)
+        self.assertEqual(self.check_ok(self.work.get_worker_work_inbox(bob))["unread_count"], 2)
+
+    def test_inbox_retention_on_reads_and_writes_preserves_adjustment_audit(self):
+        alice, bob = self.inbox_workers()
+        admin = self.admin()
+        for title in ("Global lama", "Batas global"):
+            self.check_ok(self.work.admin_send_work_inbox(admin, "global", None, title, "Isi"))
+        self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Tambah", 3, "Bonus"))
+        self.check_ok(self.work.admin_send_work_inbox(admin, "private", "alice", "Privat baru", "Isi"))
+
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=30)
+
+        class FrozenInboxDatetime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz) if tz is not None else now.astimezone().replace(tzinfo=None)
+
+        self.enter(patch.object(self.work, "datetime", FrozenInboxDatetime))
+        original = self.read(self.profiles)
+        profile = original["profiles"]["alice"]
+        expired_global, cutoff_global = original["inbox_messages"]
+        expired_adjustment, fresh_private = profile["inbox_messages"]
+        expired_at = (cutoff - timedelta(microseconds=1)).isoformat()
+        expired_global["created_at"] = expired_adjustment["created_at"] = expired_at
+        cutoff_global["created_at"] = cutoff.astimezone(timezone(timedelta(hours=7))).isoformat()
+        fresh_private["created_at"] = (cutoff + timedelta(seconds=1)).isoformat()
+        profile["inbox_read_ids"] = [expired_global["id"], expired_adjustment["id"], cutoff_global["id"]]
+        original["profiles"]["bob"]["inbox_read_ids"] = [expired_global["id"], cutoff_global["id"]]
+
+        for operation, run in (
+            ("worker read", lambda: self.work.get_worker_work_inbox(alice)),
+            ("admin read", lambda: self.work.get_admin_work_inbox(admin)),
+            ("manual send", lambda: self.work.admin_send_work_inbox(admin, "global", None, "Baru", "Isi")),
+            ("adjustment", lambda: self.work.admin_adjust_coin_balance(admin, "alice", "Tambah", 1, "Bonus")),
+            ("delete", lambda: self.work.delete_work_inbox_message(alice, fresh_private["id"])),
+            ("mark read", lambda: self.work.mark_work_inbox_read(alice, cutoff_global["id"])),
+        ):
+            with self.subTest(operation=operation):
+                self.write(self.profiles, original)
+                result = self.check_ok(run())
+                updated = self.read(self.profiles)
+                stored_alice = updated["profiles"]["alice"]
+                self.assertEqual(updated["inbox_messages"][0], cutoff_global)
+                self.assertEqual(len(updated["inbox_messages"]), 2 if operation == "manual send" else 1)
+                expected_private = [] if operation == "delete" else [fresh_private]
+                if operation == "adjustment":
+                    self.assertEqual(stored_alice["inbox_messages"][-1]["category"], "coin_adjust")
+                    self.assertEqual(stored_alice["inbox_messages"][:-1], expected_private)
+                else:
+                    self.assertEqual(stored_alice["inbox_messages"], expected_private)
+                for username in ("alice", "bob"):
+                    self.assertEqual(updated["profiles"][username]["inbox_read_ids"], [cutoff_global["id"]])
+                offset = 1 if operation == "adjustment" else 0
+                self.assertEqual(updated["audit_log"][offset:], original["audit_log"])
+                self.assertEqual(stored_alice["recent_activity"][offset:], profile["recent_activity"])
+                if operation in ("worker read", "admin read"):
+                    self.assertEqual({row["id"] for row in result["messages"]}, {cutoff_global["id"], fresh_private["id"]})
+                self.assertEqual(self.check_ok(self.work.get_worker_work_inbox(bob))["unread_count"],
+                                 1 if operation == "manual send" else 0)
+
+    def test_worker_deletes_own_private_messages_and_clears_read_status(self):
+        alice = self.worker()
+        admin = self.admin()
+        self.check_ok(self.work.admin_send_work_inbox(admin, "global", None, "Global", "Isi"))
+        self.check_ok(self.work.admin_send_work_inbox(admin, "private", "alice", "Privat", "Isi"))
+        self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Tambah", 3, "Bonus"))
+
+        original = self.read(self.profiles)
+        global_id = original["inbox_messages"][0]["id"]
+        unread_id, read_id = [message["id"] for message in self.profile()["inbox_messages"]]
+        self.check_ok(self.work.mark_work_inbox_read(alice, read_id))
+        self.assertIn(read_id, self.profile()["inbox_read_ids"])
+
+        result = self.check_ok(self.work.delete_work_inbox_message(alice, unread_id))
+        self.assertEqual(result["unread_count"], 1)
+        self.assertEqual({message["id"] for message in result["messages"]}, {global_id, read_id})
+        self.assertEqual(self.check_ok(self.work.delete_work_inbox_message(alice, read_id))["unread_count"], 1)
+        self.assertEqual(self.profile()["inbox_read_ids"], [])
+        result = self.check_ok(self.work.get_worker_work_inbox(alice))
+        self.assertEqual([message["id"] for message in result["messages"]], [global_id])
+        self.assertEqual(self.read(self.profiles)["audit_log"], original["audit_log"])
+        self.assertEqual(self.profile()["recent_activity"], original["profiles"]["alice"]["recent_activity"])
+
+    def test_worker_cannot_delete_global_other_workers_or_missing_messages(self):
+        alice, bob = self.inbox_workers()
+        admin = self.admin()
+        self.check_ok(self.work.admin_send_work_inbox(admin, "global", None, "Global", "Isi"))
+        self.check_ok(self.work.admin_send_work_inbox(admin, "private", "alice", "Privat", "Isi"))
+        original = self.profiles.read_bytes()
+        global_id = self.read(self.profiles)["inbox_messages"][0]["id"]
+        private_id = self.profile()["inbox_messages"][0]["id"]
+        for token, message_id in ((alice, global_id), (bob, private_id), (alice, "missing")):
+            with self.subTest(message_id=message_id):
+                ok, error, data = self.work.delete_work_inbox_message(token, message_id)
+                self.assertFalse(ok)
+                self.assertEqual(error, "Pesan Inbox tidak tersedia atau tidak dapat dihapus.")
+                self.assertIsNone(data)
+        for token in (admin, "", "WRKS-invalid"):
+            self.assertFalse(self.work.delete_work_inbox_message(token, private_id)[0])
+        self.assertEqual(self.profiles.read_bytes(), original)
+
+    def test_inbox_rejects_unauthorized_and_invalid_requests(self):
+        worker, admin = self.worker(), self.admin()
+        original = self.profiles.read_bytes()
+        for token in ("", worker):
+            self.assertFalse(self.work.admin_send_work_inbox(token, "global", None, "Judul", "Isi")[0])
+            self.assertFalse(self.work.get_admin_work_inbox(token)[0])
+        self.assertFalse(self.work.get_worker_work_inbox(admin)[0])
+        self.assertFalse(self.work.mark_work_inbox_read(admin, all_messages=True)[0])
+        for scope, worker_name, title, body in (
+            ("group", None, "Judul", "Isi"),
+            ("private", "", "Judul", "Isi"),
+            ("private", "tidak_ada", "Judul", "Isi"),
+            ("global", None, "  ", "Isi"),
+            ("global", None, "Judul", None),
+        ):
+            self.assertFalse(self.work.admin_send_work_inbox(admin, scope, worker_name, title, body)[0])
+        self.work.logout_work_session(admin)
+        self.assertFalse(self.work.admin_send_work_inbox(admin, "global", None, "Judul", "Isi")[0])
+        self.assertEqual(self.profiles.read_bytes(), original)
+
+    def test_coin_adjust_creates_one_private_inbox_message_per_success(self):
+        self.use_ordered_inbox_timestamps()
+        alice, bob = self.inbox_workers()
+        admin = self.admin()
+        store = self.read(self.profiles)
+        store["profiles"]["alice"]["celeste_coin"] = 1_108
+        self.write(self.profiles, store)
+        for action, amount, reason in (("Tambah", 25, "Bonus"), ("Kurang", 3, "Koreksi")):
+            self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", action, amount, reason))
+        self.assertFalse(self.work.admin_adjust_coin_balance(admin, "alice", "Kurang", 1_131, "Gagal")[0])
+
+        inbox = self.check_ok(self.work.get_worker_work_inbox(alice))
+        self.assertEqual(inbox["unread_count"], 2)
+        for row, change, reason, before, after in zip(
+            inbox["messages"], ("-3 Coin", "+25 Coin"), ("Koreksi", "Bonus"), ("1.133", "1.108"), ("1.130", "1.133"),
+        ):
+            self.assertEqual(row["category"], "coin_adjust")
+            self.assertEqual(row["target_type"], "private")
+            self.assertEqual(row["target_username"], "alice")
+            self.assertEqual(row["sender_admin"], "work_admin")
+            self.assertEqual(row["body"].splitlines(), [
+                change, f"Alasan: {reason}", f"Saldo: {before} → {after} Coin",
+            ])
+        self.assertEqual(self.check_ok(self.work.get_worker_work_inbox(bob))["messages"], [])
 
     def test_migration_is_idempotent_and_preserves_vault_binding_and_bank(self):
         self.legacy()

@@ -61,6 +61,45 @@ BILLING_KEY_PATH = os.path.join(DATA_FOLDER, ".billing_card_key")
 _bank_lock = DynamicCrossProcessRLock(
     lambda: os.path.join(os.path.dirname(BANK_LEDGER_PATH) or DATA_FOLDER, ".bank.lock")
 )
+BANK_GATEWAY_UNAVAILABLE_MSG = (
+    "Layanan transaksi Celeste Bank sedang tidak tersedia sementara. Silakan coba lagi nanti."
+)
+_gateway_freeze_client = None
+_gateway_freeze_client_lock = threading.Lock()
+
+
+def set_control_plane_client(client) -> None:
+    """Pasang atau lepas klien IPC Control Plane untuk gate gateway mode full."""
+    global _gateway_freeze_client
+    with _gateway_freeze_client_lock:
+        _gateway_freeze_client = client
+
+
+def get_control_plane_client():
+    """Ambil referensi klien IPC Control Plane yang sedang terpasang."""
+    with _gateway_freeze_client_lock:
+        return _gateway_freeze_client
+
+
+def is_bank_gateway_available() -> bool:
+    """Pemeriksaan ringan fail-closed status Freeze /bank untuk gateway Python.
+
+    - Standalone (client is None): True.
+    - Paired: True hanya bila client.bank_requests_allowed(surface="gateway") is True.
+    - Mode full, Global Freeze, IPC putus, atau error: False (fail-closed).
+    - Tidak mengambil _bank_lock dan tidak memanggil loader/recovery jurnal Bank.
+    """
+    with _gateway_freeze_client_lock:
+        client = _gateway_freeze_client
+    if client is None:
+        return True
+    try:
+        checker = getattr(client, "bank_requests_allowed", None)
+        if not callable(checker):
+            return False
+        return checker(surface="gateway") is True
+    except Exception:
+        return False
 _PBKDF2_ITERATIONS = 150_000
 _USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
 _BANK_VAULT_PREFIX = "BVLT-"
@@ -255,19 +294,24 @@ def _empty_users_store() -> dict:
     return {"version": 1, "users": {}}
 
 
-def _load_users_unlocked() -> dict:
+def _load_users_unlocked(*, strict: bool = False) -> dict:
     if not os.path.exists(BANK_USERS_PATH):
         data = _empty_users_store()
-        _write_json_atomic(BANK_USERS_PATH, data)
+        if not strict:
+            _write_json_atomic(BANK_USERS_PATH, data)
         return data
     try:
         with open(BANK_USERS_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:
+        if strict:
+            raise
         data = _empty_users_store()
         _write_json_atomic(BANK_USERS_PATH, data)
         return data
     if not isinstance(data, dict) or not isinstance(data.get("users"), dict):
+        if strict:
+            raise ValueError("Data akun Celeste Bank tidak valid.")
         data = _empty_users_store()
         _write_json_atomic(BANK_USERS_PATH, data)
         return data
@@ -560,6 +604,19 @@ def _append_treasury_mutation(ledger: dict, tx_type: str, description: str, amou
     totals = treasury.setdefault("totals_by_type", {})
     totals[tx_type] = int(totals.get(tx_type, 0)) + int(amount_rp)
     return entry
+
+
+_TREASURY_NON_REVENUE_TYPES = frozenset({"SHOP_TOPUP"})
+
+
+def _compute_treasury_earned_today_rp(mutations: List[dict], today_prefix: str) -> int:
+    return sum(
+        int(m.get("amount_rp", 0))
+        for m in mutations
+        if int(m.get("amount_rp", 0)) > 0
+        and str(m.get("type", "")) not in _TREASURY_NON_REVENUE_TYPES
+        and str(m.get("time", "")).startswith(today_prefix)
+    )
 
 
 def _generate_account_number_unlocked(users_data: dict) -> str:
@@ -1303,11 +1360,7 @@ def get_bank_snapshot(session_or_username: str, is_token: bool = False) -> dict:
         if user and user.get("role") == "bank_admin":
             treasury = ledger.get("treasury", {})
             balance_rp = int(treasury.get("balance_rp", 0))
-            earned_today = sum(
-                int(m.get("amount_rp", 0))
-                for m in treasury.get("mutations", [])
-                if int(m.get("amount_rp", 0)) > 0 and str(m.get("time", "")).startswith(today_prefix)
-            )
+            earned_today = _compute_treasury_earned_today_rp(treasury.get("mutations", []), today_prefix)
         else:
             balance_rp = int(acc.get("balance_rp", 0))
             earned_today = sum(
@@ -1902,6 +1955,25 @@ def list_bank_accounts_for_authority(session_token: Optional[str]) -> List[dict]
         return items
 
 
+def _apply_account_block(target: dict, blocked: bool, actor: str, reason: str) -> None:
+    target["blocked"] = bool(blocked)
+    target["block_reason"] = (reason or "Pelanggaran kebijakan Celeste Bank") if blocked else ""
+    target["blocked_at"] = datetime.now().isoformat(timespec="seconds") if blocked else None
+    target["blocked_by"] = actor if blocked else None
+
+
+def _prepare_control_account_block_unlocked(username: str, blocked: bool):
+    """Prepare a status-only write for the paired Vault, with the Bank lock held."""
+    users_data = _load_users_unlocked(strict=True)
+    target = users_data["users"].get(username)
+    if not isinstance(target, dict) or target.get("role", "customer") != "customer":
+        return False, None
+    if bool(target.get("blocked")) == blocked:
+        return True, None
+    _apply_account_block(target, blocked, "Control Plane", "Diblokir melalui Control Plane")
+    return True, users_data
+
+
 def set_bank_account_block(
     session_token: Optional[str],
     target_identifier: str,
@@ -1920,13 +1992,9 @@ def set_bank_account_block(
             return False, "Akun Admin Bank tidak dapat diblokir."
 
         target_uname = target["username"]
-        target["blocked"] = bool(blocked)
+        _apply_account_block(target, blocked, admin["username"], clean_reason)
+        _save_users_unlocked(users_data)
         if blocked:
-            target["block_reason"] = clean_reason or "Pelanggaran kebijakan Celeste Bank"
-            target["blocked_at"] = datetime.now().isoformat(timespec="seconds")
-            target["blocked_by"] = admin["username"]
-            _save_users_unlocked(users_data)
-
             # Cabut seluruh sesi aktif & vault
             sessions_data = _load_sessions_unlocked()
             revoked_sessions = _revoke_user_sessions_unlocked(sessions_data, target_uname)
@@ -1952,10 +2020,6 @@ def set_bank_account_block(
                 f"Sesi dicabut: **{revoked_sessions}**, transaksi pending dibatalkan: **{cancelled_intents}**.",
             )
         else:
-            target["block_reason"] = ""
-            target["blocked_at"] = None
-            target["blocked_by"] = None
-            _save_users_unlocked(users_data)
             return (
                 True,
                 f"Blokir akun **{target_uname}** (`{target['account_number']}`) telah **DIBUKA**. "
@@ -1977,11 +2041,12 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         tax_total = int(totals.get("PAJAK_LANGGANAN", 0)) + int(totals.get("REFUND_PAJAK", 0))
         fee_total = int(totals.get("BIAYA_TRANSFER", 0))
         trf_tax_total = int(totals.get("PAJAK_TRANSFER", 0))
-        earned_today = sum(
-            int(m.get("amount_rp", 0))
-            for m in mutations
-            if int(m.get("amount_rp", 0)) > 0 and str(m.get("time", "")).startswith(today_prefix)
-        )
+        shop_cashout_fee_total = int(totals.get("SHOP_CASHOUT_FEE", 0))
+        shop_topup_spread_total = int(totals.get("SHOP_TOPUP_SPREAD", 0))
+        shop_fee_total = shop_cashout_fee_total + shop_topup_spread_total
+        shop_topup_principal_total = int(totals.get("SHOP_TOPUP", 0))
+        shop_cashout_payout_total = int(totals.get("SHOP_CASHOUT", 0))
+        earned_today = _compute_treasury_earned_today_rp(mutations, today_prefix)
         customers = [
             u for u in users_data["users"].values()
             if isinstance(u, dict) and u.get("role") != "bank_admin"
@@ -2012,17 +2077,23 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             _save_ledger_unlocked(ledger)
 
         tax_income_rp = tax_total + trf_tax_total
+        admin_fee_income_rp = fee_total + shop_fee_total
         cashback_paid_rp = int(ledger.get("promo_cashback_total_rp", 0))
-        income_total_rp = tax_income_rp + fee_total
+        income_total_rp = tax_income_rp + admin_fee_income_rp
         return {
             "balance_rp": int(treasury.get("balance_rp", 0)),
             "earned_today_rp": earned_today,
             "subscription_tax_total_rp": tax_total,
             "transfer_fee_total_rp": fee_total,
             "transfer_tax_total_rp": trf_tax_total,
+            "shop_cashout_fee_total_rp": shop_cashout_fee_total,
+            "shop_topup_spread_total_rp": shop_topup_spread_total,
+            "shop_fee_income_total_rp": shop_fee_total,
+            "shop_topup_principal_total_rp": shop_topup_principal_total,
+            "shop_cashout_payout_total_rp": shop_cashout_payout_total,
             "promo_cashback_total_rp": cashback_paid_rp,
             "tax_income_total_rp": tax_income_rp,
-            "admin_fee_income_total_rp": fee_total,
+            "admin_fee_income_total_rp": admin_fee_income_rp,
             "tax_and_fee_income_total_rp": income_total_rp,
             "cashback_paid_total_rp": cashback_paid_rp,
             "net_after_cashback_rp": income_total_rp - cashback_paid_rp,
@@ -2335,6 +2406,16 @@ def reset_tier_config_to_default(session_token: Optional[str]) -> Tuple[bool, st
 
 def gateway_get_tax_info() -> dict:
     """Informasi tarif pajak, biaya & cashback tier publik (read-only) untuk merchant/pengunjung."""
+    if not is_bank_gateway_available():
+        return {
+            "available": False,
+            "reason": BANK_GATEWAY_UNAVAILABLE_MSG,
+            "subscription_tax_pct": float(DEFAULT_BANK_SETTINGS["subscription_tax_pct"]),
+            "transfer_fee_rp": int(DEFAULT_BANK_SETTINGS["transfer_fee_rp"]),
+            "transfer_tax_pct": float(DEFAULT_BANK_SETTINGS["transfer_tax_pct"]),
+            "allow_bank_registration": False,
+            "cashback_rate_pct": dict(DEFAULT_TIER_CONFIG["cashback_rate_pct"]),
+        }
     settings = get_bank_settings()
     tcfg = get_tier_config()
     return {
@@ -2347,6 +2428,15 @@ def gateway_get_tax_info() -> dict:
 
 
 def gateway_validate_merchant_account(identifier: str) -> dict:
+    if not is_bank_gateway_available():
+        return {
+            "valid": False,
+            "reason": BANK_GATEWAY_UNAVAILABLE_MSG,
+            "username": "",
+            "account_number": "",
+            "display_name": "",
+            "blocked": False,
+        }
     raw = (identifier or "").strip()
     if not raw:
         return {
@@ -2429,6 +2519,8 @@ def gateway_initiate_payment(
     - Skema pajak tax-exclusive (ditanggung pembeli):
       pembayar terdebit (base + tax_rp), Kas Bank menerima tax_rp, merchant menerima penuh base.
     """
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG, None, None
     digits = re.sub(r"[\s-]+", "", card_number or "")
     if not digits.isdigit() or len(digits) != 16:
         return False, "Nomor kartu debit harus tepat 16 digit angka.", None, None
@@ -2583,6 +2675,8 @@ def gateway_initiate_payment(
 
 
 def gateway_confirm_payment(intent_id: str, otp_code: str) -> Tuple[bool, str, Optional[dict]]:
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
     iid = (intent_id or "").strip()
     otp_clean = re.sub(r"\s+", "", otp_code or "")
     if not iid:
@@ -2666,6 +2760,8 @@ def gateway_confirm_payment(intent_id: str, otp_code: str) -> Tuple[bool, str, O
 
 
 def gateway_cancel_payment(intent_id: str) -> Tuple[bool, str]:
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG
     iid = (intent_id or "").strip()
     if not iid:
         return False, "ID transaksi gateway kosong."
@@ -2686,6 +2782,8 @@ def gateway_cancel_payment(intent_id: str) -> Tuple[bool, str]:
 
 def gateway_refund_payment(payment_id: str, reason: str = "Refund merchant") -> Tuple[bool, str]:
     """Kembalikan settlement 3-arah secara atomik bila aktivasi merchant gagal."""
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG
     pid = (payment_id or "").strip()
     if not pid:
         return False, "ID pembayaran kosong."
@@ -2855,6 +2953,8 @@ def gateway_verify_debit_card(
     cvv: str,
 ) -> Tuple[bool, str, Optional[dict]]:
     """Verifikasi kartu debit virtual Celeste Bank untuk login Portal Kerja (/work/)."""
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
     digits = re.sub(r"[\s-]+", "", card_number or "")
     if not digits.isdigit() or len(digits) != 16:
         return False, "Nomor kartu debit harus tepat 16 digit angka.", None
@@ -2908,6 +3008,8 @@ def gateway_check_card_binding(
     card_fingerprint: str,
 ) -> Tuple[bool, str, Optional[dict]]:
     """Validasi ulang keterikatan kartu debit & status rekening untuk sesi Portal Kerja."""
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
     today_prefix = date.today().isoformat()
     with _bank_lock:
         users_data = _load_users_unlocked()
@@ -2947,6 +3049,8 @@ def gateway_credit_work_reward(
     description: str,
 ) -> Tuple[bool, str, Optional[int]]:
     """Kreditkan upah kerja / bonus misi / kemenangan slot tiket secara atomik ke rekening bank."""
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
     amt = int(amount_rp)
     if amt <= 0:
         return False, "Nominal kredit harus lebih dari Rp 0.", None
@@ -2978,6 +3082,8 @@ def gateway_execute_slot_wager(
     win_desc: str,
 ) -> Tuple[bool, str, Optional[int]]:
     """Eksekusi taruhan & hadiah Slot Mini secara atomik dalam satu kunci ledger."""
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
     bet = int(bet_rp)
     payout = int(payout_rp)
     if bet <= 0:

@@ -22,6 +22,7 @@ from auth import (
     restore_user_tier_state,
 )
 from bank_service import (
+    BANK_GATEWAY_UNAVAILABLE_MSG,
     format_rupiah,
     gateway_cancel_payment,
     gateway_confirm_payment,
@@ -29,6 +30,7 @@ from bank_service import (
     gateway_initiate_payment,
     gateway_refund_payment,
     gateway_validate_merchant_account,
+    is_bank_gateway_available,
 )
 from config import DATA_FOLDER
 from file_lock import DynamicCrossProcessRLock, write_json_atomic
@@ -402,6 +404,8 @@ def initiate_subscription_checkout(
         _in_flight_checkouts.add(username)
 
     try:
+        if not is_bank_gateway_available():
+            return False, BANK_GATEWAY_UNAVAILABLE_MSG, None, None
         with _checkout_lock:
             require_session(session_token)
             settings = get_settings()
@@ -578,6 +582,8 @@ def cancel_subscription_checkout(session_token: Optional[str], checkout_id: str)
     cid = (checkout_id or "").strip()
     if not cid:
         return False, "Tidak ada transaksi pending yang dipilih."
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG
     with _checkout_lock:
         require_session(session_token)
         return _cancel_pending_checkout(username, cid)
@@ -624,6 +630,8 @@ def confirm_subscription_checkout(
         _in_flight_checkouts.add(username)
 
     try:
+        if not is_bank_gateway_available():
+            return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
         with _checkout_lock:
             require_session(session_token)
             with _app_billing_lock:

@@ -5,21 +5,12 @@ Mendukung: emphasis, de-emphasis, LoRA, wildcard, token counter, token truncate
 """
 
 import re
-import os
 import random
 import json
 from dataclasses import dataclass, asdict
 from typing import List, Tuple, Optional, Dict
 from pathlib import Path
-
-# Coba import transformers, kalau tidak ada pakai fallback
-try:
-    from transformers import CLIPTokenizer
-    HAS_TRANSFORMERS = True
-except ImportError:
-    HAS_TRANSFORMERS = False
-    print("⚠️ transformers tidak terinstall. Token counter menggunakan estimasi kasar.")
-
+from threading import Lock
 
 # ═══════════════════════════════════════════════════════════════
 # DATA CLASSES
@@ -63,13 +54,17 @@ class TokenCounter:
         self._init_tokenizer(model_name)
     
     def _init_tokenizer(self, model_name: str):
-        if HAS_TRANSFORMERS:
-            try:
-                self.tokenizer = CLIPTokenizer.from_pretrained(model_name)
-            except Exception as e:
-                print(f"⚠️ Gagal load tokenizer: {e}")
-                self.tokenizer = None
-    
+        try:
+            from transformers import CLIPTokenizer
+        except ImportError:
+            print("⚠️ transformers tidak terinstall. Token counter menggunakan estimasi kasar.")
+            return
+
+        try:
+            self.tokenizer = CLIPTokenizer.from_pretrained(model_name)
+        except Exception as exc:
+            print(f"⚠️ Gagal load tokenizer: {exc}")
+
     def count(self, text: str) -> int:
         """Hitung token dari teks."""
         if not text or not text.strip():
@@ -549,13 +544,16 @@ class LoRAApplier:
 # ═══════════════════════════════════════════════════════════════
 
 _parser_instance = None
+_parser_lock = Lock()
+
 
 def get_parser(wildcard_dir: str = "wildcards") -> PromptParser:
     """Get singleton parser instance."""
     global _parser_instance
-    if _parser_instance is None:
-        _parser_instance = PromptParser(wildcard_dir)
-    return _parser_instance
+    with _parser_lock:
+        if _parser_instance is None:
+            _parser_instance = PromptParser(wildcard_dir)
+        return _parser_instance
 
 
 # ═══════════════════════════════════════════════════════════════

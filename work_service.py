@@ -13,9 +13,10 @@ import re
 import secrets
 import time
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from heapq import nlargest
 from decimal import Decimal
-from functools import wraps
+from functools import lru_cache, wraps
 from typing import Dict, List, Optional, Tuple
 
 try:
@@ -24,15 +25,21 @@ except ImportError:
     Image = ImageDraw = ImageFont = None
 
 from bank_service import (
+    BANK_GATEWAY_UNAVAILABLE_MSG,
     WORK_JOBS,
     gateway_check_card_binding,
     gateway_verify_debit_card,
+    is_bank_gateway_available,
 )
 from config import DATA_FOLDER
 from file_lock import DynamicCrossProcessRLock, write_bytes_atomic, write_json_atomic, write_text_atomic
 from numeric_input import parse_finite_number, parse_whole_number
 from session_expiry import SESSION_TTL, prune_expired_sessions
-from shop_journal import recover_shop_journal
+from shop_journal import JOURNAL_NAME, recover_shop_journal
+from work_economy_policy import (
+    WORK_ECONOMY_CONFIG_PATH, WORK_ECONOMY_OVERRIDES_NAME,
+    base_work_economy_policy, parse_work_economy_override,
+)
 
 # Path penyimpanan independen Celeste Work Hub
 WORK_USERS_PATH = os.path.join(DATA_FOLDER, "work_users.json")
@@ -41,8 +48,8 @@ WORK_PROFILES_PATH = os.path.join(DATA_FOLDER, "work_profiles.json")
 WORK_SETTINGS_PATH = os.path.join(DATA_FOLDER, "work_settings.json")
 WORK_SECRET_PATH = os.path.join(DATA_FOLDER, ".work_browser_secret")
 
-WORK_ECONOMY_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "work_economy_v2.json")
 ECONOMY_VERSION = 2
+INBOX_RETENTION_DAYS = 30
 
 # Urutan saat kedua lock diperlukan oleh Work, Vault, atau Shop.
 _bank_auth_lock = DynamicCrossProcessRLock(
@@ -652,21 +659,56 @@ def _validate_config_fields(data: dict, defaults: dict) -> None:
             _whole(data[key], 0 if key in zero_allowed else 1)
 
 
-def get_work_economy_config() -> dict:
-    """Baca konfigurasi v2. Nilai bawaan hanya berlaku jika file belum ada."""
+def _economy_file_signature(path):
     try:
-        config = _read_json(WORK_ECONOMY_CONFIG_PATH, DEFAULT_WORK_ECONOMY, strict=True)
-        _validate_config_fields(config, DEFAULT_WORK_ECONOMY)
-        if (
-            config["economy_version"] != ECONOMY_VERSION
-            or config["cashout_fee_pct"] > 100
-            or config["slot_mini"]["min_bet_coin"] > _MAX_BET_COIN
-        ):
-            raise ValueError("Konfigurasi ekonomi di luar batas.")
-        return config
+        stat = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
+@lru_cache(maxsize=1)
+def _read_base_economy(path, signature):
+    config = _read_json(path, DEFAULT_WORK_ECONOMY, strict=True)
+    _validate_config_fields(config, DEFAULT_WORK_ECONOMY)
+    if (
+        config["economy_version"] != ECONOMY_VERSION
+        or config["cashout_fee_pct"] > 100
+        or config["slot_mini"]["min_bet_coin"] > _MAX_BET_COIN
+    ):
+        raise ValueError("Konfigurasi ekonomi di luar batas.")
+    return config
+
+
+@lru_cache(maxsize=1)
+def _read_economy_override(path, signature):
+    if signature is None:
+        return None
+    with open(path, encoding="utf-8") as stream:
+        return parse_work_economy_override(json.load(stream, object_pairs_hook=_unique_config_fields))
+
+
+def get_work_economy_config() -> dict:
+    """Baca konfigurasi dasar v2. Nilai bawaan berlaku jika file belum ada."""
+    try:
+        path = WORK_ECONOMY_CONFIG_PATH
+        return copy.deepcopy(_read_base_economy(path, _economy_file_signature(path)))
     except (ValueError, OSError, RecursionError) as exc:
         _logger.error("Konfigurasi ekonomi Work Hub tidak valid (%s).", type(exc).__name__)
         raise WorkServiceError("Konfigurasi ekonomi Work Hub tidak valid.") from None
+
+
+def get_active_work_economy_config() -> dict:
+    """Gabungkan konfigurasi dasar dengan kebijakan runtime yang aktif."""
+    config = get_work_economy_config()
+    path = os.path.join(os.path.dirname(WORK_PROFILES_PATH), WORK_ECONOMY_OVERRIDES_NAME)
+    try:
+        override = _read_economy_override(path, _economy_file_signature(path))
+        policy, version, updated_at = (base_work_economy_policy(config), 0, None) if override is None else override
+    except (ValueError, OSError, RecursionError, KeyError, TypeError) as exc:
+        _logger.error("Kebijakan ekonomi Work Hub tidak valid (%s).", type(exc).__name__)
+        raise WorkServiceError("Konfigurasi ekonomi Work Hub tidak valid.") from None
+    return {**config, **policy, "policy_version": version, "updated_at": updated_at}
 
 
 def _hash_secret(raw: str, salt_hex: Optional[str] = None) -> Tuple[str, str]:
@@ -929,7 +971,7 @@ def _load_settings_unlocked() -> dict:
 
 def get_work_mission_economy(settings: dict, config: Optional[dict] = None) -> dict:
     """Gabungkan aturan dasar v2 dengan upah yang diatur Admin Work."""
-    economy = get_work_economy_config() if config is None else copy.deepcopy(config)
+    economy = get_active_work_economy_config() if config is None else copy.deepcopy(config)
     for tab, reward in settings["mission_rewards_coin"].items():
         economy["tab_rules"][tab]["reward_coin"] = reward
     return economy
@@ -970,7 +1012,7 @@ def _profile_state_lock():
         yield
 
 
-def _load_profiles_unlocked() -> dict:
+def _load_profiles_unlocked(*, defaults: bool = True) -> dict:
     store = _read_state(WORK_PROFILES_PATH, {"version": 1, "profiles": {}, "stats": {}, "audit_log": []})
     if (
         not isinstance(store.get("profiles"), dict)
@@ -979,8 +1021,9 @@ def _load_profiles_unlocked() -> dict:
         or not isinstance(store.get("audit_log", []), list)
     ):
         raise WorkServiceError("Data profil Work Hub tidak valid.")
-    store.setdefault("stats", {})
-    store.setdefault("audit_log", [])
+    if defaults:
+        store.setdefault("stats", {})
+        store.setdefault("audit_log", [])
     return store
 
 
@@ -1109,13 +1152,15 @@ def _touch_streak(prof: dict) -> None:
 
 
 def _record_activity_unlocked(
-    store: dict, prof: dict, category: str, title: str, net_coin: int, xp: int, **details,
+    store: dict, prof: dict, category: str, title: str, net_coin: int, xp: int,
+    *, update_last_seen: bool = True, **details,
 ) -> None:
     now = datetime.now().isoformat(timespec="seconds")
     entry = {"time": now, "category": category, "title": title, "net_coin": net_coin, "xp": xp, **details}
     prof.setdefault("recent_activity", []).insert(0, entry)
     del prof["recent_activity"][MAX_RECENT_ACTIVITY:]
-    prof["last_seen"] = now
+    if update_last_seen:
+        prof["last_seen"] = now
     _append_audit(store, {**entry, "worker": prof["bank_username"]})
 
 
@@ -1310,8 +1355,15 @@ def login_work_admin(username: str, password: str):
     return True, f"Selamat datang kembali, **{rec.get('display_name') or uname}**.", token
 
 
+def _ensure_worker_bank_gateway() -> None:
+    if not is_bank_gateway_available():
+        raise WorkServiceError(BANK_GATEWAY_UNAVAILABLE_MSG)
+
+
 @_work_errors(lambda message: (False, message, None))
 def login_worker_with_card(card_number: str, expiry: str, cvv: str):
+    if not is_bank_gateway_available():
+        return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
     with _profile_state_lock():
         config = get_work_economy_config()
         store = _ensure_economy_v2_unlocked(config)
@@ -1336,14 +1388,21 @@ def _suspension_message(profile: dict) -> str:
     return f"Akses Work Hub ditangguhkan: {reason}"
 
 
-def _resolve_session_unlocked(token: str, store: dict, *, allow_worker: bool = True):
-    data = _load_sessions_unlocked()
+def _resolve_session_unlocked(token: str, store: dict, *, allow_worker: bool = True, read_only: bool = False):
+    if read_only:
+        data = _read_sessions_unlocked()
+        if data.get("economy_version") != ECONOMY_VERSION:
+            return None, None, ""
+        prune_expired_sessions(data["sessions"], datetime.now())
+    else:
+        data = _load_sessions_unlocked()
     meta = data["sessions"].get(token)
     if not isinstance(meta, dict):
         return None, None, ""
     role = meta.get("role")
     error = ""
     info = None
+    bank_gateway_unavailable = False
     if role == "work_admin":
         username = _normalize_username(meta.get("username", ""))
         rec = _load_users_unlocked()["users"].get(username)
@@ -1359,13 +1418,18 @@ def _resolve_session_unlocked(token: str, store: dict, *, allow_worker: bool = T
         profile = store["profiles"].get(username)
         if not ok or not card:
             error = message or "Sesi kartu telah berakhir."
+            if not ok and message == BANK_GATEWAY_UNAVAILABLE_MSG:
+                bank_gateway_unavailable = True
         elif profile and profile.get("suspended"):
             error = _suspension_message(profile)
         else:
             info = card
+    if read_only:
+        return (role, info, "") if info is not None else (None, None, error)
     if info is None:
-        data["sessions"].pop(token, None)
-        write_json_atomic(WORK_SESSIONS_PATH, data)
+        if not bank_gateway_unavailable:
+            data["sessions"].pop(token, None)
+            write_json_atomic(WORK_SESSIONS_PATH, data)
         return None, None, error
     now = datetime.now().isoformat(timespec="seconds")
     if meta.get("last_seen") != now:
@@ -1379,6 +1443,8 @@ def resolve_work_session(token: Optional[str]):
     tok = token.strip() if isinstance(token, str) else ""
     if not tok:
         return None, None, ""
+    if tok.startswith("WRKS-") and not is_bank_gateway_available():
+        return None, None, BANK_GATEWAY_UNAVAILABLE_MSG
     with _profile_state_lock():
         store = _ensure_economy_v2_unlocked(get_work_economy_config())
         return _resolve_session_unlocked(tok, store)
@@ -1396,7 +1462,7 @@ def logout_work_session(token: Optional[str]) -> None:
 
 
 def _worker_context_unlocked(token: str):
-    config = get_work_economy_config()
+    config = get_active_work_economy_config()
     store = _ensure_economy_v2_unlocked(config)
     role, info, error = _resolve_session_unlocked((token or "").strip(), store)
     if role != "worker" or not info:
@@ -1407,12 +1473,18 @@ def _worker_context_unlocked(token: str):
 
 
 def _admin_context_unlocked(token: str):
-    config = get_work_economy_config()
+    config = get_active_work_economy_config()
     store = _ensure_economy_v2_unlocked(config)
-    role, _, _ = _resolve_session_unlocked((token or "").strip(), store, allow_worker=False)
+    _require_work_admin_unlocked(token, store)
+    return config, store
+
+
+def _require_work_admin_unlocked(token: str, store: dict, *, read_only: bool = False) -> dict:
+    token = token.strip() if isinstance(token, str) else ""
+    role, admin, _ = _resolve_session_unlocked(token, store, allow_worker=False, read_only=read_only)
     if role != "work_admin":
         raise WorkServiceError("Akses khusus Admin Work Hub.")
-    return config, store
+    return admin
 
 
 def get_work_settings() -> dict:
@@ -1553,6 +1625,11 @@ def admin_remove_multi_package(admin_token: str, package_id: str):
     return _change_multi_package(admin_token, "remove", package_id)
 
 
+def _worker_choice(username: str, profile: dict) -> tuple:
+    label = f"{username} [SUSPENDED]" if profile.get("suspended") else username
+    return label, username
+
+
 @_work_errors(lambda message: (False, message, {}))
 def get_admin_dashboard_data(admin_token: str, audit_keyword: str = ""):
     with _profile_state_lock():
@@ -1575,10 +1652,7 @@ def get_admin_dashboard_data(admin_token: str, audit_keyword: str = ""):
                     profile["daily"]["reward_coin"] if profile.get("daily", {}).get("date") == today else 0
                 ),
             })
-            label = username
-            if profile.get("suspended"):
-                label += " [SUSPENDED]"
-            choices.append((label, username))
+            choices.append(_worker_choice(username, profile))
         keyword = (audit_keyword or "").strip().lower()
         rows = [
             item for item in store["audit_log"] if isinstance(item, dict)
@@ -1591,8 +1665,334 @@ def get_admin_dashboard_data(admin_token: str, audit_keyword: str = ""):
         )
         return True, "", {
             "stats": stats, "workers": workers, "worker_choices": choices,
-            "audit_log": rows[:200], "settings": settings, "economy": get_work_mission_economy(settings, config),
+            "audit_log": rows[:200],
+            "coin_adjustments": [
+                item for item in store["audit_log"] if isinstance(item, dict) and item.get("category") == "admin_adjust"
+            ][:10],
+            "settings": settings, "economy": get_work_mission_economy(settings, config),
         }
+
+
+def _prune_work_inbox_unlocked(store: dict, now: Optional[datetime] = None) -> bool:
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=INBOX_RETENTION_DAYS)
+    profiles = store["profiles"].values()
+    changed = False
+    for owner in (store, *profiles):
+        messages = owner.get("inbox_messages", [])
+        kept = []
+        for message in messages:
+            timestamp = message["created_at"].removesuffix("Z")
+            try:
+                created_at = datetime.fromisoformat(timestamp)
+            except ValueError:
+                # Keep messages whose age cannot be determined.
+                kept.append(message)
+                continue
+            if created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            if created_at >= cutoff:
+                kept.append(message)
+        if len(kept) != len(messages):
+            owner["inbox_messages"] = kept
+            changed = True
+
+    global_ids = {message["id"] for message in store.get("inbox_messages", [])}
+    for profile in profiles:
+        read_ids = profile.get("inbox_read_ids", [])
+        if not read_ids:
+            continue
+        private_ids = {message["id"] for message in profile.get("inbox_messages", [])}
+        kept_ids = [message_id for message_id in read_ids if message_id in global_ids or message_id in private_ids]
+        if kept_ids != read_ids:
+            profile["inbox_read_ids"] = kept_ids
+            changed = True
+    return changed
+
+
+def _add_inbox_message_unlocked(
+    store: dict, target: Optional[str], title: str, body: str, category: str, sender: str,
+) -> None:
+    now = datetime.now(timezone.utc)
+    _prune_work_inbox_unlocked(store, now)
+    # Pesan privat ikut terhapus bersama profil pekerja.
+    owner = store if target is None else store["profiles"][target]
+    owner.setdefault("inbox_messages", []).append({
+        "id": secrets.token_hex(16),
+        "target_type": "global" if target is None else "private",
+        "target_username": target,
+        "title": title,
+        "body": body,
+        "category": category,
+        "sender_admin": sender,
+        "created_at": now.isoformat(timespec="microseconds"),
+    })
+
+
+@_work_errors(lambda message: (False, message))
+def admin_send_work_inbox(
+    admin_token: str, target_type: str, target_username: Optional[str], title: str, body: str,
+):
+    with _profile_state_lock():
+        store = _ensure_economy_v2_unlocked(get_work_economy_config())
+        admin = _require_work_admin_unlocked(admin_token, store)
+        if target_type not in ("global", "private"):
+            raise WorkServiceError("Jenis target Inbox tidak valid.")
+        target = None
+        if target_type == "private":
+            target = _normalize_username(target_username)
+            if not target or target not in store["profiles"]:
+                raise WorkServiceError("Target pekerja tidak valid.")
+        title = title.strip() if isinstance(title, str) else ""
+        body = body.strip() if isinstance(body, str) else ""
+        if not title or not body:
+            raise WorkServiceError("Judul dan isi pesan wajib diisi.")
+        _add_inbox_message_unlocked(store, target, title, body, "announcement", admin["username"])
+        write_json_atomic(WORK_PROFILES_PATH, store)
+    return True, "Pesan Inbox berhasil dikirim."
+
+
+@_work_errors(lambda message: (False, message, None))
+def get_admin_work_inbox(admin_token: str):
+    with _profile_state_lock():
+        _, store = _admin_context_unlocked(admin_token)
+        if _prune_work_inbox_unlocked(store):
+            write_json_atomic(WORK_PROFILES_PATH, store)
+        profiles = store["profiles"]
+        messages = (
+            message
+            for owner in (store, *profiles.values())
+            for message in owner.get("inbox_messages", [])
+        )
+        return True, "", {
+            "messages": nlargest(10, messages, key=lambda message: message["created_at"]),
+            "worker_choices": [_worker_choice(username, profiles[username]) for username in sorted(profiles)],
+        }
+
+
+def _worker_inbox_context_unlocked(worker_token: str) -> tuple:
+    store = _ensure_economy_v2_unlocked(get_work_economy_config())
+    token = worker_token.strip() if isinstance(worker_token, str) else ""
+    role, info, _ = _resolve_session_unlocked(token, store)
+    username = info["bank_username"] if role == "worker" and info else None
+    profile = store["profiles"].get(username)
+    if profile is None:
+        raise WorkServiceError("Sesi pekerja tidak valid. Silakan masuk kembali.")
+    return store, profile, username
+
+
+def _worker_inbox_messages(store: dict, profile: dict) -> list:
+    return sorted(
+        [*store.get("inbox_messages", []), *profile.get("inbox_messages", [])],
+        key=lambda message: message["created_at"],
+        reverse=True,
+    )
+
+
+def _inbox_snapshot(messages: list, read_ids: set) -> dict:
+    rows = [{**message, "unread": message["id"] not in read_ids} for message in messages]
+    return {"messages": rows, "unread_count": sum(row["unread"] for row in rows)}
+
+
+@_work_errors(lambda message: (False, message, None))
+def get_worker_work_inbox(worker_token: str):
+    _ensure_worker_bank_gateway()
+    with _profile_state_lock():
+        store, profile, _ = _worker_inbox_context_unlocked(worker_token)
+        if _prune_work_inbox_unlocked(store):
+            write_json_atomic(WORK_PROFILES_PATH, store)
+        messages = _worker_inbox_messages(store, profile)
+        return True, "", _inbox_snapshot(messages, set(profile.get("inbox_read_ids", [])))
+
+
+@_work_errors(lambda message: (False, message, None))
+def mark_work_inbox_read(worker_token: str, message_id: Optional[str] = None, *, all_messages: bool = False):
+    _ensure_worker_bank_gateway()
+    with _profile_state_lock():
+        store, profile, _ = _worker_inbox_context_unlocked(worker_token)
+        pruned = _prune_work_inbox_unlocked(store)
+        messages = _worker_inbox_messages(store, profile)
+        visible_ids = {message["id"] for message in messages}
+        if all_messages is True:
+            selected = visible_ids
+        elif isinstance(message_id, str) and message_id in visible_ids:
+            selected = {message_id}
+        else:
+            raise WorkServiceError("Pesan Inbox tidak tersedia.")
+        read_ids = set(profile.get("inbox_read_ids", []))
+        if selected - read_ids:
+            read_ids.update(selected)
+            profile["inbox_read_ids"] = sorted(read_ids)
+            pruned = True
+        if pruned:
+            write_json_atomic(WORK_PROFILES_PATH, store)
+        return True, "", _inbox_snapshot(messages, read_ids)
+
+
+@_work_errors(lambda message: (False, message, None))
+def delete_work_inbox_message(worker_token: str, message_id: str):
+    _ensure_worker_bank_gateway()
+    with _profile_state_lock():
+        store, profile, username = _worker_inbox_context_unlocked(worker_token)
+        _prune_work_inbox_unlocked(store)
+        private_messages = profile.get("inbox_messages", [])
+        for index, message in enumerate(private_messages):
+            if (
+                message["id"] == message_id
+                and message["target_type"] == "private"
+                and message["target_username"] == username
+            ):
+                break
+        else:
+            raise WorkServiceError("Pesan Inbox tidak tersedia atau tidak dapat dihapus.")
+
+        del private_messages[index]
+        read_ids = set(profile.get("inbox_read_ids", []))
+        if message_id in read_ids:
+            read_ids.remove(message_id)
+            profile["inbox_read_ids"] = sorted(read_ids)
+        write_json_atomic(WORK_PROFILES_PATH, store)
+        return True, "", _inbox_snapshot(_worker_inbox_messages(store, profile), read_ids)
+
+
+_MONETARY_EXPANSION_RISKS = (
+    (25, "KRITIS", "Simulasi Quantitative Easing",
+     "Penambahan ini memicu lonjakan suplai beredar yang sangat tajam. Pastikan ini memang keputusan "
+     "kebijakan yang disengaja, bukan kesalahan input nol berlebih."),
+    (10, "TINGGI", "Eskalasi",
+     "Potensi dilusi nilai psikologis Celeste Coin meningkat; pertimbangkan apakah injeksi ini perlu "
+     "dicatat sebagai insentif satu kali (non-recurring)."),
+    (2, "MODERAT", "Waspada",
+     "Peningkatan suplai mulai terasa pada rasio peredaran; disarankan memastikan dasar alokasi "
+     "tercatat jelas pada alasan audit."),
+    (0, "RENDAH", "Terkendali",
+     "Ekspansi likuiditas minimal; dampak terhadap keseimbangan suplai internal diperkirakan tidak signifikan."),
+)
+
+
+@_work_errors(lambda message: (False, message, None))
+def preview_admin_coin_adjustment(admin_token: str, mode: str, target_username: str, raw_amount):
+    """Hitung dampak dari satu snapshot tanpa migrasi, pemulihan, atau penulisan sesi."""
+    with _work_lock:
+        _require_work_admin_unlocked(admin_token, {}, read_only=True)
+        target = _normalize_username(target_username)
+        prompt = "Pilih pekerja dan aksi, lalu masukkan nominal Coin berupa bilangan bulat positif."
+        if not target or mode not in ("Tambah", "Kurang"):
+            return True, prompt, None
+        try:
+            amount = _whole(raw_amount, 1)
+        except ValueError:
+            return True, prompt, None
+
+        journal_path = os.path.join(os.path.dirname(WORK_PROFILES_PATH), JOURNAL_NAME)
+        journal = _read_state(journal_path, {})
+        if journal.get("phase") == "pending":
+            return True, "Pratinjau tersedia setelah pemulihan transaksi Shop.", None
+
+        store = _load_profiles_unlocked()
+        profiles = store["profiles"]
+        if target not in profiles:
+            return True, "Pilih pekerja yang tersedia untuk melihat pratinjau.", None
+        balances = {name: profile.get("celeste_coin") for name, profile in profiles.items()}
+        if any(type(balance) is not int or balance < 0 for balance in balances.values()):
+            return True, "Pratinjau tersedia saat seluruh saldo Coin valid.", None
+        config = get_active_work_economy_config()
+
+    total_before = sum(balances.values())
+    target_before = balances[target]
+    delta = amount if mode == "Tambah" else -amount
+    target_after = target_before + delta
+    if target_after < 0:
+        return True, "Nominal pengurangan melebihi saldo target. Proyeksi suplai belum tersedia.", None
+    total_after = total_before + delta
+
+    if mode == "Tambah":
+        _, risk, label, message = next(
+            item for item in _MONETARY_EXPANSION_RISKS if delta * 100 >= item[0] * total_before
+        )
+    else:
+        risk, label = "NETRAL", "Kontraksi Suplai"
+        message = "Pengurangan saldo menurunkan suplai beredar. Catat dasar koreksi pada alasan audit."
+
+    return True, "", {
+        "total_supply_before": total_before,
+        "total_supply_after": total_after,
+        "delta": delta,
+        "pct_change": Decimal(delta * 100) / total_before if total_before else None,
+        "book_value_delta_rp": delta * config["idr_per_coin"],
+        "idr_per_coin": config["idr_per_coin"],
+        "cashout_fee_pct": config["cashout_fee_pct"],
+        "target_balance_before": target_before,
+        "target_balance_after": target_after,
+        "target_share_before_pct": Decimal(target_before * 100) / total_before if total_before else 0,
+        "target_share_after_pct": Decimal(target_after * 100) / total_after if total_after else 0,
+        "risk_level": risk,
+        "risk_label": label,
+        "risk_message": message,
+    }
+
+
+@_work_errors(lambda message: (False, message, None))
+def admin_adjust_coin_balance(admin_token: str, bank_username: str, action: str, amount_coin, reason: str):
+    """Simpan saldo, riwayat, audit, dan notifikasi dalam satu commit."""
+    with _profile_state_lock():
+        store = _ensure_economy_v2_unlocked(get_work_economy_config())
+        admin = _require_work_admin_unlocked(admin_token, store)
+
+        username = _normalize_username(bank_username)
+        profile = store["profiles"].get(username)
+        if not username or profile is None or action not in ("Tambah", "Kurang"):
+            raise WorkServiceError("Pilihan pekerja atau aksi tidak valid.")
+        try:
+            amount = _whole(amount_coin, 1)
+        except ValueError:
+            raise WorkServiceError("Nominal Coin harus berupa bilangan bulat positif.") from None
+        note = reason.strip() if isinstance(reason, str) else ""
+        if not note:
+            raise WorkServiceError("Alasan penyesuaian wajib diisi.")
+
+        before = profile.get("celeste_coin")
+        if type(before) is not int or before < 0:
+            raise WorkServiceError("Data saldo Celeste Coin tidak valid.")
+        delta = amount if action == "Tambah" else -amount
+        after = before + delta
+        if after < 0:
+            raise WorkServiceError("Saldo Celeste Coin tidak cukup.")
+
+        balances = {"balance_before_coin": before, "balance_after_coin": after}
+        profile["celeste_coin"] = after
+        _record_activity_unlocked(
+            store, profile, "admin_adjust", "Penyesuaian saldo oleh admin", delta, 0,
+            update_last_seen=False, admin_username=admin["username"], reason=note, **balances,
+        )
+        _add_inbox_message_unlocked(
+            store, username, "Penyesuaian Saldo Celeste Coin",
+            f"{format(delta, '+,d').replace(',', '.')} Coin\nAlasan: {note}\n"
+            f"Saldo: {format(before, ',d').replace(',', '.')} → {format(after, ',d').replace(',', '.')} Coin",
+            "coin_adjust", admin["username"],
+        )
+        write_json_atomic(WORK_PROFILES_PATH, store)
+    return True, "Saldo Celeste Coin berhasil disesuaikan.", balances
+
+
+def _apply_worker_suspension(profile: dict, suspended: bool, reason: str) -> None:
+    profile["suspended"] = bool(suspended)
+    profile["suspend_reason"] = (reason or "").strip()[:120] if suspended else ""
+
+
+def _prepare_control_worker_suspension_unlocked(username: str, suspended: bool):
+    """Prepare a status-only write for the paired Vault, with Bank then Work locked."""
+    journal_path = os.path.join(os.path.dirname(WORK_PROFILES_PATH), JOURNAL_NAME)
+    journal = _read_state(journal_path, {"version": 1, "phase": "committed"})
+    if journal.get("version") != 1 or journal.get("phase") not in ("committed", "rolled_back"):
+        raise WorkServiceError("Data profil Work Hub sementara tidak tersedia.")
+    store = _load_profiles_unlocked(defaults=False)
+    profile = store["profiles"].get(username)
+    if profile is None:
+        return False, None
+    if bool(profile.get("suspended")) == suspended:
+        return True, None
+    _apply_worker_suspension(profile, suspended, "Ditangguhkan melalui Control Plane")
+    return True, store
 
 
 @_work_errors(lambda message: (False, message))
@@ -1603,8 +2003,7 @@ def set_worker_suspension(admin_token: str, bank_username: str, suspended: bool,
         prof = store["profiles"].get(username)
         if prof is None:
             return False, "Profil pekerja tidak ditemukan."
-        prof["suspended"] = bool(suspended)
-        prof["suspend_reason"] = (reason or "").strip()[:120] if suspended else ""
+        _apply_worker_suspension(prof, suspended, reason)
         write_json_atomic(WORK_PROFILES_PATH, store)
         if suspended:
             data = _load_sessions_unlocked()
@@ -1625,6 +2024,7 @@ def _seconds_remaining(now: float, started_at: Optional[float], duration: int) -
 
 @_work_errors(lambda message: (False, message, None))
 def get_worker_snapshot(worker_token: str):
+    _ensure_worker_bank_gateway()
     with _profile_state_lock():
         config, store, profile, card, settings = _worker_context_unlocked(worker_token)
         _ensure_challenges_unlocked(profile)
@@ -1764,6 +2164,7 @@ def _slot_bets(settings: dict, minimum: int, bet_amount_coin, package_id) -> Lis
 
 @_work_errors(lambda message: (False, message, None))
 def spin_mini_slot(worker_token: str, mode: str = "coin", bet_amount_coin=None, multi_pkg=None, *, package_id=None):
+    _ensure_worker_bank_gateway()
     with _profile_state_lock():
         config, store, profile, _, settings = _worker_context_unlocked(worker_token)
         if mode != "coin":
@@ -1872,6 +2273,7 @@ def _grant_work_reward(store: dict, profile: dict, config: dict, tab: str, count
 
 @_work_errors(lambda message: (False, message, None))
 def claim_quick_job(worker_token: str, job_id: str):
+    _ensure_worker_bank_gateway()
     with _profile_state_lock():
         config, store, profile, _, _ = _worker_context_unlocked(worker_token)
         job = _JOB_META_MAP.get(job_id) if isinstance(job_id, str) else None
@@ -1904,6 +2306,7 @@ def _batch_action(profile: dict, rule: dict, now: float) -> None:
 
 @_work_errors(lambda message: (False, message, None))
 def _refresh_mission(worker_token: str, mission: str):
+    _ensure_worker_bank_gateway()
     with _profile_state_lock():
         config, store, profile, _, _ = _worker_context_unlocked(worker_token)
         tab, title, build, public, selector = _MISSIONS[mission]
@@ -1925,6 +2328,7 @@ def _refresh_mission(worker_token: str, mission: str):
 
 @_work_errors(lambda message: (False, message, {"correct": False}))
 def _complete_mission(worker_token: str, mission: str, answer: str):
+    _ensure_worker_bank_gateway()
     with _profile_state_lock():
         config, store, profile, _, settings = _worker_context_unlocked(worker_token)
         tab, title, build, public, selector = _MISSIONS[mission]

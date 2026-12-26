@@ -10,12 +10,11 @@ from datetime import datetime
 from typing import Callable, List, Optional, Tuple
 
 import gradio as gr
-import torch
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from auth import ensure_user_output_dir, get_user_context
-from config import DEFAULT_NEGATIVE, MODELS
+from config import DEFAULT_NEGATIVE, MODELS, RENDER_IDLE_UNLOAD_SECONDS
 from credit_system import (
     charge_credits,
     estimate_cost,
@@ -24,14 +23,14 @@ from credit_system import (
     record_unlimited_usage,
     refund_credits,
 )
-from face_restore import restore_face
-from model_loader import load_img2img_pipeline, load_pipeline
+from face_restore import release_cached_restorer, restore_face
+from model_loader import load_img2img_pipeline, load_pipeline, release_cached_pipelines
 from prompt_parser import LoRAApplier, get_parser
+from render_lifecycle import RenderIdleLifecycle, render_idle_lifecycle
 from settings_store import get_queue_settings, is_model_allowed
 
 _logger = logging.getLogger(__name__)
 
-_parser = get_parser()
 _lora_applier = LoRAApplier()
 
 
@@ -65,10 +64,14 @@ class RenderQueueManager:
         self,
         clock_fn: Callable[[], float] = time.monotonic,
         settings_fn: Callable[[], dict] = get_queue_settings,
+        idle_lifecycle: Optional[RenderIdleLifecycle] = None,
+        idle_timeout: float = 0,
     ):
         self._clock_fn = clock_fn
         self._settings_fn = settings_fn
-        self._lock = threading.Lock()
+        self._idle_lifecycle = idle_lifecycle
+        self._idle_timeout = idle_timeout
+        self._lock = idle_lifecycle.condition if idle_lifecycle is not None else threading.Lock()
         self._active_ticket: Optional[RenderTicket] = None
         self._waiting: List[RenderTicket] = []
         self._seq: int = 0
@@ -113,6 +116,8 @@ class RenderQueueManager:
                 enqueued_mono=self._clock_fn(),
             )
             if self._active_ticket is None:
+                if self._idle_lifecycle is not None:
+                    self._idle_lifecycle.cancel_idle()
                 self._active_ticket = ticket
                 ticket.turn_event.set()
                 return ticket, True
@@ -150,9 +155,29 @@ class RenderQueueManager:
                     next_ticket = self._waiting.pop(0)
                     self._active_ticket = next_ticket
                     next_ticket.turn_event.set()
+                elif self._idle_lifecycle is not None:
+                    self._idle_lifecycle.schedule_idle(self._idle_timeout, _release_idle_models)
 
 
-_render_queue = RenderQueueManager()
+def _release_idle_models() -> list[str]:
+    released = []
+    for label, release in (
+        ("pipeline diffusion", release_cached_pipelines),
+        ("GFPGAN", release_cached_restorer),
+    ):
+        try:
+            if release():
+                released.append(label)
+        except Exception as exc:
+            _logger.warning("Idle-unload %s gagal (%s)", label, type(exc).__name__)
+
+    return released
+
+
+_render_queue = RenderQueueManager(
+    idle_lifecycle=render_idle_lifecycle,
+    idle_timeout=RENDER_IDLE_UNLOAD_SECONDS,
+)
 
 
 def _safe_filename_part(name: str) -> str:
@@ -207,12 +232,13 @@ def _resize_for_img2img(image: Image.Image, model_info: dict, max_area=None) -> 
 def _prepare_prompt(prompt: str, negative_prompt: str, allow_lora: bool = False):
     """Parse prompt sekali (agar wildcard tidak teracak ulang) dan terapkan emphasis."""
     neg_input = negative_prompt or DEFAULT_NEGATIVE
-    parsed = _parser.parse(prompt, neg_input)
+    parser = get_parser()
+    parsed = parser.parse(prompt, neg_input)
     if parsed.truncated:
         print(f"⚠️ Prompt dipotong dari {parsed.token_count} token → 77 token max")
     if not allow_lora:
         parsed.loras = []
-    final_prompt = _parser._apply_emphasis(parsed.main_prompt, parsed.emphasis)
+    final_prompt = parser._apply_emphasis(parsed.main_prompt, parsed.emphasis)
     return parsed, final_prompt
 
 
@@ -384,6 +410,8 @@ def generate(
 
         progress(0.05, desc="Menyiapkan model...")
         try:
+            import torch
+
             pipe = load_pipeline(model_name, progress)
         except Exception:
             _logger.exception("Gagal memuat model untuk load_pipeline")
@@ -554,6 +582,8 @@ def generate(
                 f"{summary_loc}{lora_info}{wildcard_info}{cut_note}"
             )
     finally:
+        # Lepas referensi lokal sebelum tiket berikutnya atau worker idle bisa berjalan.
+        pipe = None
         _render_queue.release_or_cancel(ticket)
         gc.collect()
 
@@ -620,8 +650,14 @@ def generate_img2img(
         guidance = float(model_info["default_guidance"])
 
     used_seed = _parse_seed(seed) if tier_cfg.get("allow_seed_edit", False) else None
-    if used_seed is None:
-        used_seed = torch.randint(0, 2**32, (1,)).item()
+    try:
+        import torch
+
+        if used_seed is None:
+            used_seed = torch.randint(0, 2**32, (1,)).item()
+    except Exception:
+        _logger.exception("Gagal menyiapkan runtime img2img")
+        raise gr.Error("Model belum dapat dimuat. Silakan coba lagi atau pilih model lain.") from None
 
     try:
         with Image.open(input_image_path) as img:
@@ -821,5 +857,7 @@ def generate_img2img(
 
         return result, info_text
     finally:
+        # Lepas referensi lokal sebelum tiket berikutnya atau worker idle bisa berjalan.
+        pipe = None
         _render_queue.release_or_cancel(ticket)
         gc.collect()

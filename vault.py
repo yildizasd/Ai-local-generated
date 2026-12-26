@@ -57,6 +57,7 @@ _logger = logging.getLogger(__name__)
 
 VAULT_HOST = "127.0.0.1"
 VAULT_PORT = 7861
+_control_authority = None
 
 VAULT_EXTRA_CSS = """
 .cv-shell { max-width: 1220px; margin: 0 auto; padding: 14px 18px 40px 18px; }
@@ -1390,33 +1391,52 @@ def handle_boot(token: str, portal_label: str, keyword: str):
     return _locked_transition("")
 
 
-def handle_setup(master_pw: str, confirm_pw: str, portal_label: str, keyword: str):
+def _paired_control_panel(request: gr.Request):
+    raw_request = request.request if request is not None else None
+    return getattr(raw_request.state, "control_vault_panel", None) if raw_request is not None else None
+
+
+def _control_panel_link(request: gr.Request, token: str) -> str:
+    panel = _paired_control_panel(request)
+    return panel.bind(request.request, token) if panel is not None and token else ""
+
+
+def _legacy_backup_token(token: str, request: gr.Request) -> str:
+    return "" if _paired_control_panel(request) is not None else token
+
+
+def handle_setup(master_pw: str, confirm_pw: str, portal_label: str, keyword: str, request: gr.Request):
     ok, msg, token, rec_key = initialize_vault(master_pw, confirm_pw)
     if not ok:
         gr.Warning(msg)
-        return _locked_transition(f"**Gagal:** {msg}") + ("", "")
+        return _locked_transition(f"**Gagal:** {msg}") + ("", "", "")
     gr.Info("Brankas berhasil diinisialisasi. Simpan Recovery Key Anda.")
-    return _unlocked_transition(token, portal_label, keyword, recovery_key=rec_key, reveal=False) + ("", "")
+    view = _unlocked_transition(token, portal_label, keyword, recovery_key=rec_key, reveal=False)
+    return view + ("", "", _control_panel_link(request, view[0]))
 
 
-def handle_unlock(master_pw: str, portal_label: str, keyword: str):
+def handle_unlock(master_pw: str, portal_label: str, keyword: str, request: gr.Request):
     ok, msg, token = unlock_vault(master_pw)
     if not ok:
         gr.Warning(msg)
-        return _locked_transition(f"**Gagal:** {msg}") + ("",)
+        return _locked_transition(f"**Gagal:** {msg}") + ("", "")
     gr.Info("Brankas berhasil dibuka.")
-    return _unlocked_transition(token, portal_label, keyword, reveal=False) + ("",)
+    view = _unlocked_transition(token, portal_label, keyword, reveal=False)
+    return view + ("", _control_panel_link(request, view[0]))
 
 
-def handle_recover(rec_key: str, new_pw: str, confirm_pw: str, rotate: bool, portal_label: str, keyword: str):
+def handle_recover(
+    rec_key: str, new_pw: str, confirm_pw: str, rotate: bool, portal_label: str, keyword: str, request: gr.Request,
+):
     ok, msg, token, new_rec_key = recover_vault_with_key(
         rec_key, new_pw, confirm_pw, rotate_recovery_key=bool(rotate)
     )
     if not ok:
         gr.Warning(msg)
-        return _locked_transition(f"**Gagal:** {msg}", subpanel="recover") + ("", "", "")
+        return _locked_transition(f"**Gagal:** {msg}", subpanel="recover") + ("", "", "", "")
     gr.Info("Brankas berhasil dipulihkan.")
-    return _unlocked_transition(token, portal_label, keyword, recovery_key=new_rec_key, reveal=False) + ("", "", "")
+    view = _unlocked_transition(token, portal_label, keyword, recovery_key=new_rec_key, reveal=False)
+    return view + ("", "", "", _control_panel_link(request, view[0]))
 
 
 def handle_emergency_reset(confirm_phrase: str):
@@ -1430,7 +1450,10 @@ def handle_emergency_reset(confirm_phrase: str):
 
 
 def handle_lock(token: str):
-    lock_vault(token)
+    if _control_authority is None:
+        lock_vault(token)
+    else:
+        _control_authority.lock_vault(token)
     gr.Info("Brankas dikunci dan kunci di RAM telah dihapus.")
     return _locked_transition("Brankas telah dikunci dan kunci di RAM telah dihapus.")
 
@@ -2348,6 +2371,7 @@ with gr.Blocks(**_blocks_kwargs) as vault_demo:
                 vault_lock_btn = gr.Button("Kunci Brankas", variant="stop", scale=0)
 
             vault_sync_notice_md = gr.HTML("")
+            vault_control_panel_link = gr.HTML("")
 
             with gr.Column(visible=False) as vault_recovery_banner:
                 vault_recovery_html = gr.HTML("")
@@ -2570,7 +2594,7 @@ with gr.Blocks(**_blocks_kwargs) as vault_demo:
     if __name__ != "__main__":
         # Supply the current session only as a RAM-only component prop.
         vault_token_state.change(
-            fn=lambda token: token,
+            fn=_legacy_backup_token,
             inputs=vault_token_state,
             outputs=backup_panel,
             api_visibility="private",
@@ -2592,22 +2616,22 @@ with gr.Blocks(**_blocks_kwargs) as vault_demo:
     setup_init_btn.click(
         fn=handle_setup,
         inputs=[setup_master_pw, setup_confirm_pw, vault_portal_filter, vault_search_input],
-        outputs=view_outputs + [setup_master_pw, setup_confirm_pw],
+        outputs=view_outputs + [setup_master_pw, setup_confirm_pw, vault_control_panel_link],
     )
     unlock_btn.click(
         fn=handle_unlock,
         inputs=[unlock_master_pw, vault_portal_filter, vault_search_input],
-        outputs=view_outputs + [unlock_master_pw],
+        outputs=view_outputs + [unlock_master_pw, vault_control_panel_link],
     )
     unlock_master_pw.submit(
         fn=handle_unlock,
         inputs=[unlock_master_pw, vault_portal_filter, vault_search_input],
-        outputs=view_outputs + [unlock_master_pw],
+        outputs=view_outputs + [unlock_master_pw, vault_control_panel_link],
     )
     recover_btn.click(
         fn=handle_recover,
         inputs=[recover_key_input, recover_new_pw, recover_confirm_pw, recover_rotate_cb, vault_portal_filter, vault_search_input],
-        outputs=view_outputs + [recover_key_input, recover_new_pw, recover_confirm_pw],
+        outputs=view_outputs + [recover_key_input, recover_new_pw, recover_confirm_pw, vault_control_panel_link],
     )
     reset_vault_btn.click(
         fn=handle_emergency_reset,
@@ -3005,7 +3029,63 @@ with gr.Blocks(**_blocks_kwargs) as vault_demo:
     )
 
 
+def create_paired_vault_app(credentials):
+    from fastapi import FastAPI
+
+    from control_plane import ControlAuthority
+    from control_plane_actions import (
+        AppOverrideRequests, BankBalanceAdjustRequests, BankPaymentReconcileRequests,
+        WorkCoinAdjustRequests, WorkEconomyPolicyRequests, WorkSessionRevokeRequests, WorkShopRecoverRequests,
+        prepare_app_override,
+        prepare_bank_balance_adjust,
+        prepare_bank_payment_reconcile, prepare_bank_session_revoke, prepare_billing_reconcile,
+        prepare_work_coin_adjust, prepare_work_economy_policy, prepare_work_session_revoke, prepare_work_shop_recover,
+    )
+    from control_plane_ipc import BridgeServer
+    from control_plane_web import install_vault_control_panel
+
+    class PairedVaultAuthority(
+        AppOverrideRequests, BankPaymentReconcileRequests, BankBalanceAdjustRequests,
+        WorkSessionRevokeRequests, WorkShopRecoverRequests, WorkCoinAdjustRequests, WorkEconomyPolicyRequests,
+        ControlAuthority,
+    ):
+        pass
+
+    global _control_authority
+    app = FastAPI(title="Celeste Personal Vault")
+    authority = PairedVaultAuthority(
+        prepare_billing_reconcile=prepare_billing_reconcile, prepare_app_override=prepare_app_override,
+        prepare_bank_session_revoke=prepare_bank_session_revoke,
+        prepare_bank_payment_reconcile=prepare_bank_payment_reconcile,
+        prepare_bank_balance_adjust=prepare_bank_balance_adjust,
+        prepare_work_session_revoke=prepare_work_session_revoke,
+        prepare_work_shop_recover=prepare_work_shop_recover,
+        prepare_work_coin_adjust=prepare_work_coin_adjust,
+        prepare_work_economy_policy=prepare_work_economy_policy,
+    )
+    BridgeServer(authority, credentials, port=VAULT_PORT).install(app)
+    app.state.control_plane_authority = authority
+    install_vault_control_panel(app, authority, f"{VAULT_HOST}:{VAULT_PORT}")
+    app = gr.mount_gradio_app(
+        app, vault_demo, path="/", blocked_paths=[DATA_FOLDER], show_error=False,
+        theme=APP_THEME, css=VAULT_CSS, js=VAULT_JS, head=DARK_MODE_HEAD,
+    )
+    _control_authority = authority
+    return app
+
+
 if __name__ == "__main__":
+    import sys
+
+    from control_plane_ipc import BridgeUnavailable, MAX_FRAME_BYTES, PAIRED_FLAG, read_bootstrap
+
+    paired = sys.argv[1:] == [PAIRED_FLAG]
+    if paired:
+        try:
+            credentials = read_bootstrap()
+        except BridgeUnavailable as exc:
+            raise SystemExit(str(exc)) from None
+
     recover_pending_account_deletion()
     print(f"Celeste Personal Vault : http://{VAULT_HOST}:{VAULT_PORT}/")
     print("Mode Jaringan          : 127.0.0.1 ONLY (tidak dapat diakses dari LAN)")
@@ -3021,4 +3101,13 @@ if __name__ == "__main__":
         _launch_kwargs["css"] = VAULT_CSS
         _launch_kwargs["js"] = VAULT_JS
         _launch_kwargs["head"] = DARK_MODE_HEAD
-    vault_demo.launch(**_launch_kwargs)
+    if paired:
+        import uvicorn
+
+        uvicorn.run(
+            create_paired_vault_app(credentials), host=VAULT_HOST, port=VAULT_PORT, workers=1,
+            proxy_headers=False, access_log=False, log_level="warning",
+            ws_max_size=MAX_FRAME_BYTES, ws_max_queue=4, ws_per_message_deflate=False,
+        )
+    else:
+        vault_demo.launch(**_launch_kwargs)

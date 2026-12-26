@@ -9,6 +9,10 @@ ENABLE_LAN = False
 SERVER_PORT = 7860
 
 # ====== KONFIGURASI MODEL ======
+# Detik sejak antrean render kosong sebelum melepas pipeline dan GFPGAN.
+# Atur ke 0 untuk menonaktifkan idle-unload.
+RENDER_IDLE_UNLOAD_SECONDS = 600
+
 MODELS = {
     "Deliberate v3": {
         "path": r"D:\Models\Deliberate\Versi_3\Deliberate_v3.safetensors",

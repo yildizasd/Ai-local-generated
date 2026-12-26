@@ -1,3 +1,19 @@
+if __name__ == "__main__":
+    import argparse
+
+    from control_plane_ipc import PAIRED_FLAG
+    from run_control_plane import PAIRED_CHILD_FLAG, main as launch_control_plane
+
+    parser = argparse.ArgumentParser(
+        description="Jalankan portal CelesteImperia dan Control Plane.", allow_abbrev=False,
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--standalone", action="store_true", help="Jalankan portal saja.")
+    mode.add_argument(PAIRED_CHILD_FLAG, PAIRED_FLAG, action="store_true", help=argparse.SUPPRESS)
+    options = parser.parse_args()
+    if not (options.standalone or options.paired_child):
+        raise SystemExit(launch_control_plane())
+
 import logging
 import inspect
 import re
@@ -5,10 +21,8 @@ from contextlib import asynccontextmanager
 from math import ceil
 from threading import Lock
 from time import monotonic
-import gradio as gr
-import uvicorn
-from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi import APIRouter, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
@@ -16,10 +30,8 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
-from bank_portal import bank_demo
-from bank_premium_features import STATEMENT_EXPORT_DIR
-from bank_service import gateway_get_tax_info
 from config import DATA_FOLDER, ENABLE_LAN, SERVER_PORT, USERS_FOLDER
+from control_plane_web import install_control_browser
 from dev_vault import (
     ACCOUNT_DELETION_ERROR,
     VaultBackupLocked,
@@ -31,29 +43,167 @@ from dev_vault import (
     recover_pending_account_deletion,
     restore_vault_backup,
 )
-from ui import demo
-from ui_theme import APP_CSS, APP_THEME, BANK_CSS, BANK_THEME, DARK_MODE_HEAD, UI_ENHANCE_JS, WORK_CSS, WORK_THEME
-from vault import VAULT_CSS, VAULT_JS, vault_demo
+from render_lifecycle import render_idle_lifecycle
 from vault_backup import (
     MAX_ARCHIVE_SIZE, MAX_PASSWORD_BYTES, BackupTooLarge, InvalidBackup, UnsupportedBackup, read_json_object,
 )
-from work_portal import WORK_JS, work_demo
 
 _logger = logging.getLogger(__name__)
 
 
-demo.queue()
-bank_demo.queue()
-work_demo.queue()
-vault_demo.queue()
+_routes = APIRouter()
+_app_lock = Lock()
+_portal_app = None
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     await run_in_threadpool(recover_pending_account_deletion)
-    yield
+    render_idle_lifecycle.resume()
+    try:
+        yield
+    finally:
+        await run_in_threadpool(render_idle_lifecycle.stop)
 
 
-app = FastAPI(title="CelesteImperia Local Server", lifespan=_lifespan)
+_SERVICE_UNAVAILABLE_HTML = """<!doctype html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Akses Dihentikan Sementara</title>
+    <style>
+        :root {
+            color-scheme: dark;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            background: #07090d;
+            color: #edf0f5;
+        }
+        body {
+            box-sizing: border-box;
+            margin: 0;
+            min-height: 100vh;
+            min-height: 100svh;
+            display: grid;
+            place-items: center;
+            padding: clamp(1.5rem, 6vw, 4rem);
+            background: radial-gradient(ellipse at 50% 44%, #0c1018 0%, #07090d 72%);
+        }
+        main {
+            max-width: 44rem;
+            text-align: center;
+        }
+        .status {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.75rem;
+            margin: 0 0 1.5rem;
+            color: #8c98a9;
+            font-size: 0.6875rem;
+            font-weight: 600;
+            letter-spacing: 0.24em;
+        }
+        .dot {
+            width: 0.375rem;
+            height: 0.375rem;
+            border-radius: 50%;
+            background: #a3adbc;
+            animation: breathe 7s ease-in-out infinite;
+        }
+        h1 {
+            margin: 0;
+            font-size: clamp(2rem, 5vw, 3.5rem);
+            font-weight: 560;
+            letter-spacing: -0.045em;
+            line-height: 1.12;
+            text-wrap: balance;
+        }
+        .message {
+            margin: 1rem 0 0;
+            color: #a4adbb;
+            font-size: clamp(0.9375rem, 2vw, 1.0625rem);
+            line-height: 1.65;
+        }
+        @keyframes breathe {
+            0%, 100% { opacity: 0.45; }
+            50% { opacity: 0.9; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .dot { animation: none; }
+        }
+    </style>
+</head>
+<body>
+    <main>
+        <p class="status"><span class="dot" aria-hidden="true"></span>STATUS · 503</p>
+        <h1>Akses Dihentikan Sementara</h1>
+        <p class="message">Permintaan Anda belum dapat diteruskan saat ini.</p>
+    </main>
+</body>
+</html>"""
+
+
+class _GlobalFreezeMiddleware:
+    """Check the applicable Freeze scopes before admitting portal requests."""
+
+    _portals = {"app", "bank", "work"}
+    _api_prefixes = {"api", "gradio_api", "queue", "run", "call", "upload"}
+    _portal_api_paths = {"config", "login", "manifest.json", "monitoring/summary", "openapi.json"}
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+
+        path = re.sub(r"/+", "/", scope["path"]).lower()
+        first, _, rest = path.lstrip("/").partition("/")
+        second = rest.partition("/")[0]
+        gateway_api = first == "api" and second in self._portals
+        if first not in self._portals and not gateway_api:
+            return await self.app(scope, receive, send)
+
+        # Only paired startup sets the client. A closed client remains attached and fails closed.
+        client = getattr(scope["app"].state, "control_plane_client", None)
+        is_bank_route = first == "bank" or (gateway_api and second == "bank")
+        is_work_route = first == "work" or (gateway_api and second == "work")
+        if client is None:
+            return await self.app(scope, receive, send)
+        if is_bank_route:
+            allowed = await run_in_threadpool(client.bank_requests_allowed, surface="web") is True
+        elif is_work_route:
+            allowed = await run_in_threadpool(client.portal_requests_allowed, scope="/work") is True
+        else:
+            # The /app mount contains all of its HTTP and WebSocket endpoints.
+            freeze_scope = "/app" if first == "app" else "global"
+            allowed = await run_in_threadpool(client.portal_requests_allowed, scope=freeze_scope) is True
+        if allowed:
+            return await self.app(scope, receive, send)
+
+        headers = {"Cache-Control": "no-store"}
+        if scope["type"] == "websocket":
+            if "websocket.http.response" not in scope.get("extensions", {}):
+                return await send({"type": "websocket.close", "code": 1013})
+
+            async def deny_upgrade(message):
+                # Newer Starlette versions already prefix the denial response messages.
+                if message["type"].startswith("http."):
+                    message = {**message, "type": "websocket." + message["type"]}
+                await send(message)
+
+            response = JSONResponse({"error": "service_frozen"}, status_code=503, headers=headers)
+            return await response(scope, receive, deny_upgrade)
+
+        is_api = (gateway_api or second in self._api_prefixes
+                  or (first in ("app", "bank", "work") and rest.rstrip("/") in self._portal_api_paths))
+        request = Request(scope)
+        accept = request.headers.get("accept", "").lower()
+        if is_api or "application/json" in accept or "text/event-stream" in accept:
+            response = JSONResponse({"error": "service_frozen"}, status_code=503, headers=headers)
+        else:
+            response = HTMLResponse(_SERVICE_UNAVAILABLE_HTML, status_code=503, headers=headers)
+        return await response(scope, receive, send)
 
 
 class _LocalhostOnlyVaultMiddleware:
@@ -82,38 +232,40 @@ class _LocalhostOnlyVaultMiddleware:
         await self.app(scope, receive, send)
 
 
-@app.get("/", include_in_schema=False)
+@_routes.get("/", include_in_schema=False)
 def redirect_root():
     return RedirectResponse(url="/app/")
 
 
-@app.get("/app", include_in_schema=False)
+@_routes.get("/app", include_in_schema=False)
 def redirect_app():
     return RedirectResponse(url="/app/")
 
 
-@app.get("/bank", include_in_schema=False)
+@_routes.get("/bank", include_in_schema=False)
 def redirect_bank():
     return RedirectResponse(url="/bank/")
 
 
-@app.get("/work", include_in_schema=False)
+@_routes.get("/work", include_in_schema=False)
 def redirect_work():
     return RedirectResponse(url="/work/")
 
 
-@app.get("/vault", include_in_schema=False)
+@_routes.get("/vault", include_in_schema=False)
 def redirect_vault():
     return RedirectResponse(url="/vault/")
 
 
-@app.get("/api/bank/health")
+@_routes.get("/api/bank/health")
 def bank_health():
     return {"status": "ok", "service": "celeste-bank", "mode": "independent-local-gateway"}
 
 
-@app.get("/api/bank/tax-info")
+@_routes.get("/api/bank/tax-info")
 def bank_tax_info():
+    from bank_service import gateway_get_tax_info
+
     return gateway_get_tax_info()
 
 
@@ -127,7 +279,7 @@ class _VaultDeleteExecuteReq(BaseModel):
     reason: str = ""
 
 
-@app.post("/vault/api/account-deletion/preview")
+@_routes.post("/vault/api/account-deletion/preview")
 def vault_account_deletion_preview(
     body: _VaultDeletePreviewReq,
     x_vault_token: str = Header(default="", alias="X-Vault-Token"),
@@ -147,7 +299,7 @@ def vault_account_deletion_preview(
     return {"ok": True, "preview": preview}
 
 
-@app.post("/vault/api/account-deletion/execute")
+@_routes.post("/vault/api/account-deletion/execute")
 def vault_account_deletion_execute(
     body: _VaultDeleteExecuteReq,
     x_vault_token: str = Header(default="", alias="X-Vault-Token"),
@@ -316,7 +468,7 @@ async def _vault_backup_response(action: str, operation):
     return JSONResponse({"detail": message}, status_code=status, headers=_VAULT_NO_CACHE)
 
 
-@app.post("/vault/api/backup/export")
+@_routes.post("/vault/api/backup/export")
 async def vault_backup_export(request: Request):
     async def export():
         if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
@@ -339,7 +491,7 @@ async def vault_backup_export(request: Request):
     return await _vault_backup_response(_VAULT_EXPORT_ACTION, export)
 
 
-@app.post("/vault/api/backup/restore/preview")
+@_routes.post("/vault/api/backup/restore/preview")
 async def vault_backup_preview(request: Request):
     async def preview():
         archive, password = await _vault_backup_upload(request)
@@ -350,7 +502,7 @@ async def vault_backup_preview(request: Request):
     return await _vault_backup_response(_VAULT_PREVIEW_ACTION, preview)
 
 
-@app.post("/vault/api/backup/restore/execute")
+@_routes.post("/vault/api/backup/restore/execute")
 async def vault_backup_restore(request: Request):
     async def restore():
         if request.headers.get("X-Vault-Confirm-Restore") != "true":
@@ -363,51 +515,98 @@ async def vault_backup_restore(request: Request):
     return await _vault_backup_response(_VAULT_RESTORE_ACTION, restore)
 
 
-_mount_params = inspect.signature(gr.mount_gradio_app).parameters
-_blocked_sensitive_paths = [DATA_FOLDER]
-_bank_mount_kwargs = {"allowed_paths": [STATEMENT_EXPORT_DIR]}
-_work_mount_kwargs = {}
-_app_mount_kwargs = {"allowed_paths": [USERS_FOLDER]}
-_vault_mount_kwargs = {}
+def _create_portal_app():
+    import gradio as gr
 
-if "blocked_paths" in _mount_params:
-    _bank_mount_kwargs["blocked_paths"] = _blocked_sensitive_paths
-    _work_mount_kwargs["blocked_paths"] = _blocked_sensitive_paths
-    _app_mount_kwargs["blocked_paths"] = _blocked_sensitive_paths
-    _vault_mount_kwargs["blocked_paths"] = _blocked_sensitive_paths
+    from bank_portal import bank_demo
+    from bank_premium_features import STATEMENT_EXPORT_DIR
+    from ui import demo
+    from ui_theme import APP_CSS, APP_THEME, BANK_CSS, BANK_THEME, DARK_MODE_HEAD, UI_ENHANCE_JS, WORK_CSS, WORK_THEME
+    from vault import VAULT_CSS, VAULT_JS, vault_demo
+    from work_portal import WORK_JS, work_demo
 
-if "show_error" in _mount_params:
-    for mount_kwargs in (_bank_mount_kwargs, _work_mount_kwargs, _app_mount_kwargs, _vault_mount_kwargs):
-        mount_kwargs["show_error"] = False
+    for portal in (demo, bank_demo, work_demo, vault_demo):
+        portal.queue()
 
-if "theme" in _mount_params:
-    _bank_mount_kwargs["theme"] = BANK_THEME
-    _work_mount_kwargs["theme"] = WORK_THEME
-    _app_mount_kwargs["theme"] = APP_THEME
-    _vault_mount_kwargs["theme"] = APP_THEME
-if "css" in _mount_params:
-    _bank_mount_kwargs["css"] = BANK_CSS
-    _work_mount_kwargs["css"] = WORK_CSS
-    _app_mount_kwargs["css"] = APP_CSS
-    _vault_mount_kwargs["css"] = VAULT_CSS
-if "js" in _mount_params:
-    _bank_mount_kwargs["js"] = UI_ENHANCE_JS
-    _work_mount_kwargs["js"] = WORK_JS
-    _app_mount_kwargs["js"] = UI_ENHANCE_JS
-    _vault_mount_kwargs["js"] = VAULT_JS
-if "head" in _mount_params:
-    _bank_mount_kwargs["head"] = DARK_MODE_HEAD
-    _work_mount_kwargs["head"] = DARK_MODE_HEAD
-    _app_mount_kwargs["head"] = DARK_MODE_HEAD
-    _vault_mount_kwargs["head"] = DARK_MODE_HEAD
+    app = FastAPI(title="CelesteImperia Local Server", lifespan=_lifespan)
+    app.add_middleware(_GlobalFreezeMiddleware)
+    install_control_browser(app, SERVER_PORT)
+    app.include_router(_routes)
 
-app = gr.mount_gradio_app(app, bank_demo, path="/bank", **_bank_mount_kwargs)
-app = gr.mount_gradio_app(app, work_demo, path="/work", **_work_mount_kwargs)
-app = gr.mount_gradio_app(app, demo, path="/app", **_app_mount_kwargs)
-app = gr.mount_gradio_app(app, vault_demo, path="/vault", **_vault_mount_kwargs)
-app.add_middleware(_LocalhostOnlyVaultMiddleware)
+    mount_params = inspect.signature(gr.mount_gradio_app).parameters
+    blocked_sensitive_paths = [DATA_FOLDER]
+    bank_mount_kwargs = {"allowed_paths": [STATEMENT_EXPORT_DIR]}
+    work_mount_kwargs = {}
+    app_mount_kwargs = {"allowed_paths": [USERS_FOLDER]}
+    vault_mount_kwargs = {}
 
-if __name__ == "__main__":
+    if "blocked_paths" in mount_params:
+        bank_mount_kwargs["blocked_paths"] = blocked_sensitive_paths
+        work_mount_kwargs["blocked_paths"] = blocked_sensitive_paths
+        app_mount_kwargs["blocked_paths"] = blocked_sensitive_paths
+        vault_mount_kwargs["blocked_paths"] = blocked_sensitive_paths
+
+    if "show_error" in mount_params:
+        for mount_kwargs in (bank_mount_kwargs, work_mount_kwargs, app_mount_kwargs, vault_mount_kwargs):
+            mount_kwargs["show_error"] = False
+
+    if "theme" in mount_params:
+        bank_mount_kwargs["theme"] = BANK_THEME
+        work_mount_kwargs["theme"] = WORK_THEME
+        app_mount_kwargs["theme"] = APP_THEME
+        vault_mount_kwargs["theme"] = APP_THEME
+    if "css" in mount_params:
+        bank_mount_kwargs["css"] = BANK_CSS
+        work_mount_kwargs["css"] = WORK_CSS
+        app_mount_kwargs["css"] = APP_CSS
+        vault_mount_kwargs["css"] = VAULT_CSS
+    if "js" in mount_params:
+        bank_mount_kwargs["js"] = UI_ENHANCE_JS
+        work_mount_kwargs["js"] = WORK_JS
+        app_mount_kwargs["js"] = UI_ENHANCE_JS
+        vault_mount_kwargs["js"] = VAULT_JS
+    if "head" in mount_params:
+        bank_mount_kwargs["head"] = DARK_MODE_HEAD
+        work_mount_kwargs["head"] = DARK_MODE_HEAD
+        app_mount_kwargs["head"] = DARK_MODE_HEAD
+        vault_mount_kwargs["head"] = DARK_MODE_HEAD
+
+    app = gr.mount_gradio_app(app, bank_demo, path="/bank", **bank_mount_kwargs)
+    app = gr.mount_gradio_app(app, work_demo, path="/work", **work_mount_kwargs)
+    app = gr.mount_gradio_app(app, demo, path="/app", **app_mount_kwargs)
+    app = gr.mount_gradio_app(app, vault_demo, path="/vault", **vault_mount_kwargs)
+    app.add_middleware(_LocalhostOnlyVaultMiddleware)
+    return app
+
+
+def _get_portal_app():
+    global _portal_app
+    with _app_lock:
+        if _portal_app is None:
+            _portal_app = _create_portal_app()
+        return _portal_app
+
+
+def __getattr__(name):
+    if name == "app":
+        # Preserve main.app for ASGI consumers without starting Gradio on import.
+        return _get_portal_app()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _serve_portal(paired: bool) -> None:
+    import gradio as gr
+    import uvicorn
+
+    app = _get_portal_app()
+    if paired:
+        from control_plane_ipc import BridgeClient, BridgeUnavailable, read_bootstrap
+
+        try:
+            control_client = BridgeClient.connect(read_bootstrap())
+        except BridgeUnavailable as exc:
+            raise SystemExit(str(exc)) from None
+
     host = "0.0.0.0" if ENABLE_LAN else "127.0.0.1"
     display_host = "<IP-Laptop>" if ENABLE_LAN else "127.0.0.1"
     print(f"Gradio version        : {gr.__version__}")
@@ -419,4 +618,20 @@ if __name__ == "__main__":
     if ENABLE_LAN:
         print("Mode LAN aktif — pastikan port firewall Windows diizinkan.")
 
-    uvicorn.run(app, host=host, port=SERVER_PORT)
+    if paired:
+        from bank_service import set_control_plane_client
+
+        app.state.control_plane_client = control_client
+        set_control_plane_client(control_client)
+        print(f"Celeste Control Plane : http://control.localhost:{SERVER_PORT}/control/")
+        try:
+            uvicorn.run(app, host=host, port=SERVER_PORT, workers=1, proxy_headers=False)
+        finally:
+            set_control_plane_client(None)
+            control_client.close()
+    else:
+        uvicorn.run(app, host=host, port=SERVER_PORT, proxy_headers=False)
+
+
+if __name__ == "__main__":
+    _serve_portal(options.paired_child)

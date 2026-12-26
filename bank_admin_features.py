@@ -103,7 +103,7 @@ def render_admin_tier_overview_html(treasury: dict) -> str:
         <div class="cb-stat-card">
             <div class="cb-stat-label">Pendapatan Biaya Admin</div>
             <div class="cb-stat-value">{html.escape(_rp(fee_income))}</div>
-            <div class="cb-adm-sub">Biaya transfer P2P (di luar kuota gratis tier)</div>
+            <div class="cb-adm-sub">Biaya transfer P2P &amp; fee/spread Shop Coin</div>
         </div>
         <div class="cb-stat-card">
             <div class="cb-stat-label">Total Pajak + Biaya Admin</div>

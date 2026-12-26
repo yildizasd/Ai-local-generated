@@ -1,17 +1,6 @@
 import os
 import gc
-import torch
 import gradio as gr
-from diffusers import (
-    StableDiffusionPipeline,
-    StableDiffusionImg2ImgPipeline,
-    StableDiffusionXLPipeline,
-    StableDiffusionXLImg2ImgPipeline,
-    DPMSolverMultistepScheduler,
-    DEISMultistepScheduler,
-    LCMScheduler,
-)
-from optimum.intel import OVStableDiffusionXLPipeline
 
 from config import MODELS, _state
 
@@ -24,13 +13,21 @@ def _report(progress, value, desc):
         progress(value, desc=desc)
 
 
-def _deep_cleanup():
-    """Hapus semua pipeline (txt2img & img2img) dari RAM."""
+def release_cached_pipelines():
+    """Lepas cache txt2img dan img2img yang sudah tidak digunakan."""
+    had_pipeline = _state["pipe"] is not None or _img2img_state["pipe"] is not None
     _state["pipe"] = None
     _state["model_name"] = None
     _img2img_state["pipe"] = None
     _img2img_state["model_name"] = None
+    return had_pipeline
 
+
+def _deep_cleanup():
+    """Bersihkan pipeline lama saat tiket aktif mengganti model atau mode."""
+    import torch
+
+    release_cached_pipelines()
     gc.collect()
 
     if torch.cuda.is_available():
@@ -71,6 +68,8 @@ def _apply_scheduler(pipe, scheduler_name):
     """Terapkan scheduler sesuai konfigurasi model di config.py."""
     if not scheduler_name:
         return pipe
+
+    from diffusers import DEISMultistepScheduler, DPMSolverMultistepScheduler, LCMScheduler
 
     key = scheduler_name.strip().lower()
     if key == "dpm":
@@ -116,6 +115,11 @@ def load_pipeline(model_name, progress=None):
 
     _report(progress, 0.1, f"Memuat model {model_name}...")
 
+    if info["type"] != "openvino-sdxl":
+        import torch
+    if info["type"] in ("safetensors", "diffusers"):
+        from diffusers import StableDiffusionPipeline
+
     if info["type"] == "safetensors":
         pipe = StableDiffusionPipeline.from_single_file(
             info["path"],
@@ -128,6 +132,8 @@ def load_pipeline(model_name, progress=None):
         pipe = _apply_cpu_optimizations(pipe)
 
     elif info["type"] == "sdxl-safetensors":
+        from diffusers import StableDiffusionXLPipeline
+
         pipe = StableDiffusionXLPipeline.from_single_file(
             info["path"],
             torch_dtype=torch.float32,
@@ -137,6 +143,8 @@ def load_pipeline(model_name, progress=None):
         pipe = _apply_cpu_optimizations(pipe)
 
     elif info["type"] == "openvino-sdxl":
+        from optimum.intel import OVStableDiffusionXLPipeline
+
         pipe = OVStableDiffusionXLPipeline.from_pretrained(
             info["path"],
             device="CPU",
@@ -201,6 +209,11 @@ def load_img2img_pipeline(model_name, progress=None):
 
     _report(progress, 0.1, f"Memuat model {model_name} (Image to Image)...")
 
+    import torch
+
+    if info["type"] in ("safetensors", "diffusers"):
+        from diffusers import StableDiffusionImg2ImgPipeline
+
     if info["type"] == "safetensors":
         pipe = StableDiffusionImg2ImgPipeline.from_single_file(
             info["path"],
@@ -210,6 +223,8 @@ def load_img2img_pipeline(model_name, progress=None):
             use_safetensors=True,
         )
     elif info["type"] == "sdxl-safetensors":
+        from diffusers import StableDiffusionXLImg2ImgPipeline
+
         pipe = StableDiffusionXLImg2ImgPipeline.from_single_file(
             info["path"],
             torch_dtype=torch.float32,

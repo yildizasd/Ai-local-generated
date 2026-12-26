@@ -1197,7 +1197,7 @@ def handle_app_boot(vault_id, preferred_username=""):
             return _build_enter_app_updates(vid, token) + check_auth_boot()
         except Exception:
             _logger.exception("Gagal memulihkan sesi saat memuat portal")
-    return _build_logout_updates("") + check_auth_boot()
+    return _build_logout_updates(vid) + check_auth_boot()
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -2460,7 +2460,7 @@ with gr.Blocks(**_app_blocks_kwargs) as demo:
                             lines=3,
                         )
                         prompt_token_display = gr.HTML(
-                            value=get_token_html(""),
+                            value="",
                             label="Token Prompt",
                         )
 
@@ -2471,7 +2471,7 @@ with gr.Blocks(**_app_blocks_kwargs) as demo:
                                 lines=2,
                             )
                             negative_token_display = gr.HTML(
-                                value=get_token_html(DEFAULT_NEGATIVE),
+                                value="",
                                 label="Token Negative",
                             )
 

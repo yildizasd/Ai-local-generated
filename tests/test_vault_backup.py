@@ -67,7 +67,7 @@ class VaultBackupTests(unittest.TestCase):
             main = importlib.util.module_from_spec(main_spec)
             with patch("gradio.mount_gradio_app", side_effect=lambda app, *_args, **_kwargs: app):
                 main_spec.loader.exec_module(main)
-        cls.app = main.app
+                cls.app = main.app
         cls.main = main
 
     def setUp(self):

@@ -84,7 +84,8 @@ class EdgeCaseTests(unittest.TestCase):
         self.vault = importlib.import_module("dev_vault")
         with patch.object(gr, "mount_gradio_app", side_effect=lambda app, *_args, **_kwargs: app):
             self.main = importlib.import_module("main")
-        self.client = TestClient(self.main.app, client=("127.0.0.1", 8080))
+            app = self.main.app
+        self.client = TestClient(app, client=("127.0.0.1", 8080))
         self.addCleanup(self.client.close)
 
     def enter_patch(self, patcher):

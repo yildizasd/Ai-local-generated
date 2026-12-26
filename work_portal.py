@@ -10,9 +10,9 @@ Arsitektur:
 - Mesin Slot Mini memakai animasi gulungan vertikal 3D berhenti berurutan (1→2→3),
   Near-Miss Suspense Reel 3, Confetti emas, audio Web Audio API dengan compressor,
   serta 2 mode Multi-Spin (Putar Otomatis berurutan + tombol Lewati vs Instan).
-- Panel Admin 4 Tab: Ekonomi Misi & Event, Visual & Branding (Live Preview),
+- Panel Admin 5 Tab: Ekonomi Misi & Event, Visual & Branding (Live Preview),
   Logika & Probabilitas Slot (Kalkulator RTP, CRUD Nominal & Paket Multi-Spin),
-  serta Monitoring & Audit.
+  Monitoring & Audit, serta Inbox.
 """
 import base64
 import html
@@ -20,11 +20,14 @@ import inspect
 import json
 import secrets
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 from typing import List, Optional
 
 import gradio as gr
 
 from config import ENABLE_LAN
+from numeric_input import parse_whole_number
 from shop_service import SHOP_TITLES, confirm_shop, get_shop_snapshot, preview_shop
 from account_dropdown import AccountDropdown, account_choices_update
 from ui_theme import DARK_MODE_HEAD, UI_ENHANCE_JS, WORK_CSS, WORK_THEME, format_status_html, render_empty_state_html, render_status_html
@@ -36,21 +39,28 @@ from work_service import (
     MAX_MULTI_PACKAGES,
     SLOT_RNG_PRESETS,
     admin_add_bet_option,
+    admin_adjust_coin_balance,
+    preview_admin_coin_adjustment,
     admin_add_multi_package,
     admin_remove_bet_option,
     admin_remove_multi_package,
+    admin_send_work_inbox,
     admin_update_multi_package,
     claim_quick_job,
     compute_slot_rtp_stats,
+    delete_work_inbox_message,
     get_admin_dashboard_data,
+    get_admin_work_inbox,
     get_work_browser_state_secret,
     get_work_mission_economy,
     get_work_settings,
     get_worker_snapshot,
+    get_worker_work_inbox,
     has_work_admin,
     login_work_admin,
     login_worker_with_card,
     logout_work_session,
+    mark_work_inbox_read,
     refresh_batch_challenge,
     refresh_curate_challenge,
     refresh_quiz_challenge,
@@ -974,12 +984,52 @@ MISSION_TABS = {
 }
 
 
+_COIN_ASSET_CSS = """
+.cw-coin-icon {
+    display: inline-block;
+    flex: none;
+    object-fit: contain;
+    border-radius: 50%;
+    filter: drop-shadow(0 2px 3px #24160480);
+}
+.cw-coin-inline { display: flex; align-items: center; gap: .5rem; }
+.cw-coin-hero { gap: .75rem; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .cw-coin-hero .cw-coin-icon { transition: filter .18s ease, transform .18s ease; }
+    .cw-coin-hero:hover .cw-coin-icon {
+        filter: brightness(1.13) drop-shadow(0 2px 6px #d48d3080);
+        transform: translateY(-2px);
+    }
+}
+"""
+
+
+@lru_cache(maxsize=1)
+def _coin_asset_uri() -> str:
+    path = Path(__file__).with_name("assets") / "celeste_coin_256.webp"
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    return "data:image/webp;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _coin_icon(size: int) -> str:
+    uri = _coin_asset_uri()
+    if not uri:
+        return ""
+    return f'<img class="cw-coin-icon" src="{uri}" alt="" width="{size}" height="{size}">'
+
+
 def _render_worker_stats_html(snap: dict) -> str:
     return f"""
     <div class="cw-stats-grid">
-        <div class="cw-stat-card">
-            <div class="cw-stat-label">Saldo Celeste Coin</div>
-            <div class="cw-stat-value">{_coin(snap['celeste_coin'])}</div>
+        <div class="cw-stat-card cw-coin-inline cw-coin-hero">
+            {_coin_icon(60)}
+            <div>
+                <div class="cw-stat-label">Saldo Celeste Coin</div>
+                <div class="cw-stat-value">{_coin(snap['celeste_coin'])}</div>
+            </div>
         </div>
         <div class="cw-stat-card cw-stat-card-violet">
             <div class="cw-stat-label">Hadiah Misi Hari Ini</div>
@@ -1468,9 +1518,9 @@ def _worker_values(snap: Optional[dict], bet=None, package_id=None) -> tuple:
     )
 
 
-def _monitoring_values(data: Optional[dict], keyword: str = "", worker=None) -> tuple:
+def _monitoring_values(data: Optional[dict], keyword: str = "", worker=None, adjust_worker=None) -> tuple:
     if data is None:
-        return "", [], account_choices_update([]), [], "", ""
+        return "", [], account_choices_update([]), [], "", "", account_choices_update([]), []
     workers = data["workers"]
     audit = data["audit_log"]
     return (
@@ -1485,6 +1535,14 @@ def _monitoring_values(data: Optional[dict], keyword: str = "", worker=None) -> 
             "Tidak ada aktivitas yang cocok" if str(keyword or "").strip() else "Belum ada aktivitas tercatat",
             "Ubah kata kunci pencarian atau perbarui monitoring.",
         ),
+        account_choices_update(data["worker_choices"], adjust_worker),
+        [
+            [
+                _fmt_time(entry["time"]), entry["worker"], entry["admin_username"], _signed_coin(entry["net_coin"]),
+                entry["reason"], _coin(entry["balance_after_coin"]),
+            ]
+            for entry in data["coin_adjustments"]
+        ],
     )
 
 
@@ -1493,7 +1551,10 @@ def _package_editor(settings: dict, package_id=None) -> tuple:
     return (pkg["count"], pkg["price_coin"], pkg["enabled"]) if pkg else (None, None, True)
 
 
-def _transition_tuple(token="", header="", *, snap=None, admin_data=None, audit_kw="", bet=None, package_id=None, message=""):
+def _transition_tuple(
+    token="", header="", *, snap=None, admin_data=None, audit_kw="", bet=None, package_id=None,
+    message="", inbox=None, inbox_error="", admin_inbox=None, admin_inbox_error="",
+):
     settings = admin_data["settings"] if admin_data else _init_settings
     economy = admin_data["economy"] if admin_data else _init_economy
     setup, login = _auth_mode_updates()
@@ -1521,6 +1582,11 @@ def _transition_tuple(token="", header="", *, snap=None, admin_data=None, audit_
         setup, login,
         format_status_html(message),
         "", "", "", "", "", "",
+        "", "", "", "", None,
+        gr.update(value=_render_worker_inbox(inbox, inbox_error) if snap is not None else "", visible=snap is not None),
+        *_admin_inbox_values(admin_inbox, "global", None),
+        _admin_status(False, admin_inbox_error) if admin_inbox_error else "",
+        "global", "", "",
     )
 
 
@@ -1533,7 +1599,10 @@ def _build_worker_tuple(token: str, bet=None, package_id=None) -> tuple:
     if not ok:
         return _build_locked_tuple(f"**Sesi berakhir:** {err}")
     header = f"**{snap['holder_name']}** &bull; Kartu simulasi `9999 •••• •••• {snap['card_last4']}`"
-    return _transition_tuple(token, header, snap=snap, bet=bet, package_id=package_id)
+    _, inbox_error, inbox = get_worker_work_inbox(token)
+    return _transition_tuple(
+        token, header, snap=snap, bet=bet, package_id=package_id, inbox=inbox, inbox_error=inbox_error,
+    )
 
 
 def _build_admin_tuple(token: str, admin_ctx: dict, audit_kw: str = "") -> tuple:
@@ -1541,7 +1610,10 @@ def _build_admin_tuple(token: str, admin_ctx: dict, audit_kw: str = "") -> tuple
     if not ok:
         return _build_locked_tuple(f"**Sesi admin berakhir:** {err}")
     header = f"**{admin_ctx.get('display_name') or admin_ctx['username']}** &bull; Admin Work Hub"
-    return _transition_tuple(token, header, admin_data=data, audit_kw=audit_kw)
+    _, inbox_error, inbox = get_admin_work_inbox(token)
+    return _transition_tuple(
+        token, header, admin_data=data, audit_kw=audit_kw, admin_inbox=inbox, admin_inbox_error=inbox_error,
+    )
 
 
 def handle_boot(browser_token: str, bet=None, package_id=None):
@@ -1806,16 +1878,18 @@ def handle_admin_save_slot_logic(token: str, maintenance, maintenance_msg, *valu
     return (_admin_status(True, msg), *_slot_logic_values(saved), _render_rtp_card_html(saved))
 
 
-def _monitoring_result(token: str, keyword: str, worker, message: str, ok: bool = True):
+def _monitoring_result(token: str, keyword: str, worker, message: str, ok: bool = True, *, adjust_worker=None):
     loaded, err, data = get_admin_dashboard_data(token, audit_keyword=keyword)
     if not loaded:
         return (*(gr.update() for _ in monitoring_outputs), _admin_status(False, err))
-    return (*_monitoring_values(data, keyword, worker), _admin_status(ok, message))
+    return (*_monitoring_values(data, keyword, worker, adjust_worker), _admin_status(ok, message))
 
 
-def handle_admin_refresh_monitoring(token: str, audit_kw: str, worker=None):
+def handle_admin_refresh_monitoring(token: str, audit_kw: str, worker=None, adjust_worker=None):
     _require_admin(token)
-    return _monitoring_result(token, audit_kw, worker, "Data monitoring dan audit diperbarui.")
+    return _monitoring_result(
+        token, audit_kw, worker, "Data monitoring dan audit diperbarui.", adjust_worker=adjust_worker,
+    )
 
 
 def handle_admin_audit_filter(token: str, audit_kw: str):
@@ -1823,8 +1897,56 @@ def handle_admin_audit_filter(token: str, audit_kw: str):
     ok, _, data = get_admin_dashboard_data(token, audit_keyword=audit_kw)
     if not ok:
         return gr.update(), gr.update()
-    _, _, _, rows, _, empty = _monitoring_values(data, audit_kw)
+    _, _, _, rows, _, empty, *_ = _monitoring_values(data, audit_kw)
     return rows, empty
+
+
+def handle_admin_preview_coin_adjustment(token: str, target_user, action, amount, reason):
+    _require_admin(token)
+    error = ""
+    note = reason.strip() if isinstance(reason, str) else ""
+    if not isinstance(target_user, str) or not target_user.strip() or action not in ("Tambah", "Kurang"):
+        error = "Pilih pekerja dan aksi yang valid."
+    elif not note:
+        error = "Alasan penyesuaian wajib diisi."
+    else:
+        try:
+            amount = parse_whole_number(amount)
+            if amount < 1:
+                raise ValueError
+        except ValueError:
+            error = "Nominal Coin harus berupa bilangan bulat positif."
+    if error:
+        return "", None, _admin_status(False, error)
+
+    _, message, preview = preview_admin_coin_adjustment(token, action, target_user, amount)
+    pending = (token, target_user, action, amount, note)
+    return _render_coin_confirmation(preview, message), pending, ""
+
+
+def handle_admin_cancel_coin_adjustment(token: str):
+    _require_admin(token)
+    return "", None
+
+
+def handle_admin_adjust_coin(token: str, pending, audit_kw, worker):
+    _require_admin(token)
+    unchanged = (gr.skip(),) * len(monitoring_outputs)
+    if not pending or pending[0] != token:
+        message = "Buka kembali konfirmasi penyesuaian saldo."
+        return (*unchanged, _admin_status(False, message), gr.skip(), gr.skip(), "", None)
+
+    _, target_user, action, amount, reason = pending
+    ok, message, balances = admin_adjust_coin_balance(token, target_user, action, amount, reason)
+    if not ok:
+        return (*unchanged, _admin_status(False, message), gr.skip(), gr.skip(), "", None)
+
+    before = _coin(balances["balance_before_coin"])
+    after = _coin(balances["balance_after_coin"])
+    loaded, _, data = get_admin_dashboard_data(token, audit_keyword=audit_kw)
+    updates = _monitoring_values(data, audit_kw, worker, target_user) if loaded else unchanged
+    status = _admin_status(True, f"{message} Saldo sebelum {before}, saldo sesudah {after}.")
+    return (*updates, status, "", "", "", None)
 
 
 def handle_admin_suspend(token: str, target_user: str, reason: str, audit_kw: str):
@@ -1838,6 +1960,177 @@ def _shop_rp(amount: int) -> str:
     return f"Rp {amount:,}".replace(",", ".")
 
 
+_COIN_RISK_STYLES = {
+    "KRITIS": ("critical", "Penambahan ini akan menaikkan suplai secara tajam."),
+    "TINGGI": ("high", "Penambahan ini berpotensi mengurangi nilai psikologis Coin."),
+    "MODERAT": ("moderate", "Penambahan ini mulai berdampak pada suplai beredar."),
+    "RENDAH": ("low", "Penambahan ini berdampak kecil pada suplai beredar."),
+    "NETRAL": ("neutral", "Pengurangan ini akan menurunkan suplai beredar."),
+}
+
+
+def _render_coin_confirmation(preview, message: str) -> str:
+    def percent(value, signed=False):
+        return format(value, "+.2f" if signed else ".2f").replace(".", ",") + "%"
+
+    if preview is None:
+        tone, badge = "neutral", "PROYEKSI BELUM TERSEDIA"
+        metrics = ""
+        warning = message
+        fee = 10
+    else:
+        level = preview["risk_level"]
+        tone, warning = _COIN_RISK_STYLES[level]
+        pct = preview["pct_change"]
+        change = percent(pct, signed=True) if pct is not None else "suplai awal 0 Coin"
+        badge = f"{level} · {change}"
+        supply = f"{_coin(preview['total_supply_before']).removesuffix(' Coin')} → {_coin(preview['total_supply_after'])}"
+        book_delta = preview["book_value_delta_rp"]
+        book = ("+" if book_delta >= 0 else "-") + _shop_rp(abs(book_delta))
+        share = f"{percent(preview['target_share_before_pct'])} → {percent(preview['target_share_after_pct'])}"
+        metrics = '<dl class="cw-coin-metrics">' + "".join(
+            f"<div><dt>{label}</dt><dd>{value}</dd></div>"
+            for label, value in (("Suplai Beredar", supply), ("Nilai Buku", book), ("Porsi Target", share))
+        ) + "</dl>"
+        fee = preview["cashout_fee_pct"]
+
+    return f"""
+        <dialog class="cw-coin-dialog" aria-labelledby="cw-coin-dialog-title">
+            <div class="cw-coin-panel">
+                <h3 id="cw-coin-dialog-title" class="cw-coin-inline">{_coin_icon(30)}Konfirmasi Penyesuaian Saldo</h3>
+                <p class="cw-coin-risk {tone}">{badge}</p>
+                {metrics}
+                <p>{html.escape(warning)}</p>
+                <p class="cw-coin-advisory">Advisory saja — tidak membatasi eksekusi admin.
+                    Nilai tukar riil mengikuti kebijakan Shop &amp; potongan {fee}% (masuk Kas Bank).</p>
+                <div class="cw-coin-dialog-actions">
+                    <button type="button" data-coin-event="click" autofocus>Batal</button>
+                    <button type="button" data-coin-event="submit">Tetap Kirim Coin</button>
+                </div>
+            </div>
+        </dialog>
+    """
+
+
+_COIN_DIALOG_CSS = """
+.cw-coin-dialog {
+    position: fixed;
+    inset: 0;
+    box-sizing: border-box;
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    padding: 1rem;
+    border: 0;
+    background: transparent;
+    z-index: 1000;
+}
+.cw-coin-dialog[open] { display: flex; align-items: center; justify-content: center; }
+.cw-coin-panel {
+    box-sizing: border-box;
+    width: min(44rem, 100%);
+    max-height: 100%;
+    overflow: auto;
+    padding: clamp(1.25rem, 4vw, 2rem);
+    border: 1px solid var(--border-color-primary);
+    border-radius: 1rem;
+    background: var(--background-fill-primary);
+    color: var(--body-text-color);
+    box-shadow: 0 1rem 3rem #0005;
+}
+.cw-coin-dialog::backdrop { position: fixed; inset: 0; background: #0f172ab8; }
+.cw-coin-panel h3 { margin: 0 0 .75rem; font-size: 1.45rem; line-height: 1.25; }
+.cw-coin-panel p { margin: .75rem 0; }
+.cw-coin-risk {
+    display: inline-block;
+    border: 1px solid;
+    border-radius: 999px;
+    padding: .4rem .85rem;
+    font-size: 1rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+.cw-coin-risk.critical { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+.cw-coin-risk.high { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
+.cw-coin-risk.moderate { background: #fef3c7; color: #78350f; border-color: #fcd34d; }
+.cw-coin-risk.low { background: #dcfce7; color: #166534; border-color: #86efac; }
+.cw-coin-risk.neutral { background: #e2e8f0; color: #334155; border-color: #cbd5e1; }
+.cw-coin-risk.critical:is(html[data-ci-theme="dark"] *) {
+    background: rgba(127, 29, 29, .4); color: #fca5a5; border-color: #b91c1c;
+}
+.cw-coin-risk.high:is(html[data-ci-theme="dark"] *) {
+    background: rgba(124, 45, 18, .4); color: #fdba74; border-color: #c2410c;
+}
+.cw-coin-risk.moderate:is(html[data-ci-theme="dark"] *) {
+    background: rgba(120, 53, 15, .4); color: #fde68a; border-color: #a16207;
+}
+.cw-coin-risk.low:is(html[data-ci-theme="dark"] *) {
+    background: rgba(20, 83, 45, .4); color: #86efac; border-color: #15803d;
+}
+.cw-coin-risk.neutral:is(html[data-ci-theme="dark"] *) {
+    background: rgba(51, 65, 85, .5); color: #e2e8f0; border-color: #64748b;
+}
+.cw-coin-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; margin: .9rem 0; }
+.cw-coin-metrics div { background: var(--background-fill-secondary); border-radius: .65rem; padding: .85rem; }
+.cw-coin-metrics dt, .cw-coin-advisory { color: var(--body-text-color-subdued); font-size: .82rem; }
+.cw-coin-metrics dd {
+    margin: .3rem 0 0;
+    font-size: 1.1rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+@media (max-width: 34rem) {
+    .cw-coin-metrics { grid-template-columns: 1fr; }
+}
+.cw-coin-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
+.cw-coin-dialog-actions button {
+    padding: .55rem 1rem;
+    border: 1px solid var(--border-color-primary);
+    border-radius: .6rem;
+    background: var(--button-secondary-background-fill);
+    color: var(--button-secondary-text-color);
+    font-weight: 700;
+    cursor: pointer;
+}
+.cw-coin-dialog-actions button[data-coin-event="submit"] {
+    background: var(--button-primary-background-fill);
+    color: var(--button-primary-text-color);
+}
+.cw-coin-dialog-actions button:disabled { opacity: .6; cursor: wait; }
+"""
+
+_COIN_DIALOG_JS = """
+let activeDialog;
+function showConfirmation() {
+    const dialog = element.querySelector("dialog");
+    if (!dialog) {
+        if (activeDialog) document.querySelector("#cw-coin-submit button, button#cw-coin-submit")?.focus();
+        activeDialog = undefined;
+        return;
+    }
+    if (dialog === activeDialog) return;
+    activeDialog = dialog;
+    const buttons = [...dialog.querySelectorAll("button")];
+    const choose = (event) => {
+        if (buttons[0].disabled) return;
+        buttons.forEach((button) => { button.disabled = true; });
+        trigger(event);
+    };
+    buttons.forEach((button) => button.addEventListener("click", () => choose(button.dataset.coinEvent)));
+    dialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        choose("click");
+    });
+    dialog.showModal();
+}
+watch("value", () => requestAnimationFrame(showConfirmation));
+showConfirmation();
+"""
+
+
 def _shop_snapshot_values(snapshot=None):
     if snapshot is None:
         return "", "", "", []
@@ -1848,9 +2141,14 @@ def _shop_snapshot_values(snapshot=None):
         ]
         for item in snapshot["history"]
     ]
+    spread_note = (
+        f"  \n**Spread Top-up** {snapshot['topup_spread_pct']}% (masuk Kas Bank)"
+        if snapshot.get("topup_spread_pct")
+        else ""
+    )
     rates = (
-        f"**Kurs** 1 Coin = {_shop_rp(snapshot['idr_per_coin'])}  \n"
-        f"**Cashout** Minimum {_coin(snapshot['min_cashout_coin'])}, potongan {snapshot['cashout_fee_pct']}%"
+        f"**Kurs** 1 Coin = {_shop_rp(snapshot['idr_per_coin'])}{spread_note}  \n"
+        f"**Cashout** Minimum {_coin(snapshot['min_cashout_coin'])}, potongan {snapshot['cashout_fee_pct']}% (masuk Kas Bank)"
     )
     return _coin(snapshot["celeste_coin"]), _shop_rp(snapshot["balance_rp"]), rates, rows
 
@@ -1874,15 +2172,17 @@ def handle_shop_preview(token: str, kind: str, amount, request: gr.Request = Non
         return None, message, gr.update(interactive=False)
     terms = quote.terms
     if kind == "topup":
+        spread = f"**Spread ({terms['fee_pct']}%)** {_shop_rp(terms['fee_rp'])} (masuk Kas Bank)  \n" if terms["fee_pct"] else ""
         summary = (
-            f"**Debit Bank** {_shop_rp(terms['gross_rp'])}  \n"
+            f"**Debit Bank** {_shop_rp(terms['net_rp'])} (masuk Kas Bank)  \n"
+            f"{spread}"
             f"**Coin diterima** {_coin(terms['coin'])}"
         )
     else:
         summary = (
             f"**Coin dicairkan** {_coin(terms['coin'])}  \n"
             f"**Kotor** {_shop_rp(terms['gross_rp'])}  \n"
-            f"**Potongan ({terms['fee_pct']}%)** {_shop_rp(terms['fee_rp'])}  \n"
+            f"**Potongan ({terms['fee_pct']}%)** {_shop_rp(terms['fee_rp'])} (masuk Kas Bank)  \n"
             f"**Bersih ke Bank** {_shop_rp(terms['net_rp'])}"
         )
     return quote, summary, gr.update(interactive=True)
@@ -1901,6 +2201,270 @@ def handle_shop_session_change(token: str, request: gr.Request = None):
     else:
         snapshot_values = (*_shop_snapshot_values(), "")
     return (*snapshot_values, None, None, *_clear_shop_quote(), *_clear_shop_quote())
+
+
+_INBOX_CATEGORIES = {"system": "Sistem", "coin_adjust": "Penyesuaian Coin", "announcement": "Pengumuman"}
+_INBOX_MONTHS = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+
+
+def _fmt_inbox_time(iso_str: str) -> str:
+    try:
+        timestamp = datetime.fromisoformat(iso_str)
+    except ValueError:
+        return iso_str or "-"
+    return f"{timestamp:%d} {_INBOX_MONTHS[timestamp.month - 1]} {timestamp:%H:%M}"
+
+
+_INBOX_CSS = """
+.cw-inbox-button, .cw-inbox-drawer button {
+    border: 1px solid var(--border-color-primary);
+    border-radius: .6rem;
+    background: var(--button-secondary-background-fill);
+    color: var(--button-secondary-text-color);
+    padding: .35rem .65rem;
+    cursor: pointer;
+}
+.cw-inbox-button { position: relative; font-size: 1.3rem; min-width: 2.75rem; min-height: 2.75rem; }
+.cw-inbox-badge {
+    position: absolute;
+    top: -.35rem;
+    right: -.35rem;
+    min-width: 1.25rem;
+    padding: .1rem .25rem;
+    border-radius: 999px;
+    background: #b91c1c;
+    color: #fff;
+    font-size: .72rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+.cw-inbox-drawer {
+    position: fixed;
+    inset: 0 0 0 auto;
+    margin: 0;
+    box-sizing: border-box;
+    width: min(29rem, 100%);
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border-color-primary);
+    border-radius: .85rem 0 0 .85rem;
+    background: var(--background-fill-primary);
+    color: var(--body-text-color);
+    box-shadow: 0 1rem 3rem #0005;
+}
+.cw-inbox-drawer[open] { display: flex; flex-direction: column; }
+.cw-inbox-drawer::backdrop { background: #0f172a99; }
+.cw-inbox-header { flex: none; padding: 1rem; border-bottom: 1px solid var(--border-color-primary); }
+.cw-inbox-heading, .cw-inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.cw-inbox-heading { justify-content: space-between; }
+.cw-inbox-heading h2 { margin: 0; }
+.cw-inbox-actions { margin-top: .65rem; }
+.cw-inbox-actions p { margin: 0 auto 0 0; }
+.cw-inbox-drawer button:disabled { opacity: .55; cursor: default; }
+.cw-inbox-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem; }
+.cw-inbox-card {
+    margin-bottom: .65rem;
+    padding: .85rem;
+    border: 1px solid var(--border-color-primary);
+    border-radius: .65rem;
+    overflow-wrap: anywhere;
+}
+.cw-inbox-card.unread {
+    border-inline-start: .2rem solid var(--ci-accent);
+    background: var(--background-fill-secondary);
+}
+.cw-inbox-card-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .65rem; }
+.cw-inbox-card-heading h3 { margin: 0; font-size: 1rem; line-height: 1.35; }
+.cw-inbox-card:not(.unread) h3 { color: var(--body-text-color-subdued); }
+.cw-inbox-meta { margin: .25rem 0 0; font-size: .8rem; color: var(--body-text-color-subdued); }
+.cw-inbox-unread {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    color: var(--ci-accent-text);
+    font-size: .75rem;
+}
+.cw-inbox-dot {
+    width: .45rem;
+    height: .45rem;
+    border-radius: 50%;
+    background: var(--ci-accent);
+}
+.cw-inbox-body { margin: .6rem 0 0; line-height: 1.55; white-space: pre-wrap; }
+.cw-inbox-card-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .65rem; }
+.cw-inbox-card-actions button { font-size: .82rem; }
+"""
+
+_INBOX_JS = """
+let isOpen = false;
+let scrollTop = 0;
+
+function syncDrawer() {
+    const drawer = element.querySelector("dialog");
+    if (!drawer) {
+        isOpen = false;
+        scrollTop = 0;
+        return;
+    }
+    if (isOpen && !drawer.open) {
+        drawer.showModal();
+        drawer.querySelector(".cw-inbox-list").scrollTop = scrollTop;
+    }
+    element.querySelector(".cw-inbox-button").setAttribute("aria-expanded", String(isOpen));
+}
+
+function closeDrawer() {
+    isOpen = false;
+    element.querySelector("dialog").close();
+    syncDrawer();
+    element.querySelector(".cw-inbox-button").focus();
+}
+
+element.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-inbox-action]");
+    if (!button) return;
+    const action = button.dataset.inboxAction;
+    if (action === "close") {
+        closeDrawer();
+        return;
+    }
+    if (action === "open") {
+        scrollTop = 0;
+        isOpen = true;
+        syncDrawer();
+    } else {
+        scrollTop = element.querySelector(".cw-inbox-list").scrollTop;
+    }
+    trigger("click", {action, message_id: button.dataset.messageId});
+});
+
+element.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeDrawer();
+}, true);
+
+watch("value", () => requestAnimationFrame(syncDrawer));
+"""
+
+
+def _render_worker_inbox(data=None, error=""):
+    unread = data["unread_count"] if data else 0
+    badge = f'<span class="cw-inbox-badge" aria-hidden="true">{unread}</span>' if unread else ""
+    cards = []
+    for message in data["messages"] if data else []:
+        unread_class = ""
+        status = ""
+        actions = []
+        message_id = html.escape(message["id"])
+        if message["unread"]:
+            unread_class = " unread"
+            status = (
+                '<span class="cw-inbox-unread"><span class="cw-inbox-dot" aria-hidden="true"></span>'
+                '<strong>Belum Dibaca</strong></span>'
+            )
+            actions.append(
+                f'<button type="button" data-inbox-action="mark-one" data-message-id="{message_id}">'
+                'Tandai dibaca</button>'
+            )
+        if message["target_type"] == "private":
+            actions.append(
+                f'<button type="button" data-inbox-action="delete" data-message-id="{message_id}">'
+                'Hapus</button>'
+            )
+        card_actions = f'<div class="cw-inbox-card-actions">{"".join(actions)}</div>' if actions else ""
+        title = html.escape(message["title"])
+        sender = html.escape(message["sender_admin"])
+        category = html.escape(_INBOX_CATEGORIES[message["category"]])
+        time = html.escape(_fmt_inbox_time(message["created_at"]))
+        sender_meta = f" · {sender}" if sender else ""
+        body = html.escape(message["body"])
+        is_coin_notice = message["category"] == "coin_adjust" and message["target_type"] == "private"
+        coin_icon = _coin_icon(18) if is_coin_notice else ""
+        heading = f'<h3 class="cw-coin-inline">{coin_icon}{title}</h3>' if coin_icon else f'<h3>{title}</h3>'
+        cards.append(
+            f'<article class="cw-inbox-card{unread_class}">'
+            f'<div class="cw-inbox-card-heading">{heading}{status}</div>'
+            f'<p class="cw-inbox-meta">{category} · <span title="UTC">{time}</span>{sender_meta}</p>'
+            f'<p class="cw-inbox-body">{body}</p>{card_actions}</article>'
+        )
+    content = "".join(cards)
+    if not content and not error:
+        content = "<p>Belum ada pesan Inbox.</p>"
+    disabled = "" if unread else " disabled"
+    return f"""
+        <div class="cw-coin-inline">
+            {_coin_icon(22)}
+            <button type="button" class="cw-inbox-button" data-inbox-action="open" title="Inbox"
+                aria-label="Inbox, {unread} pesan belum dibaca" aria-haspopup="dialog"
+                aria-controls="cw-inbox-drawer" aria-expanded="false">
+            <span aria-hidden="true">&#9993;</span>{badge}
+        </button>
+        </div>
+        <dialog class="cw-inbox-drawer" id="cw-inbox-drawer" aria-labelledby="cw-inbox-title">
+            <header class="cw-inbox-header">
+                <div class="cw-inbox-heading">
+                    <h2 id="cw-inbox-title">Inbox</h2>
+                    <button type="button" data-inbox-action="close" aria-label="Tutup Inbox" autofocus>&times;</button>
+                </div>
+                <div class="cw-inbox-actions">
+                    <p>{unread} pesan belum dibaca</p>
+                    <button type="button" data-inbox-action="refresh" aria-label="Perbarui Inbox"
+                            title="Perbarui Inbox"><span aria-hidden="true">&#8635;</span></button>
+                    <button type="button" data-inbox-action="mark-all"{disabled}>Tandai semua dibaca</button>
+                </div>
+            </header>
+            <div class="cw-inbox-list">{render_status_html("danger", error)}{content}</div>
+        </dialog>
+    """
+
+
+def handle_inbox_action(token: str, event: gr.EventData):
+    action = getattr(event, "action", None)
+    if action in ("open", "refresh"):
+        _, error, data = get_worker_work_inbox(token)
+        return _render_worker_inbox(data, error)
+    message_id = getattr(event, "message_id", None)
+    if action == "delete":
+        ok, error, data = delete_work_inbox_message(token, message_id)
+    elif action in ("mark-one", "mark-all"):
+        ok, error, data = mark_work_inbox_read(token, message_id, all_messages=action == "mark-all")
+    else:
+        return gr.skip()
+    if not ok:
+        _, _, data = get_worker_work_inbox(token)
+    return _render_worker_inbox(data, error)
+
+
+def _admin_inbox_values(data, target_type, worker):
+    choices = data["worker_choices"] if data else []
+    private = target_type == "private"
+    rows = [
+        [
+            _fmt_time(message["created_at"]), message["target_username"] or "Global",
+            _INBOX_CATEGORIES[message["category"]], message["sender_admin"], message["title"], message["body"],
+        ]
+        for message in (data["messages"] if data else [])
+    ]
+    return {**account_choices_update(choices, worker if private else None), "interactive": private}, rows
+
+
+def handle_admin_inbox_refresh(token: str, target_type, worker):
+    _require_admin(token)
+    ok, message, data = get_admin_work_inbox(token)
+    return (*_admin_inbox_values(data, target_type, worker), "" if ok else _admin_status(False, message))
+
+
+def handle_admin_send_inbox(token: str, target_type, worker, title, body):
+    _require_admin(token)
+    ok, message = admin_send_work_inbox(token, target_type, worker, title, body)
+    if not ok:
+        return gr.skip(), gr.skip(), _admin_status(False, message), gr.skip(), gr.skip()
+    _, _, data = get_admin_work_inbox(token)
+    updates = _admin_inbox_values(data, target_type, worker) if data else (gr.skip(), gr.skip())
+    return (*updates, _admin_status(True, message), "", "")
 
 
 def handle_admin_unsuspend(token: str, target_user: str, audit_kw: str):
@@ -2006,6 +2570,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                 work_header_md = gr.Markdown("", scale=2)
                 work_refresh_btn = gr.Button("Sinkronkan Data", variant="secondary", scale=0)
                 work_logout_btn = gr.Button("Lepas Kartu / Keluar", variant="secondary", scale=0)
+                worker_inbox_html = gr.HTML(
+                    "", visible=False, scale=0, min_width=78,
+                    css_template=_COIN_ASSET_CSS + _INBOX_CSS, js_on_load=_INBOX_JS,
+                )
 
             # ───────────────────────────────────────────────────
             #  TAMPILAN PEKERJA (6 TAB HYBRID + GAMIFIKASI)
@@ -2013,7 +2581,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
             with gr.Column(visible=False) as work_worker_view:
                 work_event_banner_html = gr.HTML("")
                 work_career_html = gr.HTML("", elem_id="cw-worker-career")
-                work_stats_html = gr.HTML("", elem_id="cw-worker-stats")
+                work_stats_html = gr.HTML("", elem_id="cw-worker-stats", css_template=_COIN_ASSET_CSS)
 
                 with gr.Tabs():
 
@@ -2127,7 +2695,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                     ("cashout", "Coin", "Masukkan jumlah Coin"),
                                 ):
                                     with gr.Column(min_width=260):
-                                        gr.Markdown(f"### {SHOP_TITLES[kind]}")
+                                        gr.HTML(
+                                            f'<h3 class="cw-coin-inline">{_coin_icon(24)}{html.escape(SHOP_TITLES[kind])}</h3>',
+                                            css_template=_COIN_ASSET_CSS,
+                                        )
                                         direction = gr.State(kind)
                                         quote = gr.State(None)
                                         amount = gr.Textbox(label=f"Nominal {SHOP_TITLES[kind]} ({unit})", placeholder=placeholder)
@@ -2143,9 +2714,8 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                 wrap=True, elem_classes=["ci-wide-table"],
                             )
 
-
             # ───────────────────────────────────────────────────
-            #  TAMPILAN ADMIN WORK HUB (4 TAB DINAMIS)
+            #  TAMPILAN ADMIN WORK HUB
             # ───────────────────────────────────────────────────
             with gr.Column(visible=False) as work_admin_view:
                 work_admin_stats_html = gr.HTML("")
@@ -2321,6 +2891,29 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                             work_admin_suspend_status = gr.HTML("")
 
                         with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown("### Atur Saldo Celeste Coin")
+                            with gr.Row():
+                                adm_coin_target = AccountDropdown(choices=[], allow_custom_value=False, label="Pilih Pekerja")
+                                adm_coin_action = gr.Radio(choices=["Tambah", "Kurang"], value="Tambah", label="Aksi")
+                                adm_coin_amount = gr.Textbox(label="Nominal Coin", placeholder="Contoh: 25")
+                            adm_coin_reason = gr.Textbox(label="Alasan (Wajib)", placeholder="Contoh: Bonus, Koreksi, atau Uji Coba")
+                            adm_coin_submit = gr.Button("Terapkan Penyesuaian", variant="primary", elem_id="cw-coin-submit")
+                            adm_coin_status = gr.HTML("")
+                            adm_coin_confirmation = gr.HTML(
+                                "", container=False, css_template=_COIN_ASSET_CSS + _COIN_DIALOG_CSS,
+                                js_on_load=_COIN_DIALOG_JS,
+                            )
+                            adm_coin_pending = gr.State(None)
+                            adm_coin_history = gr.Dataframe(
+                                headers=["Waktu", "Pekerja", "Admin", "Perubahan", "Alasan", "Saldo Akhir"],
+                                datatype=["str", "str", "str", "str", "str", "str"],
+                                interactive=False,
+                                label="10 Penyesuaian Saldo Terbaru",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                        with gr.Column(elem_classes=["ci-card"]):
                             gr.Markdown("### Audit Aktivitas Global (Read-Only)")
                             adm_audit_search = gr.Textbox(label="Filter Waktu, Pekerja, Kategori, atau Aktivitas", placeholder="Contoh: Slot, Kurasi, budi...")
                             work_admin_audit_empty_html = gr.HTML("")
@@ -2330,6 +2923,28 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                 interactive=False,
                                 label="Log Audit Aktivitas Work Hub (200 Terbaru)",
                                 wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    with gr.TabItem("Inbox") as adm_inbox_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown("### Kirim Pesan Inbox")
+                            with gr.Row():
+                                adm_inbox_scope = gr.Radio(
+                                    choices=[("Global", "global"), ("Privat", "private")],
+                                    value="global", label="Target",
+                                )
+                                adm_inbox_worker = AccountDropdown(
+                                    choices=[], label="Pilih Pekerja", interactive=False,
+                                )
+                            adm_inbox_title = gr.Textbox(label="Judul")
+                            adm_inbox_body = gr.Textbox(label="Isi Pesan", lines=4)
+                            adm_inbox_send_btn = gr.Button("Kirim Pesan", variant="primary")
+                            adm_inbox_status = gr.HTML("")
+                            adm_inbox_history = gr.Dataframe(
+                                value=[], headers=["Waktu (UTC)", "Target", "Kategori", "Admin", "Judul", "Isi"],
+                                datatype=["str"] * 6, interactive=False, label="10 Pesan Inbox Terakhir",
+                                wrap=False, column_widths=[135, 110, 150, 120, 190, 360],
                                 elem_classes=["ci-wide-table"],
                             )
 
@@ -2368,7 +2983,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     monitoring_outputs = [
         work_admin_stats_html, work_admin_workers_table, work_admin_target_dd, work_admin_audit_table,
         work_admin_workers_empty_html, work_admin_audit_empty_html,
+        adm_coin_target, adm_coin_history,
     ]
+
+    adm_inbox_outputs = [adm_inbox_worker, adm_inbox_history, adm_inbox_status]
 
     transition_outputs = [
         work_topbar_html, work_session_browser_state, work_session_state,
@@ -2384,6 +3002,8 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         work_admin_setup_group, work_admin_login_group, work_auth_status_md,
         work_admin_settings_status, adm_visual_status_md, adm_slot_logic_status_md, adm_bet_crud_status,
         adm_multi_crud_status, work_admin_suspend_status,
+        adm_coin_status, adm_coin_amount, adm_coin_reason, adm_coin_confirmation, adm_coin_pending,
+        worker_inbox_html, *adm_inbox_outputs, adm_inbox_scope, adm_inbox_title, adm_inbox_body,
     ]
     TRANSITION_OUTPUT_COUNT = len(transition_outputs)
 
@@ -2446,6 +3066,26 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
             handle_shop_confirm, inputs=[work_session_state, quote, amount], outputs=shop_refresh_outputs + outputs,
             preprocess=False, trigger_mode="once", api_visibility="private", show_progress="minimal",
         )
+
+    worker_inbox_html.click(
+        handle_inbox_action, inputs=[work_session_state], outputs=worker_inbox_html,
+        api_visibility="private", show_progress="hidden", trigger_mode="once",
+    )
+    adm_inbox_scope.input(
+        lambda target: gr.update(interactive=target == "private", value=None),
+        inputs=[adm_inbox_scope], outputs=[adm_inbox_worker],
+        api_visibility="private", show_progress="hidden",
+    )
+    adm_inbox_tab.select(
+        handle_admin_inbox_refresh, inputs=[work_session_state, adm_inbox_scope, adm_inbox_worker],
+        outputs=adm_inbox_outputs, api_visibility="private", show_progress="minimal",
+    )
+    adm_inbox_send_btn.click(
+        handle_admin_send_inbox,
+        inputs=[work_session_state, adm_inbox_scope, adm_inbox_worker, adm_inbox_title, adm_inbox_body],
+        outputs=adm_inbox_outputs + [adm_inbox_title, adm_inbox_body],
+        preprocess=False, api_visibility="private", trigger_mode="once", show_progress="minimal",
+    )
 
     # Terima pilihan lama dari klien untuk divalidasi pada daftar terbaru di service/handler.
     for control in (slot_bet_radio, slot_multi_dropdown):
@@ -2544,8 +3184,30 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     )
 
     adm_refresh_btn.click(
-        fn=handle_admin_refresh_monitoring, inputs=[work_session_state, adm_audit_search, work_admin_target_dd],
+        fn=handle_admin_refresh_monitoring,
+        inputs=[work_session_state, adm_audit_search, work_admin_target_dd, adm_coin_target],
         outputs=monitoring_outputs + [work_admin_suspend_status], show_progress="minimal",
+    )
+    coin_confirmation_outputs = [adm_coin_confirmation, adm_coin_pending]
+    coin_adjustment_event = {
+        "api_visibility": "private", "trigger_mode": "once", "show_progress": "hidden",
+        "concurrency_id": "admin-coin-adjustment",
+    }
+    adm_coin_submit.click(
+        fn=handle_admin_preview_coin_adjustment,
+        inputs=[work_session_state, adm_coin_target, adm_coin_action, adm_coin_amount, adm_coin_reason],
+        outputs=coin_confirmation_outputs + [adm_coin_status],
+        preprocess=False, **coin_adjustment_event,
+    )
+    adm_coin_confirmation.click(
+        fn=handle_admin_cancel_coin_adjustment, inputs=[work_session_state],
+        outputs=coin_confirmation_outputs, **coin_adjustment_event,
+    )
+    adm_coin_confirmation.submit(
+        fn=handle_admin_adjust_coin,
+        inputs=[work_session_state, adm_coin_pending, adm_audit_search, work_admin_target_dd],
+        outputs=monitoring_outputs + [adm_coin_status, adm_coin_amount, adm_coin_reason] + coin_confirmation_outputs,
+        preprocess=False, **coin_adjustment_event,
     )
     adm_audit_search.input(
         fn=handle_admin_audit_filter, inputs=[work_session_state, adm_audit_search],

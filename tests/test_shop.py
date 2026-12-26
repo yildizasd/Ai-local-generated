@@ -1,5 +1,7 @@
 """Exercise real Bank and Work ledgers with temporary Shop data."""
 import asyncio
+from base64 import b64encode
+import copy
 import importlib
 import json
 import subprocess
@@ -74,15 +76,69 @@ class ShopTests(unittest.TestCase):
         quote = self.ok(self.shop.preview_shop(self.token, kind, amount))
         return self.ok(self.shop.confirm_shop(self.token, quote, amount))
 
+    def total_rp(self):
+        ledger = self.ledger()
+        return sum(acc["balance_rp"] for acc in ledger["accounts"].values()) + ledger["treasury"]["balance_rp"]
+
+    def seed_treasury(self, amount_rp, *, tx_type="SEED_MODAL"):
+        ledger = self.ledger()
+        self.bank._append_treasury_mutation(ledger, tx_type, "Seed likuiditas tes", amount_rp)
+        Path(self.bank.BANK_LEDGER_PATH).write_text(json.dumps(ledger), encoding="utf-8")
+
+    def set_state(self, *, balance_rp=None, coin=None, treasury_rp=None):
+        ledger = self.ledger()
+        if balance_rp is not None:
+            ledger["accounts"]["alice"]["balance_rp"] = balance_rp
+        if treasury_rp is not None:
+            totals = {"SEED_MODAL": treasury_rp} if treasury_rp else {}
+            ledger["treasury"] = {"balance_rp": treasury_rp, "mutations": [], "totals_by_type": totals}
+        Path(self.bank.BANK_LEDGER_PATH).write_text(json.dumps(ledger), encoding="utf-8")
+        if coin is not None:
+            profiles = self.profiles()
+            profiles["profiles"]["alice"]["celeste_coin"] = coin
+            Path(self.work.WORK_PROFILES_PATH).write_text(json.dumps(profiles), encoding="utf-8")
+
+    def write_economy_override(self, policy_version, **changes):
+        base = {
+            "idr_per_coin": 1000, "cashout_fee_pct": 10, "min_cashout_coin": 100,
+            "daily_cap_coin": 50, "daily_cashout_cap_coin": 0, "topup_spread_pct": 0,
+        }
+        payload = {
+            "version": 1,
+            "policy_version": policy_version,
+            "updated_at": f"2026-12-26T00:00:{policy_version:02d}+00:00",
+            "updated_by": "Control Plane",
+            **base,
+            **changes,
+        }
+        override_path = self.data / "work_economy_overrides.json"
+        override_path.write_text(json.dumps(payload), encoding="utf-8")
+        return override_path
+
+    def coverage_status(self):
+        import control_plane_status as cp_status
+
+        with patch.multiple(cp_status, DATA_FOLDER=self.data, WORK_ECONOMY_CONFIG_PATH=self.config_path):
+            return cp_status.collect_work_economy_status()
+
     def test_round_trip_uses_exact_integer_fee_and_linked_ledger_entries(self):
+        total_before = self.total_rp()
         topup = self.convert("topup", 150_000)
         self.assertEqual((topup["balance_rp"], topup["celeste_coin"]), (50_000, 175))
+        self.assertEqual(self.total_rp(), total_before)
+        self.assertEqual(self.ledger()["treasury"]["balance_rp"], 150_000)
+
         cashout = self.convert("cashout", 101)
         self.assertEqual(self.balances(), (140_900, 74))
+        self.assertEqual(self.total_rp(), total_before)
         first, second = cashout["history"]
         self.assertEqual((first["gross_rp"], first["fee_rp"], first["net_rp"]), (101_000, 10_100, 90_900))
         self.assertEqual((second["gross_rp"], second["fee_rp"], second["coin_delta"]), (150_000, 0, 150))
-        bank_entries = self.ledger()["accounts"]["alice"]["mutations"][:2]
+        self.assertEqual(first["treasury_delta_rp"], -90_900)
+        self.assertEqual(second["treasury_delta_rp"], 150_000)
+
+        ledger = self.ledger()
+        bank_entries = ledger["accounts"]["alice"]["mutations"][:2]
         work_entries = self.profiles()["audit_log"][:2]
         self.assertEqual([entry["amount_rp"] for entry in bank_entries], [90_900, -150_000])
         self.assertEqual([entry["net_coin"] for entry in work_entries], [-101, 150])
@@ -92,6 +148,19 @@ class ShopTests(unittest.TestCase):
             [entry["transaction_id"] for entry in bank_entries],
             [entry["transaction_id"] for entry in work_entries],
         )
+        treasury = ledger["treasury"]
+        self.assertEqual(treasury["balance_rp"], 59_100)
+        self.assertEqual(treasury["totals_by_type"], {
+            "SHOP_TOPUP": 150_000,
+            "SHOP_CASHOUT_FEE": 10_100,
+            "SHOP_CASHOUT": -101_000,
+        })
+        self.assertEqual(sum(treasury["totals_by_type"].values()), treasury["balance_rp"])
+        report = self.bank.get_bank_treasury_report(self.bank_admin)
+        self.assertEqual(report["shop_cashout_fee_total_rp"], 10_100)
+        self.assertEqual(report["shop_topup_spread_total_rp"], 0)
+        self.assertEqual(report["shop_fee_income_total_rp"], 10_100)
+        self.assertEqual(report["earned_today_rp"], 10_100)
         self.assertEqual(json.loads(self.journal.read_bytes())["phase"], "committed")
 
     def test_priority_cashback_never_runs_for_shop(self):
@@ -123,6 +192,8 @@ class ShopTests(unittest.TestCase):
         config = json.loads(self.config_path.read_bytes())
         config.update(idr_per_coin=1003, min_cashout_coin=120)
         self.config_path.write_text(json.dumps(config), encoding="utf-8")
+        # Seed initial treasury so cashing out starter Coin alongside top-up satisfies treasury >= net_rp.
+        self.seed_treasury(20_000)
         self.convert("topup", 101_303)
         self.assertFalse(self.shop.preview_shop(self.token, "cashout", 119)[0])
         quote = self.ok(self.shop.preview_shop(self.token, "cashout", 121))
@@ -202,6 +273,7 @@ class ShopTests(unittest.TestCase):
         ):
             with self.subTest(kind=kind):
                 before = self.balances()
+                before_treasury = copy.deepcopy(self.ledger()["treasury"])
                 result = subprocess.run(
                     [sys.executable, "-B", "-c", script, str(self.data), str(self.config_path),
                      self.token, kind, str(amount), exit_after],
@@ -217,6 +289,7 @@ class ShopTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.ok(self.work.get_worker_snapshot(self.token))["celeste_coin"], before[1])
                 self.assertEqual(self.balances(), before)
+                self.assertEqual(self.ledger()["treasury"], before_treasury)
                 self.assertEqual(json.loads(self.journal.read_bytes())["phase"], "rolled_back")
                 self.assertEqual(len(self.ok(self.shop.get_shop_snapshot(self.token))["history"]), 1)
 
@@ -319,6 +392,207 @@ class ShopTests(unittest.TestCase):
             self.assertEqual(len(result[portal.shop_history]["data"]), 2)
 
         asyncio.run(exercise_shop())
+
+    def test_topup_double_entry_conservation_and_coverage_with_zero_and_positive_spread(self):
+        # Sub-case 1: initial coverage < 100% (25 starter Coin, treasury = 0 -> 0.0%).
+        self.assertEqual(self.coverage_status()["coverage_ratio_pct"], 0.0)
+        total_before = self.total_rp()
+        self.write_economy_override(1, topup_spread_pct=0)
+        self.convert("topup", 100_000)
+        ledger = self.ledger()
+        self.assertEqual(self.total_rp(), total_before)
+        self.assertEqual(ledger["treasury"]["balance_rp"], 100_000)
+        self.assertEqual(ledger["treasury"]["totals_by_type"], {"SHOP_TOPUP": 100_000})
+        self.assertNotIn("SHOP_TOPUP_SPREAD", ledger["treasury"]["totals_by_type"])
+        report = self.bank.get_bank_treasury_report(self.bank_admin)
+        self.assertEqual(report["earned_today_rp"], 0)
+        self.assertEqual(report["shop_topup_spread_total_rp"], 0)
+        zero_below = self.coverage_status()["coverage_ratio_pct"]
+        self.assertEqual(zero_below, 80.0)
+
+        self.set_state(balance_rp=200_000, coin=25, treasury_rp=0)
+        total_before = self.total_rp()
+        self.write_economy_override(2, topup_spread_pct=5)
+        self.convert("topup", 100_000)
+        ledger = self.ledger()
+        self.assertEqual(self.total_rp(), total_before)
+        self.assertEqual(self.balances(), (95_000, 125))
+        self.assertEqual(ledger["treasury"]["balance_rp"], 105_000)
+        self.assertEqual(ledger["treasury"]["totals_by_type"], {
+            "SHOP_TOPUP": 100_000,
+            "SHOP_TOPUP_SPREAD": 5_000,
+        })
+        self.assertEqual(sum(ledger["treasury"]["totals_by_type"].values()), 105_000)
+        report = self.bank.get_bank_treasury_report(self.bank_admin)
+        self.assertEqual(report["earned_today_rp"], 5_000)
+        self.assertEqual(report["shop_topup_spread_total_rp"], 5_000)
+        self.assertEqual(report["shop_fee_income_total_rp"], 5_000)
+        spread_below = self.coverage_status()["coverage_ratio_pct"]
+        self.assertEqual(spread_below, 84.0)
+        self.assertGreater(spread_below, zero_below)
+
+        # Sub-case 2: initial coverage == 100%.
+        self.set_state(balance_rp=200_000, coin=100, treasury_rp=100_000)
+        self.write_economy_override(3, topup_spread_pct=0)
+        self.convert("topup", 100_000)
+        zero_eq = self.coverage_status()["coverage_ratio_pct"]
+        self.assertEqual(zero_eq, 100.0)
+
+        self.set_state(balance_rp=200_000, coin=100, treasury_rp=100_000)
+        self.write_economy_override(4, topup_spread_pct=5)
+        self.convert("topup", 100_000)
+        spread_eq = self.coverage_status()["coverage_ratio_pct"]
+        self.assertEqual(spread_eq, 102.5)
+        self.assertGreater(spread_eq, zero_eq)
+
+        # Sub-case 3: initial coverage > 100% (adding equal G to numerator & denominator moves ratio toward 100%).
+        self.set_state(balance_rp=200_000, coin=100, treasury_rp=120_000)
+        self.assertEqual(self.coverage_status()["coverage_ratio_pct"], 120.0)
+        self.write_economy_override(5, topup_spread_pct=0)
+        self.convert("topup", 100_000)
+        zero_above = self.coverage_status()["coverage_ratio_pct"]
+        self.assertEqual(zero_above, 110.0)
+        self.assertGreaterEqual(zero_above, 100.0)
+
+        self.set_state(balance_rp=200_000, coin=100, treasury_rp=120_000)
+        self.write_economy_override(6, topup_spread_pct=5)
+        self.convert("topup", 100_000)
+        spread_above = self.coverage_status()["coverage_ratio_pct"]
+        self.assertEqual(spread_above, 112.5)
+        self.assertGreater(spread_above, zero_above)
+
+    def test_cashout_double_entry_fee_income_conservation_and_coverage(self):
+        # Legacy ledger compatibility: missing SHOP_* keys in totals_by_type default to 0.
+        legacy_report = self.bank.get_bank_treasury_report(self.bank_admin)
+        for key in (
+            "shop_cashout_fee_total_rp", "shop_topup_spread_total_rp",
+            "shop_fee_income_total_rp", "shop_topup_principal_total_rp", "shop_cashout_payout_total_rp",
+        ):
+            self.assertEqual(legacy_report[key], 0)
+
+        # Standard 10% cashout fee from 100% coverage state.
+        self.set_state(balance_rp=50_000, coin=200, treasury_rp=200_000)
+        self.assertEqual(self.coverage_status()["coverage_ratio_pct"], 100.0)
+        total_before = self.total_rp()
+        self.convert("cashout", 100)
+        self.assertEqual(self.total_rp(), total_before)
+        self.assertEqual(self.balances(), (140_000, 100))
+
+        ledger = self.ledger()
+        treasury = ledger["treasury"]
+        self.assertEqual(treasury["balance_rp"], 110_000)
+        latest_payout, latest_fee = treasury["mutations"][:2]
+        self.assertEqual((latest_payout["type"], latest_payout["amount_rp"], latest_payout["balance_after_rp"]),
+                         ("SHOP_CASHOUT", -100_000, 110_000))
+        self.assertEqual((latest_fee["type"], latest_fee["amount_rp"], latest_fee["balance_after_rp"]),
+                         ("SHOP_CASHOUT_FEE", 10_000, 210_000))
+        self.assertEqual(treasury["totals_by_type"]["SHOP_CASHOUT_FEE"], 10_000)
+        self.assertEqual(treasury["totals_by_type"]["SHOP_CASHOUT"], -100_000)
+        self.assertEqual(sum(treasury["totals_by_type"].values()), treasury["balance_rp"])
+        report = self.bank.get_bank_treasury_report(self.bank_admin)
+        self.assertEqual(report["shop_cashout_fee_total_rp"], 10_000)
+        self.assertEqual(report["shop_fee_income_total_rp"], 10_000)
+        self.assertEqual(report["admin_fee_income_total_rp"], 10_000)
+        self.assertEqual(report["earned_today_rp"], 10_000)
+        self.assertEqual(self.coverage_status()["coverage_ratio_pct"], 110.0)
+
+        # Exact liquidity boundary: treasury == net_rp -> balance_after_rp stays non-negative for both entries.
+        self.set_state(balance_rp=50_000, coin=100, treasury_rp=90_000)
+        total_before = self.total_rp()
+        self.convert("cashout", 100)
+        self.assertEqual(self.total_rp(), total_before)
+        treasury = self.ledger()["treasury"]
+        self.assertEqual(treasury["balance_rp"], 0)
+        latest_payout, latest_fee = treasury["mutations"][:2]
+        self.assertEqual((latest_payout["type"], latest_payout["balance_after_rp"]), ("SHOP_CASHOUT", 0))
+        self.assertEqual((latest_fee["type"], latest_fee["balance_after_rp"]), ("SHOP_CASHOUT_FEE", 100_000))
+
+        # 0% cashout fee omits SHOP_CASHOUT_FEE entry and still conserves total Rp.
+        self.write_economy_override(1, cashout_fee_pct=0)
+        self.set_state(balance_rp=50_000, coin=100, treasury_rp=100_000)
+        total_before = self.total_rp()
+        self.convert("cashout", 100)
+        self.assertEqual(self.total_rp(), total_before)
+        treasury = self.ledger()["treasury"]
+        self.assertEqual(treasury["balance_rp"], 0)
+        self.assertEqual([m["type"] for m in treasury["mutations"]], ["SHOP_CASHOUT"])
+        self.assertNotIn("SHOP_CASHOUT_FEE", treasury["totals_by_type"])
+
+    def test_cashout_rejected_safely_when_treasury_insufficient(self):
+        # Case 1: preview_shop fails closed when treasury < net_rp.
+        self.set_state(balance_rp=50_000, coin=100, treasury_rp=89_999)
+        before_bank = Path(self.bank.BANK_LEDGER_PATH).read_bytes()
+        before_work = Path(self.work.WORK_PROFILES_PATH).read_bytes()
+        self.assertEqual(
+            self.shop.preview_shop(self.token, "cashout", 100),
+            (False, self.shop.SHOP_TREASURY_ERROR, None),
+        )
+        self.assertEqual(Path(self.bank.BANK_LEDGER_PATH).read_bytes(), before_bank)
+        self.assertEqual(Path(self.work.WORK_PROFILES_PATH).read_bytes(), before_work)
+
+        # Case 2: confirm_shop rechecks liquidity and leaves zero partial mutations when treasury drops after preview.
+        self.set_state(balance_rp=50_000, coin=100, treasury_rp=90_000)
+        quote = self.ok(self.shop.preview_shop(self.token, "cashout", 100))
+        self.set_state(treasury_rp=89_999)
+        before_bank = Path(self.bank.BANK_LEDGER_PATH).read_bytes()
+        before_work = Path(self.work.WORK_PROFILES_PATH).read_bytes()
+        self.assertEqual(
+            self.shop.confirm_shop(self.token, quote, 100),
+            (False, self.shop.SHOP_TREASURY_ERROR, None),
+        )
+        self.assertEqual(Path(self.bank.BANK_LEDGER_PATH).read_bytes(), before_bank)
+        self.assertEqual(Path(self.work.WORK_PROFILES_PATH).read_bytes(), before_work)
+        self.assertEqual(self.balances(), (50_000, 100))
+        self.assertNotIn("shop_daily_cashout", self.ledger()["accounts"]["alice"])
+        self.assertNotIn("shop_receipts", self.ledger()["accounts"]["alice"])
+
+    def test_pending_shop_journal_rollback_restores_treasury_and_profiles_via_control_plane_adapter(self):
+        import control_plane_actions as cp_actions
+        import dev_vault
+
+        self.write_economy_override(1, topup_spread_pct=5)
+        self.convert("topup", 100_000)
+        bank_path = Path(self.bank.BANK_LEDGER_PATH)
+        work_path = Path(self.work.WORK_PROFILES_PATH)
+        pre_bank_bytes = bank_path.read_bytes()
+        pre_work_bytes = work_path.read_bytes()
+        pre_ledger = json.loads(pre_bank_bytes)
+        pre_profiles = json.loads(pre_work_bytes)
+
+        # Run a real cashout so disk holds mutated treasury, mutations, totals_by_type, user balance, and Coin.
+        self.convert("cashout", 100)
+        self.assertNotEqual(self.ledger()["treasury"], pre_ledger["treasury"])
+        self.assertNotEqual(self.balances(), (pre_ledger["accounts"]["alice"]["balance_rp"],
+                                              pre_profiles["profiles"]["alice"]["celeste_coin"]))
+
+        tx_id = "SHOP-" + ("a" * 32)
+        self.journal.write_text(json.dumps({
+            "version": 1,
+            "transaction_id": tx_id,
+            "phase": "pending",
+            "bank_before": b64encode(pre_bank_bytes).decode("ascii"),
+            "work_before": b64encode(pre_work_bytes).decode("ascii"),
+        }), encoding="utf-8")
+
+        with patch.multiple(
+            dev_vault,
+            BANK_LEDGER_PATH=str(bank_path),
+            WORK_PROFILES_PATH=str(work_path),
+        ):
+            summary = {}
+            with cp_actions.prepare_work_shop_recover("shop_transaction", summary=summary) as (found, write):
+                self.assertTrue(found)
+                write()
+            self.assertTrue(summary["committed"])
+
+        self.assertEqual(bank_path.read_bytes(), pre_bank_bytes)
+        self.assertEqual(work_path.read_bytes(), pre_work_bytes)
+        self.assertEqual(self.ledger()["treasury"], pre_ledger["treasury"])
+        self.assertEqual(self.balances(), (pre_ledger["accounts"]["alice"]["balance_rp"],
+                                           pre_profiles["profiles"]["alice"]["celeste_coin"]))
+        self.assertEqual(json.loads(self.journal.read_bytes()), {
+            "version": 1, "transaction_id": tx_id, "phase": "rolled_back",
+        })
 
 
 if __name__ == "__main__":

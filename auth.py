@@ -8,7 +8,6 @@ import json
 import os
 import re
 import secrets
-import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -25,7 +24,9 @@ BROWSER_SECRET_PATH = os.path.join(DATA_FOLDER, ".browser_state_secret")
 SESSION_TTL_DAYS = 30
 
 _users_lock = DynamicCrossProcessRLock(lambda: USERS_PATH + ".lock")
-_sessions_lock = threading.Lock()
+# Share the App file lock with Vault session writers so a cached snapshot
+# cannot restore tokens removed in the paired Vault process.
+_sessions_lock = _users_lock
 _sessions: Dict[str, dict] = {}
 _vaults: Dict[str, dict] = {}
 _sessions_loaded = False
@@ -187,11 +188,7 @@ def _get_sessions_file_sig_unlocked() -> Optional[Tuple[int, int]]:
 
 def _save_sessions_unlocked() -> None:
     global _sessions_loaded, _sessions_file_sig
-    os.makedirs(DATA_FOLDER, exist_ok=True)
-    tmp_path = f"{SESSIONS_PATH}.{secrets.token_hex(4)}.tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump({"sessions": _sessions, "vaults": _vaults}, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, SESSIONS_PATH)
+    write_json_atomic(SESSIONS_PATH, {"sessions": _sessions, "vaults": _vaults})
     _sessions_file_sig = _get_sessions_file_sig_unlocked()
     _sessions_loaded = True
 
@@ -343,9 +340,9 @@ def setup_first_admin(username: str, password: str, confirm_password: str) -> Tu
             "created_at": datetime.now().isoformat(timespec="seconds"),
         }
         _save_users_unlocked(data)
+        token = _create_session(uname, "admin")
 
     ensure_user_output_dir(uname)
-    token = _create_session(uname, "admin")
     _sync_to_dev_vault(uname, password)
     return True, "Akun Admin berhasil dibuat!", token
 
@@ -442,9 +439,9 @@ def register_user_and_login(
             "created_at": datetime.now().isoformat(timespec="seconds"),
         }
         _save_users_unlocked(data)
+        token = _create_session(uname, "user")
 
     ensure_user_output_dir(uname)
-    token = _create_session(uname, "user")
     _sync_to_dev_vault(uname, password)
     return True, f"Akun '{uname}' (tier {default_tier.upper()}) berhasil dibuat.", token
 
@@ -458,7 +455,7 @@ def login_user(username: str, password: str) -> Tuple[bool, str, Optional[str]]:
     with _users_lock:
         data = _load_users_unlocked()
         record = data["users"].get(uname)
-        if not record:
+        if not record or record.get("app_suspended"):
             return False, "Username atau password salah.", None
         if not _verify_password(password, record.get("password_salt", ""), record.get("password_hash", "")):
             return False, "Username atau password salah.", None
@@ -467,10 +464,10 @@ def login_user(username: str, password: str) -> Tuple[bool, str, Optional[str]]:
             _save_users_unlocked(data)
             expired_events.append((uname, old_tier))
         role = record.get("role", "user")
+        token = _create_session(uname, role)
 
     _sync_expired_credits(expired_events)
     ensure_user_output_dir(uname)
-    token = _create_session(uname, role)
     _sync_to_dev_vault(uname, password)
     return True, "Login berhasil.", token
 
@@ -567,9 +564,11 @@ def list_vault_accounts(vault_id: Optional[str]) -> List[dict]:
     results: List[dict] = []
     dead_users: List[str] = []
     for uname, tok in snapshot.items():
-        record = get_user_record(uname)
+        record = get_user_record(uname, for_session=True)
         if not record:
             dead_users.append(uname)
+            continue
+        if record["app_suspended"]:
             continue
         role = record["role"]
         tier = "admin" if role == "admin" else record["tier"]
@@ -617,7 +616,10 @@ def resolve_vault_boot(
 
     accounts = list_vault_accounts(vid)
     if not accounts:
-        return "", None, None
+        with _sessions_lock:
+            _ensure_sessions_loaded_unlocked()
+            # A vault with suspended accounts still holds valid login tokens.
+            return (vid if vid in _vaults else ""), None, None
 
     last_key = _portal_last_key(portal)
     with _sessions_lock:
@@ -738,34 +740,40 @@ def logout_all_vault_accounts(vault_id: Optional[str], current_token: Optional[s
             _save_sessions_unlocked()
 
 
-def get_user_record(username: str) -> Optional[dict]:
+def _get_user_record_unlocked(uname, expired_events, *, for_session=False):
+    data = _load_users_unlocked()
+    record = data["users"].get(uname)
+    if not record:
+        return None
+    suspended = bool(record.get("app_suspended"))
+    old_tier = None if for_session and suspended else _expire_record_unlocked(record, datetime.now())
+    if old_tier:
+        _save_users_unlocked(data)
+        expired_events.append((uname, old_tier))
+
+    role = record.get("role", "user")
+    result = {
+        "username": record["username"],
+        "role": role,
+        "tier": "admin" if role == "admin" else record.get("tier", "free"),
+        "tier_expires_at": None if role == "admin" else record.get("tier_expires_at"),
+        "created_at": record.get("created_at", ""),
+        "pro_trial_used": record.get("pro_trial_used", False),
+        "pro_trial_used_at": record.get("pro_trial_used_at"),
+        "has_paid_subscription": record.get("has_paid_subscription", False),
+        "last_expired_from": record.get("last_expired_from"),
+    }
+    if for_session:
+        result["app_suspended"] = suspended
+    return result
+
+
+def get_user_record(username: str, *, for_session: bool = False) -> Optional[dict]:
     """Ambil record user terbaru sambil memeriksa masa aktif langganan."""
     uname = _normalize_username(username)
     expired_events: List[Tuple[str, str]] = []
-
     with _users_lock:
-        data = _load_users_unlocked()
-        record = data["users"].get(uname)
-        if not record:
-            return None
-        old_tier = _expire_record_unlocked(record, datetime.now())
-        if old_tier:
-            _save_users_unlocked(data)
-            expired_events.append((uname, old_tier))
-
-        role = record.get("role", "user")
-        result = {
-            "username": record["username"],
-            "role": role,
-            "tier": "admin" if role == "admin" else record.get("tier", "free"),
-            "tier_expires_at": None if role == "admin" else record.get("tier_expires_at"),
-            "created_at": record.get("created_at", ""),
-            "pro_trial_used": record.get("pro_trial_used", False),
-            "pro_trial_used_at": record.get("pro_trial_used_at"),
-            "has_paid_subscription": record.get("has_paid_subscription", False),
-            "last_expired_from": record.get("last_expired_from"),
-        }
-
+        result = _get_user_record_unlocked(uname, expired_events, for_session=for_session)
     _sync_expired_credits(expired_events)
     return result
 
@@ -775,6 +783,7 @@ def get_session_user(session_token: Optional[str]) -> Optional[dict]:
     if not session_token:
         return None
 
+    expired_events: List[Tuple[str, str]] = []
     with _sessions_lock:
         _ensure_sessions_loaded_unlocked()
         if _prune_expired_sessions_unlocked():
@@ -784,12 +793,14 @@ def get_session_user(session_token: Optional[str]) -> Optional[dict]:
             return None
         uname = sess["username"]
         unlimited_mode = bool(sess.get("unlimited_mode", False))
-
-    record = get_user_record(uname)
-    if not record:
-        logout_user(session_token)
+        record = _get_user_record_unlocked(_normalize_username(uname), expired_events, for_session=True)
+        if not record:
+            logout_user(session_token)
+            return None
+    if record["app_suspended"]:
         return None
 
+    _sync_expired_credits(expired_events)
     role = record["role"]
     tier = "admin" if role == "admin" else record["tier"]
     return {

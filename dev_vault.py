@@ -29,7 +29,8 @@ import time
 from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Literal, Optional, Tuple
+from uuid import UUID
 
 from config import DATA_FOLDER, USERS_FOLDER
 from file_lock import (
@@ -90,6 +91,42 @@ AUDIT_ACTION_META: Dict[str, Tuple[str, str]] = {
     "VAULT_BACKUP_PREVIEW": ("Pratinjau Restore Vault", "vault_access"),
     "VAULT_BACKUP_RATE_LIMIT": ("Validasi Backup Diblokir Sementara", "vault_access"),
     "VAULT_BACKUP_RESTORE": ("Restore Vault", "vault_access"),
+    "CONTROL_APPROVE": ("Setujui akses Control Plane", "vault_access"),
+    "CONTROL_ISSUE": ("Terbitkan sesi Control Plane", "vault_access"),
+    "CONTROL_EXECUTE_START": ("Mulai aksi Control Plane", "vault_access"),
+    "CONTROL_EXECUTE": ("Hasil aksi Control Plane", "vault_access"),
+    "CONTROL_REJECT": ("Tolak permintaan Control Plane", "vault_access"),
+    "CONTROL_CANCEL": ("Batalkan permintaan Control Plane", "vault_access"),
+    "CONTROL_REVOKE": ("Cabut akses Control Plane", "vault_access"),
+    "CONTROL_LOCK": ("Kunci akses Control Plane", "vault_access"),
+    "CONTROL_BRIDGE_LOST": ("Putus jembatan Control Plane", "vault_access"),
+    "CONTROL_APP_ELEVATION_REQUEST": ("Minta elevasi akses App", "vault_access"),
+    "CONTROL_APP_ELEVATION_APPROVE": ("Setujui elevasi akses App", "vault_access"),
+    "CONTROL_APP_ELEVATION_END": ("Akhiri elevasi akses App", "vault_access"),
+    "CONTROL_BILLING_ELEVATION_REQUEST": ("Minta elevasi rekonsiliasi Trial", "vault_access"),
+    "CONTROL_BILLING_ELEVATION_APPROVE": ("Setujui elevasi rekonsiliasi Trial", "vault_access"),
+    "CONTROL_BILLING_ELEVATION_END": ("Akhiri elevasi rekonsiliasi Trial", "vault_access"),
+    "CONTROL_APP_OVERRIDE_ELEVATION_REQUEST": ("Minta elevasi override App", "vault_access"),
+    "CONTROL_APP_OVERRIDE_ELEVATION_APPROVE": ("Setujui elevasi override App", "vault_access"),
+    "CONTROL_APP_OVERRIDE_ELEVATION_END": ("Akhiri elevasi override App", "vault_access"),
+    "CONTROL_BANK_SESSION_ELEVATION_REQUEST": ("Minta elevasi pencabutan sesi Bank", "vault_access"),
+    "CONTROL_BANK_SESSION_ELEVATION_APPROVE": ("Setujui elevasi pencabutan sesi Bank", "vault_access"),
+    "CONTROL_BANK_SESSION_ELEVATION_END": ("Akhiri elevasi pencabutan sesi Bank", "vault_access"),
+    "CONTROL_BANK_PAYMENT_ELEVATION_REQUEST": ("Minta elevasi rekonsiliasi transaksi Bank", "vault_access"),
+    "CONTROL_BANK_PAYMENT_ELEVATION_APPROVE": ("Setujui elevasi rekonsiliasi transaksi Bank", "vault_access"),
+    "CONTROL_BANK_PAYMENT_ELEVATION_END": ("Akhiri elevasi rekonsiliasi transaksi Bank", "vault_access"),
+    "CONTROL_BANK_BALANCE_ELEVATION_REQUEST": ("Minta elevasi penyesuaian saldo Bank", "vault_access"),
+    "CONTROL_BANK_BALANCE_ELEVATION_APPROVE": ("Setujui elevasi penyesuaian saldo Bank", "vault_access"),
+    "CONTROL_BANK_BALANCE_ELEVATION_END": ("Akhiri elevasi penyesuaian saldo Bank", "vault_access"),
+    "CONTROL_WORK_SESSION_ELEVATION_REQUEST": ("Minta elevasi pencabutan sesi pekerja Work", "vault_access"),
+    "CONTROL_WORK_SESSION_ELEVATION_APPROVE": ("Setujui elevasi pencabutan sesi pekerja Work", "vault_access"),
+    "CONTROL_WORK_SESSION_ELEVATION_END": ("Akhiri elevasi pencabutan sesi pekerja Work", "vault_access"),
+    "CONTROL_WORK_SHOP_ELEVATION_REQUEST": ("Minta elevasi pemulihan jurnal Shop", "vault_access"),
+    "CONTROL_WORK_SHOP_ELEVATION_APPROVE": ("Setujui elevasi pemulihan jurnal Shop", "vault_access"),
+    "CONTROL_WORK_SHOP_ELEVATION_END": ("Akhiri elevasi pemulihan jurnal Shop", "vault_access"),
+    "CONTROL_WORK_COIN_ELEVATION_REQUEST": ("Minta elevasi penyesuaian Celeste Coin", "vault_access"),
+    "CONTROL_WORK_COIN_ELEVATION_APPROVE": ("Setujui elevasi penyesuaian Celeste Coin", "vault_access"),
+    "CONTROL_WORK_COIN_ELEVATION_END": ("Akhiri elevasi penyesuaian Celeste Coin", "vault_access"),
 }
 _CLIENT_AUDIT_ACTIONS = frozenset({"REVEAL_ALL", "REVEAL_PASSWORD", "COPY_PASSWORD"})
 _AUDIT_MODULES = frozenset({"vault", "app", "bank", "work", "all"})
@@ -721,7 +758,7 @@ def _prune_sessions_unlocked() -> None:
     expired = [
         tok for tok, meta in _vault_sessions.items()
         if meta.get("generation") != generation
-        or (now_mono - float(meta.get("last_activity", 0.0))) > AUTO_LOCK_SECONDS
+        or now_mono >= float(meta.get("last_activity", 0.0)) + AUTO_LOCK_SECONDS
     ]
     for tok in expired:
         _vault_sessions.pop(tok, None)
@@ -753,6 +790,17 @@ def _require_dek_unlocked(vault_token: Optional[str]) -> Optional[bytes]:
 def is_vault_unlocked(vault_token: Optional[str]) -> bool:
     with _vault_state_lock():
         return _require_dek_unlocked(vault_token) is not None
+
+
+@contextmanager
+def passive_vault_session_deadlines():
+    """Hold the Vault lock while callers use live session hashes and idle deadlines."""
+    with _vault_lock:
+        _prune_sessions_unlocked()
+        yield {
+            hashlib.sha256(token.encode("utf-8")).digest(): meta["last_activity"] + AUTO_LOCK_SECONDS
+            for token, meta in _vault_sessions.items()
+        }
 
 
 def get_session_remaining_seconds(vault_token: Optional[str]) -> int:
@@ -1382,55 +1430,62 @@ def delete_credential_note(vault_token: Optional[str], account_key: str) -> Tupl
 # RESET PASSWORD AKUN /app ATAU /bank + CABUT SESI LAMA
 # ═══════════════════════════════════════════════════════════════
 
-def _revoke_sessions_in_file_with_tokens(path: str, username: str) -> Tuple[int, set]:
-    if not os.path.exists(path):
-        return 0, set()
-    raw = _read_json_safe(path, {})
-    if not raw:
-        return 0, set()
-
+def _drop_account_sessions(raw: dict, username: str) -> Tuple[set, bool]:
+    """Remove this account's tokens and browser references from a loaded snapshot."""
     uname = username.strip().lower()
     sessions = raw.get("sessions") if isinstance(raw.get("sessions"), dict) else {}
-    tokens_to_drop = [
+    tokens_to_drop = {
         tok for tok, meta in sessions.items()
         if isinstance(meta, dict) and str(meta.get("username", "")).strip().lower() == uname
-    ]
+    }
     for tok in tokens_to_drop:
         sessions.pop(tok, None)
 
+    changed = bool(tokens_to_drop)
     vaults = raw.get("vaults") if isinstance(raw.get("vaults"), dict) else {}
     for vid, vault in list(vaults.items()):
         if not isinstance(vault, dict):
-            vaults.pop(vid, None)
             continue
         accounts = vault.get("accounts")
+        affected = False
         if isinstance(accounts, dict):
-            accounts.pop(uname, None)
             for acc_u, acc_tok in list(accounts.items()):
-                if acc_tok in tokens_to_drop:
+                if acc_u == uname or (isinstance(acc_tok, str) and acc_tok in tokens_to_drop):
                     accounts.pop(acc_u, None)
+                    affected = True
 
         # Format vault /app (last_active_app / last_active_bank)
         remaining = list(accounts.keys()) if isinstance(accounts, dict) else []
         for k in ("last_active_app", "last_active_bank"):
             if vault.get(k) == uname:
                 vault[k] = remaining[0] if remaining else ""
+                affected = True
 
         # Format vault /bank (last_active dict)
         last_active = vault.get("last_active")
         if isinstance(last_active, dict):
             for p_key, p_val in list(last_active.items()):
                 if p_val == uname:
+                    affected = True
                     if remaining:
                         last_active[p_key] = remaining[0]
                     else:
                         last_active.pop(p_key, None)
 
-        if not accounts:
-            vaults.pop(vid, None)
+        if affected:
+            changed = True
+            if not accounts:
+                vaults.pop(vid, None)
 
-    _write_json_atomic(path, raw)
-    return len(tokens_to_drop), set(tokens_to_drop)
+    return tokens_to_drop, changed
+
+
+def _revoke_sessions_in_file_with_tokens(path: str, username: str) -> Tuple[int, set]:
+    raw = _read_json_safe(path, {})
+    tokens_to_drop, changed = _drop_account_sessions(raw, username)
+    if changed:
+        _write_json_atomic(path, raw)
+    return len(tokens_to_drop), tokens_to_drop
 
 
 def _revoke_sessions_in_file(path: str, username: str) -> int:
@@ -1812,7 +1867,7 @@ def revoke_active_session(vault_token: Optional[str], session_id: str) -> Tuple[
     portal = portal.strip().lower()
 
     matched_app_tokens: set = set()
-    with _vault_state_lock(lock_bank=(portal == "bank"), lock_work=(portal == "work")):
+    with _vault_state_lock(lock_bank=(portal == "bank"), lock_work=(portal == "work"), lock_app=(portal == "app")):
         if _require_dek_unlocked(vault_token) is None:
             return False, "LOCKED"
 
@@ -1866,7 +1921,8 @@ def revoke_other_sessions(vault_token: Optional[str], portal_filter: str = "all"
 
     revoked_total = 0
     app_tokens_to_sync: set = set()
-    with _vault_state_lock(lock_bank=(pf in ("all", "bank")), lock_work=(pf in ("all", "work"))):
+    with _vault_state_lock(lock_bank=(pf in ("all", "bank")), lock_work=(pf in ("all", "work")),
+                           lock_app=("app" in targets)):
         if _require_dek_unlocked(vault_token) is None:
             return False, "LOCKED", 0
 
@@ -1902,6 +1958,119 @@ def revoke_other_sessions(vault_token: Optional[str], portal_filter: str = "all"
 # ═══════════════════════════════════════════════════════════════
 # AUDIT LOG AKSES SENSITIF (APPEND-ONLY PUBLIC API)
 # ═══════════════════════════════════════════════════════════════
+
+ControlAuditEvent = Literal["approve", "issue", "reject", "cancel", "revoke", "lock", "bridge_lost",
+                            "execute_start", "execute", "app_elevation_request", "app_elevation_approve",
+                            "app_elevation_end", "billing_elevation_request", "billing_elevation_approve",
+                            "billing_elevation_end", "app_override_elevation_request",
+                            "app_override_elevation_approve", "app_override_elevation_end",
+                            "bank_session_elevation_request", "bank_session_elevation_approve",
+                            "bank_session_elevation_end", "bank_payment_elevation_request",
+                            "bank_payment_elevation_approve", "bank_payment_elevation_end",
+                            "bank_balance_elevation_request", "bank_balance_elevation_approve",
+                            "bank_balance_elevation_end", "work_session_elevation_request",
+                            "work_session_elevation_approve", "work_session_elevation_end",
+                            "work_shop_elevation_request", "work_shop_elevation_approve", "work_shop_elevation_end",
+                            "work_coin_elevation_request", "work_coin_elevation_approve", "work_coin_elevation_end"]
+ControlActionCapability = Literal["bank.account.block", "bank.account.unblock",
+                                  "bank.session.revoke", "bank.payment.reconcile", "bank.balance.adjust",
+                                  "work.worker.suspend", "work.worker.restore",
+                                  "work.session.revoke", "work.admin.session.revoke", "work.shop.recover",
+                                  "work.coin.adjust", "work.economy.policy",
+                                  "system.freeze.enable", "system.freeze.disable",
+                                  "app.freeze.enable", "app.freeze.disable",
+                                  "bank.freeze.enable", "bank.freeze.disable",
+                                  "work.freeze.enable", "work.freeze.disable",
+                                  "app.account.suspend", "app.account.restore", "app.session.revoke",
+                                  "app.billing.reconcile", "app.credit.override", "app.subscription.override"]
+_CONTROL_APP_OVERRIDE_CAPABILITIES = ("app.credit.override", "app.subscription.override")
+_CONTROL_ACTION_CAPABILITIES = frozenset(("bank.account.block", "bank.account.unblock",
+                                          "bank.session.revoke", "bank.payment.reconcile", "bank.balance.adjust",
+                                          "work.worker.suspend", "work.worker.restore",
+                                          "work.session.revoke", "work.admin.session.revoke", "work.shop.recover",
+                                          "work.coin.adjust", "work.economy.policy",
+                                          "system.freeze.enable", "system.freeze.disable",
+                                          "app.freeze.enable", "app.freeze.disable",
+                                          "bank.freeze.enable", "bank.freeze.disable",
+                                          "work.freeze.enable", "work.freeze.disable",
+                                          "app.account.suspend", "app.account.restore", "app.session.revoke",
+                                          "app.billing.reconcile", *_CONTROL_APP_OVERRIDE_CAPABILITIES))
+_CONTROL_AUDIT_OUTCOMES = {
+    "approve": ("approved",), "issue": ("issued",), "reject": ("rejected",), "cancel": ("cancelled",),
+    "revoke": ("revoked",), "lock": ("locked",), "bridge_lost": ("disconnected",),
+    "execute_start": ("started",), "execute": ("succeeded", "rejected", "failed"),
+    "app_elevation_request": ("requested",), "app_elevation_approve": ("approved",),
+    "app_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "billing_elevation_request": ("requested",), "billing_elevation_approve": ("approved",),
+    "billing_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "app_override_elevation_request": ("requested",), "app_override_elevation_approve": ("approved",),
+    "app_override_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "bank_session_elevation_request": ("requested",), "bank_session_elevation_approve": ("approved",),
+    "bank_session_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "bank_payment_elevation_request": ("requested",), "bank_payment_elevation_approve": ("approved",),
+    "bank_payment_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "bank_balance_elevation_request": ("requested",), "bank_balance_elevation_approve": ("approved",),
+    "bank_balance_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "work_session_elevation_request": ("requested",), "work_session_elevation_approve": ("approved",),
+    "work_session_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "work_shop_elevation_request": ("requested",), "work_shop_elevation_approve": ("approved",),
+    "work_shop_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+    "work_coin_elevation_request": ("requested",), "work_coin_elevation_approve": ("approved",),
+    "work_coin_elevation_end": ("rejected", "revoked", "expired", "locked", "disconnected"),
+}
+
+
+def record_control_plane_audit(
+    event_type: ControlAuditEvent,
+    outcome: Literal["approved", "issued", "rejected", "cancelled", "revoked", "locked", "disconnected",
+                     "started", "succeeded", "failed", "requested", "expired"],
+    capability: Literal["control.status.read", "app.access.elevation"] | ControlActionCapability,
+    correlation_id: UUID,
+) -> None:
+    """Append only fixed events, outcomes, capabilities and a server-generated UUID."""
+    if (type(event_type) is not str or type(outcome) is not str or type(capability) is not str
+            or outcome not in _CONTROL_AUDIT_OUTCOMES.get(event_type, ())
+            or type(correlation_id) is not UUID or correlation_id.version != 4):
+        raise ValueError("Invalid Control Plane audit event")
+    execution = event_type in ("execute_start", "execute")
+    if execution:
+        capabilities = _CONTROL_ACTION_CAPABILITIES
+    elif event_type.startswith("app_elevation_"):
+        capabilities = ("app.access.elevation",)
+    elif event_type.startswith("billing_elevation_"):
+        capabilities = ("app.billing.reconcile",)
+    elif event_type.startswith("app_override_elevation_"):
+        capabilities = _CONTROL_APP_OVERRIDE_CAPABILITIES
+    elif event_type.startswith("bank_session_elevation_"):
+        capabilities = ("bank.session.revoke",)
+    elif event_type.startswith("bank_payment_elevation_"):
+        capabilities = ("bank.payment.reconcile",)
+    elif event_type.startswith("bank_balance_elevation_"):
+        capabilities = ("bank.balance.adjust",)
+    elif event_type.startswith("work_session_elevation_"):
+        capabilities = ("work.session.revoke",)
+    elif event_type.startswith("work_shop_elevation_"):
+        capabilities = ("work.shop.recover",)
+    elif event_type.startswith("work_coin_elevation_"):
+        capabilities = ("work.coin.adjust",)
+    else:
+        capabilities = ("control.status.read",)
+    if capability not in capabilities:
+        raise ValueError("Invalid Control Plane audit capability")
+    _append_audit_log_unlocked(
+        f"CONTROL_{event_type.upper()}", "vault", "Control Plane", event_type != "execute" or outcome == "succeeded",
+        details={"outcome": outcome, "capability": capability, "correlation_id": correlation_id.hex},
+        required=execution or event_type in ("approve", "issue", "app_elevation_request", "app_elevation_approve",
+                                             "billing_elevation_request", "billing_elevation_approve",
+                                             "app_override_elevation_request", "app_override_elevation_approve",
+                                             "bank_session_elevation_request", "bank_session_elevation_approve",
+                                             "bank_payment_elevation_request", "bank_payment_elevation_approve",
+                                             "bank_balance_elevation_request", "bank_balance_elevation_approve",
+                                             "work_session_elevation_request", "work_session_elevation_approve",
+                                             "work_shop_elevation_request", "work_shop_elevation_approve",
+                                             "work_coin_elevation_request", "work_coin_elevation_approve"),
+    )
+
 
 def record_vault_audit_event(
     vault_token: Optional[str],
