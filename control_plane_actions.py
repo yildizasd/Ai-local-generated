@@ -623,12 +623,6 @@ def prepare_bank_payment_reconcile(operation, target_id):
                 yield False, None
                 return
 
-            if tax > 0:
-                treasury = ledger.get("treasury")
-                if (not isinstance(treasury, dict)
-                        or not isinstance(treasury.get("mutations", []), list)
-                        or not isinstance(treasury.get("totals_by_type", {}), dict)):
-                    raise ValueError("Invalid Bank treasury")
             if not isinstance(ledger.get("admin_audit_log", []), list):
                 raise ValueError("Invalid Bank admin audit log")
 
@@ -637,7 +631,6 @@ def prepare_bank_payment_reconcile(operation, target_id):
 
             merchant_bal = int(merchant_acc.get("balance_rp", 0))
             payer_bal = int(payer_acc.get("balance_rp", 0))
-            treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0)) if isinstance(ledger.get("treasury"), dict) else 0
             applied_cb = (
                 payer_acc.get("benefit_usage", {})
                 .get("applied_benefits", {})
@@ -648,6 +641,14 @@ def prepare_bank_payment_reconcile(operation, target_id):
                 if isinstance(applied_cb, dict) and applied_cb.get("status") == "APPLIED"
                 else 0
             )
+            if tax > 0 or expected_cb_rp > 0:
+                treasury = ledger.get("treasury")
+                if (not isinstance(treasury, dict)
+                        or not isinstance(treasury.get("mutations", []), list)
+                        or not isinstance(treasury.get("totals_by_type", {}), dict)):
+                    raise ValueError("Invalid Bank treasury")
+            treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0)) if isinstance(ledger.get("treasury"), dict) else 0
+            treasury_after_cb = treasury_bal + expected_cb_rp
             payer_projected_before_cb = (
                 payer_bal
                 - (merchant_amt if payer_uname == merchant_uname else 0)
@@ -655,7 +656,7 @@ def prepare_bank_payment_reconcile(operation, target_id):
             )
 
             if ((merchant_amt > 0 and merchant_bal < merchant_amt)
-                    or (tax > 0 and treasury_bal < tax)
+                    or (tax > 0 and treasury_after_cb < tax)
                     or (expected_cb_rp > 0 and payer_projected_before_cb < expected_cb_rp)):
                 yield False, None
                 return
@@ -670,13 +671,6 @@ def prepare_bank_payment_reconcile(operation, target_id):
             merchant_acc["balance_rp"] = merchant_bal - merchant_amt
             bank_service._append_mutation(merchant_acc, "REFUND_OUT", f"Reversal {target_id}: {clean_reason}", -merchant_amt)
 
-            if tax > 0:
-                ledger["treasury"].setdefault("mutations", [])
-                ledger["treasury"].setdefault("totals_by_type", {})
-                bank_service._append_treasury_mutation(
-                    ledger, "REFUND_PAJAK", f"Reversal pajak {target_id}: {clean_reason}", -tax,
-                )
-
             payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) + total_charged
             bank_service._append_mutation(payer_acc, "REFUND", f"Refund {target_id}: {clean_reason}", total_charged)
 
@@ -686,8 +680,20 @@ def prepare_bank_payment_reconcile(operation, target_id):
                 bank_service._append_mutation(
                     payer_acc, "CASHBACK_REVERSAL", f"Pembatalan cashback {target_id}: {clean_reason}", -rev_cb_rp,
                 )
+                ledger["treasury"].setdefault("mutations", [])
+                ledger["treasury"].setdefault("totals_by_type", {})
+                bank_service._append_treasury_mutation(
+                    ledger, "CASHBACK_REVERSAL", f"Pengembalian promo cashback {target_id}: {clean_reason}", rev_cb_rp,
+                )
                 ledger["promo_cashback_total_rp"] = max(0, int(ledger.get("promo_cashback_total_rp", 0)) - rev_cb_rp)
                 target["cashback_reversed_rp"] = int(rev_cb_rp)
+
+            if tax > 0:
+                ledger["treasury"].setdefault("mutations", [])
+                ledger["treasury"].setdefault("totals_by_type", {})
+                bank_service._append_treasury_mutation(
+                    ledger, "REFUND_PAJAK", f"Reversal pajak {target_id}: {clean_reason}", -tax,
+                )
 
             tcfg = ledger.get("tier_config")
             bank_service._eval_customer_tier(payer_acc, tier_config=tcfg)
@@ -810,6 +816,10 @@ def prepare_bank_balance_adjust(target_id, direction, amount_rp, reason):
         if not isinstance(ledger.get("admin_audit_log", []), list):
             raise ValueError("Invalid Bank admin audit log")
 
+        treasury_balance = treasury.get("balance_rp", 0)
+        if direction == BANK_BALANCE_ADJUST_CREDIT and treasury_balance < amount_rp:
+            yield False, None
+            return
         if direction == BANK_BALANCE_ADJUST_DEBIT and balance_before < amount_rp:
             yield False, None
             return

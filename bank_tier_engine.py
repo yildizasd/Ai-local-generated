@@ -36,6 +36,10 @@ MAX_GRACE_DAYS = 365
 MAX_FREE_TRANSFERS = 10_000
 MAX_CASHBACK_PCT = 50.0
 SUPPORTED_FX_CODES = ("USD", "SGD", "EUR", "JPY")
+DEFAULT_FX_SPREAD_PCT = 1.0
+MAX_FX_SPREAD_PCT = 10.0
+DEFAULT_INVEST_FEE_PCT = 0.5
+MAX_INVEST_FEE_PCT = 10.0
 
 DEFAULT_TIER_CONFIG: dict = {
     "premium_min_balance_rp": PREMIUM_MIN_BALANCE_RP,
@@ -57,6 +61,8 @@ DEFAULT_TIER_CONFIG: dict = {
         "EUR": 17_300,
         "JPY": 106,
     },
+    "fx_spread_pct": DEFAULT_FX_SPREAD_PCT,
+    "invest_fee_pct": DEFAULT_INVEST_FEE_PCT,
 }
 
 
@@ -148,6 +154,16 @@ def sanitize_tier_config(raw: Optional[dict]) -> dict:
                 if ok and fv >= 1:
                     cfg["fx_rates_idr"][code] = fv
 
+    if "fx_spread_pct" in raw:
+        ok, _, sv = _parse_strict_float(raw.get("fx_spread_pct"), "Spread FX")
+        if ok and 0.0 <= sv <= MAX_FX_SPREAD_PCT:
+            cfg["fx_spread_pct"] = round(sv, 2)
+
+    if "invest_fee_pct" in raw:
+        ok, _, iv = _parse_strict_float(raw.get("invest_fee_pct"), "Biaya transaksi investasi")
+        if ok and 0.0 <= iv <= MAX_INVEST_FEE_PCT:
+            cfg["invest_fee_pct"] = round(iv, 2)
+
     return cfg
 
 
@@ -210,6 +226,24 @@ def validate_tier_config(raw: dict) -> Tuple[bool, str, dict]:
             return False, f"Kurs referensi {code} harus lebih besar dari Rp 0.", {}
         fx_rates[code] = fv
 
+    fx_spread_pct = DEFAULT_FX_SPREAD_PCT
+    if "fx_spread_pct" in raw:
+        ok, err, sv = _parse_strict_float(raw.get("fx_spread_pct"), "Spread FX")
+        if not ok:
+            return False, err, {}
+        if not (0.0 <= sv <= MAX_FX_SPREAD_PCT):
+            return False, f"Spread FX harus di antara 0% dan {MAX_FX_SPREAD_PCT:g}%.", {}
+        fx_spread_pct = round(sv, 2)
+
+    invest_fee_pct = DEFAULT_INVEST_FEE_PCT
+    if "invest_fee_pct" in raw:
+        ok, err, iv = _parse_strict_float(raw.get("invest_fee_pct"), "Biaya transaksi investasi")
+        if not ok:
+            return False, err, {}
+        if not (0.0 <= iv <= MAX_INVEST_FEE_PCT):
+            return False, f"Biaya transaksi investasi harus di antara 0% dan {MAX_INVEST_FEE_PCT:g}%.", {}
+        invest_fee_pct = round(iv, 2)
+
     return True, "", {
         "premium_min_balance_rp": prem,
         "priority_min_balance_rp": prio,
@@ -217,6 +251,8 @@ def validate_tier_config(raw: dict) -> Tuple[bool, str, dict]:
         "monthly_free_transfers": quotas,
         "cashback_rate_pct": cashbacks,
         "fx_rates_idr": fx_rates,
+        "fx_spread_pct": fx_spread_pct,
+        "invest_fee_pct": invest_fee_pct,
     }
 
 TIER_DEFINITIONS: Dict[str, dict] = {

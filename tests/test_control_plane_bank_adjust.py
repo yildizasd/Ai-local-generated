@@ -944,9 +944,9 @@ class BankBalanceAdjustAdapterTests(unittest.TestCase):
         self.assertFalse(self.users.exists())
 
     def test_credit_increases_balance_writes_journal_treasury_and_admin_audit_and_is_ui_compatible(self):
+        self.write_fixtures(treasury_balance=300_000)
         before_data = json.loads(self.before)
         elevation_id, key = self.elevate(), uuid4().hex
-        # Credit works even when treasury balance is below amount_rp (contra-account tracks net offset).
         first = self.execute(elevation_id, TARGET_ID, DIR_CREDIT, 250_000, f"  {REASON}  ", idempotency_key=key)
         self.assertTrue(first["ok"])
         self.assertEqual(
@@ -966,12 +966,12 @@ class BankBalanceAdjustAdapterTests(unittest.TestCase):
         self.assertEqual(len(acc["mutations"]), 2)
 
         tr = saved["treasury"]
-        self.assertEqual(tr["balance_rp"], -50_000)
+        self.assertEqual(tr["balance_rp"], 50_000)
         tr_mut = tr["mutations"][0]
         self.assertTrue(tr_mut["id"].startswith("TR-"))
         self.assertEqual(tr_mut["type"], "ADJUSTMENT_CREDIT_CONTRA")
         self.assertEqual(tr_mut["amount_rp"], -250_000)
-        self.assertEqual(tr_mut["balance_after_rp"], -50_000)
+        self.assertEqual(tr_mut["balance_after_rp"], 50_000)
         self.assertIn(TARGET_ID, tr_mut["description"])
         self.assertIn(REASON, tr_mut["description"])
         self.assertEqual(tr["totals_by_type"]["ADJUSTMENT_CREDIT_CONTRA"], -250_000)
@@ -1018,6 +1018,45 @@ class BankBalanceAdjustAdapterTests(unittest.TestCase):
         self.assertEqual(stmt["opening_balance_rp"], 0)
         self.assertEqual(stmt["total_inflow_rp"], 750_000)
         self.assertEqual(stmt["closing_balance_rp"], 750_000)
+
+    def test_credit_rejects_insufficient_treasury_safely_and_allows_exact_drain(self):
+        elevation_id = self.elevate()
+
+        # treasury_balance is 200_000 by default: amount > treasury must be rejected without touching ledger.
+        for over_amount in (200_001, 250_000):
+            with self.subTest(over_amount=over_amount):
+                rejected = self.execute(elevation_id, TARGET_ID, DIR_CREDIT, over_amount, REASON)
+                self.assertEqual(rejected["outcome"], "rejected")
+                self.assertEqual(rejected["reason"], "target")
+                self.assertEqual(self.ledger.read_bytes(), self.before)
+                self.assert_side_stores_untouched()
+
+        # Zero and negative treasury block credit even for Rp 1, while debit still succeeds and replenishes treasury.
+        for bad_treasury in (0, -10_000):
+            with self.subTest(bad_treasury=bad_treasury):
+                self.write_fixtures(treasury_balance=bad_treasury)
+                rejected = self.execute(elevation_id, TARGET_ID, DIR_CREDIT, 1, REASON)
+                self.assertEqual(rejected["outcome"], "rejected")
+                self.assertEqual(rejected["reason"], "target")
+                self.assertEqual(self.ledger.read_bytes(), self.before)
+                self.assert_side_stores_untouched()
+
+                debit_ok = self.execute(elevation_id, TARGET_ID, DIR_DEBIT, 50_000, OTHER_REASON)
+                self.assertTrue(debit_ok["ok"])
+                saved = json.loads(self.ledger.read_bytes())
+                self.assertEqual(saved["accounts"][TARGET_ID]["balance_rp"], 450_000)
+                self.assertEqual(saved["treasury"]["balance_rp"], bad_treasury + 50_000)
+                self.assert_side_stores_untouched()
+
+        # Exact match treasury == amount_rp is allowed and leaves treasury at 0.
+        self.write_fixtures(treasury_balance=200_000)
+        exact_ok = self.execute(elevation_id, TARGET_ID, DIR_CREDIT, 200_000, REASON)
+        self.assertTrue(exact_ok["ok"])
+        saved = json.loads(self.ledger.read_bytes())
+        self.assertEqual(saved["accounts"][TARGET_ID]["balance_rp"], 700_000)
+        self.assertEqual(saved["treasury"]["balance_rp"], 0)
+        self.assertEqual(saved["treasury"]["mutations"][0]["balance_after_rp"], 0)
+        self.assert_side_stores_untouched()
 
     def test_debit_decreases_balance_writes_journal_and_rejects_insufficient_balance_safely(self):
         before_data = json.loads(self.before)
@@ -1532,11 +1571,12 @@ class BankBalanceAdjustWebTests(unittest.TestCase):
         # Unexpected 9th extra field fails closed with HTTP 403.
         self.assertEqual(self.post_action(self.adjust_form(extra="1")).status_code, 403)
 
-        # bank_admin target, missing target, and insufficient debit return generic HTTP 404.
+        # bank_admin target, missing target, insufficient debit, and insufficient treasury credit return generic HTTP 404.
         for form in (
             self.adjust_form(target_id="bank_boss"),
             self.adjust_form(target_id="missing_user"),
             self.adjust_form(direction=DIR_DEBIT, amount_rp="500001"),
+            self.adjust_form(direction=DIR_CREDIT, amount_rp="200001"),
         ):
             response = self.post_action(form)
             self.assertEqual(response.status_code, 404)

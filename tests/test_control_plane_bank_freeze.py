@@ -965,8 +965,17 @@ class BankFreezeEnforcementTests(unittest.TestCase):
             self.card["card_number_raw"], self.card["expiry"], self.card["cvv"],
         )[0])
         self.assertTrue(self.bank.gateway_check_card_binding("alice", self.card_fp)[0])
-        self.assertTrue(self.bank.gateway_credit_work_reward("alice", self.card_fp, 1_000, "REWARD", "test")[0])
-        self.assertTrue(self.bank.gateway_execute_slot_wager("alice", self.card_fp, 1_000, 0, "bet", "win")[0])
+        before_legacy = json.loads((self.root / "bank_ledger.json").read_bytes())["accounts"]["alice"]["balance_rp"]
+        ok, msg, bal = self.bank.gateway_credit_work_reward("alice", self.card_fp, 1_000, "REWARD", "test")
+        self.assertFalse(ok)
+        self.assertEqual(msg, self.bank.LEGACY_WORK_ENDPOINT_DISABLED_MSG)
+        self.assertIsNone(bal)
+        ok, msg, bal = self.bank.gateway_execute_slot_wager("alice", self.card_fp, 1_000, 0, "bet", "win")
+        self.assertFalse(ok)
+        self.assertEqual(msg, self.bank.LEGACY_WORK_ENDPOINT_DISABLED_MSG)
+        self.assertIsNone(bal)
+        after_legacy = json.loads((self.root / "bank_ledger.json").read_bytes())["accounts"]["alice"]["balance_rp"]
+        self.assertEqual(after_legacy, before_legacy)
 
         # /app billing checkout OTP flow works in web_only
         ok, msg, pending, _ = self.billing.initiate_subscription_checkout(

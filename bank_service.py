@@ -64,6 +64,9 @@ _bank_lock = DynamicCrossProcessRLock(
 BANK_GATEWAY_UNAVAILABLE_MSG = (
     "Layanan transaksi Celeste Bank sedang tidak tersedia sementara. Silakan coba lagi nanti."
 )
+LEGACY_WORK_ENDPOINT_DISABLED_MSG = (
+    "Layanan transaksi kerja/slot legacy telah dinonaktifkan. Gunakan Celeste Work Hub (/work) dan Shop."
+)
 _gateway_freeze_client = None
 _gateway_freeze_client_lock = threading.Lock()
 
@@ -154,7 +157,6 @@ WORK_JOBS: List[dict] = [
         "badge": "Bonus Besar",
     },
 ]
-_JOB_MAP = {j["id"]: j for j in WORK_JOBS}
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -606,7 +608,15 @@ def _append_treasury_mutation(ledger: dict, tx_type: str, description: str, amou
     return entry
 
 
-_TREASURY_NON_REVENUE_TYPES = frozenset({"SHOP_TOPUP"})
+_TREASURY_NON_REVENUE_TYPES = frozenset({
+    "SHOP_TOPUP",
+    "SHOP_CASHOUT",
+    "FX_CONVERT_OUT",
+    "FX_CONVERT_IN",
+    "INVEST_BUY",
+    "INVEST_SELL",
+    "CASHBACK_REVERSAL",
+})
 
 
 def _compute_treasury_earned_today_rp(mutations: List[dict], today_prefix: str) -> int:
@@ -861,28 +871,51 @@ def _execute_three_way_settlement_unlocked(
         base,
     )
 
-    # Evaluasi tier pembayar & terapkan cashback pembelian/langganan secara idempotent (di luar saldo Kas Bank)
+    # Evaluasi tier pembayar & terapkan cashback pembelian/langganan secara Double-Entry dari Kas Bank
     tcfg = ledger.get("tier_config")
     payer_eval = _eval_customer_tier(payer_acc, record_snapshot=False, tier_config=tcfg)
     payer_tier = payer_eval["tier_id"]
-    cb_applied, cashback_rp, cb_rec = apply_purchase_cashback(
-        payer_acc,
-        payer_tier,
-        payment_id,
-        base,
-        description=desc_clean,
-        tx_category="subscription",
-        tier_config=tcfg,
+    _cand_cb_rate, cand_cb_rp = calculate_purchase_cashback(
+        payer_tier, base, tx_category="subscription", tier_config=tcfg
     )
-    if cb_applied and cashback_rp > 0:
-        payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) + cashback_rp
-        _append_mutation(
-            payer_acc,
-            "CASHBACK",
-            f"Cashback {cb_rec['rate_pct']:g}% ({payer_eval['tier_label']}) • {desc_clean} • {payment_id}",
-            cashback_rp,
-        )
-        ledger["promo_cashback_total_rp"] = int(ledger.get("promo_cashback_total_rp", 0)) + cashback_rp
+    treasury_after_tax = int(ledger.get("treasury", {}).get("balance_rp", 0))
+    cashback_rp = 0
+    cb_rec: dict = {}
+    cashback_skipped_reason: Optional[str] = None
+    cashback_note: Optional[str] = None
+    if cand_cb_rp > 0:
+        if treasury_after_tax >= cand_cb_rp:
+            cb_applied, cashback_rp, cb_rec = apply_purchase_cashback(
+                payer_acc,
+                payer_tier,
+                payment_id,
+                base,
+                description=desc_clean,
+                tx_category="subscription",
+                tier_config=tcfg,
+            )
+            if cb_applied and cashback_rp > 0:
+                _append_treasury_mutation(
+                    ledger,
+                    "CASHBACK",
+                    f"Promo cashback {cb_rec['rate_pct']:g}% ({payer_eval['tier_label']}) {payer_username} • {desc_clean} • {payment_id}",
+                    -cashback_rp,
+                )
+                payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) + cashback_rp
+                _append_mutation(
+                    payer_acc,
+                    "CASHBACK",
+                    f"Cashback {cb_rec['rate_pct']:g}% ({payer_eval['tier_label']}) • {desc_clean} • {payment_id}",
+                    cashback_rp,
+                )
+                ledger["promo_cashback_total_rp"] = int(ledger.get("promo_cashback_total_rp", 0)) + cashback_rp
+        else:
+            cashback_rp = 0
+            cashback_skipped_reason = "treasury_insufficient"
+            cashback_note = (
+                f"Cashback promo ({format_rupiah(cand_cb_rp)}) tidak dibayarkan karena "
+                f"saldo Kas Bank tidak mencukupi ({format_rupiah(treasury_after_tax)})."
+            )
 
     # Perbarui snapshot harian & evaluasi tier kedua pihak setelah transaksi selesai
     _eval_customer_tier(payer_acc, tier_config=tcfg)
@@ -904,6 +937,8 @@ def _execute_three_way_settlement_unlocked(
         "merchant_amount_rp": base,
         "cashback_rate_pct": float(cb_rec.get("rate_pct", 0.0)) if cashback_rp > 0 else 0.0,
         "cashback_rp": int(cashback_rp),
+        "cashback_skipped_reason": cashback_skipped_reason,
+        "cashback_note": cashback_note,
         # Alias kompatibilitas
         "gross_amount_rp": total_charged,
         "net_merchant_rp": base,
@@ -1589,25 +1624,8 @@ def get_revealed_card_details(session_token: Optional[str]) -> Tuple[bool, str, 
 
 
 def claim_work_job(session_token: Optional[str], job_id: str) -> Tuple[bool, str]:
-    user = require_bank_session(session_token)
-    if user.get("role") == "bank_admin":
-        return False, "Akun Admin Bank tidak dapat menggunakan Portal Kerja nasabah."
-    job = _JOB_MAP.get(job_id)
-    if not job:
-        return False, "Pekerjaan tidak ditemukan."
-    uname = user["username"]
-    reward = int(job["reward"])
-
-    with _bank_lock:
-        ledger = _load_ledger_unlocked()
-        acc, _ = _ensure_account_unlocked(ledger, uname)
-        acc["balance_rp"] = int(acc.get("balance_rp", 0)) + reward
-        _append_mutation(acc, "GAJI", f"Misi Kerja: {job['title']}", reward)
-        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
-        _save_ledger_unlocked(ledger)
-        new_bal = int(acc["balance_rp"])
-
-    return True, f"Berhasil menyelesaikan **{job['title']}**! +{format_rupiah(reward)} → Saldo: **{format_rupiah(new_bal)}**."
+    """Jalur kerja legacy dinonaktifkan (fail-closed) agar tidak mencetak saldo tanpa lawan treasury."""
+    return False, LEGACY_WORK_ENDPOINT_DISABLED_MSG
 
 
 def deposit_wallet(session_token: Optional[str], amount_raw, note: str = "") -> Tuple[bool, str]:
@@ -2046,6 +2064,16 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         shop_fee_total = shop_cashout_fee_total + shop_topup_spread_total
         shop_topup_principal_total = int(totals.get("SHOP_TOPUP", 0))
         shop_cashout_payout_total = int(totals.get("SHOP_CASHOUT", 0))
+        fx_spread_total = int(totals.get("FX_SPREAD", 0))
+        fx_buy_principal_total = int(totals.get("FX_CONVERT_OUT", 0))
+        fx_sell_payout_total = int(totals.get("FX_CONVERT_IN", 0))
+        invest_fee_total = int(totals.get("INVEST_FEE", 0))
+        invest_buy_principal_total = int(totals.get("INVEST_BUY", 0))
+        invest_sell_payout_total = int(totals.get("INVEST_SELL", 0))
+        priority_fee_total = fx_spread_total + invest_fee_total
+        treasury_cashback_total = int(totals.get("CASHBACK", 0))
+        treasury_cashback_reversal_total = int(totals.get("CASHBACK_REVERSAL", 0))
+        treasury_cashback_net_rp = -(treasury_cashback_total + treasury_cashback_reversal_total)
         earned_today = _compute_treasury_earned_today_rp(mutations, today_prefix)
         customers = [
             u for u in users_data["users"].values()
@@ -2077,7 +2105,7 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             _save_ledger_unlocked(ledger)
 
         tax_income_rp = tax_total + trf_tax_total
-        admin_fee_income_rp = fee_total + shop_fee_total
+        admin_fee_income_rp = fee_total + shop_fee_total + priority_fee_total
         cashback_paid_rp = int(ledger.get("promo_cashback_total_rp", 0))
         income_total_rp = tax_income_rp + admin_fee_income_rp
         return {
@@ -2091,6 +2119,16 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             "shop_fee_income_total_rp": shop_fee_total,
             "shop_topup_principal_total_rp": shop_topup_principal_total,
             "shop_cashout_payout_total_rp": shop_cashout_payout_total,
+            "fx_spread_total_rp": fx_spread_total,
+            "fx_buy_principal_total_rp": fx_buy_principal_total,
+            "fx_sell_payout_total_rp": fx_sell_payout_total,
+            "invest_fee_total_rp": invest_fee_total,
+            "invest_buy_principal_total_rp": invest_buy_principal_total,
+            "invest_sell_payout_total_rp": invest_sell_payout_total,
+            "priority_fee_income_total_rp": priority_fee_total,
+            "treasury_cashback_total_rp": treasury_cashback_total,
+            "treasury_cashback_reversal_total_rp": treasury_cashback_reversal_total,
+            "treasury_cashback_net_rp": treasury_cashback_net_rp,
             "promo_cashback_total_rp": cashback_paid_rp,
             "tax_income_total_rp": tax_income_rp,
             "admin_fee_income_total_rp": admin_fee_income_rp,
@@ -2348,6 +2386,10 @@ def _summarize_tier_config_changes(old_cfg: dict, new_cfg: dict) -> str:
     for code in ("USD", "SGD", "EUR", "JPY"):
         if old_cfg.get("fx_rates_idr", {}).get(code) != new_cfg.get("fx_rates_idr", {}).get(code):
             parts.append(f"FX {code}={format_rupiah(new_cfg['fx_rates_idr'][code])}")
+    if old_cfg.get("fx_spread_pct") != new_cfg.get("fx_spread_pct"):
+        parts.append(f"Spread FX={float(new_cfg.get('fx_spread_pct', 0.0)):g}%")
+    if old_cfg.get("invest_fee_pct") != new_cfg.get("invest_fee_pct"):
+        parts.append(f"Fee Invest={float(new_cfg.get('invest_fee_pct', 0.0)):g}%")
     return (", ".join(parts) if parts else "Tanpa perubahan nilai")[:120]
 
 
@@ -2829,15 +2871,17 @@ def gateway_refund_payment(payment_id: str, reason: str = "Refund merchant") -> 
             - (merchant_amt if payer_uname == merchant_uname else 0)
             + total_charged
         )
+        treasury_after_cb = treasury_bal + expected_cb_rp
 
         issues: List[str] = []
         if merchant_amt > 0 and merchant_bal < merchant_amt:
             issues.append(
                 f"saldo merchant `{merchant_uname}` tidak cukup ({format_rupiah(merchant_bal)} / butuh {format_rupiah(merchant_amt)})"
             )
-        if tax > 0 and treasury_bal < tax:
+        if tax > 0 and treasury_after_cb < tax:
             issues.append(
-                f"saldo Kas Bank tidak cukup untuk reversal pajak ({format_rupiah(treasury_bal)} / butuh {format_rupiah(tax)})"
+                f"saldo Kas Bank setelah reversal cashback tidak cukup untuk reversal pajak "
+                f"({format_rupiah(treasury_after_cb)} / butuh {format_rupiah(tax)})"
             )
         if expected_cb_rp > 0 and payer_projected_before_cb < expected_cb_rp:
             issues.append(
@@ -2856,6 +2900,7 @@ def gateway_refund_payment(payment_id: str, reason: str = "Refund merchant") -> 
                 "payer_balance_rp": payer_bal,
                 "cashback_reversal_required_rp": expected_cb_rp,
                 "treasury_balance_rp": treasury_bal,
+                "treasury_after_cashback_reversal_rp": treasury_after_cb,
                 "tax_required_rp": tax,
             }
             _append_admin_audit_unlocked(ledger, {
@@ -2874,9 +2919,6 @@ def gateway_refund_payment(payment_id: str, reason: str = "Refund merchant") -> 
         merchant_acc["balance_rp"] = merchant_bal - merchant_amt
         _append_mutation(merchant_acc, "REFUND_OUT", f"Reversal {pid}: {clean_reason}", -merchant_amt)
 
-        if tax > 0:
-            _append_treasury_mutation(ledger, "REFUND_PAJAK", f"Reversal pajak {pid}: {clean_reason}", -tax)
-
         payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) + total_charged
         _append_mutation(payer_acc, "REFUND", f"Refund {pid}: {clean_reason}", total_charged)
 
@@ -2884,8 +2926,17 @@ def gateway_refund_payment(payment_id: str, reason: str = "Refund merchant") -> 
         if rev_ok and rev_cb_rp > 0:
             payer_acc["balance_rp"] = int(payer_acc.get("balance_rp", 0)) - rev_cb_rp
             _append_mutation(payer_acc, "CASHBACK_REVERSAL", f"Pembatalan cashback {pid}: {clean_reason}", -rev_cb_rp)
+            _append_treasury_mutation(
+                ledger,
+                "CASHBACK_REVERSAL",
+                f"Pengembalian promo cashback {pid}: {clean_reason}",
+                rev_cb_rp,
+            )
             ledger["promo_cashback_total_rp"] = max(0, int(ledger.get("promo_cashback_total_rp", 0)) - rev_cb_rp)
             target["cashback_reversed_rp"] = int(rev_cb_rp)
+
+        if tax > 0:
+            _append_treasury_mutation(ledger, "REFUND_PAJAK", f"Reversal pajak {pid}: {clean_reason}", -tax)
 
         tcfg = ledger.get("tier_config")
         _eval_customer_tier(payer_acc, tier_config=tcfg)
@@ -3048,29 +3099,10 @@ def gateway_credit_work_reward(
     tx_type: str,
     description: str,
 ) -> Tuple[bool, str, Optional[int]]:
-    """Kreditkan upah kerja / bonus misi / kemenangan slot tiket secara atomik ke rekening bank."""
+    """Jalur kredit reward kerja legacy dinonaktifkan (fail-closed) tanpa lawan treasury."""
     if not is_bank_gateway_available():
         return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
-    amt = int(amount_rp)
-    if amt <= 0:
-        return False, "Nominal kredit harus lebih dari Rp 0.", None
-    clean_type = (tx_type or "MISI_KERJA").strip().upper()[:24]
-    clean_desc = (description or "Pendapatan Portal Kerja").strip()[:90]
-
-    with _bank_lock:
-        users_data = _load_users_unlocked()
-        ledger = _load_ledger_unlocked()
-        ok, err, _rec, acc = _validate_card_binding_unlocked(
-            users_data, ledger, bank_username, card_fingerprint
-        )
-        if not ok or acc is None:
-            return False, err, None
-
-        acc["balance_rp"] = int(acc.get("balance_rp", 0)) + amt
-        _append_mutation(acc, clean_type, clean_desc, amt)
-        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
-        _save_ledger_unlocked(ledger)
-        return True, "", int(acc["balance_rp"])
+    return False, LEGACY_WORK_ENDPOINT_DISABLED_MSG, None
 
 
 def gateway_execute_slot_wager(
@@ -3081,39 +3113,7 @@ def gateway_execute_slot_wager(
     bet_desc: str,
     win_desc: str,
 ) -> Tuple[bool, str, Optional[int]]:
-    """Eksekusi taruhan & hadiah Slot Mini secara atomik dalam satu kunci ledger."""
+    """Jalur taruhan slot legacy dinonaktifkan (fail-closed) tanpa lawan treasury."""
     if not is_bank_gateway_available():
         return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
-    bet = int(bet_rp)
-    payout = int(payout_rp)
-    if bet <= 0:
-        return False, "Nominal taruhan harus lebih dari Rp 0.", None
-    if payout < 0:
-        return False, "Nominal hadiah tidak valid.", None
-
-    with _bank_lock:
-        users_data = _load_users_unlocked()
-        ledger = _load_ledger_unlocked()
-        ok, err, _rec, acc = _validate_card_binding_unlocked(
-            users_data, ledger, bank_username, card_fingerprint
-        )
-        if not ok or acc is None:
-            return False, err, None
-
-        current_bal = int(acc.get("balance_rp", 0))
-        if current_bal < bet:
-            return (
-                False,
-                f"Saldo rekening Celeste Bank tidak cukup ({format_rupiah(current_bal)} / butuh {format_rupiah(bet)}).",
-                None,
-            )
-
-        acc["balance_rp"] = current_bal - bet
-        _append_mutation(acc, "SLOT_BET", (bet_desc or "Taruhan Slot Mini").strip()[:90], -bet)
-        if payout > 0:
-            acc["balance_rp"] = int(acc["balance_rp"]) + payout
-            _append_mutation(acc, "SLOT_WIN", (win_desc or "Hadiah Slot Mini").strip()[:90], payout)
-
-        _eval_customer_tier(acc, tier_config=ledger.get("tier_config"))
-        _save_ledger_unlocked(ledger)
-        return True, "", int(acc["balance_rp"])
+    return False, LEGACY_WORK_ENDPOINT_DISABLED_MSG, None

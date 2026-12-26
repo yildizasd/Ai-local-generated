@@ -22,6 +22,7 @@ from bank_admin_features import (
     format_audit_rows,
     format_override_log_rows,
     format_tier_cell,
+    render_admin_market_monitor_html,
     render_admin_tier_overview_html,
     render_audit_totals_md,
     render_tier_config_summary_md,
@@ -51,6 +52,7 @@ from bank_priority_features import (
     advance_market_simulation_day,
     convert_currency,
     generate_advanced_report_files,
+    get_admin_market_overview,
     get_fx_reference_rates,
     get_fx_wallet_report,
     get_investment_portfolio_report,
@@ -58,7 +60,7 @@ from bank_priority_features import (
     get_wealth_dashboard_report,
     trade_investment,
 )
-from bank_tier_engine import DEFAULT_TIER_CONFIG
+from bank_tier_engine import DEFAULT_FX_SPREAD_PCT, DEFAULT_INVEST_FEE_PCT, DEFAULT_TIER_CONFIG
 from bank_service import (
     MAX_TRANSFER_PER_TX,
     attach_bank_session_to_vault,
@@ -620,6 +622,9 @@ def _render_admin_stats_html(treasury: dict) -> str:
 
 
 def _render_treasury_summary_md(treasury: dict) -> str:
+    cb_net = int(treasury.get("treasury_cashback_net_rp", 0))
+    cb_out = abs(int(treasury.get("treasury_cashback_total_rp", 0)))
+    cb_rev = int(treasury.get("treasury_cashback_reversal_total_rp", 0))
     return (
         f"**Saldo Kas Bank (Treasury):** **{format_rupiah(treasury.get('balance_rp', 0))}**\n\n"
         f"- Total Pajak Langganan (Ditanggung Pembeli): **{format_rupiah(treasury.get('subscription_tax_total_rp', 0))}**\n"
@@ -627,7 +632,12 @@ def _render_treasury_summary_md(treasury: dict) -> str:
         f"- Total Pajak Transfer P2P: **{format_rupiah(treasury.get('transfer_tax_total_rp', 0))}**\n"
         f"- Total Potongan Fee Cashout Shop: **{format_rupiah(treasury.get('shop_cashout_fee_total_rp', 0))}**\n"
         f"- Total Spread Top-up Shop: **{format_rupiah(treasury.get('shop_topup_spread_total_rp', 0))}**\n"
-        f"- Beban Promo Cashback Tier *(terpisah dari Kas Bank)*: **{format_rupiah(treasury.get('promo_cashback_total_rp', 0))}**"
+        f"- Total Spread Multi-Currency FX: **{format_rupiah(treasury.get('fx_spread_total_rp', 0))}**\n"
+        f"- Total Biaya Transaksi Investasi: **{format_rupiah(treasury.get('invest_fee_total_rp', 0))}**\n"
+        f"- Cashback Promo Keluar dari Kas Bank (Bersih): **{format_rupiah(cb_net)}** "
+        f"*(keluar {format_rupiah(cb_out)} − reversal {format_rupiah(cb_rev)})*\n"
+        f"- Akumulasi Promo Cashback Historis (`promo_cashback_total_rp`): **{format_rupiah(treasury.get('promo_cashback_total_rp', 0))}** "
+        "*(dapat memuat promo sebelum integrasi Kas Bank)*"
     )
 
 
@@ -1246,11 +1256,14 @@ def _render_fx_wallets_html(rep: dict | None) -> str:
         f'</div>'
         for w in rep.get("wallets", [])
     )
+    spread_pct = float(rep.get("spread_pct", DEFAULT_FX_SPREAD_PCT))
     return (
         f'<div class="cb-analytics-grid">'
         f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Saldo IDR Utama</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep.get("balance_idr", 0)))}</div></div>'
         f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Total Dompet Valas (eq. IDR)</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep.get("total_fx_idr", 0)))}</div></div>'
-        f'</div><div class="cb-fx-grid">{cards}</div>'
+        f'</div>'
+        f'<div class="cb-tier-meta" style="margin:6px 0 10px;">Spread beli/jual FX aktif: <strong>{spread_pct:g}%</strong> (masuk Kas Bank) &bull; Pencairan Valas &rarr; IDR bergantung pada ketersediaan Kas Bank.</div>'
+        f'<div class="cb-fx-grid">{cards}</div>'
     )
 
 
@@ -1288,13 +1301,16 @@ def _render_inv_summary_html(rep: dict | None) -> str:
             f'</div>'
         )
 
+    fee_pct = float(rep.get("fee_pct", DEFAULT_INVEST_FEE_PCT))
     return (
         f'<div class="cb-analytics-grid">'
-        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Nilai Pasar Portofolio</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep["total_market_value_rp"]))}</div><div class="cb-analytics-sub">Hari simulasi: +{int(rep["market_day_offset"])} ({html.escape(rep["effective_date"])})</div></div>'
+        f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Nilai Pasar Portofolio</div><div class="cb-analytics-val">{html.escape(format_rupiah(rep["total_market_value_rp"]))}</div><div class="cb-analytics-sub">Tanggal referensi pasar: {html.escape(rep["effective_date"])}</div></div>'
         f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Estimasi P/L Harian</div><div class="cb-analytics-val {d_cls}">{html.escape(d_txt)}</div><div class="cb-analytics-sub">Perubahan dibanding hari pasar sebelumnya</div></div>'
         f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Unrealized P/L</div><div class="cb-analytics-val {u_cls}">{html.escape(u_txt)}</div><div class="cb-analytics-sub">Modal: {html.escape(format_rupiah(rep["total_cost_rp"]))}</div></div>'
         f'<div class="cb-analytics-card"><div class="cb-analytics-lbl">Realized P/L</div><div class="cb-analytics-val {r_cls}">{html.escape(r_txt)}</div><div class="cb-analytics-sub">Dari penjualan sebelumnya</div></div>'
-        f'</div><div class="cb-inv-grid">{"".join(cards)}</div>'
+        f'</div>'
+        f'<div class="cb-tier-meta" style="margin:6px 0 10px;">Biaya transaksi beli &amp; jual: <strong>{fee_pct:g}%</strong> (masuk Kas Bank) &bull; Pencairan jual unit bergantung pada ketersediaan Kas Bank.</div>'
+        f'<div class="cb-inv-grid">{"".join(cards)}</div>'
     )
 
 
@@ -2080,18 +2096,6 @@ def handle_inv_sell(session_token: str, code: str, units_raw, sell_all: bool = F
     return _priority_live_sync(session_token, format_status_html(f"{'**Berhasil:**' if ok else '**Gagal:**'} {msg}"))
 
 
-def handle_inv_simulate_day(session_token: str, reset: bool = False):
-    ok_s, res_s = _safe_bank_session(session_token)
-    if not ok_s:
-        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
-    ok, msg, _ = advance_market_simulation_day(session_token, step_days=1, reset=reset)
-    if ok:
-        gr.Info(msg)
-    else:
-        gr.Warning(msg)
-    return _priority_live_sync(session_token, format_status_html(f"{'**Berhasil:**' if ok else '**Gagal:**'} {msg}"))
-
-
 def handle_adv_report_refresh(session_token: str, start_date: str, end_date: str):
     ok_s, res_s = _safe_bank_session(session_token)
     if not ok_s:
@@ -2515,6 +2519,7 @@ def handle_tier_config_save(
     ok_s, res_s = _safe_bank_session(session_token)
     if not ok_s:
         return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 17
+    cur_cfg = get_tier_config()
     raw_cfg = {
         "premium_min_balance_rp": prem_min,
         "priority_min_balance_rp": prio_min,
@@ -2522,6 +2527,8 @@ def handle_tier_config_save(
         "monthly_free_transfers": {"regular": reg_q, "premium": prem_q, "priority": prio_q},
         "cashback_rate_pct": {"regular": reg_cb, "premium": prem_cb, "priority": prio_cb},
         "fx_rates_idr": {"USD": fx_usd, "SGD": fx_sgd, "EUR": fx_eur, "JPY": fx_jpy},
+        "fx_spread_pct": cur_cfg.get("fx_spread_pct", DEFAULT_FX_SPREAD_PCT),
+        "invest_fee_pct": cur_cfg.get("invest_fee_pct", DEFAULT_INVEST_FEE_PCT),
     }
     ok, msg, saved = update_tier_config(session_token, raw_cfg)
     if ok:
@@ -2651,10 +2658,73 @@ def _sync_bank_empty_banners(session_token: str, mut_kw: str = "", treas_kw: str
     )
 
 
+def _market_sim_target_choices(session_token: str) -> list:
+    choices = [("Semua Nasabah", "__ALL__")]
+    for a in list_bank_accounts_for_authority(session_token):
+        if a["role"] == "bank_admin":
+            continue
+        choices.append((f"{a['username']} ({a['account_number']}) — {format_tier_cell(a)}", a["username"]))
+    return choices
+
+
+def _render_admin_market_panel_html(session_token: str, target_user=None) -> str:
+    ok, _msg, overview = get_admin_market_overview(session_token, target_identifier=target_user)
+    if not ok:
+        return ""
+    return render_admin_market_monitor_html(overview)
+
+
+def handle_admin_market_sim_load(session_token: str, current_target=None):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s or res_s.get("role") != "bank_admin":
+        return gr.update(choices=[("Semua Nasabah", "__ALL__")], value="__ALL__"), ""
+    choices = _market_sim_target_choices(session_token)
+    valid = {v for _, v in choices}
+    selected = current_target if current_target in valid else "__ALL__"
+    monitor_html = _render_admin_market_panel_html(session_token, selected)
+    return gr.update(choices=choices, value=selected), monitor_html
+
+
+def handle_admin_market_target_change(session_token: str, target_user=None):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s or res_s.get("role") != "bank_admin":
+        return ""
+    return _render_admin_market_panel_html(session_token, target_user)
+
+
+def handle_admin_market_simulate_day(session_token: str, target_user: str, step_days=1, reset: bool = False):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s), gr.update(), gr.update(), gr.update(), gr.update())
+    if res_s.get("role") != "bank_admin":
+        gr.Warning("Akses ditolak.")
+        return (format_status_html("**Gagal:** Akses ditolak."), gr.update(), gr.update(), gr.update(), gr.update())
+    ok, msg, _ = advance_market_simulation_day(
+        session_token,
+        step_days=step_days,
+        reset=reset,
+        target_identifier=target_user,
+    )
+    if ok:
+        gr.Info("Simulasi hari pasar diperbarui.")
+        admin_stats_html, acc_rows, *_ = _build_authority_view(session_token)
+        sim_dd, monitor_html = handle_admin_market_sim_load(session_token, target_user)
+        return format_status_html(f"**Berhasil:** {msg}"), admin_stats_html, acc_rows, sim_dd, monitor_html
+    gr.Warning(msg)
+    return format_status_html(f"**Gagal:** {msg}"), gr.update(), gr.update(), gr.update(), gr.update()
+
+
 def _sync_bank_extras(session_token: str):
     """Bersihkan status & tabel Admin Tahap 5A/5B saat ganti akun/logout & segarkan kurs FX dropdown."""
     cfg = get_tier_config()
     fx_upd = gr.update(choices=_fx_dropdown_choices(cfg))
+    ok_s, res_s = _safe_bank_session(session_token)
+    if ok_s and res_s.get("role") == "bank_admin":
+        sim_dd_upd = gr.update(choices=_market_sim_target_choices(session_token), value="__ALL__")
+        market_monitor_html = _render_admin_market_panel_html(session_token, "__ALL__")
+    else:
+        sim_dd_upd = gr.update(choices=[("Semua Nasabah", "__ALL__")], value="__ALL__")
+        market_monitor_html = ""
     return (
         "",  # goals_status_md
         "",  # fx_status_md
@@ -2666,6 +2736,9 @@ def _sync_bank_extras(session_token: str):
         gr.update(choices=[], value=None),  # ovr_target_dd
         [],  # ovr_log_table
         fx_upd,  # fx_currency_dd
+        "",  # admin_sim_status_md
+        sim_dd_upd,  # admin_sim_target_dd
+        market_monitor_html,  # admin_market_monitor_html
     )
 
 
@@ -3090,10 +3163,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                                     )
 
                                 with gr.TabItem("Investment Simulator"):
-                                    with gr.Row():
-                                        gr.Markdown("### Simulator Portofolio Investasi Virtual", scale=2)
-                                        inv_sim_next_btn = gr.Button("Simulasikan Hari Pasar Berikutnya (+1)", variant="secondary", scale=0)
-                                        inv_sim_reset_btn = gr.Button("Reset Hari Pasar", variant="secondary", scale=0)
+                                    gr.Markdown("### Simulator Portofolio Investasi Virtual")
                                     inv_summary_html = gr.HTML("")
                                     with gr.Row():
                                         inv_code_dd = gr.Dropdown(
@@ -3174,7 +3244,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             auth_treasury_md = gr.Markdown("")
                             auth_treasury_search = gr.Textbox(
                                 label="Filter Keterangan, Tipe, atau Tanggal Mutasi Kas",
-                                placeholder="Contoh: PAJAK_LANGGANAN, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE...",
+                                placeholder="Contoh: PAJAK_LANGGANAN, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE...",
                             )
                             treasury_empty_html = gr.HTML("")
                             auth_treasury_table = gr.Dataframe(
@@ -3187,7 +3257,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             )
 
                     # TAB ADMIN 2: OTORITAS BANK
-                    with gr.TabItem("Otoritas Bank"):
+                    with gr.TabItem("Otoritas Bank") as admin_authority_tab:
                         with gr.Column(elem_classes=["ci-card"]):
                             with gr.Row():
                                 gr.Markdown("### Panel Otoritas Celeste Bank (Khusus Admin Bank)", scale=3)
@@ -3239,6 +3309,30 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             with gr.Row():
                                 auth_block_btn = gr.Button("Blokir Rekening", variant="stop", interactive=False)
                                 auth_unblock_btn = gr.Button("Buka Blokir Rekening", variant="secondary")
+                        with gr.Accordion("Simulasi Tanggal & Arah Pasar (Khusus Admin Bank)", open=True):
+                            admin_market_monitor_html = gr.HTML("")
+                            with gr.Row():
+                                admin_sim_target_dd = AccountDropdown(
+                                    choices=[("Semua Nasabah", "__ALL__")],
+                                    value="__ALL__",
+                                    allow_custom_value=False,
+                                    label="Target Portofolio Nasabah",
+                                    scale=2,
+                                )
+                                admin_sim_days_input = gr.Number(
+                                    value=1,
+                                    minimum=1,
+                                    maximum=30,
+                                    precision=0,
+                                    label="Jumlah Hari Maju (1–30)",
+                                    scale=1,
+                                )
+                            with gr.Row(elem_classes=["cb-mkt-btn-row"]):
+                                admin_sim_plus1_btn = gr.Button("+1 Hari", variant="secondary", elem_classes=["cb-mkt-btn"])
+                                admin_sim_plus7_btn = gr.Button("+7 Hari", variant="secondary", elem_classes=["cb-mkt-btn"])
+                                admin_sim_next_btn = gr.Button("+N Hari (Kustom)", variant="primary", elem_classes=["cb-mkt-btn", "cb-mkt-btn-primary"])
+                                admin_sim_reset_btn = gr.Button("Reset Hari Ini", variant="secondary", elem_classes=["cb-mkt-btn", "cb-mkt-btn-reset"])
+                            admin_sim_status_md = gr.HTML("")
                         auth_status_md = gr.HTML("")
 
                     # TAB ADMIN 3 (Tahap 5A): AUDIT TRANSAKSI — pajak, biaya admin, cashback terpisah
@@ -3450,6 +3544,9 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
         ovr_target_dd,
         ovr_log_table,
         fx_currency_dd,
+        admin_sim_status_md,
+        admin_sim_target_dd,
+        admin_market_monitor_html,
     ]
     _bank_empty_inputs = [
         bank_session_state,
@@ -3494,12 +3591,22 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
         fn=handle_bank_setup,
         inputs=[bank_vault_id_state, bank_setup_username, bank_setup_display, bank_setup_password, bank_setup_confirm],
         outputs=auth_transition_outputs + [bank_setup_status, bank_setup_password, bank_setup_confirm],
+    ).then(
+        fn=_sync_bank_extras,
+        inputs=[bank_session_state],
+        outputs=_bank_extras_outputs,
+        show_progress="hidden",
     ).then(fn=None, inputs=[bank_tab_user_box], js=SAVE_TAB_USER_BANK_JS)
 
     bank_login_btn.click(
         fn=handle_bank_login,
         inputs=[bank_vault_id_state, bank_login_username, bank_login_password],
         outputs=auth_transition_outputs + [bank_login_status, bank_login_password],
+    ).then(
+        fn=_sync_bank_extras,
+        inputs=[bank_session_state],
+        outputs=_bank_extras_outputs,
+        show_progress="hidden",
     ).then(
         fn=_sync_bank_empty_banners,
         inputs=_bank_empty_inputs,
@@ -3511,6 +3618,11 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
         fn=handle_bank_login,
         inputs=[bank_vault_id_state, bank_login_username, bank_login_password],
         outputs=auth_transition_outputs + [bank_login_status, bank_login_password],
+    ).then(
+        fn=_sync_bank_extras,
+        inputs=[bank_session_state],
+        outputs=_bank_extras_outputs,
+        show_progress="hidden",
     ).then(
         fn=_sync_bank_empty_banners,
         inputs=_bank_empty_inputs,
@@ -4054,16 +4166,6 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
         idem_state=inv_idem_state,
         idem_prefix="invall",
     )
-    inv_sim_next_btn.click(
-        fn=lambda tok: handle_inv_simulate_day(tok, reset=False),
-        inputs=[bank_session_state],
-        outputs=[inv_status_md] + prio_sync_common,
-    )
-    inv_sim_reset_btn.click(
-        fn=lambda tok: handle_inv_simulate_day(tok, reset=True),
-        inputs=[bank_session_state],
-        outputs=[inv_status_md] + prio_sync_common,
-    )
     adv_refresh_btn.click(
         fn=handle_adv_report_refresh,
         inputs=[bank_session_state, adv_start_input, adv_end_input],
@@ -4107,10 +4209,61 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
             auth_status_md,
         ],
     ).then(
+        fn=handle_admin_market_sim_load,
+        inputs=[bank_session_state, admin_sim_target_dd],
+        outputs=[admin_sim_target_dd, admin_market_monitor_html],
+        show_progress="hidden",
+    ).then(
         fn=_sync_bank_empty_banners,
         inputs=_bank_empty_inputs,
         outputs=_bank_empty_outputs,
         show_progress="hidden",
+    )
+    admin_authority_tab.select(
+        fn=handle_admin_market_sim_load,
+        inputs=[bank_session_state, admin_sim_target_dd],
+        outputs=[admin_sim_target_dd, admin_market_monitor_html],
+    )
+    admin_sim_target_dd.change(
+        fn=handle_admin_market_target_change,
+        inputs=[bank_session_state, admin_sim_target_dd],
+        outputs=[admin_market_monitor_html],
+        show_progress="hidden",
+    )
+    _admin_sim_outputs = [
+        admin_sim_status_md,
+        bank_admin_stats_html,
+        auth_accounts_table,
+        admin_sim_target_dd,
+        admin_market_monitor_html,
+    ]
+    _wire_bank_locked(
+        admin_sim_plus1_btn,
+        lambda tok, target: handle_admin_market_simulate_day(tok, target, step_days=1, reset=False),
+        [bank_session_state, admin_sim_target_dd],
+        _admin_sim_outputs,
+        idle_label="+1 Hari",
+    )
+    _wire_bank_locked(
+        admin_sim_plus7_btn,
+        lambda tok, target: handle_admin_market_simulate_day(tok, target, step_days=7, reset=False),
+        [bank_session_state, admin_sim_target_dd],
+        _admin_sim_outputs,
+        idle_label="+7 Hari",
+    )
+    _wire_bank_locked(
+        admin_sim_next_btn,
+        lambda tok, target, days: handle_admin_market_simulate_day(tok, target, step_days=days, reset=False),
+        [bank_session_state, admin_sim_target_dd, admin_sim_days_input],
+        _admin_sim_outputs,
+        idle_label="+N Hari (Kustom)",
+    )
+    _wire_bank_locked(
+        admin_sim_reset_btn,
+        lambda tok, target: handle_admin_market_simulate_day(tok, target, step_days=1, reset=True),
+        [bank_session_state, admin_sim_target_dd],
+        _admin_sim_outputs,
+        idle_label="Reset Hari Ini",
     )
     _wire_bank_locked(
         auth_save_settings_btn,

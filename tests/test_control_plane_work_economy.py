@@ -939,13 +939,32 @@ class WorkEconomyPolicyWebTests(unittest.TestCase):
             "Ideal",
             "guide-impact-bar",
             "Saran referensi (bukan aturan wajib)",
+            "data-guide-impact-label1>Liabilitas",
+            "data-guide-impact-label2>Cakupan",
+            "Tidak ada efek windfall",
         ):
             self.assertIn(expected, guide_html)
+
+        kurs_row = re.search(r'<tr data-matrix-row="idr_per_coin".*?</tr>', guide_html, re.S)
+        self.assertIsNotNone(kurs_row)
+        self.assertIn('class="guide-status-chip status-ideal" data-matrix-status>Stabil</span>', kurs_row[0])
+
+        for css_rule in (
+            ".work-economy-preview strong { white-space: nowrap; }",
+            ".guide-kpi-val > span, .guide-kpi-val > strong, .guide-delta, .guide-surplus { white-space: nowrap; }",
+            ".guide-flow-track > span, .guide-flow-track strong { white-space: nowrap; }",
+            ".guide-matrix td[data-matrix-current] { white-space: nowrap; overflow-wrap: normal; }",
+        ):
+            self.assertIn(css_rule, page.text)
 
         for left_expected in (
             "economy-gauge-svg",
             "data-gauge-before",
             "data-gauge-after",
+            "data-gauge-overlap",
+            ">Sama</span>",
+            'r="7.4"',
+            'r="3.8"',
             "data-economy-chips",
             "Kurang Kas: −Rp 10.000",
             "Tanpa Rem Harian",
@@ -966,6 +985,37 @@ class WorkEconomyPolicyWebTests(unittest.TestCase):
         unavailable = self.browser.get(web.CONTROL_PATH)
         self.assertEqual(unavailable.status_code, 200)
         self.assertNotIn('id="work-economy-guide"', unavailable.text)
+
+    def test_work_economy_kurs_status_and_overlap_across_risk_levels(self):
+        for risk in ("Rendah", "Moderat", "Tinggi", "Kritis"):
+            self.assertEqual(web._work_economy_param_status("idr_per_coin", 1000, 1000, risk),
+                             ("Stabil", "status-ideal"))
+            self.assertEqual(web._work_economy_param_status("idr_per_coin", 900, 1000, risk),
+                             ("Turun", "status-tighten"))
+            expected_up = ("Rawan", "status-risky") if risk in ("Tinggi", "Kritis") else ("Waspada", "status-tighten")
+            self.assertEqual(web._work_economy_param_status("idr_per_coin", 1100, 1000, risk), expected_up)
+
+        for treasury, expected_risk, expected_mode in (
+            (120_000, "Rendah", "Normal · Rendah"),
+            (90_000, "Moderat", "Ketat · Moderat"),
+            (60_000, "Tinggi", "Ketat · Tinggi"),
+            (40_000, "Kritis", "Ketat · Kritis"),
+        ):
+            with self.subTest(risk=expected_risk):
+                self.ledger.write_text(json.dumps({"treasury": {"balance_rp": treasury}}))
+                page = self.browser.get(web.CONTROL_PATH)
+                self.assertEqual(page.status_code, 200)
+                guide_html = re.search(r'<aside[^>]+id="work-economy-guide".*?</aside>', page.text, re.S)[0]
+                self.assertIn(f"data-guide-ref-mode>{expected_mode}", guide_html)
+                kurs_row = re.search(r'<tr data-matrix-row="idr_per_coin".*?</tr>', guide_html, re.S)[0]
+                self.assertIn('class="guide-status-chip status-ideal" data-matrix-status>Stabil</span>', kurs_row)
+                self.assertIn("Tidak ada efek windfall", guide_html)
+
+        self.profiles.write_text(json.dumps({"profiles": {}}))
+        page = self.browser.get(web.CONTROL_PATH)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn('data-gauge-overlap hidden>Sama</span>', page.text)
+        self.assertEqual(page.text.count('visibility="hidden"'), 2)
 
     def test_session_vault_and_ipc_loss_after_staging_clear_cookie(self):
         def drop_ipc():

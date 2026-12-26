@@ -34,6 +34,8 @@ from bank_premium_features import (
 import bank_service
 from numeric_input import parse_finite_number, parse_whole_number
 from bank_tier_engine import (
+    DEFAULT_FX_SPREAD_PCT,
+    DEFAULT_INVEST_FEE_PCT,
     PRIORITY_MIN_BALANCE_RP,
     build_tier_public_summary,
     evaluate_customer_tier,
@@ -99,6 +101,35 @@ MAX_WEALTH_SNAPSHOTS = 90
 MAX_PRIORITY_IDEMPOTENCY = 1000
 MIN_CONVERT_IDR = 10_000
 MIN_INVEST_BUY_IDR = 10_000
+MARKET_SIM_DENIED_MSG = "Akses ditolak."
+FX_TREASURY_INSUFFICIENT_MSG = (
+    "Kas Bank belum mencukupi untuk mencairkan penjualan valas ini. Silakan coba lagi nanti."
+)
+INVEST_TREASURY_INSUFFICIENT_MSG = (
+    "Kas Bank belum mencukupi untuk mencairkan penjualan investasi ini. Silakan coba lagi nanti."
+)
+
+
+def _pct_to_bps(pct: float) -> int:
+    return max(0, int(round(float(pct) * 100)))
+
+
+def _calc_bps_fee_rp(amount_rp: int, bps: int) -> int:
+    amt = int(amount_rp)
+    rate_bps = int(bps)
+    if amt <= 0 or rate_bps <= 0:
+        return 0
+    return (amt * rate_bps + 9_999) // 10_000
+
+
+def get_fx_spread_pct(tier_config: Optional[dict] = None) -> float:
+    cfg = sanitize_tier_config(tier_config if tier_config is not None else bank_service.get_tier_config())
+    return round(float(cfg.get("fx_spread_pct", DEFAULT_FX_SPREAD_PCT)), 2)
+
+
+def get_invest_fee_pct(tier_config: Optional[dict] = None) -> float:
+    cfg = sanitize_tier_config(tier_config if tier_config is not None else bank_service.get_tier_config())
+    return round(float(cfg.get("invest_fee_pct", DEFAULT_INVEST_FEE_PCT)), 2)
 
 
 def _fmt_rp(val: int) -> str:
@@ -249,6 +280,7 @@ def compute_fx_valuation(account: dict, tier_config: Optional[dict] = None) -> d
     return {
         "wallets": items,
         "total_fx_idr": total_idr,
+        "spread_pct": get_fx_spread_pct(tier_config),
         "transactions": list(account.get("fx_transactions", [])[:MAX_FX_TX]),
     }
 
@@ -514,15 +546,17 @@ def convert_currency(
     with bank_service._bank_lock:
         ledger = bank_service._load_ledger_unlocked()
         tcfg = ledger.get("tier_config")
-        ok, err, _user, acc, eval_res = _require_priority_feature_unlocked(
+        ok, err, user, acc, eval_res = _require_priority_feature_unlocked(
             session_token, FEATURE_FX, ledger
         )
-        if not ok or acc is None or eval_res is None:
+        if not ok or user is None or acc is None or eval_res is None:
             return False, err, {"allowed": False, "reason": err}
 
         meta = get_fx_reference_rates(tcfg)[code]
         rate_idr = float(meta["rate_idr"])
         decimals = int(meta["decimals"])
+        spread_pct = get_fx_spread_pct(tcfg)
+        spread_bps = _pct_to_bps(spread_pct)
 
         if clean_idem and clean_idem in acc.get("priority_idempotency", {}):
             cached = acc["priority_idempotency"][clean_idem]
@@ -545,24 +579,57 @@ def convert_currency(
                 return False, f"Minimal konversi adalah {_fmt_rp(MIN_CONVERT_IDR)}.", {}
             if cur_idr < amt_idr:
                 return False, f"Saldo IDR tidak cukup ({_fmt_rp(cur_idr)} / butuh {_fmt_rp(amt_idr)}).", {}
-            fx_gain = round(amt_idr / rate_idr, decimals)
+            spread_rp = _calc_bps_fee_rp(amt_idr, spread_bps)
+            principal_idr = amt_idr - spread_rp
+            if principal_idr <= 0:
+                return False, "Nominal konversi terlalu kecil setelah spread.", {}
+            fx_gain = round(principal_idr / rate_idr, decimals)
             if fx_gain <= 0:
                 return False, "Nominal konversi terlalu kecil untuk menghasilkan unit mata uang asing.", {}
 
+            treasury_meta = {
+                "tx_id": tx_id,
+                "username": user["username"],
+                "direction": "idr_to_fx",
+                "currency": code,
+                "rate_idr": int(rate_idr),
+                "fx_amount": fx_gain,
+                "principal_rp": principal_idr,
+                "spread_pct": spread_pct,
+                "spread_rp": spread_rp,
+                "total_idr": amt_idr,
+            }
             acc["balance_rp"] = cur_idr - amt_idr
             acc["fx_wallets"][code] = round(cur_fx + fx_gain, decimals)
             bank_service._append_mutation(
                 acc, "FX_CONVERT_OUT",
-                f"Tukar {_fmt_rp(amt_idr)} → {_fmt_fx(code, fx_gain)} (kurs {_fmt_rp(int(rate_idr))}/{code}) • {tx_id}",
+                f"Tukar {_fmt_rp(amt_idr)} → {_fmt_fx(code, fx_gain)} (pokok {_fmt_rp(principal_idr)}, spread {spread_pct:g}%: {_fmt_rp(spread_rp)}, kurs {_fmt_rp(int(rate_idr))}/{code}) • {tx_id}",
                 -amt_idr,
-            )
+            ).update(treasury_meta)
+            # Double-entry lawan akun treasury: total masuk tepat = principal_idr + spread_rp = amt_idr.
+            bank_service._append_treasury_mutation(
+                ledger, "FX_CONVERT_OUT",
+                f"Beli FX {user['username']} {_fmt_fx(code, fx_gain)} (pokok {_fmt_rp(principal_idr)}) • {tx_id}",
+                principal_idr,
+            ).update(treasury_meta)
+            if spread_rp > 0:
+                bank_service._append_treasury_mutation(
+                    ledger, "FX_SPREAD",
+                    f"Spread beli FX {spread_pct:g}% {user['username']} ({code}) • {tx_id}",
+                    spread_rp,
+                ).update(treasury_meta)
             fx_entry = {
                 "id": tx_id, "time": now_iso, "direction": "IDR → " + code,
                 "currency": code, "rate_idr": int(rate_idr),
-                "idr_amount": amt_idr, "fx_amount": fx_gain,
+                "idr_amount": amt_idr, "principal_idr": principal_idr,
+                "spread_pct": spread_pct, "spread_rp": spread_rp,
+                "fx_amount": fx_gain,
                 "fx_formatted": f"+{_fmt_fx(code, fx_gain)}",
             }
-            msg = f"Konversi berhasil: **{_fmt_rp(amt_idr)} → {_fmt_fx(code, fx_gain)}** (kurs referensi {_fmt_rp(int(rate_idr))}/{code})."
+            msg = (
+                f"Konversi berhasil: **{_fmt_rp(amt_idr)} → {_fmt_fx(code, fx_gain)}** "
+                f"(kurs referensi {_fmt_rp(int(rate_idr))}/{code}, spread {spread_pct:g}%: {_fmt_rp(spread_rp)})."
+            )
         else:
             try:
                 fx_amt = round(parse_finite_number(amount_raw), decimals)
@@ -572,24 +639,60 @@ def convert_currency(
                 return False, f"Nominal {code} harus lebih dari 0.", {}
             if cur_fx + 1e-9 < fx_amt:
                 return False, f"Saldo {code} tidak cukup ({_fmt_fx(code, cur_fx)} / butuh {_fmt_fx(code, fx_amt)}).", {}
-            idr_gain = int(round(fx_amt * rate_idr))
-            if idr_gain <= 0:
+            gross_idr = int(round(fx_amt * rate_idr))
+            if gross_idr <= 0:
                 return False, "Hasil konversi IDR terlalu kecil.", {}
+            spread_rp = _calc_bps_fee_rp(gross_idr, spread_bps)
+            idr_net_payout = gross_idr - spread_rp
+            if idr_net_payout <= 0:
+                return False, "Hasil konversi IDR bersih terlalu kecil setelah spread.", {}
+            treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0))
+            if treasury_bal < idr_net_payout:
+                return False, FX_TREASURY_INSUFFICIENT_MSG, {}
 
+            treasury_meta = {
+                "tx_id": tx_id,
+                "username": user["username"],
+                "direction": "fx_to_idr",
+                "currency": code,
+                "rate_idr": int(rate_idr),
+                "fx_amount": fx_amt,
+                "gross_idr": gross_idr,
+                "spread_pct": spread_pct,
+                "spread_rp": spread_rp,
+                "net_payout_rp": idr_net_payout,
+            }
             acc["fx_wallets"][code] = round(max(0.0, cur_fx - fx_amt), decimals)
-            acc["balance_rp"] = cur_idr + idr_gain
+            acc["balance_rp"] = cur_idr + idr_net_payout
             bank_service._append_mutation(
                 acc, "FX_CONVERT_IN",
-                f"Tukar {_fmt_fx(code, fx_amt)} → {_fmt_rp(idr_gain)} (kurs {_fmt_rp(int(rate_idr))}/{code}) • {tx_id}",
-                idr_gain,
-            )
+                f"Tukar {_fmt_fx(code, fx_amt)} → {_fmt_rp(idr_net_payout)} (kotor {_fmt_rp(gross_idr)}, spread {spread_pct:g}%: {_fmt_rp(spread_rp)}, kurs {_fmt_rp(int(rate_idr))}/{code}) • {tx_id}",
+                idr_net_payout,
+            ).update(treasury_meta)
+            # Catat pendapatan FX_SPREAD lebih dulu agar balance_after_rp tidak pernah negatif.
+            if spread_rp > 0:
+                bank_service._append_treasury_mutation(
+                    ledger, "FX_SPREAD",
+                    f"Spread jual FX {spread_pct:g}% {user['username']} ({code}) • {tx_id}",
+                    spread_rp,
+                ).update(treasury_meta)
+            bank_service._append_treasury_mutation(
+                ledger, "FX_CONVERT_IN",
+                f"Jual FX {user['username']} {_fmt_fx(code, fx_amt)} (bersih {_fmt_rp(idr_net_payout)}) • {tx_id}",
+                -gross_idr,
+            ).update(treasury_meta)
             fx_entry = {
                 "id": tx_id, "time": now_iso, "direction": code + " → IDR",
                 "currency": code, "rate_idr": int(rate_idr),
-                "idr_amount": idr_gain, "fx_amount": fx_amt,
+                "idr_amount": idr_net_payout, "gross_idr": gross_idr,
+                "spread_pct": spread_pct, "spread_rp": spread_rp,
+                "net_idr": idr_net_payout, "fx_amount": fx_amt,
                 "fx_formatted": f"-{_fmt_fx(code, fx_amt)}",
             }
-            msg = f"Konversi berhasil: **{_fmt_fx(code, fx_amt)} → {_fmt_rp(idr_gain)}** (kurs referensi {_fmt_rp(int(rate_idr))}/{code})."
+            msg = (
+                f"Konversi berhasil: **{_fmt_fx(code, fx_amt)} → {_fmt_rp(idr_net_payout)}** "
+                f"(kotor {_fmt_rp(gross_idr)}, spread {spread_pct:g}%: {_fmt_rp(spread_rp)}, kurs referensi {_fmt_rp(int(rate_idr))}/{code})."
+            )
 
         acc["fx_transactions"].insert(0, fx_entry)
         acc["fx_transactions"] = acc["fx_transactions"][:MAX_FX_TX]
@@ -619,7 +722,9 @@ def get_investment_portfolio_report(session_token: str) -> Tuple[bool, str, dict
         if not ok or acc is None or eval_res is None:
             return False, err, {"allowed": False, "reason": err}
         val = compute_investment_valuation(acc)
+        val.pop("market_day_offset", None)
         val["allowed"] = True
+        val["fee_pct"] = get_invest_fee_pct(ledger.get("tier_config"))
         val["balance_idr"] = int(acc.get("balance_rp", 0))
         val["tier_label"] = eval_res["tier_label"]
         return True, "", val
@@ -643,16 +748,21 @@ def trade_investment(
 
     with bank_service._bank_lock:
         ledger = bank_service._load_ledger_unlocked()
-        ok, err, _user, acc, eval_res = _require_priority_feature_unlocked(
+        tcfg = ledger.get("tier_config")
+        fee_pct = get_invest_fee_pct(tcfg)
+        fee_bps = _pct_to_bps(fee_pct)
+        ok, err, user, acc, eval_res = _require_priority_feature_unlocked(
             session_token, FEATURE_INVEST, ledger
         )
-        if not ok or acc is None or eval_res is None:
+        if not ok or user is None or acc is None or eval_res is None:
             return False, err, {"allowed": False, "reason": err}
 
         if clean_idem and clean_idem in acc.get("priority_idempotency", {}):
             cached = acc["priority_idempotency"][clean_idem]
             val = compute_investment_valuation(acc)
+            val.pop("market_day_offset", None)
             val["allowed"] = True
+            val["fee_pct"] = fee_pct
             val["balance_idr"] = int(acc.get("balance_rp", 0))
             return True, str(cached.get("message", "Order investasi sudah diproses sebelumnya.")), val
 
@@ -670,30 +780,67 @@ def trade_investment(
 
         if act == "buy":
             try:
-                amt_idr = parse_whole_number(amount_or_units)
+                principal_rp = parse_whole_number(amount_or_units)
             except ValueError:
                 return False, "Nominal pembelian harus berupa angka bulat.", {}
-            if amt_idr < MIN_INVEST_BUY_IDR:
+            if principal_rp < MIN_INVEST_BUY_IDR:
                 return False, f"Minimal pembelian investasi adalah {_fmt_rp(MIN_INVEST_BUY_IDR)}.", {}
-            if cur_idr < amt_idr:
-                return False, f"Saldo IDR tidak cukup ({_fmt_rp(cur_idr)} / butuh {_fmt_rp(amt_idr)}).", {}
+            fee_rp = _calc_bps_fee_rp(principal_rp, fee_bps)
+            total_debit_rp = principal_rp + fee_rp
+            if cur_idr < total_debit_rp:
+                return False, (
+                    f"Saldo IDR tidak cukup ({_fmt_rp(cur_idr)} / butuh {_fmt_rp(total_debit_rp)} "
+                    f"termasuk biaya {fee_pct:g}%: {_fmt_rp(fee_rp)})."
+                ), {}
 
-            buy_units = round(amt_idr / nav_rp, 6)
-            acc["balance_rp"] = cur_idr - amt_idr
+            buy_units = round(principal_rp / nav_rp, 6)
+            if buy_units <= 0:
+                return False, "Nominal pembelian terlalu kecil untuk menghasilkan unit investasi.", {}
+            treasury_meta = {
+                "tx_id": tx_id,
+                "username": user["username"],
+                "action": "BUY",
+                "code": code,
+                "units": buy_units,
+                "nav_rp": nav_rp,
+                "principal_rp": principal_rp,
+                "fee_pct": fee_pct,
+                "fee_rp": fee_rp,
+                "total_debit_rp": total_debit_rp,
+            }
+            acc["balance_rp"] = cur_idr - total_debit_rp
             holdings[code] = {
                 "units": round(cur_units + buy_units, 6),
-                "total_cost_rp": int(round(cur_cost + amt_idr)),
+                "total_cost_rp": int(round(cur_cost + principal_rp)),
             }
             bank_service._append_mutation(
                 acc, "INVEST_BUY",
-                f"Beli {buy_units:.4f} unit {code} @ {_fmt_rp(int(round(nav_rp)))} • {tx_id}",
-                -amt_idr,
-            )
+                f"Beli {buy_units:.4f} unit {code} @ {_fmt_rp(int(round(nav_rp)))} (pokok {_fmt_rp(principal_rp)}, biaya {fee_pct:g}%: {_fmt_rp(fee_rp)}) • {tx_id}",
+                -total_debit_rp,
+            ).update(treasury_meta)
+            # Double-entry lawan akun treasury: total masuk tepat = principal_rp + fee_rp = total_debit_rp.
+            bank_service._append_treasury_mutation(
+                ledger, "INVEST_BUY",
+                f"Pembelian investasi {user['username']} {buy_units:.4f} unit {code} (pokok {_fmt_rp(principal_rp)}) • {tx_id}",
+                principal_rp,
+            ).update(treasury_meta)
+            if fee_rp > 0:
+                bank_service._append_treasury_mutation(
+                    ledger, "INVEST_FEE",
+                    f"Biaya transaksi beli investasi {fee_pct:g}% {user['username']} ({code}) • {tx_id}",
+                    fee_rp,
+                ).update(treasury_meta)
             inv_tx = {
                 "id": tx_id, "time": now_iso, "action": "BUY", "code": code,
-                "units": buy_units, "nav_rp": nav_rp, "amount_rp": amt_idr, "realized_pl_rp": 0,
+                "units": buy_units, "nav_rp": nav_rp, "amount_rp": total_debit_rp,
+                "principal_rp": principal_rp, "fee_pct": fee_pct, "fee_rp": fee_rp,
+                "realized_pl_rp": 0,
             }
-            msg = f"Pembelian berhasil: **{buy_units:.4f} unit {code}** senilai **{_fmt_rp(amt_idr)}** (@ NAV {_fmt_rp(int(round(nav_rp)))})."
+            msg = (
+                f"Pembelian berhasil: **{buy_units:.4f} unit {code}** "
+                f"(pokok **{_fmt_rp(principal_rp)}**, biaya {fee_pct:g}%: {_fmt_rp(fee_rp)}, "
+                f"total debit **{_fmt_rp(total_debit_rp)}**, @ NAV {_fmt_rp(int(round(nav_rp)))})."
+            )
         else:
             if cur_units <= 1e-6:
                 return False, f"Anda belum memiliki unit **{code}** untuk dijual.", {}
@@ -712,29 +859,67 @@ def trade_investment(
 
             avg_cost = cur_cost / cur_units if cur_units > 0 else nav_rp
             cost_sold = int(round(sell_units * avg_cost))
-            proceeds_idr = int(round(sell_units * nav_rp))
-            realized = proceeds_idr - cost_sold
+            gross_proceeds_rp = int(round(sell_units * nav_rp))
+            if gross_proceeds_rp <= 0:
+                return False, "Hasil penjualan investasi terlalu kecil.", {}
+            fee_rp = _calc_bps_fee_rp(gross_proceeds_rp, fee_bps)
+            net_proceeds_rp = gross_proceeds_rp - fee_rp
+            if net_proceeds_rp <= 0:
+                return False, "Hasil penjualan investasi bersih terlalu kecil setelah biaya transaksi.", {}
+            treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0))
+            if treasury_bal < net_proceeds_rp:
+                return False, INVEST_TREASURY_INSUFFICIENT_MSG, {}
+
+            realized = net_proceeds_rp - cost_sold
             rem_units = round(max(0.0, cur_units - sell_units), 6)
             if rem_units < 1e-5:
                 holdings[code] = {"units": 0.0, "total_cost_rp": 0}
             else:
                 holdings[code] = {"units": rem_units, "total_cost_rp": max(0, int(round(cur_cost - cost_sold)))}
 
+            treasury_meta = {
+                "tx_id": tx_id,
+                "username": user["username"],
+                "action": "SELL",
+                "code": code,
+                "units": sell_units,
+                "nav_rp": nav_rp,
+                "gross_proceeds_rp": gross_proceeds_rp,
+                "fee_pct": fee_pct,
+                "fee_rp": fee_rp,
+                "net_proceeds_rp": net_proceeds_rp,
+            }
             inv["realized_pl_rp"] = int(inv.get("realized_pl_rp", 0)) + realized
-            acc["balance_rp"] = cur_idr + proceeds_idr
+            acc["balance_rp"] = cur_idr + net_proceeds_rp
             bank_service._append_mutation(
                 acc, "INVEST_SELL",
-                f"Jual {sell_units:.4f} unit {code} @ {_fmt_rp(int(round(nav_rp)))} (P/L {('+' if realized > 0 else '')}{_fmt_rp(realized)}) • {tx_id}",
-                proceeds_idr,
-            )
+                f"Jual {sell_units:.4f} unit {code} @ {_fmt_rp(int(round(nav_rp)))} (kotor {_fmt_rp(gross_proceeds_rp)}, biaya {fee_pct:g}%: {_fmt_rp(fee_rp)}, bersih {_fmt_rp(net_proceeds_rp)}, P/L {('+' if realized > 0 else '')}{_fmt_rp(realized)}) • {tx_id}",
+                net_proceeds_rp,
+            ).update(treasury_meta)
+            # Catat pendapatan INVEST_FEE lebih dulu agar balance_after_rp tidak pernah negatif.
+            if fee_rp > 0:
+                bank_service._append_treasury_mutation(
+                    ledger, "INVEST_FEE",
+                    f"Biaya transaksi jual investasi {fee_pct:g}% {user['username']} ({code}) • {tx_id}",
+                    fee_rp,
+                ).update(treasury_meta)
+            bank_service._append_treasury_mutation(
+                ledger, "INVEST_SELL",
+                f"Pencairan jual investasi {user['username']} {sell_units:.4f} unit {code} (bersih {_fmt_rp(net_proceeds_rp)}) • {tx_id}",
+                -gross_proceeds_rp,
+            ).update(treasury_meta)
             inv_tx = {
                 "id": tx_id, "time": now_iso, "action": "SELL", "code": code,
-                "units": sell_units, "nav_rp": nav_rp, "amount_rp": proceeds_idr, "realized_pl_rp": realized,
+                "units": sell_units, "nav_rp": nav_rp, "amount_rp": net_proceeds_rp,
+                "gross_proceeds_rp": gross_proceeds_rp, "fee_pct": fee_pct, "fee_rp": fee_rp,
+                "realized_pl_rp": realized,
             }
             pl_str = f"+{_fmt_rp(realized)}" if realized > 0 else _fmt_rp(realized)
-            msg = f"Penjualan berhasil: **{sell_units:.4f} unit {code}** → **{_fmt_rp(proceeds_idr)}** (Realized P/L: **{pl_str}**)."
+            msg = (
+                f"Penjualan berhasil: **{sell_units:.4f} unit {code}** → **{_fmt_rp(net_proceeds_rp)}** "
+                f"(kotor {_fmt_rp(gross_proceeds_rp)}, biaya {fee_pct:g}%: {_fmt_rp(fee_rp)}, Realized P/L: **{pl_str}**)."
+            )
 
-        tcfg = ledger.get("tier_config")
         inv["transactions"].insert(0, inv_tx)
         inv["transactions"] = inv["transactions"][:MAX_INVEST_TX]
         record_wealth_snapshot(acc, tier_config=tcfg)
@@ -744,7 +929,9 @@ def trade_investment(
         bank_service._save_ledger_unlocked(ledger)
 
         val = compute_investment_valuation(acc)
+        val.pop("market_day_offset", None)
         val["allowed"] = True
+        val["fee_pct"] = fee_pct
         val["balance_idr"] = int(acc.get("balance_rp", 0))
         val["tier_label"] = eval_res["tier_label"]
         return True, msg, val
@@ -754,38 +941,228 @@ def advance_market_simulation_day(
     session_token: str,
     step_days: int = 1,
     reset: bool = False,
+    target_identifier: Optional[str] = None,
 ) -> Tuple[bool, str, dict]:
+    """Majukan atau reset hari simulasi pasar investasi (khusus Admin `/bank`)."""
+    try:
+        admin = bank_service.require_bank_session(session_token)
+    except Exception:
+        return False, MARKET_SIM_DENIED_MSG, {"allowed": False, "reason": MARKET_SIM_DENIED_MSG}
+    if not isinstance(admin, dict) or admin.get("role") != "bank_admin":
+        return False, MARKET_SIM_DENIED_MSG, {"allowed": False, "reason": MARKET_SIM_DENIED_MSG}
+
+    step = 0
+    if not reset:
+        try:
+            step = parse_whole_number(step_days)
+        except ValueError:
+            return False, "Jumlah hari simulasi harus berupa angka bulat.", {"allowed": False}
+        if step < 1 or step > 30:
+            return False, "Jumlah hari simulasi harus antara 1 hingga 30 hari.", {"allowed": False}
+
+    clean_target = str(target_identifier or "").strip()
+    audit_action = "MARKET_SIM_RESET" if reset else "MARKET_SIM_ADVANCE"
+
     with bank_service._bank_lock:
+        users_data = bank_service._load_users_unlocked()
         ledger = bank_service._load_ledger_unlocked()
-        ok, err, _user, acc, eval_res = _require_priority_feature_unlocked(
-            session_token, FEATURE_INVEST, ledger
-        )
-        if not ok or acc is None or eval_res is None:
-            return False, err, {"allowed": False, "reason": err}
-
-        inv = acc["investment_portfolio"]
-        if reset:
-            inv["market_day_offset"] = 0
-            msg = "Hari pasar simulasi dikembalikan ke tanggal hari ini (real-time referensi)."
-        else:
-            try:
-                step = max(1, min(30, parse_whole_number(step_days)))
-            except ValueError:
-                return False, "Jumlah hari simulasi harus berupa angka bulat.", {}
-            inv["market_day_offset"] = min(365, int(inv.get("market_day_offset", 0) or 0) + step)
-            msg = f"Simulasi maju **+{step} hari pasar** (Hari ke-+{inv['market_day_offset']}). NAV & P/L harian diperbarui!"
-
         tcfg = ledger.get("tier_config")
-        record_wealth_snapshot(acc, tier_config=tcfg)
-        aum = compute_account_total_wealth_rp(acc, tier_config=tcfg)
-        evaluate_customer_tier(acc, effective_balance_rp=aum, tier_config=tcfg)
-        bank_service._save_ledger_unlocked(ledger)
 
-        val = compute_investment_valuation(acc)
-        val["allowed"] = True
-        val["balance_idr"] = int(acc.get("balance_rp", 0))
-        val["tier_label"] = eval_res["tier_label"]
-        return True, msg, val
+        if clean_target and clean_target != "__ALL__":
+            target_rec = bank_service._find_user_by_identifier_unlocked(users_data, clean_target)
+            if not target_rec or target_rec.get("role") == "bank_admin":
+                return False, "Akun nasabah tidak ditemukan.", {"allowed": False}
+            uname = target_rec["username"]
+            acc, _ = bank_service._ensure_account_unlocked(ledger, uname)
+            ensure_priority_schema(acc)
+            inv = acc["investment_portfolio"]
+            if reset:
+                inv["market_day_offset"] = 0
+                msg = f"Hari pasar simulasi **{uname}** dikembalikan ke tanggal hari ini."
+                reason = "Reset hari pasar simulasi investasi ke hari ini"
+            else:
+                inv["market_day_offset"] = min(365, int(inv.get("market_day_offset", 0) or 0) + step)
+                msg = (
+                    f"Simulasi pasar **{uname}** maju **+{step} hari** "
+                    f"(offset +{inv['market_day_offset']})."
+                )
+                reason = f"Majukan simulasi pasar +{step} hari (offset +{inv['market_day_offset']})"
+
+            record_wealth_snapshot(acc, tier_config=tcfg)
+            aum = compute_account_total_wealth_rp(acc, tier_config=tcfg)
+            evaluate_customer_tier(acc, effective_balance_rp=aum, tier_config=tcfg)
+            bank_service._append_admin_audit_unlocked(ledger, {
+                "action": audit_action,
+                "admin": admin["username"],
+                "target_username": uname,
+                "old_tier": "-",
+                "new_tier": "-",
+                "mode": "DEMO_SIM",
+                "expires_at": None,
+                "reason": reason,
+            })
+            bank_service._save_ledger_unlocked(ledger)
+
+            val = compute_investment_valuation(acc)
+            val["allowed"] = True
+            val["target_username"] = uname
+            val["balance_idr"] = int(acc.get("balance_rp", 0))
+            return True, msg, val
+
+        affected: List[str] = []
+        max_offset = 0
+        for uname, rec in sorted(users_data.get("users", {}).items()):
+            if not isinstance(rec, dict) or rec.get("role", "customer") == "bank_admin":
+                continue
+            acc, _ = bank_service._ensure_account_unlocked(ledger, uname)
+            ensure_priority_schema(acc)
+            inv = acc["investment_portfolio"]
+            if reset:
+                inv["market_day_offset"] = 0
+            else:
+                inv["market_day_offset"] = min(365, int(inv.get("market_day_offset", 0) or 0) + step)
+            cur_offset = int(inv.get("market_day_offset", 0) or 0)
+            if cur_offset > max_offset:
+                max_offset = cur_offset
+            record_wealth_snapshot(acc, tier_config=tcfg)
+            aum = compute_account_total_wealth_rp(acc, tier_config=tcfg)
+            evaluate_customer_tier(acc, effective_balance_rp=aum, tier_config=tcfg)
+            affected.append(uname)
+
+        if reset:
+            msg = f"Hari pasar simulasi **{len(affected)} nasabah** dikembalikan ke tanggal hari ini."
+            reason = f"Reset hari pasar simulasi global ({len(affected)} nasabah)"
+        else:
+            msg = (
+                f"Simulasi pasar **{len(affected)} nasabah** maju **+{step} hari** "
+                f"(offset maks +{max_offset})."
+            )
+            reason = f"Majukan simulasi pasar global +{step} hari ({len(affected)} nasabah)"
+
+        bank_service._append_admin_audit_unlocked(ledger, {
+            "action": audit_action,
+            "admin": admin["username"],
+            "target_username": "ALL_CUSTOMERS",
+            "old_tier": "-",
+            "new_tier": "-",
+            "mode": "DEMO_SIM",
+            "expires_at": None,
+            "reason": reason,
+        })
+        bank_service._save_ledger_unlocked(ledger)
+        return True, msg, {
+            "allowed": True,
+            "scope": "all",
+            "affected_accounts": len(affected),
+            "market_day_offset": max_offset,
+            "effective_date": (date.today() + timedelta(days=max_offset)).isoformat(),
+        }
+
+
+def get_admin_market_overview(
+    session_token: str,
+    target_identifier: Optional[str] = None,
+    as_of: Optional[date] = None,
+) -> Tuple[bool, str, dict]:
+    """Ringkasan baca-saja tanggal referensi pasar, offset, & arah 4 instrumen (khusus Admin `/bank`)."""
+    try:
+        admin = bank_service.require_bank_session(session_token)
+    except Exception:
+        return False, MARKET_SIM_DENIED_MSG, {"allowed": False, "reason": MARKET_SIM_DENIED_MSG}
+    if not isinstance(admin, dict) or admin.get("role") != "bank_admin":
+        return False, MARKET_SIM_DENIED_MSG, {"allowed": False, "reason": MARKET_SIM_DENIED_MSG}
+
+    clean_target = str(target_identifier or "").strip()
+
+    with bank_service._bank_lock:
+        users_data = bank_service._load_users_unlocked()
+        ledger = bank_service._load_ledger_unlocked()
+        accounts = ledger.get("accounts") or {}
+
+        if clean_target and clean_target != "__ALL__":
+            target_rec = bank_service._find_user_by_identifier_unlocked(users_data, clean_target)
+            if not target_rec or target_rec.get("role") == "bank_admin":
+                return False, "Akun nasabah tidak ditemukan.", {"allowed": False}
+            uname = target_rec["username"]
+            acc = accounts.get(uname) if isinstance(accounts.get(uname), dict) else {}
+            inv = acc.get("investment_portfolio") if isinstance(acc.get("investment_portfolio"), dict) else {}
+            offset = int(inv.get("market_day_offset", 0) or 0)
+            scope = "customer"
+            scope_label = uname
+            target_username = uname
+            customer_count = 1
+            distinct_offsets = [offset]
+            mixed_offsets = False
+        else:
+            offsets: List[int] = []
+            for uname, rec in sorted(users_data.get("users", {}).items()):
+                if not isinstance(rec, dict) or rec.get("role", "customer") == "bank_admin":
+                    continue
+                acc = accounts.get(uname) if isinstance(accounts.get(uname), dict) else {}
+                inv = acc.get("investment_portfolio") if isinstance(acc.get("investment_portfolio"), dict) else {}
+                offsets.append(int(inv.get("market_day_offset", 0) or 0))
+            offset = max(offsets) if offsets else 0
+            distinct_offsets = sorted(set(offsets)) if offsets else [0]
+            mixed_offsets = len(distinct_offsets) > 1
+            scope = "all"
+            scope_label = "Semua Nasabah"
+            target_username = "__ALL__"
+            customer_count = len(offsets)
+
+    base_day = as_of or date.today()
+    eff_day = base_day + timedelta(days=offset)
+    instruments: List[dict] = []
+    for code in INVESTMENT_INSTRUMENTS:
+        q = get_instrument_quote(code, as_of=base_day, market_day_offset=offset)
+        history_14d: List[dict] = []
+        for day_idx in range(13, -1, -1):
+            h_day = eff_day - timedelta(days=day_idx)
+            history_14d.append({
+                "date": h_day.isoformat(),
+                "nav_rp": int(round(_deterministic_nav(code, h_day))),
+            })
+        nav_rp = int(round(float(q["nav_rp"])))
+        prev_nav_rp = int(round(float(q["prev_nav_rp"])))
+        delta_rp = nav_rp - prev_nav_rp
+        nav_series = [pt["nav_rp"] for pt in history_14d]
+        low_14d_rp = min(nav_series)
+        high_14d_rp = max(nav_series)
+        first_14d_rp = nav_series[0]
+        pct_14d = round(((nav_rp - first_14d_rp) / first_14d_rp) * 100.0, 2) if first_14d_rp > 0 else 0.0
+        pct = float(q["daily_change_pct"])
+        if pct > 0:
+            direction, direction_label = "up", "Naik"
+        elif pct < 0:
+            direction, direction_label = "down", "Turun"
+        else:
+            direction, direction_label = "flat", "Tetap"
+        instruments.append({
+            **q,
+            "nav_rp": nav_rp,
+            "prev_nav_rp": prev_nav_rp,
+            "delta_rp": delta_rp,
+            "daily_change_rp": delta_rp,
+            "direction": direction,
+            "direction_label": direction_label,
+            "history_14d": history_14d,
+            "low_14d_rp": low_14d_rp,
+            "high_14d_rp": high_14d_rp,
+            "pct_14d": pct_14d,
+        })
+
+    return True, "", {
+        "allowed": True,
+        "scope": scope,
+        "scope_label": scope_label,
+        "target_username": target_username,
+        "customer_count": customer_count,
+        "market_day_offset": offset,
+        "distinct_offsets": distinct_offsets,
+        "mixed_offsets": mixed_offsets,
+        "base_date": base_day.isoformat(),
+        "effective_date": eff_day.isoformat(),
+        "instruments": instruments,
+    }
 
 
 # ═══════════════════════════════════════════════════════════════

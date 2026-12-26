@@ -922,8 +922,8 @@ class BankPaymentReconcileAdapterTests(unittest.TestCase):
         self.write_fixtures(merchant_balance=100_000, treasury_balance=50_000, payer_balance=100_000)
         self.assertEqual(self.execute(elevation_id, "resolve_refund", PAYMENT_ID)["reason"], "target")
         self.assertEqual(self.ledger.read_bytes(), self.before)
-        # 2. Insufficient treasury balance for tax reversal.
-        self.write_fixtures(merchant_balance=500_000, treasury_balance=10_000, payer_balance=100_000)
+        # 2. Insufficient treasury balance even after cashback reversal (14_999 + 10_000 < 25_000).
+        self.write_fixtures(merchant_balance=500_000, treasury_balance=14_999, payer_balance=100_000, cashback_rp=10_000)
         self.assertEqual(self.execute(elevation_id, "resolve_refund", PAYMENT_ID)["reason"], "target")
         self.assertEqual(self.ledger.read_bytes(), self.before)
         # 3. Insufficient projected payer balance for cashback reversal.
@@ -932,8 +932,9 @@ class BankPaymentReconcileAdapterTests(unittest.TestCase):
         self.assertEqual(self.ledger.read_bytes(), self.before)
         self.assert_side_stores_untouched()
 
-        # 4. Sufficient balances: full atomic 3-way refund + cashback reversal + admin audit.
+        # 4. Sufficient balances: full atomic 3-way refund + double-entry cashback reversal + admin audit.
         self.write_fixtures(merchant_balance=500_000, treasury_balance=50_000, payer_balance=100_000, cashback_rp=10_000)
+        total_before = 500_000 + 100_000 + 50_000
         key = uuid4().hex
         first = self.execute(elevation_id, "resolve_refund", PAYMENT_ID, idempotency_key=key)
         self.assertTrue(first["ok"])
@@ -946,11 +947,17 @@ class BankPaymentReconcileAdapterTests(unittest.TestCase):
         self.assertEqual(merchant["balance_rp"], 300_000)
         self.assertEqual(merchant["mutations"][0]["type"], "REFUND_OUT")
         self.assertEqual(merchant["mutations"][0]["amount_rp"], -200_000)
-        self.assertEqual(saved["treasury"]["balance_rp"], 25_000)
-        self.assertEqual(saved["treasury"]["mutations"][0]["type"], "REFUND_PAJAK")
-        self.assertEqual(saved["treasury"]["mutations"][0]["amount_rp"], -25_000)
+        self.assertEqual(saved["treasury"]["balance_rp"], 35_000)
+        self.assertEqual([m["type"] for m in saved["treasury"]["mutations"][:2]], ["REFUND_PAJAK", "CASHBACK_REVERSAL"])
+        self.assertEqual([m["amount_rp"] for m in saved["treasury"]["mutations"][:2]], [-25_000, 10_000])
+        self.assertEqual([m["balance_after_rp"] for m in saved["treasury"]["mutations"][:2]], [35_000, 60_000])
+        self.assertEqual(saved["treasury"]["totals_by_type"]["CASHBACK_REVERSAL"], 10_000)
         self.assertEqual(saved["treasury"]["totals_by_type"]["REFUND_PAJAK"], -25_000)
         self.assertEqual(payer["balance_rp"], 315_000)
+        self.assertEqual(
+            sum(int(acc.get("balance_rp", 0)) for acc in saved["accounts"].values()) + saved["treasury"]["balance_rp"],
+            total_before,
+        )
         self.assertEqual([m["type"] for m in payer["mutations"]], ["CASHBACK_REVERSAL", "REFUND"])
         self.assertEqual([m["amount_rp"] for m in payer["mutations"]], [-10_000, 225_000])
         cb_entry = payer["benefit_usage"]["applied_benefits"][f"cashback:{PAYMENT_ID}"]
@@ -966,6 +973,19 @@ class BankPaymentReconcileAdapterTests(unittest.TestCase):
         self.assertEqual(saved["admin_audit_log"][0]["action"], "REFUND_RECONCILED")
         self.assertEqual(saved["admin_audit_log"][0]["admin"], "Control Plane")
         self.assert_side_stores_untouched()
+
+        # 5. Exact boundary: treasury_balance (15_000) + cashback_reversal (10_000) == tax (25_000).
+        self.write_fixtures(merchant_balance=500_000, treasury_balance=15_000, payer_balance=100_000, cashback_rp=10_000)
+        exact_res = self.execute(elevation_id, "resolve_refund", PAYMENT_ID)
+        self.assertTrue(exact_res["ok"])
+        exact_saved = json.loads(self.ledger.read_bytes())
+        self.assertEqual(exact_saved["treasury"]["balance_rp"], 0)
+        self.assertEqual([m["type"] for m in exact_saved["treasury"]["mutations"][:2]], ["REFUND_PAJAK", "CASHBACK_REVERSAL"])
+        self.assertEqual([m["balance_after_rp"] for m in exact_saved["treasury"]["mutations"][:2]], [0, 25_000])
+        self.assertEqual(
+            sum(int(acc.get("balance_rp", 0)) for acc in exact_saved["accounts"].values()) + exact_saved["treasury"]["balance_rp"],
+            500_000 + 100_000 + 15_000,
+        )
 
     def test_invalid_targets_changed_statuses_and_missing_or_corrupt_ledger_rejected_safely(self):
         elevation_id = self.elevate()

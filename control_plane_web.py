@@ -297,7 +297,7 @@ function syncWorkAdminSessionConfirm() {
 }
 
 const WORK_ECONOMY_IMPACTS = {
-    idr_per_coin: { name: 'Kurs', kas: '↓/↑', supply: '=', note: 'Naik → windfall & liabilitas ↑' },
+    idr_per_coin: { name: 'Kurs', label1: 'Liabilitas', val1: '=', label2: 'Cakupan', val2: '=', note: 'Tidak ada efek windfall' },
     cashout_fee_pct: { name: 'Fee Cashout', kas: '↑', supply: '=', note: 'Fee masuk kas; terlalu tinggi kurangi nyaman' },
     min_cashout_coin: { name: 'Min. Cashout', kas: '↑', supply: '=', note: 'Tahan penarikan nilai kecil' },
     daily_cap_coin: { name: 'Plafon Misi', kas: '↑', supply: '↓', note: 'Rem cetak Coin harian & inflasi suplai' },
@@ -383,11 +383,12 @@ function economyParamStatus(field, value, defaultIdr, risk) {
     if (value === null) return { label: '—', cls: '' };
     switch (field) {
         case 'idr_per_coin':
-            if (defaultIdr !== null && value > defaultIdr && tight) return { label: 'Rawan', cls: 'status-risky' };
-            if ((defaultIdr !== null && value > defaultIdr) || risk === 'Tinggi' || risk === 'Kritis') {
-                return { label: 'Perketat', cls: 'status-tighten' };
+            if (defaultIdr === null || value === defaultIdr) return { label: 'Stabil', cls: 'status-ideal' };
+            if (value > defaultIdr) {
+                if (risk === 'Tinggi' || risk === 'Kritis') return { label: 'Rawan', cls: 'status-risky' };
+                return { label: 'Waspada', cls: 'status-tighten' };
             }
-            return { label: 'Ideal', cls: 'status-ideal' };
+            return { label: 'Turun', cls: 'status-tighten' };
         case 'cashout_fee_pct':
             if (!tight) {
                 if (value === 0n) return { label: 'Rawan', cls: 'status-risky' };
@@ -450,6 +451,23 @@ function makeEconomyChipIcon(tone) {
     return svg;
 }
 
+function workEconomyImpact(fieldKey, idr, defaultIdr) {
+    if (fieldKey === 'idr_per_coin') {
+        if (idr === null) {
+            return { name: 'Kurs', label1: 'Liabilitas', val1: '—', label2: 'Cakupan', val2: '—', note: 'Input kurs belum valid' };
+        }
+        if (defaultIdr === null || idr === defaultIdr) {
+            return { name: 'Kurs', label1: 'Liabilitas', val1: '=', label2: 'Cakupan', val2: '=', note: 'Tidak ada efek windfall' };
+        }
+        if (idr > defaultIdr) {
+            return { name: 'Kurs', label1: 'Liabilitas', val1: '↑', label2: 'Cakupan', val2: '↓', note: 'Efek windfall pemegang Coin' };
+        }
+        return { name: 'Kurs', label1: 'Liabilitas', val1: '↓', label2: 'Cakupan', val2: '↑', note: 'Nilai tukar Coin pekerja ↓' };
+    }
+    const base = WORK_ECONOMY_IMPACTS[fieldKey];
+    return { name: base.name, label1: 'Kas', val1: base.kas, label2: 'Suplai', val2: base.supply, note: base.note };
+}
+
 function updateWorkEconomyGuide(form, activeFieldName) {
     const card = form?.closest('#work-economy-policy');
     const guide = card?.querySelector('#work-economy-guide');
@@ -458,15 +476,6 @@ function updateWorkEconomyGuide(form, activeFieldName) {
     const fieldKey = activeFieldName && Object.hasOwn(WORK_ECONOMY_IMPACTS, activeFieldName)
         ? activeFieldName
         : 'idr_per_coin';
-    const impact = WORK_ECONOMY_IMPACTS[fieldKey];
-    const impactName = guide.querySelector('[data-guide-impact-name]');
-    const impactKas = guide.querySelector('[data-guide-impact-kas]');
-    const impactSupply = guide.querySelector('[data-guide-impact-supply]');
-    const impactNote = guide.querySelector('[data-guide-impact-note]');
-    if (impactName) impactName.textContent = impact.name;
-    if (impactKas) impactKas.textContent = impact.kas;
-    if (impactSupply) impactSupply.textContent = impact.supply;
-    if (impactNote) impactNote.textContent = impact.note;
 
     for (const row of guide.querySelectorAll('tr[data-matrix-row]')) {
         row.classList.toggle('is-active', row.dataset.matrixRow === fieldKey);
@@ -493,12 +502,28 @@ function updateWorkEconomyGuide(form, activeFieldName) {
     const defaultIdrRaw = (form.elements.idr_per_coin.defaultValue || '').trim();
     const defaultIdr = /^\\d+$/.test(defaultIdrRaw) ? BigInt(defaultIdrRaw) : null;
 
+    const impact = workEconomyImpact(fieldKey, idr, defaultIdr);
+    const impactName = guide.querySelector('[data-guide-impact-name]');
+    const impactLabel1 = guide.querySelector('[data-guide-impact-label1]');
+    const impactVal1 = guide.querySelector('[data-guide-impact-val1]');
+    const impactLabel2 = guide.querySelector('[data-guide-impact-label2]');
+    const impactVal2 = guide.querySelector('[data-guide-impact-val2]');
+    const impactNote = guide.querySelector('[data-guide-impact-note]');
+    if (impactName) impactName.textContent = impact.name;
+    if (impactLabel1) impactLabel1.textContent = impact.label1;
+    if (impactVal1) impactVal1.textContent = impact.val1;
+    if (impactLabel2) impactLabel2.textContent = impact.label2;
+    if (impactVal2) impactVal2.textContent = impact.val2;
+    if (impactNote) impactNote.textContent = impact.note;
+
     const liabilityAfterEl = form.querySelector('[data-liability-after]');
     const coverageAfterEl = guide.querySelector('[data-guide-coverage-after]');
     const coverageDeltaEl = guide.querySelector('[data-guide-coverage-delta]');
     const riskAfterEl = guide.querySelector('[data-guide-risk-after]');
     const surplusEl = guide.querySelector('[data-guide-surplus]');
+    const gaugeBefore = card.querySelector('[data-gauge-before]');
     const gaugeAfter = card.querySelector('[data-gauge-after]');
+    const gaugeOverlap = card.querySelector('[data-gauge-overlap]');
     const baseCovRaw = (guide.dataset.baseCoverage || '').trim();
     const baseCov = baseCovRaw !== '' && Number.isFinite(Number(baseCovRaw)) ? Number(baseCovRaw) : null;
     let projectedRisk = null;
@@ -531,10 +556,40 @@ function updateWorkEconomyGuide(form, activeFieldName) {
         if (gaugeAfter) {
             if (pct === null) {
                 gaugeAfter.setAttribute('visibility', 'hidden');
+                if (gaugeBefore) {
+                    gaugeBefore.setAttribute('r', '4.5');
+                    gaugeBefore.setAttribute('fill', '#94a3b8');
+                }
+                if (gaugeOverlap) gaugeOverlap.hidden = true;
             } else {
-                const clamped = Math.min(Math.max(pct, 0), 125);
-                gaugeAfter.setAttribute('cx', (clamped * 2).toFixed(1));
+                const afterCx = Math.min(Math.max(pct, 0), 125) * 2;
+                const beforeCx = baseCov !== null ? Math.min(Math.max(baseCov, 0), 125) * 2 : null;
+                const stacked = beforeCx !== null && Math.abs(afterCx - beforeCx) < 4;
+                const exact = beforeCx !== null && Math.abs(afterCx - beforeCx) < 0.05;
+                gaugeAfter.setAttribute('cx', afterCx.toFixed(1));
                 gaugeAfter.removeAttribute('visibility');
+                if (stacked) {
+                    if (gaugeBefore) {
+                        gaugeBefore.setAttribute('r', '7.4');
+                        gaugeBefore.setAttribute('fill', '#64748b');
+                    }
+                    gaugeAfter.setAttribute('r', '3.8');
+                    gaugeAfter.setAttribute('stroke', '#0f172a');
+                    gaugeAfter.setAttribute('stroke-width', '1.2');
+                    if (gaugeOverlap) {
+                        gaugeOverlap.hidden = false;
+                        gaugeOverlap.textContent = exact ? 'Sama' : 'Bertumpuk';
+                    }
+                } else {
+                    if (gaugeBefore) {
+                        gaugeBefore.setAttribute('r', '4.5');
+                        gaugeBefore.setAttribute('fill', '#94a3b8');
+                    }
+                    gaugeAfter.setAttribute('r', '5.0');
+                    gaugeAfter.setAttribute('stroke', '#f0f9ff');
+                    gaugeAfter.setAttribute('stroke-width', '1.5');
+                    if (gaugeOverlap) gaugeOverlap.hidden = true;
+                }
             }
         }
     } else {
@@ -553,6 +608,11 @@ function updateWorkEconomyGuide(form, activeFieldName) {
             surplusEl.dataset.surplusTone = 'flat';
         }
         if (gaugeAfter) gaugeAfter.setAttribute('visibility', 'hidden');
+        if (gaugeBefore) {
+            gaugeBefore.setAttribute('r', '4.5');
+            gaugeBefore.setAttribute('fill', '#94a3b8');
+        }
+        if (gaugeOverlap) gaugeOverlap.hidden = true;
     }
 
     const topupUserEl = guide.querySelector('[data-sim-topup-user]');
@@ -1700,6 +1760,7 @@ _DASHBOARD_STYLE = """
   #work-economy-form .work-economy-grid { margin: 0 0 .7rem; gap: .6rem .65rem; }
   #work-economy-form .work-economy-grid label { align-content: space-between; font-size: .82rem; }
   #work-economy-form .work-economy-preview { margin-bottom: .65rem; font-size: .84rem; }
+  .work-economy-preview strong { white-space: nowrap; }
   .economy-gauge-card, .economy-status-strip, .work-economy-guide {
     --guide-bg: #101827; --guide-surface: #1a2538; --guide-line: #3d4d65;
     --guide-ink: #edf3fc; --guide-muted: #b5c3d8; --guide-accent: #b0caff;
@@ -1713,7 +1774,12 @@ _DASHBOARD_STYLE = """
   .economy-gauge-card { padding: .7rem .85rem; display: grid; gap: .4rem; }
   .gauge-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; }
   .gauge-header h4 { margin: 0; font-size: .84rem; color: var(--guide-ink); }
-  .gauge-legend { display: flex; align-items: center; gap: .6rem; font-size: .72rem; color: var(--guide-muted); }
+  .gauge-legend { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; font-size: .72rem; color: var(--guide-muted); }
+  .gauge-overlap-note {
+    padding: .04rem .36rem; border-radius: .35rem;
+    background: var(--guide-surface); border: 1px solid var(--guide-line);
+    color: var(--guide-accent); font-size: .68rem; font-weight: 600; white-space: nowrap;
+  }
   .gauge-dot { display: inline-block; width: .48rem; height: .48rem; border-radius: 50%; margin-right: .22rem; vertical-align: middle; }
   .gauge-dot-before { background: #94a3b8; border: 1.5px solid #e2e8f0; }
   .gauge-dot-after { background: #38bdf8; border: 1.5px solid #f0f9ff; }
@@ -1728,7 +1794,7 @@ _DASHBOARD_STYLE = """
     display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .52rem;
     border-radius: 1rem; font-size: .75rem; font-weight: 600;
     border: 1px solid var(--guide-line); background: var(--guide-surface); color: var(--guide-ink);
-    font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums; max-width: 100%; white-space: nowrap;
   }
   .status-chip svg { width: .85rem; height: .85rem; flex: none; }
   .status-chip[data-chip-tone="danger"] { background: var(--guide-danger-bg); border-color: var(--guide-danger-line); color: var(--guide-danger-ink); }
@@ -1750,6 +1816,7 @@ _DASHBOARD_STYLE = """
   }
   .guide-card-label { font-size: .72rem; color: var(--guide-muted); }
   .guide-kpi-val { display: flex; flex-wrap: wrap; align-items: center; gap: .26rem; font-size: .92rem; font-weight: 700; color: var(--guide-ink); }
+  .guide-kpi-val > span, .guide-kpi-val > strong, .guide-delta, .guide-surplus { white-space: nowrap; }
   .guide-delta { font-size: .74rem; font-weight: 600; color: var(--guide-muted); }
   .guide-delta[data-delta-tone="up"] { color: var(--guide-ok-ink); }
   .guide-delta[data-delta-tone="down"] { color: var(--guide-danger-ink); }
@@ -1765,6 +1832,7 @@ _DASHBOARD_STYLE = """
   }
   .guide-flow-warn svg { width: .72rem; height: .72rem; flex: none; }
   .guide-flow-track { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .32rem; font-size: .79rem; color: var(--guide-ink); }
+  .guide-flow-track > span, .guide-flow-track strong { white-space: nowrap; }
   .guide-flow-track svg { width: .9rem; height: .9rem; flex: none; color: var(--guide-accent); }
   .guide-flow-sub { font-size: .72rem; color: var(--guide-muted); }
   .guide-matrix-card {
@@ -1777,13 +1845,14 @@ _DASHBOARD_STYLE = """
   .guide-matrix { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .76rem; font-variant-numeric: tabular-nums; }
   .guide-matrix th, .guide-matrix td {
     padding: .34rem .26rem; border-bottom: 1px solid var(--guide-line);
-    text-align: left; vertical-align: middle; overflow-wrap: anywhere;
+    text-align: left; vertical-align: middle; overflow-wrap: break-word;
   }
   .guide-matrix thead th { color: var(--guide-muted); font-size: .7rem; font-weight: 600; }
-  .guide-matrix th:nth-child(1), .guide-matrix td:nth-child(1) { width: 31%; }
-  .guide-matrix th:nth-child(2), .guide-matrix td:nth-child(2) { width: 23%; }
-  .guide-matrix th:nth-child(3), .guide-matrix td:nth-child(3) { width: 24%; color: var(--guide-muted); }
-  .guide-matrix th:nth-child(4), .guide-matrix td:nth-child(4) { width: 22%; }
+  .guide-matrix th:nth-child(1), .guide-matrix td:nth-child(1) { width: 28%; }
+  .guide-matrix th:nth-child(2), .guide-matrix td:nth-child(2) { width: 28%; }
+  .guide-matrix th:nth-child(3), .guide-matrix td:nth-child(3) { width: 20%; color: var(--guide-muted); }
+  .guide-matrix th:nth-child(4), .guide-matrix td:nth-child(4) { width: 24%; }
+  .guide-matrix td[data-matrix-current] { white-space: nowrap; overflow-wrap: normal; }
   .guide-matrix tbody tr:last-child td, .guide-matrix tbody tr:last-child th { border-bottom: 0; }
   .guide-matrix tbody tr.is-active { background: #1e314e; }
   .guide-matrix tbody th { color: var(--guide-ink); font-weight: 600; }
@@ -1869,6 +1938,8 @@ _DASHBOARD_STYLE = """
     .dashboard-header .dashboard-shell { grid-template-columns: minmax(0, 1fr); }
     .portal-grid, .freeze-grid { grid-template-columns: minmax(0, 1fr); }
     .guide-kpi-row, .guide-flow-row { grid-template-columns: minmax(0, 1fr); }
+    .guide-matrix { font-size: .72rem; }
+    .guide-matrix th, .guide-matrix td { padding: .3rem .2rem; }
     .account-table th, .account-table td { padding: .53rem .45rem; }
     .account-table th[scope="row"] { width: auto; }
   }
@@ -2789,11 +2860,13 @@ def _economy_svg(kind):
 def _work_economy_param_status(field, value, default_idr, risk_level):
     tight = risk_level != "Rendah"
     if field == "idr_per_coin":
-        if value > default_idr and tight:
-            return "Rawan", "status-risky"
-        if value > default_idr or risk_level in ("Tinggi", "Kritis"):
-            return "Perketat", "status-tighten"
-        return "Ideal", "status-ideal"
+        if value == default_idr:
+            return "Stabil", "status-ideal"
+        if value > default_idr:
+            if risk_level in ("Tinggi", "Kritis"):
+                return "Rawan", "status-risky"
+            return "Waspada", "status-tighten"
+        return "Turun", "status-tighten"
     if field == "cashout_fee_pct":
         if not tight:
             if value == 0:
@@ -2836,16 +2909,24 @@ def _render_work_economy_left_visuals(snapshot):
     if ratio is None:
         marker_vis = ' visibility="hidden"'
         marker_cx = "0.0"
+        before_r, before_fill = "4.5", "#94a3b8"
+        after_r, after_stroke, after_sw = "5.0", "#f0f9ff", "1.5"
+        overlap_hidden = " hidden"
     else:
         marker_vis = ""
         marker_cx = f"{min(max(ratio, 0.0), 125.0) * 2:.1f}"
+        before_r, before_fill = "7.4", "#64748b"
+        after_r, after_stroke, after_sw = "3.8", "#0f172a", "1.2"
+        overlap_hidden = ""
 
     gauge = (
         '<section class="economy-gauge-card" aria-label="Meteran Rasio Cakupan">'
         '<div class="gauge-header"><h4>Meteran Rasio Cakupan</h4>'
         '<div class="gauge-legend">'
         '<span><i class="gauge-dot gauge-dot-before"></i>Sebelum</span>'
-        '<span><i class="gauge-dot gauge-dot-after"></i>Sesudah</span></div></div>'
+        '<span><i class="gauge-dot gauge-dot-after"></i>Sesudah</span>'
+        f'<span class="gauge-overlap-note" data-gauge-overlap{overlap_hidden}>Sama</span>'
+        '</div></div>'
         '<svg class="economy-gauge-svg" viewBox="0 0 250 40" role="img" '
         'aria-label="Meteran zona risiko rasio cakupan 0 hingga 125 persen">'
         '<rect x="0" y="13" width="100" height="12" rx="3" fill="#7f1d1d" opacity=".82"/>'
@@ -2855,8 +2936,8 @@ def _render_work_economy_left_visuals(snapshot):
         '<line x1="100" y1="10" x2="100" y2="28" stroke="#cbd5e1" stroke-width=".9" opacity=".65"/>'
         '<line x1="150" y1="10" x2="150" y2="28" stroke="#cbd5e1" stroke-width=".9" opacity=".65"/>'
         '<line x1="200" y1="10" x2="200" y2="28" stroke="#cbd5e1" stroke-width=".9" opacity=".65"/>'
-        f'<circle data-gauge-before cx="{marker_cx}" cy="19" r="4.5" fill="#94a3b8" stroke="#f8fafc" stroke-width="1.5"{marker_vis}/>'
-        f'<circle data-gauge-after cx="{marker_cx}" cy="19" r="5.5" fill="#38bdf8" stroke="#f0f9ff" stroke-width="1.6"{marker_vis}/>'
+        f'<circle data-gauge-before cx="{marker_cx}" cy="19" r="{before_r}" fill="{before_fill}" stroke="#f8fafc" stroke-width="1.5"{marker_vis}/>'
+        f'<circle data-gauge-after cx="{marker_cx}" cy="19" r="{after_r}" fill="#38bdf8" stroke="{after_stroke}" stroke-width="{after_sw}"{marker_vis}/>'
         '<text x="2" y="38" fill="#94a3b8" font-size="7.2">0%</text>'
         '<text x="93" y="38" fill="#cbd5e1" font-size="7.2">50%</text>'
         '<text x="143" y="38" fill="#cbd5e1" font-size="7.2">75%</text>'
@@ -2996,9 +3077,9 @@ def _render_work_economy_guide(snapshot):
         f'</tr></thead><tbody>{"".join(rows_html)}</tbody></table>'
         '<div class="guide-impact-bar" aria-live="polite">'
         '<strong data-guide-impact-name>Kurs</strong>'
-        '<span>·</span><span>Kas: <b data-guide-impact-kas>↓/↑</b></span>'
-        '<span>·</span><span>Suplai: <b data-guide-impact-supply>=</b></span>'
-        '<span>·</span><span data-guide-impact-note>Naik → windfall &amp; liabilitas ↑</span></div>'
+        '<span>·</span><span><span data-guide-impact-label1>Liabilitas</span>: <b data-guide-impact-val1>=</b></span>'
+        '<span>·</span><span><span data-guide-impact-label2>Cakupan</span>: <b data-guide-impact-val2>=</b></span>'
+        '<span>·</span><span data-guide-impact-note>Tidak ada efek windfall</span></div>'
         '<div class="guide-matrix-head"><small>Saran referensi (bukan aturan wajib)</small></div>'
         '</section></aside>'
     )
