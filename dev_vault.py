@@ -2257,7 +2257,9 @@ def _compute_bank_assets_valuation(
         "fx_breakdown": fx_breakdown,
         "investment_value_idr": inv_total_idr,
         "investment_breakdown": inv_breakdown,
-        "total_transfer_rp": idr_bal + fx_total_idr + inv_total_idr,
+        # Pasca Gelombang 2, pokok FX_CONVERT_OUT dan INVEST_BUY sudah masuk ke treasury
+        # saat transaksi dilakukan, sehingga hanya saldo IDR yang dialihkan saat penutupan akun.
+        "total_transfer_rp": idr_bal,
     }
 
 
@@ -2988,7 +2990,7 @@ def execute_permanent_account_deletion(
         # ── 1. /bank ──
         bank_info = preview["bank"]
         bank_transfer_id = ""
-        bank_transfer_rp = int(bank_info["assets"]["total_transfer_rp"])
+        bank_transfer_rp = max(0, int(bank_info["assets"].get("idr_balance_rp", 0) or 0))
         bank_card_removed = bool(bank_info["has_card"])
         bank_admin_username = str(bank_info["transfer_target_admin"])
         cancelled_intents = 0
@@ -3019,16 +3021,8 @@ def execute_permanent_account_deletion(
                 target_acc["card"] = None
 
             if bank_transfer_rp > 0:
-                assets = bank_info["assets"]
                 bank_transfer_id = f"BTR-DEL-{ts_tag}-{tx_hex}"
-                parts = []
-                if assets["idr_balance_rp"] > 0:
-                    parts.append(f"IDR {_format_rp_simple(assets['idr_balance_rp'])}")
-                if assets["fx_value_idr"] > 0:
-                    parts.append(f"FX {_format_rp_simple(assets['fx_value_idr'])}")
-                if assets["investment_value_idr"] > 0:
-                    parts.append(f"Invest {_format_rp_simple(assets['investment_value_idr'])}")
-                breakdown = " + ".join(parts) or _format_rp_simple(bank_transfer_rp)
+                breakdown = f"IDR {_format_rp_simple(bank_transfer_rp)}"
 
                 treasury = bank_ledger.setdefault("treasury", {"balance_rp": 0, "mutations": [], "totals_by_type": {}})
                 treasury["balance_rp"] = int(treasury.get("balance_rp", 0) or 0) + bank_transfer_rp
