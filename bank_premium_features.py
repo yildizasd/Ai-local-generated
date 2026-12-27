@@ -230,6 +230,11 @@ def compute_financial_analytics(
     deposit_simulation = 0
     work_income = 0
     refund_and_settlement = 0
+    term_deposit_open = 0
+    term_deposit_mature_principal = 0
+    term_deposit_break_early = 0
+    term_deposit_interest = 0
+    term_deposit_penalty = 0
     other_outflow = 0
 
     for m in filtered:
@@ -245,6 +250,12 @@ def compute_financial_analytics(
                 refund_and_settlement += amt
             elif tx_type == "DEPOSIT":
                 deposit_simulation += amt
+            elif tx_type == "TERM_DEPOSIT_MATURE_PRINCIPAL":
+                term_deposit_mature_principal += amt
+            elif tx_type == "TERM_DEPOSIT_BREAK_EARLY":
+                term_deposit_break_early += amt
+            elif tx_type == "TERM_DEPOSIT_INTEREST":
+                term_deposit_interest += amt
             else:
                 work_income += amt
         elif amt < 0:
@@ -263,10 +274,15 @@ def compute_financial_analytics(
                 payment_tax += _extract_payment_tax_from_mutation(m, payment_tax_map)
             elif tx_type == "CASHBACK_REVERSAL":
                 cashback_reversal += val
+            elif tx_type == "TERM_DEPOSIT_OPEN":
+                term_deposit_open += val
+            elif tx_type == "TERM_DEPOSIT_PENALTY":
+                term_deposit_penalty += val
             else:
                 other_outflow += val
 
     deposit_and_work = deposit_simulation + work_income
+    term_deposit_principal_return = term_deposit_mature_principal + term_deposit_break_early
     purchase_principal = max(0, payment_gross - payment_tax)
     total_tax = transfer_tax + payment_tax
     cashback_net = cashback_gross - cashback_reversal
@@ -275,6 +291,8 @@ def compute_financial_analytics(
     outflow_categories = [
         {"key": "transfer", "label": "Transfer Keluar (Pokok)", "amount_rp": transfer_out_principal, "pct": _pct(transfer_out_principal, total_outflow), "color": "transfer"},
         {"key": "purchase", "label": "Pembelian / Langganan (Pokok)", "amount_rp": purchase_principal, "pct": _pct(purchase_principal, total_outflow), "color": "purchase"},
+        {"key": "term_deposit_open", "label": "Penempatan Deposito Berjangka", "amount_rp": term_deposit_open, "pct": _pct(term_deposit_open, total_outflow), "color": "transfer"},
+        {"key": "term_deposit_penalty", "label": "Penalti Pencairan Dini Deposito", "amount_rp": term_deposit_penalty, "pct": _pct(term_deposit_penalty, total_outflow), "color": "tax"},
         {"key": "tax", "label": "Pajak (Transfer + Pembelian)", "amount_rp": total_tax, "pct": _pct(total_tax, total_outflow), "color": "tax"},
         {"key": "admin_fee", "label": "Biaya Admin Transfer", "amount_rp": transfer_admin_fee, "pct": _pct(transfer_admin_fee, total_outflow), "color": "fee"},
         {"key": "bank_service_fees", "label": "Biaya Admin & Layanan Bank", "amount_rp": monthly_admin_fee, "pct": _pct(monthly_admin_fee, total_outflow), "color": "fee"},
@@ -283,6 +301,8 @@ def compute_financial_analytics(
     inflow_categories = [
         {"key": "deposit_simulation", "label": "Deposit Simulasi (Non-Kas Bank)", "amount_rp": deposit_simulation, "pct": _pct(deposit_simulation, total_inflow), "color": "fee"},
         {"key": "work_income", "label": "Pendapatan Kerja", "amount_rp": work_income, "pct": _pct(work_income, total_inflow), "color": "inflow"},
+        {"key": "term_deposit_principal_return", "label": "Pengembalian Pokok Deposito", "amount_rp": term_deposit_principal_return, "pct": _pct(term_deposit_principal_return, total_inflow), "color": "transfer"},
+        {"key": "term_deposit_interest", "label": "Bunga Deposito Berjangka", "amount_rp": term_deposit_interest, "pct": _pct(term_deposit_interest, total_inflow), "color": "cashback"},
         {"key": "transfer_in", "label": "Transfer Masuk", "amount_rp": transfer_in, "pct": _pct(transfer_in, total_inflow), "color": "transfer"},
         {"key": "cashback", "label": "Cashback Diterima (Bruto)", "amount_rp": cashback_gross, "pct": _pct(cashback_gross, total_inflow), "color": "cashback"},
         {"key": "refund_settlement", "label": "Refund & Settlement", "amount_rp": refund_and_settlement, "pct": _pct(refund_and_settlement, total_inflow), "color": "other"},
@@ -327,6 +347,12 @@ def compute_financial_analytics(
         "work_income_rp": work_income,
         "deposit_and_work_rp": deposit_and_work,
         "refund_and_settlement_rp": refund_and_settlement,
+        "term_deposit_open_rp": term_deposit_open,
+        "term_deposit_mature_principal_rp": term_deposit_mature_principal,
+        "term_deposit_break_early_rp": term_deposit_break_early,
+        "term_deposit_principal_return_rp": term_deposit_principal_return,
+        "term_deposit_interest_rp": term_deposit_interest,
+        "term_deposit_penalty_rp": term_deposit_penalty,
         "other_outflow_rp": other_outflow,
         "outflow_categories": outflow_categories,
         "inflow_categories": inflow_categories,
@@ -652,6 +678,11 @@ def compute_monthly_statement(
     monthly_admin_fee = 0
     cashback_gross = 0
     cashback_reversal = 0
+    term_deposit_open = 0
+    term_deposit_mature_principal = 0
+    term_deposit_break_early = 0
+    term_deposit_interest = 0
+    term_deposit_penalty = 0
 
     for m in month_muts:
         amt = int(m.get("amount_rp", 0))
@@ -660,6 +691,12 @@ def compute_monthly_statement(
             total_inflow += amt
             if tx_type == "CASHBACK":
                 cashback_gross += amt
+            elif tx_type == "TERM_DEPOSIT_MATURE_PRINCIPAL":
+                term_deposit_mature_principal += amt
+            elif tx_type == "TERM_DEPOSIT_BREAK_EARLY":
+                term_deposit_break_early += amt
+            elif tx_type == "TERM_DEPOSIT_INTEREST":
+                term_deposit_interest += amt
         elif amt < 0:
             val = abs(amt)
             total_outflow += val
@@ -673,8 +710,13 @@ def compute_monthly_statement(
                 payment_tax += _extract_payment_tax_from_mutation(m, payment_tax_map)
             elif tx_type == "CASHBACK_REVERSAL":
                 cashback_reversal += val
+            elif tx_type == "TERM_DEPOSIT_OPEN":
+                term_deposit_open += val
+            elif tx_type == "TERM_DEPOSIT_PENALTY":
+                term_deposit_penalty += val
 
     total_admin_fee = transfer_admin_fee + monthly_admin_fee
+    term_deposit_principal_return = term_deposit_mature_principal + term_deposit_break_early
     chronological_txs = list(reversed(month_muts))
     return {
         "allowed": True,
@@ -698,6 +740,12 @@ def compute_monthly_statement(
         "cashback_gross_rp": cashback_gross,
         "cashback_reversal_rp": cashback_reversal,
         "total_cashback_rp": cashback_gross - cashback_reversal,
+        "term_deposit_open_rp": term_deposit_open,
+        "term_deposit_mature_principal_rp": term_deposit_mature_principal,
+        "term_deposit_break_early_rp": term_deposit_break_early,
+        "term_deposit_principal_return_rp": term_deposit_principal_return,
+        "term_deposit_interest_rp": term_deposit_interest,
+        "term_deposit_penalty_rp": term_deposit_penalty,
         "closing_balance_rp": closing_bal,
         "transaction_count": len(chronological_txs),
         "transactions": chronological_txs,

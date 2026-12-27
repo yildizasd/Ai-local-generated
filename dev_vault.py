@@ -2213,6 +2213,10 @@ def _compute_bank_assets_valuation(
             "fx_breakdown": {},
             "investment_value_idr": 0,
             "investment_breakdown": {},
+            "term_deposit_open_count": 0,
+            "term_deposit_principal_rp": 0,
+            "term_deposit_expected_interest_rp": 0,
+            "term_deposit_breakdown": [],
             "total_transfer_rp": 0,
         }
 
@@ -2251,13 +2255,45 @@ def _compute_bank_assets_valuation(
             inv_total_idr += market_val
             inv_breakdown[code] = {"units": round(units, 6), "nav_rp": nav_rp, "value_idr": market_val}
 
+    # Deposito berjangka yang masih terbuka (`active` / `matured`) ditampilkan sebagai konteks
+    # baca-saja; pokoknya sudah berada di treasury["balance_rp"] saat TERM_DEPOSIT_OPEN.
+    raw_tds = account.get("term_deposits") if isinstance(account.get("term_deposits"), dict) else {}
+    td_open_count = 0
+    td_principal_rp = 0
+    td_expected_interest_rp = 0
+    td_breakdown: List[dict] = []
+    for dep_id, contract in raw_tds.items():
+        if not isinstance(contract, dict):
+            continue
+        status = str(contract.get("status", "")).strip().lower()
+        if status not in ("active", "matured"):
+            continue
+        principal_rp = max(0, int(contract.get("principal_rp", 0) or 0))
+        expected_interest_rp = max(0, int(contract.get("expected_interest_rp", 0) or 0))
+        td_open_count += 1
+        td_principal_rp += principal_rp
+        td_expected_interest_rp += expected_interest_rp
+        td_breakdown.append({
+            "deposit_id": str(contract.get("deposit_id") or dep_id),
+            "status": status,
+            "principal_rp": principal_rp,
+            "expected_interest_rp": expected_interest_rp,
+            "tenor_days": int(contract.get("tenor_days", 0) or 0),
+            "annual_rate_pct": float(contract.get("annual_rate_pct", 0.0) or 0.0),
+            "maturity_at": str(contract.get("maturity_at") or ""),
+        })
+
     return {
         "idr_balance_rp": idr_bal,
         "fx_value_idr": fx_total_idr,
         "fx_breakdown": fx_breakdown,
         "investment_value_idr": inv_total_idr,
         "investment_breakdown": inv_breakdown,
-        # Pasca Gelombang 2, pokok FX_CONVERT_OUT dan INVEST_BUY sudah masuk ke treasury
+        "term_deposit_open_count": td_open_count,
+        "term_deposit_principal_rp": td_principal_rp,
+        "term_deposit_expected_interest_rp": td_expected_interest_rp,
+        "term_deposit_breakdown": td_breakdown,
+        # Pokok FX_CONVERT_OUT, INVEST_BUY, dan TERM_DEPOSIT_OPEN sudah masuk ke treasury
         # saat transaksi dilakukan, sehingga hanya saldo IDR yang dialihkan saat penutupan akun.
         "total_transfer_rp": idr_bal,
     }
@@ -2795,8 +2831,15 @@ def _inspect_deletion_impact_unlocked(dek64: bytes, username: str) -> Tuple[Opti
     summary_parts = []
     if bank_exists:
         card_note = f", kartu ••••{card.get('last4', '----')}" if card else ""
+        td_note = (
+            f", deposito terbuka: {assets['term_deposit_open_count']} kontrak "
+            f"(pokok {_format_rp_simple(assets['term_deposit_principal_rp'])}, "
+            f"proyeksi bunga {_format_rp_simple(assets['term_deposit_expected_interest_rp'])})"
+            if assets["term_deposit_open_count"] > 0
+            else ""
+        )
         summary_parts.append(
-            f"/bank: {_format_rp_simple(assets['total_transfer_rp'])} -> {bank_admin_username}{card_note}"
+            f"/bank: {_format_rp_simple(assets['total_transfer_rp'])} -> {bank_admin_username}{card_note}{td_note}"
         )
     if work_exists:
         summary_parts.append(
@@ -2825,6 +2868,9 @@ def _inspect_deletion_impact_unlocked(dek64: bytes, username: str) -> Tuple[Opti
             "card_last4": str(card.get("last4", "")) if card else "",
             "card_type": str(card.get("card_type", "STANDARD")).upper() if card else "",
             "assets": assets,
+            "open_term_deposits_count": assets["term_deposit_open_count"],
+            "open_term_deposits_principal_rp": assets["term_deposit_principal_rp"],
+            "open_term_deposits_expected_interest_rp": assets["term_deposit_expected_interest_rp"],
             "pending_intents_count": len(pending_intent_ids),
             "transfer_target_admin": bank_admin_username,
             "is_active_app_merchant": is_active_app_merchant,
@@ -2994,6 +3040,9 @@ def execute_permanent_account_deletion(
         bank_card_removed = bool(bank_info["has_card"])
         bank_admin_username = str(bank_info["transfer_target_admin"])
         cancelled_intents = 0
+        closed_td_ids: List[str] = []
+        closed_td_principal_rp = 0
+        closed_td_interest_rp = 0
 
         if bank_info["exists"]:
             bank_users = ctx["bank_users"]
@@ -3017,8 +3066,49 @@ def execute_permanent_account_deletion(
                 cancelled_intents += 1
 
             target_acc = accounts_map.get(uname)
-            if isinstance(target_acc, dict) and target_acc.get("card") is not None:
-                target_acc["card"] = None
+            if isinstance(target_acc, dict):
+                if target_acc.get("card") is not None:
+                    target_acc["card"] = None
+                raw_tds = target_acc.get("term_deposits")
+                if isinstance(raw_tds, dict):
+                    for dep_id, contract in raw_tds.items():
+                        if not isinstance(contract, dict):
+                            continue
+                        td_status = str(contract.get("status", "")).strip().lower()
+                        if td_status not in ("active", "matured"):
+                            continue
+                        principal_rp = max(0, int(contract.get("principal_rp", 0) or 0))
+                        expected_interest_rp = max(0, int(contract.get("expected_interest_rp", 0) or 0))
+                        contract["status"] = "broken_early"
+                        contract["settled_at"] = now_iso
+                        contract["payout_principal_rp"] = 0
+                        contract["payout_interest_rp"] = 0
+                        contract["penalty_rp"] = 0
+                        contract["closure_reason"] = "ACCOUNT_PERMANENT_DELETE"
+                        contract["closed_by"] = bank_admin_username
+                        closed_td_ids.append(str(contract.get("deposit_id") or dep_id))
+                        closed_td_principal_rp += principal_rp
+                        closed_td_interest_rp += expected_interest_rp
+                    if closed_td_ids:
+                        admin_audit = bank_ledger.setdefault("admin_audit_log", [])
+                        admin_audit.insert(0, {
+                            "id": f"AUD-{ts_tag}-{secrets.token_hex(2).upper()}",
+                            "time": now_iso,
+                            "action": "TERM_DEPOSIT_CLOSED_ON_ACCOUNT_DELETE",
+                            "actor": bank_admin_username,
+                            "target": uname,
+                            "reason": clean_reason,
+                            "closed_count": len(closed_td_ids),
+                            "deposit_ids": list(closed_td_ids),
+                            "released_principal_rp": closed_td_principal_rp,
+                            "released_interest_liability_rp": closed_td_interest_rp,
+                            "summary": (
+                                f"Penutupan {len(closed_td_ids)} kontrak deposito akibat penghapusan akun permanen "
+                                f"`{uname}` (pokok sudah di treasury {_format_rp_simple(closed_td_principal_rp)}, "
+                                f"kewajiban bunga dilepas {_format_rp_simple(closed_td_interest_rp)})."
+                            ),
+                        })
+                        del admin_audit[500:]
 
             if bank_transfer_rp > 0:
                 bank_transfer_id = f"BTR-DEL-{ts_tag}-{tx_hex}"
@@ -3253,6 +3343,10 @@ def execute_permanent_account_deletion(
             "bank_transfer_target": bank_admin_username if bank_info["exists"] else None,
             "bank_card_removed": bank_card_removed,
             "bank_pending_intents_cancelled": cancelled_intents,
+            "bank_term_deposits_closed_count": len(closed_td_ids),
+            "bank_term_deposits_closed_ids": closed_td_ids,
+            "bank_term_deposits_released_principal_rp": closed_td_principal_rp,
+            "bank_term_deposits_released_interest_liability_rp": closed_td_interest_rp,
             "work_transfer_id": work_transfer_id or None,
             "work_transferred_to": work_admin_username if work_info["exists"] else None,
             "work_tasks_transferred": int(work_info["tasks_completed"]) if work_info["exists"] else 0,
@@ -3283,6 +3377,8 @@ def execute_permanent_account_deletion(
         )
         if bank_info["exists"] and bank_transfer_rp > 0:
             msg += f" Dana {_format_rp_simple(bank_transfer_rp)} dialihkan ke Kas Admin `{bank_admin_username}` ({bank_transfer_id})."
+        if closed_td_ids:
+            msg += f" {len(closed_td_ids)} kontrak deposito berjangka ditutup otomatis."
         if work_info["exists"]:
             msg += f" Data /work dialihkan ke `{work_admin_username}` ({work_transfer_id})."
         return True, msg, details
