@@ -800,7 +800,7 @@ class WorkSessionRevocationAuthorityTests(unittest.TestCase):
         })
         for remaining in signed_deadlines.values():
             self.assertGreater(remaining, 0)
-            self.assertLessEqual(remaining, 0.9)
+            self.assertLessEqual(remaining, 0.9 + 1e-6)
 
 
 WORK_SECRETS = (

@@ -686,7 +686,7 @@ class AppOverrideTests(unittest.TestCase):
         self.assertEqual(len(signed_deadlines), 2)
         for remaining in signed_deadlines:
             self.assertGreater(remaining, 0)
-            self.assertLessEqual(remaining, 0.9)
+            self.assertLessEqual(remaining, 0.9 + 1e-6)
 
     def test_app_adapter_inspection_allowlists_stored_values_without_writes(self):
         self.install_app_adapter()

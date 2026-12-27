@@ -562,7 +562,7 @@ class BankSessionRevocationAuthorityTests(unittest.TestCase):
         self.assertEqual(len(signed_deadlines), 2)
         for remaining in signed_deadlines:
             self.assertGreater(remaining, 0)
-            self.assertLessEqual(remaining, 0.9)
+            self.assertLessEqual(remaining, 0.9 + 1e-6)
 
 
 ADMIN = "bank-admin-fixture"

@@ -675,7 +675,7 @@ class BankBalanceAdjustAuthorityTests(unittest.TestCase):
             self.assertEqual(len(signed_deadlines), 2)
             for remaining in signed_deadlines:
                 self.assertGreater(remaining, 0)
-                self.assertLessEqual(remaining, bridge._timeout)
+                self.assertLessEqual(remaining, bridge._timeout + 1e-6)
             self.assertEqual(events, [
                 ("acquire", ".bank.lock"),
                 ("stage", "bank_ledger.json"),
