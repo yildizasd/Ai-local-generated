@@ -14,6 +14,8 @@ import math
 from datetime import date, datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 
+from numeric_input import parse_whole_number
+
 TIER_REGULAR = "regular"
 TIER_PREMIUM = "premium"
 TIER_PRIORITY = "priority"
@@ -41,6 +43,18 @@ MAX_FX_SPREAD_PCT = 10.0
 DEFAULT_INVEST_FEE_PCT = 0.5
 MAX_INVEST_FEE_PCT = 10.0
 
+# Biaya Admin Bulanan & Batas Tunggakan (Pilihan 2B)
+DEFAULT_MONTHLY_ADMIN_FEE_RP: Dict[str, int] = {
+    TIER_REGULAR: 5_000,
+    TIER_PREMIUM: 0,
+    TIER_PRIORITY: 0,
+}
+MAX_MONTHLY_ADMIN_FEE_RP = 10_000_000
+DEFAULT_MAX_ARREARS_MONTHS = 3
+MIN_ARREARS_MONTHS = 0
+MAX_ARREARS_MONTHS = 1_200
+ARREARS_CONFIRM_PHRASE = "SETUJUI BATAS EKSTREM"
+
 DEFAULT_TIER_CONFIG: dict = {
     "premium_min_balance_rp": PREMIUM_MIN_BALANCE_RP,
     "priority_min_balance_rp": PRIORITY_MIN_BALANCE_RP,
@@ -63,7 +77,86 @@ DEFAULT_TIER_CONFIG: dict = {
     },
     "fx_spread_pct": DEFAULT_FX_SPREAD_PCT,
     "invest_fee_pct": DEFAULT_INVEST_FEE_PCT,
+    "monthly_admin_fee_rp": dict(DEFAULT_MONTHLY_ADMIN_FEE_RP),
+    "max_arrears_months": DEFAULT_MAX_ARREARS_MONTHS,
 }
+
+
+def _parse_whole_number_strict(val, label: str) -> Tuple[bool, str, int]:
+    if isinstance(val, bool) or val is None:
+        return False, f"{label} harus berupa angka bulat.", 0
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return False, f"{label} wajib diisi.", 0
+        raw = s
+    else:
+        raw = val
+    try:
+        whole = parse_whole_number(raw)
+    except ValueError:
+        return False, f"{label} harus berupa angka bulat valid.", 0
+    return True, "", int(whole)
+
+
+def get_arrears_risk_level(months: int) -> str:
+    """Klasifikasi zona risiko psikologis untuk batas tunggakan (0–1.200 bulan)."""
+    try:
+        m = int(months)
+    except (TypeError, ValueError):
+        return "invalid"
+    if isinstance(months, bool):
+        return "invalid"
+    if MIN_ARREARS_MONTHS <= m <= 3:
+        return "normal"
+    if 4 <= m <= 12:
+        return "warn"
+    if 13 <= m <= 60:
+        return "danger"
+    if 61 <= m <= MAX_ARREARS_MONTHS:
+        return "critical"
+    return "invalid"
+
+
+def validate_monthly_admin_fee_fields(
+    regular_fee_rp,
+    premium_fee_rp,
+    priority_fee_rp,
+    max_arrears_months,
+) -> Tuple[bool, str, dict, int]:
+    """Validasi fail-closed tarif biaya admin bulanan per tier dan batas tunggakan."""
+    fee_map: Dict[str, int] = {}
+    inputs = (
+        (TIER_REGULAR, "Regular", regular_fee_rp),
+        (TIER_PREMIUM, "Premium", premium_fee_rp),
+        (TIER_PRIORITY, "Priority", priority_fee_rp),
+    )
+    for tid, lbl, raw_val in inputs:
+        ok, err, mv = _parse_whole_number_strict(raw_val, f"Biaya admin bulanan {lbl}")
+        if not ok:
+            return False, err, {}, 0
+        if mv < 0:
+            return False, f"Biaya admin bulanan {lbl} tidak boleh negatif (minimal Rp 0).", {}, 0
+        if mv > MAX_MONTHLY_ADMIN_FEE_RP:
+            return (
+                False,
+                f"Biaya admin bulanan {lbl} melebihi batas aman Rp {MAX_MONTHLY_ADMIN_FEE_RP:,}".replace(",", ".") + ".",
+                {},
+                0,
+            )
+        fee_map[tid] = mv
+
+    ok, err, ma = _parse_whole_number_strict(max_arrears_months, "Batas maksimal tunggakan (bulan)")
+    if not ok:
+        return False, err, {}, 0
+    if not (MIN_ARREARS_MONTHS <= ma <= MAX_ARREARS_MONTHS):
+        return (
+            False,
+            f"Batas maksimal tunggakan harus di antara {MIN_ARREARS_MONTHS} dan {MAX_ARREARS_MONTHS:,}".replace(",", ".") + " bulan.",
+            {},
+            0,
+        )
+    return True, "", fee_map, ma
 
 
 def _parse_strict_int(val, label: str) -> Tuple[bool, str, int]:
@@ -164,6 +257,19 @@ def sanitize_tier_config(raw: Optional[dict]) -> dict:
         if ok and 0.0 <= iv <= MAX_INVEST_FEE_PCT:
             cfg["invest_fee_pct"] = round(iv, 2)
 
+    raw_mfee = raw.get("monthly_admin_fee_rp")
+    if isinstance(raw_mfee, dict):
+        for tid in (TIER_REGULAR, TIER_PREMIUM, TIER_PRIORITY):
+            if tid in raw_mfee:
+                ok, _, mv = _parse_whole_number_strict(raw_mfee.get(tid), f"Biaya admin bulanan {tid}")
+                if ok and 0 <= mv <= MAX_MONTHLY_ADMIN_FEE_RP:
+                    cfg["monthly_admin_fee_rp"][tid] = mv
+
+    if "max_arrears_months" in raw:
+        ok, _, ma = _parse_whole_number_strict(raw.get("max_arrears_months"), "Batas maksimal tunggakan (bulan)")
+        if ok and MIN_ARREARS_MONTHS <= ma <= MAX_ARREARS_MONTHS:
+            cfg["max_arrears_months"] = ma
+
     return cfg
 
 
@@ -244,6 +350,38 @@ def validate_tier_config(raw: dict) -> Tuple[bool, str, dict]:
             return False, f"Biaya transaksi investasi harus di antara 0% dan {MAX_INVEST_FEE_PCT:g}%.", {}
         invest_fee_pct = round(iv, 2)
 
+    monthly_admin_fee_rp = dict(DEFAULT_MONTHLY_ADMIN_FEE_RP)
+    if "monthly_admin_fee_rp" in raw:
+        raw_mfee = raw.get("monthly_admin_fee_rp")
+        if not isinstance(raw_mfee, dict):
+            return False, "Data biaya admin bulanan per tier tidak valid.", {}
+        for tid, lbl in ((TIER_REGULAR, "Regular"), (TIER_PREMIUM, "Premium"), (TIER_PRIORITY, "Priority")):
+            ok, err, mv = _parse_whole_number_strict(raw_mfee.get(tid), f"Biaya admin bulanan {lbl}")
+            if not ok:
+                return False, err, {}
+            if mv < 0:
+                return False, f"Biaya admin bulanan {lbl} tidak boleh negatif (minimal Rp 0).", {}
+            if mv > MAX_MONTHLY_ADMIN_FEE_RP:
+                return (
+                    False,
+                    f"Biaya admin bulanan {lbl} melebihi batas aman Rp {MAX_MONTHLY_ADMIN_FEE_RP:,}".replace(",", ".") + ".",
+                    {},
+                )
+            monthly_admin_fee_rp[tid] = mv
+
+    max_arrears_months = DEFAULT_MAX_ARREARS_MONTHS
+    if "max_arrears_months" in raw:
+        ok, err, ma = _parse_whole_number_strict(raw.get("max_arrears_months"), "Batas maksimal tunggakan (bulan)")
+        if not ok:
+            return False, err, {}
+        if not (MIN_ARREARS_MONTHS <= ma <= MAX_ARREARS_MONTHS):
+            return (
+                False,
+                f"Batas maksimal tunggakan harus di antara {MIN_ARREARS_MONTHS} dan {MAX_ARREARS_MONTHS:,}".replace(",", ".") + " bulan.",
+                {},
+            )
+        max_arrears_months = ma
+
     return True, "", {
         "premium_min_balance_rp": prem,
         "priority_min_balance_rp": prio,
@@ -253,6 +391,8 @@ def validate_tier_config(raw: dict) -> Tuple[bool, str, dict]:
         "fx_rates_idr": fx_rates,
         "fx_spread_pct": fx_spread_pct,
         "invest_fee_pct": invest_fee_pct,
+        "monthly_admin_fee_rp": monthly_admin_fee_rp,
+        "max_arrears_months": max_arrears_months,
     }
 
 TIER_DEFINITIONS: Dict[str, dict] = {

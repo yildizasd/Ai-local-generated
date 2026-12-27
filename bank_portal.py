@@ -16,15 +16,22 @@ import gradio as gr
 from bank_benefits_engine import has_feature_access
 from bank_admin_features import (
     AUDIT_HEADERS,
+    MONTHLY_FEE_PREVIEW_HEADERS,
     OVERRIDE_LOG_HEADERS,
     OVERRIDE_MODE_CHOICES,
     TIER_CHOICES,
     format_audit_rows,
+    format_monthly_fee_preview_rows,
     format_override_log_rows,
     format_tier_cell,
     render_admin_market_monitor_html,
     render_admin_tier_overview_html,
+    render_arrears_friction_html,
+    render_arrears_simulation_table_html,
     render_audit_totals_md,
+    render_monthly_fee_impact_html,
+    render_monthly_fee_preview_html,
+    render_monthly_fee_summary_md,
     render_tier_config_summary_md,
 )
 from bank_premium_features import (
@@ -60,12 +67,24 @@ from bank_priority_features import (
     get_wealth_dashboard_report,
     trade_investment,
 )
-from bank_tier_engine import DEFAULT_FX_SPREAD_PCT, DEFAULT_INVEST_FEE_PCT, DEFAULT_TIER_CONFIG
+from bank_tier_engine import (
+    ARREARS_CONFIRM_PHRASE,
+    DEFAULT_FX_SPREAD_PCT,
+    DEFAULT_INVEST_FEE_PCT,
+    DEFAULT_MAX_ARREARS_MONTHS,
+    DEFAULT_MONTHLY_ADMIN_FEE_RP,
+    DEFAULT_TIER_CONFIG,
+    MAX_ARREARS_MONTHS,
+    MAX_MONTHLY_ADMIN_FEE_RP,
+    MIN_ARREARS_MONTHS,
+    get_arrears_risk_level,
+)
 from bank_service import (
     MAX_TRANSFER_PER_TX,
     attach_bank_session_to_vault,
     create_demo_card,
     deposit_wallet,
+    execute_monthly_admin_fee,
     format_rupiah,
     get_admin_transaction_audit,
     get_bank_browser_state_secret,
@@ -73,6 +92,7 @@ from bank_service import (
     get_bank_settings,
     get_bank_snapshot,
     get_bank_treasury_report,
+    get_monthly_admin_fee_stats,
     get_revealed_card_details,
     get_tier_config,
     has_bank_admin,
@@ -85,6 +105,7 @@ from bank_service import (
     logout_bank_user,
     logout_bank_vault_account,
     override_customer_tier,
+    preview_monthly_admin_fee,
     preview_transfer_quote,
     push_test_otp,
     register_bank_customer,
@@ -97,6 +118,7 @@ from bank_service import (
     switch_bank_vault_account,
     transfer_between_users,
     update_bank_settings,
+    update_monthly_admin_fee_config,
     update_tier_config,
 )
 from numeric_input import parse_whole_number
@@ -629,6 +651,7 @@ def _render_treasury_summary_md(treasury: dict) -> str:
         f"**Saldo Kas Bank (Treasury):** **{format_rupiah(treasury.get('balance_rp', 0))}**\n\n"
         f"- Total Pajak Langganan (Ditanggung Pembeli): **{format_rupiah(treasury.get('subscription_tax_total_rp', 0))}**\n"
         f"- Total Biaya Admin Transfer P2P: **{format_rupiah(treasury.get('transfer_fee_total_rp', 0))}**\n"
+        f"- Total Biaya Admin Bulanan: **{format_rupiah(treasury.get('monthly_admin_fee_total_rp', 0))}**\n"
         f"- Total Pajak Transfer P2P: **{format_rupiah(treasury.get('transfer_tax_total_rp', 0))}**\n"
         f"- Total Potongan Fee Cashout Shop: **{format_rupiah(treasury.get('shop_cashout_fee_total_rp', 0))}**\n"
         f"- Total Spread Top-up Shop: **{format_rupiah(treasury.get('shop_topup_spread_total_rp', 0))}**\n"
@@ -766,6 +789,7 @@ def _render_analytics_html(report: dict | None) -> str:
     tax_trf = int(report.get("transfer_tax_rp", 0))
     tax_pay = int(report.get("payment_tax_rp", 0))
     fee_total = int(report.get("transfer_admin_fee_rp", 0))
+    svc_fee_total = int(report.get("monthly_admin_fee_rp", 0))
     cb_net = int(report.get("cashback_net_rp", 0))
     cf_max = max(1, inflow, outflow)
     in_pct = round((inflow / cf_max) * 100.0, 1)
@@ -842,7 +866,9 @@ def _render_analytics_html(report: dict | None) -> str:
         (Pajak Transfer: <strong>{html.escape(format_rupiah(tax_trf))}</strong> &bull;
         Pajak Pembelian/Langganan: <strong>{html.escape(format_rupiah(tax_pay))}</strong>)
         &mdash; <em>terpisah sepenuhnya dari</em> Total Biaya Admin Transfer:
-        <strong>{html.escape(format_rupiah(fee_total))}</strong>.
+        <strong>{html.escape(format_rupiah(fee_total))}</strong>
+        &bull; Biaya Admin &amp; Layanan Bank:
+        <strong>{html.escape(format_rupiah(svc_fee_total))}</strong>.
     </div>
     <div class="cb-chart-box" style="margin-bottom:12px;">
         <div class="cb-chart-title">Perbandingan Arus Kas (Pemasukan vs Pengeluaran)</div>
@@ -862,6 +888,7 @@ def _render_analytics_html(report: dict | None) -> str:
         </div>
         <div class="cb-chart-box">
             <div class="cb-chart-title">Distribusi Pemasukan per Kategori</div>
+            <div class="cb-analytics-sub" style="margin-bottom:8px;">Catatan: mutasi <code>DEPOSIT</code> bersifat simulasi (tidak mengurangi Kas Bank) dan dipisahkan dari pendapatan kerja.</div>
             {"".join(in_bars)}
         </div>
     </div>
@@ -873,7 +900,8 @@ def _format_analytics_table_rows(report: dict | None) -> list:
     if not isinstance(report, dict) or not report.get("allowed"):
         return []
     return [
-        ["Pemasukan", "Deposit & Pendapatan Kerja", format_rupiah(report["deposit_and_work_rp"]), "Termasuk gaji, misi & slot"],
+        ["Pemasukan", "Deposit Simulasi", format_rupiah(report.get("deposit_simulation_rp", 0)), "DEPOSIT (Mode Simulasi — tidak mengurangi Kas Bank)"],
+        ["Pemasukan", "Pendapatan Kerja", format_rupiah(report.get("work_income_rp", 0)), "Gaji, misi, cashout Shop & pemasukan kerja lainnya"],
         ["Pemasukan", "Transfer Masuk", format_rupiah(report["transfer_in_rp"]), "TRANSFER_IN"],
         ["Pemasukan", "Cashback Diterima (Bruto)", format_rupiah(report["cashback_gross_rp"]), "Benefit tier pembelian/langganan"],
         ["Pemasukan", "Refund & Settlement", format_rupiah(report["refund_and_settlement_rp"]), "REFUND / SETTLEMENT"],
@@ -882,6 +910,7 @@ def _format_analytics_table_rows(report: dict | None) -> list:
         ["Pengeluaran", "Pajak Transfer", format_rupiah(report["transfer_tax_rp"]), "PAJAK_TRANSFER (terpisah)"],
         ["Pengeluaran", "Pajak Pembelian / Langganan", format_rupiah(report["payment_tax_rp"]), "Porsi pajak PAYMENT (terpisah)"],
         ["Pengeluaran", "Biaya Admin Transfer", format_rupiah(report["transfer_admin_fee_rp"]), "BIAYA_TRANSFER (terpisah dari pajak)"],
+        ["Pengeluaran", "Biaya Admin & Layanan Bank", format_rupiah(report.get("monthly_admin_fee_rp", 0)), "MONTHLY_ADMIN_FEE (terpisah dari Deposit & pendapatan kerja)"],
         ["Pengeluaran", "Lainnya & Reversal Cashback", format_rupiah(report["other_outflow_rp"] + report["cashback_reversal_rp"]), "SLOT_BET / CASHBACK_REVERSAL"],
     ]
 
@@ -2529,6 +2558,8 @@ def handle_tier_config_save(
         "fx_rates_idr": {"USD": fx_usd, "SGD": fx_sgd, "EUR": fx_eur, "JPY": fx_jpy},
         "fx_spread_pct": cur_cfg.get("fx_spread_pct", DEFAULT_FX_SPREAD_PCT),
         "invest_fee_pct": cur_cfg.get("invest_fee_pct", DEFAULT_INVEST_FEE_PCT),
+        "monthly_admin_fee_rp": dict(cur_cfg.get("monthly_admin_fee_rp", DEFAULT_MONTHLY_ADMIN_FEE_RP)),
+        "max_arrears_months": int(cur_cfg.get("max_arrears_months", DEFAULT_MAX_ARREARS_MONTHS)),
     }
     ok, msg, saved = update_tier_config(session_token, raw_cfg)
     if ok:
@@ -2559,6 +2590,192 @@ def handle_tier_config_reset(session_token: str):
         gr.update(choices=_fx_dropdown_choices(saved)),
         admin_stats_html,
         acc_rows,
+    )
+
+
+def _monthly_fee_confirm_updates(max_arrears_raw, confirm_checked: bool = False, confirm_phrase: str = ""):
+    try:
+        m = parse_whole_number(str(max_arrears_raw).strip() if isinstance(max_arrears_raw, str) else max_arrears_raw) if max_arrears_raw not in (None, "") and not isinstance(max_arrears_raw, bool) else None
+    except ValueError:
+        m = None
+    level = get_arrears_risk_level(m) if m is not None else "invalid"
+    if level == "normal":
+        return (
+            gr.update(visible=False, value=False),
+            gr.update(visible=False, value=""),
+            gr.update(interactive=True),
+        )
+    if level in ("warn", "danger"):
+        return (
+            gr.update(visible=True),
+            gr.update(visible=False, value=""),
+            gr.update(interactive=bool(confirm_checked)),
+        )
+    if level == "critical":
+        phrase_ok = str(confirm_phrase or "").strip() == ARREARS_CONFIRM_PHRASE
+        return (
+            gr.update(visible=False, value=False),
+            gr.update(visible=True),
+            gr.update(interactive=phrase_ok),
+        )
+    return (
+        gr.update(visible=False, value=False),
+        gr.update(visible=False, value=""),
+        gr.update(interactive=False),
+    )
+
+
+def handle_monthly_fee_tab_load(session_token: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        gr.Warning(res_s)
+        return (gr.update(),) * 12
+    stats = get_monthly_admin_fee_stats(session_token)
+    cfg = stats["tier_config"]
+    mf = cfg.get("monthly_admin_fee_rp", DEFAULT_MONTHLY_ADMIN_FEE_RP)
+    reg_v = int(mf.get("regular", DEFAULT_MONTHLY_ADMIN_FEE_RP["regular"]))
+    prem_v = int(mf.get("premium", DEFAULT_MONTHLY_ADMIN_FEE_RP["premium"]))
+    prio_v = int(mf.get("priority", DEFAULT_MONTHLY_ADMIN_FEE_RP["priority"]))
+    max_arr = int(cfg.get("max_arrears_months", DEFAULT_MAX_ARREARS_MONTHS))
+    cb_u, ph_u, btn_u = _monthly_fee_confirm_updates(max_arr, False, "")
+    return (
+        render_monthly_fee_summary_md(cfg, stats),
+        reg_v,
+        prem_v,
+        prio_v,
+        render_monthly_fee_impact_html(reg_v, prem_v, prio_v, stats),
+        max_arr,
+        render_arrears_friction_html(max_arr),
+        render_arrears_simulation_table_html(reg_v, max_arr),
+        cb_u,
+        ph_u,
+        btn_u,
+        datetime.now().strftime("%Y-%m"),
+    )
+
+
+def handle_monthly_fee_live_change(
+    session_token: str,
+    reg_fee,
+    prem_fee,
+    prio_fee,
+    max_arrears,
+    confirm_cb,
+    confirm_phrase,
+):
+    stats = None
+    ok_s, user_s = _safe_bank_session(session_token)
+    if ok_s and isinstance(user_s, dict) and user_s.get("role") == "bank_admin":
+        try:
+            stats = get_monthly_admin_fee_stats(session_token)
+        except Exception:
+            stats = None
+    cb_u, ph_u, btn_u = _monthly_fee_confirm_updates(max_arrears, bool(confirm_cb), str(confirm_phrase or ""))
+    return (
+        render_monthly_fee_impact_html(reg_fee, prem_fee, prio_fee, stats),
+        render_arrears_friction_html(max_arrears),
+        render_arrears_simulation_table_html(reg_fee, max_arrears),
+        cb_u,
+        ph_u,
+        btn_u,
+    )
+
+
+def handle_monthly_fee_config_save(
+    session_token: str,
+    reg_fee,
+    prem_fee,
+    prio_fee,
+    max_arrears,
+    confirm_cb,
+    confirm_phrase,
+):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 9
+    ok, msg, saved = update_monthly_admin_fee_config(
+        session_token,
+        reg_fee,
+        prem_fee,
+        prio_fee,
+        max_arrears,
+        confirm_checked=bool(confirm_cb),
+        confirm_phrase=str(confirm_phrase or ""),
+    )
+    if ok:
+        gr.Info("Konfigurasi Biaya Admin Bulanan disimpan.")
+    else:
+        gr.Warning(msg)
+    stats = get_monthly_admin_fee_stats(session_token)
+    mf = saved.get("monthly_admin_fee_rp", DEFAULT_MONTHLY_ADMIN_FEE_RP)
+    s_reg = int(mf.get("regular", DEFAULT_MONTHLY_ADMIN_FEE_RP["regular"]))
+    s_prem = int(mf.get("premium", DEFAULT_MONTHLY_ADMIN_FEE_RP["premium"]))
+    s_prio = int(mf.get("priority", DEFAULT_MONTHLY_ADMIN_FEE_RP["priority"]))
+    s_max = int(saved.get("max_arrears_months", DEFAULT_MAX_ARREARS_MONTHS))
+    cb_u, ph_u, btn_u = _monthly_fee_confirm_updates(s_max, False, "")
+    admin_stats_html = _render_admin_stats_html(get_bank_treasury_report(session_token))
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        render_monthly_fee_summary_md(saved, stats),
+        render_monthly_fee_impact_html(s_reg, s_prem, s_prio, stats),
+        render_arrears_friction_html(s_max),
+        render_arrears_simulation_table_html(s_reg, s_max),
+        cb_u,
+        ph_u,
+        btn_u,
+        render_tier_config_summary_md(saved),
+        admin_stats_html,
+    )
+
+
+def handle_monthly_fee_preview(session_token: str, period: str):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return _bank_session_expired_toast(res_s), "", []
+    ok, msg, report = preview_monthly_admin_fee(session_token, period)
+    if not ok:
+        gr.Warning(msg)
+        return format_status_html(f"**Gagal:** {msg}"), "", []
+    return (
+        format_status_html(msg),
+        render_monthly_fee_preview_html(report),
+        format_monthly_fee_preview_rows(report),
+    )
+
+
+def handle_monthly_fee_execute(session_token: str, period: str, treasury_kw: str = ""):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 7
+    ok, msg, report = execute_monthly_admin_fee(session_token, period)
+    if ok:
+        gr.Info(f"Biaya Admin Bulanan periode {report.get('period', period)} selesai diproses.")
+    else:
+        gr.Warning(msg)
+        return (
+            format_status_html(f"**Gagal:** {msg}"),
+            "",
+            [],
+            gr.update(),
+            gr.update(),
+            gr.update(),
+            gr.update(),
+            gr.update(),
+        )
+    stats = get_monthly_admin_fee_stats(session_token)
+    admin_stats_html, acc_rows, _target_dd, treasury_md, treasury_rows, *_ = _build_authority_view(
+        session_token, treasury_keyword=treasury_kw
+    )
+    return (
+        format_status_html(f"**Berhasil:** {msg}"),
+        render_monthly_fee_preview_html(report),
+        format_monthly_fee_preview_rows(report),
+        render_monthly_fee_summary_md(stats["tier_config"], stats),
+        admin_stats_html,
+        acc_rows,
+        treasury_md,
+        treasury_rows,
     )
 
 
@@ -2979,9 +3196,16 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                                 "### Deposit Saldo Simulasi\n"
                                 "Tambahkan dana simulasi langsung ke rekening virtual Anda untuk menguji transfer antar nasabah maupun pembayaran langganan."
                             )
+                            gr.HTML(
+                                '<div class="cb-split-callout" style="margin:6px 0 10px 0;">'
+                                '<strong>Mode Simulasi &mdash; Tidak Mengurangi Kas Bank (<code>treasury</code>):</strong> '
+                                'Fitur ini mencetak saldo uji coba secara terpisah dari transaksi <em>double-entry</em> '
+                                'dan dicatat sebagai <code>DEPOSIT</code> (bukan pendapatan kerja).'
+                                '</div>'
+                            )
                             with gr.Row():
                                 deposit_amount_input = gr.Number(value=50_000, minimum=1, label="Nominal Deposit (Rp)", min_width=220)
-                                deposit_note_input = gr.Textbox(label="Catatan Transaksi (Opsional)", placeholder="Contoh: Top up simulasi", min_width=260)
+                                deposit_note_input = gr.Textbox(label="Catatan Transaksi (Opsional)", placeholder="Contoh: Top up simulasi (tidak mempengaruhi Kas Bank)", min_width=260)
                             with gr.Row():
                                 deposit_preset_25k_btn = gr.Button("Set Rp 25.000", variant="secondary")
                                 deposit_preset_50k_btn = gr.Button("Set Rp 50.000", variant="secondary")
@@ -3244,7 +3468,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             auth_treasury_md = gr.Markdown("")
                             auth_treasury_search = gr.Textbox(
                                 label="Filter Keterangan, Tipe, atau Tanggal Mutasi Kas",
-                                placeholder="Contoh: PAJAK_LANGGANAN, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE...",
+                                placeholder="Contoh: PAJAK_LANGGANAN, MONTHLY_ADMIN_FEE, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE...",
                             )
                             treasury_empty_html = gr.HTML("")
                             auth_treasury_table = gr.Dataframe(
@@ -3451,6 +3675,104 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             cfg_save_btn = gr.Button("Simpan Konfigurasi Tier", variant="primary")
                             cfg_reset_btn = gr.Button("Reset ke Default", variant="stop", interactive=False)
                         cfg_status_md = gr.HTML("")
+
+                    # TAB ADMIN 6 (Pilihan 2B): BIAYA ADMIN BULANAN (di luar AUTH_OUTPUT_COUNT = 71)
+                    with gr.TabItem("Biaya Admin Bulanan") as admin_monthly_fee_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            with gr.Row():
+                                gr.Markdown("### Biaya Admin Bulanan & Manajemen Tunggakan", scale=3)
+                                mfee_reload_btn = gr.Button("Muat Ulang", variant="secondary", scale=0)
+                            mfee_summary_md = gr.Markdown(render_monthly_fee_summary_md(DEFAULT_TIER_CONFIG))
+
+                        with gr.Accordion("Tarif Biaya Admin Bulanan per Tier (Rp)", open=True):
+                            gr.Markdown(
+                                "Referensi tarif ideal: **Regular: Rp 0–15.000** &bull; **Premium: Rp 0–5.000** &bull; **Priority: Rp 0**. "
+                                "Perubahan bersifat *forward-only* dan tercatat di log audit."
+                            )
+                            with gr.Row():
+                                mfee_reg_input = gr.Number(
+                                    value=DEFAULT_MONTHLY_ADMIN_FEE_RP["regular"],
+                                    minimum=0,
+                                    maximum=MAX_MONTHLY_ADMIN_FEE_RP,
+                                    precision=0,
+                                    label="Tarif Regular (Rp / bulan)",
+                                )
+                                mfee_prem_input = gr.Number(
+                                    value=DEFAULT_MONTHLY_ADMIN_FEE_RP["premium"],
+                                    minimum=0,
+                                    maximum=MAX_MONTHLY_ADMIN_FEE_RP,
+                                    precision=0,
+                                    label="Tarif Premium (Rp / bulan)",
+                                )
+                                mfee_prio_input = gr.Number(
+                                    value=DEFAULT_MONTHLY_ADMIN_FEE_RP["priority"],
+                                    minimum=0,
+                                    maximum=MAX_MONTHLY_ADMIN_FEE_RP,
+                                    precision=0,
+                                    label="Tarif Priority (Rp / bulan)",
+                                )
+                            mfee_impact_html = gr.HTML(
+                                render_monthly_fee_impact_html(
+                                    DEFAULT_MONTHLY_ADMIN_FEE_RP["regular"],
+                                    DEFAULT_MONTHLY_ADMIN_FEE_RP["premium"],
+                                    DEFAULT_MONTHLY_ADMIN_FEE_RP["priority"],
+                                )
+                            )
+
+                        with gr.Accordion("Batas Tunggakan (0–1.200 Bulan) & Simulasi Dampak Live", open=True):
+                            mfee_max_arrears_input = gr.Number(
+                                value=DEFAULT_MAX_ARREARS_MONTHS,
+                                minimum=MIN_ARREARS_MONTHS,
+                                maximum=MAX_ARREARS_MONTHS,
+                                precision=0,
+                                label="Batas Maksimal Tunggakan (bulan, rentang keras 0–1.200 / 100 tahun)",
+                            )
+                            mfee_friction_html = gr.HTML(render_arrears_friction_html(DEFAULT_MAX_ARREARS_MONTHS))
+                            mfee_sim_table_html = gr.HTML(
+                                render_arrears_simulation_table_html(
+                                    DEFAULT_MONTHLY_ADMIN_FEE_RP["regular"],
+                                    DEFAULT_MAX_ARREARS_MONTHS,
+                                )
+                            )
+                            mfee_confirm_cb = gr.Checkbox(
+                                value=False,
+                                visible=False,
+                                label="Saya memahami risiko batas tunggakan tinggi (4–60 bulan) terhadap nasabah pasif",
+                                elem_classes=["ci-confirm-check"],
+                            )
+                            mfee_confirm_phrase_input = gr.Textbox(
+                                value="",
+                                visible=False,
+                                label=f"Ketik frasa konfirmasi eksak untuk batas > 60 bulan: {ARREARS_CONFIRM_PHRASE}",
+                                placeholder=ARREARS_CONFIRM_PHRASE,
+                            )
+                            mfee_save_btn = gr.Button("Simpan Tarif & Batas Tunggakan", variant="primary")
+                            mfee_cfg_status_md = gr.HTML("")
+
+                        with gr.Accordion("Pratinjau & Eksekusi Periode (YYYY-MM)", open=True):
+                            gr.Markdown(
+                                "Eksekusi bersifat **eksplisit manual oleh Admin Bank** (tanpa cron/polling latar dan tanpa efek samping saat nasabah login). "
+                                "Idempoten per nasabah dan periode `YYYY-MM`."
+                            )
+                            with gr.Row():
+                                mfee_period_input = gr.Textbox(
+                                    value=datetime.now().strftime("%Y-%m"),
+                                    label="Periode Penagihan (YYYY-MM)",
+                                    placeholder="2026-12",
+                                    scale=1,
+                                )
+                                mfee_preview_btn = gr.Button("Pratinjau Biaya Admin", variant="secondary", scale=0)
+                                mfee_execute_btn = gr.Button("Jalankan Biaya Admin Periode", variant="stop", scale=0)
+                            mfee_run_status_md = gr.HTML("")
+                            mfee_preview_summary_html = gr.HTML("")
+                            mfee_preview_table = gr.Dataframe(
+                                headers=MONTHLY_FEE_PREVIEW_HEADERS,
+                                datatype=["str"] * len(MONTHLY_FEE_PREVIEW_HEADERS),
+                                interactive=False,
+                                label="Hasil Pratinjau / Eksekusi Biaya Admin Bulanan",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
 
     # ═══════════════════════════════════════════════════════════
     #  EVENT HANDLERS
@@ -4402,4 +4724,94 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
         _cfg_base_outputs + [bank_admin_stats_html, auth_accounts_table],
         idle_label="Reset ke Default",
         confirm_cb=cfg_reset_confirm_cb,
+    )
+
+    # Wiring Pilihan 2B: Biaya Admin Bulanan (komponen mandiri, tidak mengubah AUTH_OUTPUT_COUNT = 71)
+    _mfee_load_outputs = [
+        mfee_summary_md,
+        mfee_reg_input,
+        mfee_prem_input,
+        mfee_prio_input,
+        mfee_impact_html,
+        mfee_max_arrears_input,
+        mfee_friction_html,
+        mfee_sim_table_html,
+        mfee_confirm_cb,
+        mfee_confirm_phrase_input,
+        mfee_save_btn,
+        mfee_period_input,
+    ]
+    _mfee_live_inputs = [
+        bank_session_state,
+        mfee_reg_input,
+        mfee_prem_input,
+        mfee_prio_input,
+        mfee_max_arrears_input,
+        mfee_confirm_cb,
+        mfee_confirm_phrase_input,
+    ]
+    _mfee_live_outputs = [
+        mfee_impact_html,
+        mfee_friction_html,
+        mfee_sim_table_html,
+        mfee_confirm_cb,
+        mfee_confirm_phrase_input,
+        mfee_save_btn,
+    ]
+    admin_monthly_fee_tab.select(
+        fn=handle_monthly_fee_tab_load, inputs=[bank_session_state], outputs=_mfee_load_outputs,
+    )
+    mfee_reload_btn.click(
+        fn=handle_monthly_fee_tab_load, inputs=[bank_session_state], outputs=_mfee_load_outputs,
+    )
+    for _mfee_inp in (
+        mfee_reg_input,
+        mfee_prem_input,
+        mfee_prio_input,
+        mfee_max_arrears_input,
+        mfee_confirm_cb,
+        mfee_confirm_phrase_input,
+    ):
+        _mfee_inp.change(
+            fn=handle_monthly_fee_live_change,
+            inputs=_mfee_live_inputs,
+            outputs=_mfee_live_outputs,
+            show_progress="hidden",
+        )
+    mfee_save_btn.click(
+        fn=handle_monthly_fee_config_save,
+        inputs=_mfee_live_inputs,
+        outputs=[
+            mfee_cfg_status_md,
+            mfee_summary_md,
+            mfee_impact_html,
+            mfee_friction_html,
+            mfee_sim_table_html,
+            mfee_confirm_cb,
+            mfee_confirm_phrase_input,
+            mfee_save_btn,
+            cfg_summary_md,
+            bank_admin_stats_html,
+        ],
+    )
+    mfee_preview_btn.click(
+        fn=handle_monthly_fee_preview,
+        inputs=[bank_session_state, mfee_period_input],
+        outputs=[mfee_run_status_md, mfee_preview_summary_html, mfee_preview_table],
+    )
+    _wire_bank_locked(
+        mfee_execute_btn,
+        handle_monthly_fee_execute,
+        [bank_session_state, mfee_period_input, auth_treasury_search],
+        [
+            mfee_run_status_md,
+            mfee_preview_summary_html,
+            mfee_preview_table,
+            mfee_summary_md,
+            bank_admin_stats_html,
+            auth_accounts_table,
+            auth_treasury_md,
+            auth_treasury_table,
+        ],
+        idle_label="Jalankan Biaya Admin Periode",
     )

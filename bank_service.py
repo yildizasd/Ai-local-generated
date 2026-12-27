@@ -12,6 +12,7 @@ Catatan isolasi:
   - .billing_card_key
 """
 import calendar
+import copy
 import hashlib
 import hmac
 import json
@@ -35,14 +36,22 @@ from bank_benefits_engine import (
     reverse_purchase_cashback,
 )
 from bank_tier_engine import (
+    ARREARS_CONFIRM_PHRASE,
+    DEFAULT_MAX_ARREARS_MONTHS,
+    DEFAULT_MONTHLY_ADMIN_FEE_RP,
     DEFAULT_TIER_CONFIG,
+    MAX_ARREARS_MONTHS,
+    MAX_MONTHLY_ADMIN_FEE_RP,
+    MIN_ARREARS_MONTHS,
     TIER_DEFINITIONS,
     apply_manual_tier_override,
     build_tier_public_summary,
     ensure_tier_schema,
     evaluate_customer_tier,
+    get_arrears_risk_level,
     release_manual_tier_override,
     sanitize_tier_config,
+    validate_monthly_admin_fee_fields,
     validate_tier_config,
 )
 from config import DATA_FOLDER
@@ -417,6 +426,31 @@ def _empty_ledger_store() -> dict:
     }
 
 
+def _ensure_monthly_fee_schema(acc: dict) -> bool:
+    """Pastikan struktur idempotensi & tunggakan biaya admin bulanan terpisah dari `mutations`."""
+    changed = False
+    hist = acc.get("monthly_fee_history")
+    if not isinstance(hist, dict):
+        hist = {}
+        acc["monthly_fee_history"] = hist
+        changed = True
+    raw_total = acc.get("total_arrears_rp")
+    if isinstance(raw_total, bool) or not isinstance(raw_total, int) or raw_total < 0:
+        try:
+            total = int(raw_total) if not isinstance(raw_total, bool) else 0
+        except (TypeError, ValueError):
+            total = 0
+        acc["total_arrears_rp"] = max(0, total)
+        changed = True
+    raw_active = acc.get("active_arrears_months")
+    if isinstance(raw_active, bool) or not isinstance(raw_active, int) or raw_active < 0:
+        acc["active_arrears_months"] = sum(
+            1 for v in hist.values() if isinstance(v, dict) and v.get("status") == "arrears"
+        )
+        changed = True
+    return changed
+
+
 def _new_account(username: str) -> dict:
     acc = {
         "username": username,
@@ -425,6 +459,9 @@ def _new_account(username: str) -> dict:
         "mutations": [],
         "otp_inbox": [],
         "savings_goals": [],
+        "monthly_fee_history": {},
+        "total_arrears_rp": 0,
+        "active_arrears_months": 0,
     }
     ensure_tier_schema(acc)
     ensure_benefits_schema(acc)
@@ -512,6 +549,8 @@ def _ensure_account_unlocked(ledger: dict, username: str) -> Tuple[dict, bool]:
     if ensure_tier_schema(acc):
         changed = True
     if ensure_benefits_schema(acc):
+        changed = True
+    if _ensure_monthly_fee_schema(acc):
         changed = True
     return acc, changed
 
@@ -616,6 +655,7 @@ _TREASURY_NON_REVENUE_TYPES = frozenset({
     "INVEST_BUY",
     "INVEST_SELL",
     "CASHBACK_REVERSAL",
+    "TRANSFER_PENUTUPAN_AKUN",
 })
 
 
@@ -2070,6 +2110,7 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         invest_fee_total = int(totals.get("INVEST_FEE", 0))
         invest_buy_principal_total = int(totals.get("INVEST_BUY", 0))
         invest_sell_payout_total = int(totals.get("INVEST_SELL", 0))
+        monthly_admin_fee_total = int(totals.get("MONTHLY_ADMIN_FEE", 0))
         priority_fee_total = fx_spread_total + invest_fee_total
         treasury_cashback_total = int(totals.get("CASHBACK", 0))
         treasury_cashback_reversal_total = int(totals.get("CASHBACK_REVERSAL", 0))
@@ -2086,6 +2127,8 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         tier_counts = {tid: 0 for tid in TIER_DEFINITIONS}
         grace_count = 0
         override_count = 0
+        total_customer_arrears_rp = 0
+        customers_with_arrears_count = 0
         ledger_changed = False
         for rec in customers:
             acc, c_acc = _ensure_account_unlocked(ledger, rec.get("username", ""))
@@ -2101,11 +2144,15 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
                 grace_count += 1
             if info.get("manual_override_active"):
                 override_count += 1
+            arr_rp = max(0, int(acc.get("total_arrears_rp", 0) or 0))
+            if arr_rp > 0:
+                total_customer_arrears_rp += arr_rp
+                customers_with_arrears_count += 1
         if ledger_changed:
             _save_ledger_unlocked(ledger)
 
         tax_income_rp = tax_total + trf_tax_total
-        admin_fee_income_rp = fee_total + shop_fee_total + priority_fee_total
+        admin_fee_income_rp = fee_total + shop_fee_total + priority_fee_total + monthly_admin_fee_total
         cashback_paid_rp = int(ledger.get("promo_cashback_total_rp", 0))
         income_total_rp = tax_income_rp + admin_fee_income_rp
         return {
@@ -2125,6 +2172,9 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             "invest_fee_total_rp": invest_fee_total,
             "invest_buy_principal_total_rp": invest_buy_principal_total,
             "invest_sell_payout_total_rp": invest_sell_payout_total,
+            "monthly_admin_fee_total_rp": monthly_admin_fee_total,
+            "total_customer_arrears_rp": total_customer_arrears_rp,
+            "customers_with_arrears_count": customers_with_arrears_count,
             "priority_fee_income_total_rp": priority_fee_total,
             "treasury_cashback_total_rp": treasury_cashback_total,
             "treasury_cashback_reversal_total_rp": treasury_cashback_reversal_total,
@@ -2390,13 +2440,59 @@ def _summarize_tier_config_changes(old_cfg: dict, new_cfg: dict) -> str:
         parts.append(f"Spread FX={float(new_cfg.get('fx_spread_pct', 0.0)):g}%")
     if old_cfg.get("invest_fee_pct") != new_cfg.get("invest_fee_pct"):
         parts.append(f"Fee Invest={float(new_cfg.get('invest_fee_pct', 0.0)):g}%")
+    for tid in ("regular", "premium", "priority"):
+        old_mf = old_cfg.get("monthly_admin_fee_rp", {}).get(tid, DEFAULT_MONTHLY_ADMIN_FEE_RP.get(tid, 0))
+        new_mf = new_cfg.get("monthly_admin_fee_rp", {}).get(tid, DEFAULT_MONTHLY_ADMIN_FEE_RP.get(tid, 0))
+        if old_mf != new_mf:
+            parts.append(f"Admin {tid}={format_rupiah(int(new_mf))}/bln")
+    if old_cfg.get("max_arrears_months", DEFAULT_MAX_ARREARS_MONTHS) != new_cfg.get("max_arrears_months", DEFAULT_MAX_ARREARS_MONTHS):
+        parts.append(f"Batas tunggakan={int(new_cfg.get('max_arrears_months', DEFAULT_MAX_ARREARS_MONTHS))} bln")
     return (", ".join(parts) if parts else "Tanpa perubahan nilai")[:120]
+
+
+_MONTHLY_FEE_PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def _validate_arrears_confirmation(
+    max_arrears_months: int,
+    confirm_checked: bool,
+    confirm_phrase: str,
+) -> Tuple[bool, str]:
+    """Validasi konfirmasi bertingkat backend untuk max_arrears_months."""
+    level = get_arrears_risk_level(max_arrears_months)
+    if level == "normal":
+        return True, ""
+    if level in ("warn", "danger"):
+        if not bool(confirm_checked):
+            return False, "Batas tunggakan 4–60 bulan memerlukan centang konfirmasi risiko sebelum disimpan."
+        return True, ""
+    if level == "critical":
+        phrase = str(confirm_phrase or "").strip()
+        if not hmac.compare_digest(phrase, ARREARS_CONFIRM_PHRASE):
+            return (
+                False,
+                f"Batas tunggakan ekstrem (> 60 bulan) ditolak. Ketik frasa konfirmasi eksak '{ARREARS_CONFIRM_PHRASE}'.",
+            )
+        return True, ""
+    return (
+        False,
+        f"Batas maksimal tunggakan harus di antara {MIN_ARREARS_MONTHS} dan {MAX_ARREARS_MONTHS:,}".replace(",", ".") + " bulan.",
+    )
+
+
+def _validate_monthly_fee_period(period: str) -> Tuple[bool, str, str]:
+    p = str(period or "").strip()
+    if not _MONTHLY_FEE_PERIOD_RE.match(p):
+        return False, "Format periode harus YYYY-MM (contoh: 2026-12).", ""
+    return True, "", p
 
 
 def update_tier_config(
     session_token: Optional[str],
     raw_config: dict,
     reason_override: str = "",
+    confirm_checked: bool = False,
+    confirm_phrase: str = "",
 ) -> Tuple[bool, str, dict]:
     """
     Simpan konfigurasi tier dinamis (admin-only, validasi ketat, forward-only).
@@ -2410,6 +2506,14 @@ def update_tier_config(
     with _bank_lock:
         ledger = _load_ledger_unlocked()
         old_cfg = sanitize_tier_config(ledger.get("tier_config"))
+        if clean_cfg.get("max_arrears_months") != old_cfg.get("max_arrears_months"):
+            ok_c, err_c = _validate_arrears_confirmation(
+                int(clean_cfg.get("max_arrears_months", DEFAULT_MAX_ARREARS_MONTHS)),
+                confirm_checked,
+                confirm_phrase,
+            )
+            if not ok_c:
+                return False, err_c, old_cfg
         ledger["tier_config"] = clean_cfg
         summary = (reason_override or "").strip()[:120] or _summarize_tier_config_changes(old_cfg, clean_cfg)
         _append_admin_audit_unlocked(ledger, {
@@ -2430,6 +2534,417 @@ def update_tier_config(
         "Konfigurasi parameter tier berhasil diperbarui (berlaku ke depan tanpa mengubah riwayat lama). "
         f"Perubahan: **{summary}**.",
         saved,
+    )
+
+
+def update_monthly_admin_fee_config(
+    session_token: Optional[str],
+    regular_fee_rp,
+    premium_fee_rp,
+    priority_fee_rp,
+    max_arrears_months,
+    confirm_checked: bool = False,
+    confirm_phrase: str = "",
+    reason: str = "",
+) -> Tuple[bool, str, dict]:
+    """Simpan konfigurasi biaya admin bulanan per tier & batas tunggakan (fail-closed, audit wajib)."""
+    admin = _require_bank_admin(session_token)
+    ok_f, err_f, fee_map, max_arrears_int = validate_monthly_admin_fee_fields(
+        regular_fee_rp, premium_fee_rp, priority_fee_rp, max_arrears_months,
+    )
+    if not ok_f:
+        return False, err_f, get_tier_config()
+
+    ok_c, err_c = _validate_arrears_confirmation(max_arrears_int, confirm_checked, confirm_phrase)
+    if not ok_c:
+        return False, err_c, get_tier_config()
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        old_cfg = sanitize_tier_config(ledger.get("tier_config"))
+        candidate = copy.deepcopy(old_cfg)
+        candidate["monthly_admin_fee_rp"] = fee_map
+        candidate["max_arrears_months"] = max_arrears_int
+        ok_v, err_v, clean_cfg = validate_tier_config(candidate)
+        if not ok_v:
+            return False, err_v, old_cfg
+        ledger["tier_config"] = clean_cfg
+        summary = (reason or "").strip()[:120] or _summarize_tier_config_changes(old_cfg, clean_cfg)
+        _append_admin_audit_unlocked(ledger, {
+            "action": "MONTHLY_ADMIN_FEE_CONFIG",
+            "admin": admin["username"],
+            "target_username": "-",
+            "old_tier": "-",
+            "new_tier": "-",
+            "mode": "CONFIG",
+            "expires_at": None,
+            "reason": summary,
+        })
+        _save_ledger_unlocked(ledger)
+        saved = sanitize_tier_config(ledger["tier_config"])
+
+    return (
+        True,
+        "Konfigurasi Biaya Admin Bulanan berhasil disimpan (berlaku ke depan). "
+        f"Perubahan: **{summary}**.",
+        saved,
+    )
+
+
+def get_monthly_admin_fee_stats(session_token: Optional[str]) -> dict:
+    """Statistik baca-saja untuk estimasi dampak & tunggakan biaya admin bulanan (tanpa menulis ledger)."""
+    _require_bank_admin(session_token)
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        tcfg = sanitize_tier_config(ledger.get("tier_config"))
+        active_tier_counts = {tid: 0 for tid in TIER_DEFINITIONS}
+        active_balances_by_tier: Dict[str, List[int]] = {tid: [] for tid in TIER_DEFINITIONS}
+        blocked_count = 0
+        excluded_admin_count = 0
+        total_customers_count = 0
+        total_arrears_rp = 0
+        customers_with_arrears_count = 0
+
+        for uname in sorted(users_data.get("users", {}).keys()):
+            rec = users_data["users"][uname]
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("role") == "bank_admin":
+                excluded_admin_count += 1
+                continue
+            total_customers_count += 1
+            raw_acc = ledger.get("accounts", {}).get(uname)
+            acc_copy = copy.deepcopy(raw_acc) if isinstance(raw_acc, dict) else _new_account(uname)
+            ensure_tier_schema(acc_copy)
+            ensure_benefits_schema(acc_copy)
+            _ensure_monthly_fee_schema(acc_copy)
+            arr_rp = max(0, int(acc_copy.get("total_arrears_rp", 0) or 0))
+            if arr_rp > 0:
+                total_arrears_rp += arr_rp
+                customers_with_arrears_count += 1
+            if rec.get("blocked"):
+                blocked_count += 1
+                continue
+            ev = _eval_customer_tier(acc_copy, record_snapshot=False, tier_config=tcfg)
+            tid = ev["tier_id"]
+            active_tier_counts[tid] = active_tier_counts.get(tid, 0) + 1
+            active_balances_by_tier.setdefault(tid, []).append(int(acc_copy.get("balance_rp", 0) or 0))
+
+        treasury = ledger.get("treasury", {})
+        totals = treasury.get("totals_by_type") if isinstance(treasury.get("totals_by_type"), dict) else {}
+        return {
+            "tier_config": tcfg,
+            "active_tier_counts": active_tier_counts,
+            "active_balances_by_tier": active_balances_by_tier,
+            "blocked_count": blocked_count,
+            "excluded_admin_count": excluded_admin_count,
+            "total_customers_count": total_customers_count,
+            "total_arrears_rp": total_arrears_rp,
+            "customers_with_arrears_count": customers_with_arrears_count,
+            "treasury_balance_rp": int(treasury.get("balance_rp", 0) or 0),
+            "monthly_admin_fee_total_rp": int(totals.get("MONTHLY_ADMIN_FEE", 0) or 0),
+        }
+
+
+def preview_monthly_admin_fee(session_token: Optional[str], period: str) -> Tuple[bool, str, dict]:
+    """Pratinjau baca-saja dampak pemungutan biaya admin bulanan untuk periode YYYY-MM."""
+    _require_bank_admin(session_token)
+    ok_p, err_p, clean_period = _validate_monthly_fee_period(period)
+    if not ok_p:
+        return False, err_p, {}
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        tcfg = sanitize_tier_config(ledger.get("tier_config"))
+        fee_map = tcfg["monthly_admin_fee_rp"]
+        max_arrears = int(tcfg["max_arrears_months"])
+        counts = {
+            "charged": 0,
+            "free": 0,
+            "skipped_blocked": 0,
+            "already_processed": 0,
+            "arrears": 0,
+            "arrears_capped": 0,
+            "excluded_admin": 0,
+        }
+        items: List[dict] = []
+        total_charged_rp = 0
+        total_new_arrears_rp = 0
+
+        for uname in sorted(users_data.get("users", {}).keys()):
+            rec = users_data["users"][uname]
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("role") == "bank_admin":
+                counts["excluded_admin"] += 1
+                continue
+            raw_acc = ledger.get("accounts", {}).get(uname)
+            acc_copy = copy.deepcopy(raw_acc) if isinstance(raw_acc, dict) else _new_account(uname)
+            ensure_tier_schema(acc_copy)
+            ensure_benefits_schema(acc_copy)
+            _ensure_monthly_fee_schema(acc_copy)
+
+            ev = _eval_customer_tier(acc_copy, record_snapshot=False, tier_config=tcfg)
+            tier_before = ev["tier_id"]
+            bal = int(acc_copy.get("balance_rp", 0) or 0)
+            fee_rp = int(fee_map.get(tier_before, 0))
+            active_arrears = int(acc_copy.get("active_arrears_months", 0) or 0)
+            cur_arrears_rp = int(acc_copy.get("total_arrears_rp", 0) or 0)
+            hist = acc_copy.get("monthly_fee_history", {})
+
+            if clean_period in hist:
+                existing = hist[clean_period] if isinstance(hist[clean_period], dict) else {}
+                ex_status = str(existing.get("status", "-"))
+                status = "already_processed"
+                note = f"Sudah diproses ({ex_status}) — idempoten"
+            elif rec.get("blocked"):
+                status = "skipped_blocked"
+                note = "Akun diblokir — dilewati"
+            elif fee_rp == 0:
+                status = "free"
+                note = "Tarif tier Rp 0 — tanpa mutasi"
+            elif bal >= fee_rp:
+                status = "charged"
+                total_charged_rp += fee_rp
+                note = f"Saldo cukup (sisa {format_rupiah(bal - fee_rp)})"
+            elif active_arrears < max_arrears:
+                status = "arrears"
+                total_new_arrears_rp += fee_rp
+                note = f"Saldo kurang (fail-closed) — tunggakan ke-{active_arrears + 1}/{max_arrears}"
+            else:
+                status = "arrears_capped"
+                note = f"Batas tunggakan tercapai ({active_arrears}/{max_arrears} bln)"
+
+            counts[status] += 1
+            items.append({
+                "username": uname,
+                "tier_at_charge": tier_before,
+                "tier_label": _tier_label_of(tier_before),
+                "balance_rp": bal,
+                "fee_rp": fee_rp,
+                "active_arrears_months": active_arrears,
+                "total_arrears_rp": cur_arrears_rp,
+                "status": status,
+                "note": note,
+            })
+
+        report = {
+            "mode": "preview",
+            "period": clean_period,
+            "tier_config": tcfg,
+            "counts": counts,
+            "total_charged_rp": total_charged_rp,
+            "total_new_arrears_rp": total_new_arrears_rp,
+            "items": items,
+        }
+    return (
+        True,
+        f"Pratinjau periode **{clean_period}**: {counts['charged']} dipungut ({format_rupiah(total_charged_rp)}), "
+        f"{counts['arrears']} potensi tunggakan ({format_rupiah(total_new_arrears_rp)}), "
+        f"{counts['arrears_capped']} capped, {counts['free']} gratis, "
+        f"{counts['skipped_blocked']} diblokir, {counts['already_processed']} sudah diproses.",
+        report,
+    )
+
+
+def execute_monthly_admin_fee(session_token: Optional[str], period: str) -> Tuple[bool, str, dict]:
+    """
+    Eksekusi eksplisit pemungutan biaya admin bulanan untuk periode YYYY-MM (khusus Admin Bank).
+    - Double-entry atomik terhadap treasury (Δ = 0) untuk nasabah yang saldonya mencukupi.
+    - Fail-closed untuk saldo < biaya: tidak memotong saldo, tidak menambah treasury, catat tunggakan s.d. max_arrears_months.
+    - Idempoten per (nasabah, YYYY-MM) di `account["monthly_fee_history"]` (terpisah dari `mutations`).
+    """
+    admin = _require_bank_admin(session_token)
+    ok_p, err_p, clean_period = _validate_monthly_fee_period(period)
+    if not ok_p:
+        return False, err_p, {}
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        ledger = _load_ledger_unlocked()
+        tcfg = sanitize_tier_config(ledger.get("tier_config"))
+        fee_map = tcfg["monthly_admin_fee_rp"]
+        max_arrears = int(tcfg["max_arrears_months"])
+        now_iso = datetime.now().isoformat(timespec="seconds")
+
+        counts = {
+            "charged": 0,
+            "free": 0,
+            "skipped_blocked": 0,
+            "already_processed": 0,
+            "arrears": 0,
+            "arrears_capped": 0,
+            "excluded_admin": 0,
+        }
+        items: List[dict] = []
+        total_charged_rp = 0
+        total_new_arrears_rp = 0
+
+        for uname in sorted(users_data.get("users", {}).keys()):
+            rec = users_data["users"][uname]
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("role") == "bank_admin":
+                counts["excluded_admin"] += 1
+                continue
+
+            acc, _ = _ensure_account_unlocked(ledger, uname)
+            hist = acc["monthly_fee_history"]
+            if clean_period in hist:
+                existing = hist[clean_period] if isinstance(hist[clean_period], dict) else {}
+                ex_status = str(existing.get("status", "-"))
+                ex_tier = str(existing.get("tier_at_charge", "regular"))
+                counts["already_processed"] += 1
+                items.append({
+                    "username": uname,
+                    "tier_at_charge": ex_tier,
+                    "tier_label": _tier_label_of(ex_tier),
+                    "balance_rp": int(acc.get("balance_rp", 0) or 0),
+                    "fee_rp": int(existing.get("amount_rp", 0) or 0),
+                    "active_arrears_months": int(acc.get("active_arrears_months", 0) or 0),
+                    "total_arrears_rp": int(acc.get("total_arrears_rp", 0) or 0),
+                    "status": "already_processed",
+                    "note": f"Sudah diproses ({ex_status}) — dilewati (idempoten)",
+                })
+                continue
+
+            # Ambil tier efektif aktif SEBELUM pemotongan (memperhitungkan grace period & override manual)
+            eval_before = _eval_customer_tier(acc, record_snapshot=False, tier_config=tcfg)
+            tier_before = eval_before["tier_id"]
+            fee_rp = int(fee_map.get(tier_before, 0))
+            bal_before = int(acc.get("balance_rp", 0) or 0)
+            tier_after = tier_before
+            note = ""
+
+            if rec.get("blocked"):
+                status = "skipped_blocked"
+                hist[clean_period] = {
+                    "status": "skipped_blocked",
+                    "amount_rp": 0,
+                    "tier_at_charge": tier_before,
+                    "mutation_id": None,
+                    "processed_at": now_iso,
+                }
+                note = "Akun diblokir — dilewati"
+            elif fee_rp == 0:
+                status = "free"
+                hist[clean_period] = {
+                    "status": "free",
+                    "amount_rp": 0,
+                    "tier_at_charge": tier_before,
+                    "mutation_id": None,
+                    "processed_at": now_iso,
+                }
+                note = "Tarif tier Rp 0 — tanpa mutasi"
+            elif bal_before >= fee_rp:
+                status = "charged"
+                acc["balance_rp"] = bal_before - fee_rp
+                mut = _append_mutation(
+                    acc,
+                    "MONTHLY_ADMIN_FEE",
+                    f"Biaya Admin Bulanan {clean_period} (Tier {_tier_label_of(tier_before)})",
+                    -fee_rp,
+                )
+                _append_treasury_mutation(
+                    ledger,
+                    "MONTHLY_ADMIN_FEE",
+                    f"Biaya Admin Bulanan {clean_period} — {uname} (Tier {_tier_label_of(tier_before)})",
+                    fee_rp,
+                )
+                hist[clean_period] = {
+                    "status": "charged",
+                    "amount_rp": fee_rp,
+                    "tier_at_charge": tier_before,
+                    "mutation_id": mut["id"],
+                    "processed_at": now_iso,
+                }
+                # Evaluasi ulang tier SESUDAH pemotongan selesai
+                eval_after = _eval_customer_tier(acc, record_snapshot=True, tier_config=tcfg)
+                tier_after = eval_after["tier_id"]
+                total_charged_rp += fee_rp
+                note = f"Berhasil dipotong (saldo akhir {format_rupiah(acc['balance_rp'])})"
+                if eval_after.get("downgrade_pending_tier"):
+                    pend_lbl = _tier_label_of(eval_after["downgrade_pending_tier"])
+                    note += f" • grace downgrade → {pend_lbl}"
+            else:
+                # Fail-closed: saldo tidak dikurangi & treasury tidak bertambah
+                active_arrears = int(acc.get("active_arrears_months", 0) or 0)
+                if active_arrears < max_arrears:
+                    status = "arrears"
+                    acc["total_arrears_rp"] = int(acc.get("total_arrears_rp", 0) or 0) + fee_rp
+                    acc["active_arrears_months"] = active_arrears + 1
+                    hist[clean_period] = {
+                        "status": "arrears",
+                        "amount_rp": fee_rp,
+                        "tier_at_charge": tier_before,
+                        "mutation_id": None,
+                        "processed_at": now_iso,
+                    }
+                    total_new_arrears_rp += fee_rp
+                    note = f"Saldo kurang (fail-closed) — tunggakan {acc['active_arrears_months']}/{max_arrears}"
+                else:
+                    status = "arrears_capped"
+                    hist[clean_period] = {
+                        "status": "arrears_capped",
+                        "amount_rp": 0,
+                        "scheduled_fee_rp": fee_rp,
+                        "tier_at_charge": tier_before,
+                        "mutation_id": None,
+                        "processed_at": now_iso,
+                    }
+                    note = f"Batas tunggakan tercapai ({active_arrears}/{max_arrears} bln)"
+
+            counts[status] += 1
+            items.append({
+                "username": uname,
+                "tier_at_charge": tier_before,
+                "tier_after": tier_after,
+                "tier_label": _tier_label_of(tier_before),
+                "balance_rp": int(acc.get("balance_rp", 0) or 0),
+                "fee_rp": fee_rp,
+                "active_arrears_months": int(acc.get("active_arrears_months", 0) or 0),
+                "total_arrears_rp": int(acc.get("total_arrears_rp", 0) or 0),
+                "status": status,
+                "note": note,
+            })
+
+        _append_admin_audit_unlocked(ledger, {
+            "action": "MONTHLY_ADMIN_FEE_RUN",
+            "admin": admin["username"],
+            "target_username": "-",
+            "old_tier": "-",
+            "new_tier": "-",
+            "mode": "MONTHLY_FEE",
+            "expires_at": None,
+            "reason": (
+                f"Periode {clean_period}: charged={counts['charged']} ({format_rupiah(total_charged_rp)}), "
+                f"arrears={counts['arrears']}, capped={counts['arrears_capped']}, "
+                f"free={counts['free']}, blocked={counts['skipped_blocked']}, "
+                f"idempoten={counts['already_processed']}"
+            )[:120],
+        })
+        _save_ledger_unlocked(ledger)
+        treasury_after = int(ledger.get("treasury", {}).get("balance_rp", 0) or 0)
+
+    result = {
+        "mode": "execute",
+        "period": clean_period,
+        "tier_config": tcfg,
+        "counts": counts,
+        "total_charged_rp": total_charged_rp,
+        "total_new_arrears_rp": total_new_arrears_rp,
+        "treasury_balance_after_rp": treasury_after,
+        "items": items,
+    }
+    return (
+        True,
+        f"Eksekusi periode **{clean_period}** selesai: **{counts['charged']}** dipungut ({format_rupiah(total_charged_rp)} masuk Kas Bank), "
+        f"**{counts['arrears']}** tunggakan baru ({format_rupiah(total_new_arrears_rp)}, belum masuk Kas Bank), "
+        f"**{counts['arrears_capped']}** capped, **{counts['free']}** gratis, "
+        f"**{counts['skipped_blocked']}** diblokir, **{counts['already_processed']}** dilewati (idempoten).",
+        result,
     )
 
 

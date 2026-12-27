@@ -221,12 +221,14 @@ def compute_financial_analytics(
     transfer_in = 0
     transfer_out_principal = 0
     transfer_admin_fee = 0
+    monthly_admin_fee = 0
     transfer_tax = 0
     payment_gross = 0
     payment_tax = 0
     cashback_gross = 0
     cashback_reversal = 0
-    deposit_and_work = 0
+    deposit_simulation = 0
+    work_income = 0
     refund_and_settlement = 0
     other_outflow = 0
 
@@ -241,8 +243,10 @@ def compute_financial_analytics(
                 cashback_gross += amt
             elif tx_type in ("REFUND", "SETTLEMENT"):
                 refund_and_settlement += amt
+            elif tx_type == "DEPOSIT":
+                deposit_simulation += amt
             else:
-                deposit_and_work += amt
+                work_income += amt
         elif amt < 0:
             val = abs(amt)
             total_outflow += val
@@ -250,6 +254,8 @@ def compute_financial_analytics(
                 transfer_out_principal += val
             elif tx_type == "BIAYA_TRANSFER":
                 transfer_admin_fee += val
+            elif tx_type == "MONTHLY_ADMIN_FEE":
+                monthly_admin_fee += val
             elif tx_type == "PAJAK_TRANSFER":
                 transfer_tax += val
             elif tx_type == "PAYMENT":
@@ -260,6 +266,7 @@ def compute_financial_analytics(
             else:
                 other_outflow += val
 
+    deposit_and_work = deposit_simulation + work_income
     purchase_principal = max(0, payment_gross - payment_tax)
     total_tax = transfer_tax + payment_tax
     cashback_net = cashback_gross - cashback_reversal
@@ -270,10 +277,12 @@ def compute_financial_analytics(
         {"key": "purchase", "label": "Pembelian / Langganan (Pokok)", "amount_rp": purchase_principal, "pct": _pct(purchase_principal, total_outflow), "color": "purchase"},
         {"key": "tax", "label": "Pajak (Transfer + Pembelian)", "amount_rp": total_tax, "pct": _pct(total_tax, total_outflow), "color": "tax"},
         {"key": "admin_fee", "label": "Biaya Admin Transfer", "amount_rp": transfer_admin_fee, "pct": _pct(transfer_admin_fee, total_outflow), "color": "fee"},
+        {"key": "bank_service_fees", "label": "Biaya Admin & Layanan Bank", "amount_rp": monthly_admin_fee, "pct": _pct(monthly_admin_fee, total_outflow), "color": "fee"},
         {"key": "other", "label": "Lainnya & Reversal Cashback", "amount_rp": other_outflow + cashback_reversal, "pct": _pct(other_outflow + cashback_reversal, total_outflow), "color": "other"},
     ]
     inflow_categories = [
-        {"key": "deposit_work", "label": "Deposit & Pendapatan Kerja", "amount_rp": deposit_and_work, "pct": _pct(deposit_and_work, total_inflow), "color": "inflow"},
+        {"key": "deposit_simulation", "label": "Deposit Simulasi (Non-Kas Bank)", "amount_rp": deposit_simulation, "pct": _pct(deposit_simulation, total_inflow), "color": "fee"},
+        {"key": "work_income", "label": "Pendapatan Kerja", "amount_rp": work_income, "pct": _pct(work_income, total_inflow), "color": "inflow"},
         {"key": "transfer_in", "label": "Transfer Masuk", "amount_rp": transfer_in, "pct": _pct(transfer_in, total_inflow), "color": "transfer"},
         {"key": "cashback", "label": "Cashback Diterima (Bruto)", "amount_rp": cashback_gross, "pct": _pct(cashback_gross, total_inflow), "color": "cashback"},
         {"key": "refund_settlement", "label": "Refund & Settlement", "amount_rp": refund_and_settlement, "pct": _pct(refund_and_settlement, total_inflow), "color": "other"},
@@ -306,12 +315,16 @@ def compute_financial_analytics(
         "transfer_out_principal_rp": transfer_out_principal,
         "purchase_principal_rp": purchase_principal,
         "transfer_admin_fee_rp": transfer_admin_fee,
+        "monthly_admin_fee_rp": monthly_admin_fee,
+        "bank_service_fees_rp": monthly_admin_fee,
         "transfer_tax_rp": transfer_tax,
         "payment_tax_rp": payment_tax,
         "total_tax_rp": total_tax,
         "cashback_gross_rp": cashback_gross,
         "cashback_reversal_rp": cashback_reversal,
         "cashback_net_rp": cashback_net,
+        "deposit_simulation_rp": deposit_simulation,
+        "work_income_rp": work_income,
         "deposit_and_work_rp": deposit_and_work,
         "refund_and_settlement_rp": refund_and_settlement,
         "other_outflow_rp": other_outflow,
@@ -635,7 +648,8 @@ def compute_monthly_statement(
     total_outflow = 0
     transfer_tax = 0
     payment_tax = 0
-    total_admin_fee = 0
+    transfer_admin_fee = 0
+    monthly_admin_fee = 0
     cashback_gross = 0
     cashback_reversal = 0
 
@@ -650,7 +664,9 @@ def compute_monthly_statement(
             val = abs(amt)
             total_outflow += val
             if tx_type == "BIAYA_TRANSFER":
-                total_admin_fee += val
+                transfer_admin_fee += val
+            elif tx_type == "MONTHLY_ADMIN_FEE":
+                monthly_admin_fee += val
             elif tx_type == "PAJAK_TRANSFER":
                 transfer_tax += val
             elif tx_type == "PAYMENT":
@@ -658,6 +674,7 @@ def compute_monthly_statement(
             elif tx_type == "CASHBACK_REVERSAL":
                 cashback_reversal += val
 
+    total_admin_fee = transfer_admin_fee + monthly_admin_fee
     chronological_txs = list(reversed(month_muts))
     return {
         "allowed": True,
@@ -675,6 +692,8 @@ def compute_monthly_statement(
         "transfer_tax_rp": transfer_tax,
         "payment_tax_rp": payment_tax,
         "total_tax_rp": transfer_tax + payment_tax,
+        "transfer_admin_fee_rp": transfer_admin_fee,
+        "monthly_admin_fee_rp": monthly_admin_fee,
         "total_admin_fee_rp": total_admin_fee,
         "cashback_gross_rp": cashback_gross,
         "cashback_reversal_rp": cashback_reversal,
