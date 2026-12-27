@@ -13,6 +13,17 @@ import html
 from datetime import datetime
 from typing import List, Optional
 
+from bank_term_deposit_engine import (
+    DEFAULT_EARLY_BREAK_PENALTY_PCT,
+    DEFAULT_MAX_ACTIVE_PER_ACCOUNT,
+    DEFAULT_MIN_PRINCIPAL_RP,
+    DEFAULT_TERM_DEPOSIT_CONFIG,
+    DEFAULT_TERM_DEPOSIT_TENORS,
+    DEFAULT_TREASURY_LIQUIDITY_BUFFER_RATIO,
+    calculate_early_break_penalty_rp,
+    calculate_expected_interest_rp,
+    sanitize_term_deposit_config,
+)
 from bank_tier_engine import (
     ARREARS_CONFIRM_PHRASE,
     DEFAULT_MAX_ARREARS_MONTHS,
@@ -47,6 +58,8 @@ _ACTION_LABELS = {
     "MONTHLY_ADMIN_FEE_RUN": "Eksekusi Biaya Admin Bulanan",
     "MARKET_SIM_ADVANCE": "Simulasi Hari Pasar (+)",
     "MARKET_SIM_RESET": "Reset Hari Pasar",
+    "TERM_DEPOSIT_CONFIG_UPDATE": "Ubah Konfigurasi Deposito",
+    "TERM_DEPOSIT_CLOSED_ON_ACCOUNT_DELETE": "Penutupan Deposito (Hapus Akun)",
 }
 
 
@@ -214,7 +227,7 @@ def format_override_log_rows(log: List[dict]) -> List[list]:
         rows.append([
             _time_short(e.get("time")),
             e.get("admin", ""),
-            e.get("target_username", ""),
+            e.get("target_username") or e.get("target", ""),
             _ACTION_LABELS.get(e.get("action"), str(e.get("action", ""))),
             tier_label(e.get("old_tier")),
             tier_label(e.get("new_tier")),
@@ -1167,3 +1180,329 @@ def format_monthly_fee_preview_rows(report: dict | None) -> List[list]:
             str(item.get("note", "")),
         ])
     return rows
+
+
+# ═══════════════════════════════════════════════════════════════
+# PANEL DEPOSITO BERJANGKA (PILIHAN 2C-3)
+# ═══════════════════════════════════════════════════════════════
+
+TERM_DEPOSIT_CUSTOMER_HEADERS = [
+    "ID Deposito",
+    "Pokok",
+    "Tenor",
+    "Bunga p.a.",
+    "Proyeksi Bunga",
+    "Jatuh Tempo",
+    "Status",
+    "Nilai Cair",
+]
+
+TERM_DEPOSIT_ADMIN_HEADERS = [
+    "ID Deposito",
+    "Nasabah",
+    "Pokok",
+    "Tenor",
+    "Bunga p.a.",
+    "Proyeksi Bunga",
+    "Jatuh Tempo",
+    "Status",
+    "Nilai Cair",
+]
+
+_TERM_DEPOSIT_STATUS_LABELS = {
+    "active": "Aktif",
+    "matured": "Jatuh Tempo (Siap Cair)",
+    "settled": "Cair (Jatuh Tempo)",
+    "broken_early": "Cair Dini",
+}
+
+
+def _td_status_label(status) -> str:
+    s = str(status or "").strip().lower()
+    return _TERM_DEPOSIT_STATUS_LABELS.get(s, s or "-")
+
+
+def _td_payout_text(contract: dict) -> str:
+    eff_status = str(contract.get("effective_status") or contract.get("status") or "").strip().lower()
+    principal = int(contract.get("principal_rp", 0) or 0)
+    expected_interest = int(contract.get("expected_interest_rp", 0) or 0)
+    if eff_status == "settled":
+        p_out = int(contract.get("payout_principal_rp", 0) or 0)
+        i_out = int(contract.get("payout_interest_rp", 0) or 0)
+        return _rp(p_out + i_out)
+    if eff_status == "broken_early":
+        p_out = int(contract.get("payout_principal_rp", 0) or 0)
+        pen = int(contract.get("penalty_rp", 0) or 0)
+        if pen > 0:
+            return f"{_rp(p_out)} (Penalti {_rp(pen)})"
+        return _rp(p_out)
+    return f"Est. {_rp(principal + expected_interest)}"
+
+
+def render_admin_term_deposit_overview_html(summary: dict | None, cfg: dict | None = None) -> str:
+    """Ringkasan HTML murni konfigurasi & eksposur global deposito berjangka beserta guardrail treasury."""
+    s = summary if isinstance(summary, dict) else {}
+    clean_cfg = sanitize_term_deposit_config(cfg if isinstance(cfg, dict) else s.get("config"))
+    enabled = bool(clean_cfg.get("enabled", True))
+    status_lbl = "Aktif" if enabled else "Nonaktif"
+    status_bg = "rgba(16,185,129,0.16)" if enabled else "rgba(239,68,68,0.16)"
+    status_bd = "rgba(16,185,129,0.38)" if enabled else "rgba(239,68,68,0.38)"
+    status_col = "#6ee7b7" if enabled else "#fca5a5"
+
+    tenors = clean_cfg.get("tenors") or dict(DEFAULT_TERM_DEPOSIT_TENORS)
+    tenor_pills = "".join(
+        f'<span style="display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;'
+        f'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.30);'
+        f'color:#e0f2fe;font-size:0.76rem;font-weight:700;white-space:nowrap;">'
+        f'{html.escape(str(int(d)), quote=True)} hr &middot; {html.escape(f"{float(r):g}% p.a.", quote=True)}'
+        f'</span>'
+        for d, r in sorted(tenors.items(), key=lambda kv: int(kv[0]))
+    )
+
+    min_principal = int(clean_cfg.get("min_principal_rp", DEFAULT_MIN_PRINCIPAL_RP))
+    max_active = int(clean_cfg.get("max_active_per_account", DEFAULT_MAX_ACTIVE_PER_ACCOUNT))
+    penalty_pct = float(clean_cfg.get("early_break_penalty_pct", DEFAULT_EARLY_BREAK_PENALTY_PCT))
+    buffer_ratio = float(clean_cfg.get("treasury_liquidity_buffer_ratio", DEFAULT_TREASURY_LIQUIDITY_BUFFER_RATIO))
+
+    locked_principal = int(s.get("global_locked_principal_rp", s.get("locked_principal_rp", 0)) or 0)
+    active_interest = int(s.get("global_active_interest_liability_rp", s.get("active_interest_liability_rp", 0)) or 0)
+    treasury_bal = int(s.get("treasury_balance_rp", 0) or 0)
+    interest_budget = int(s.get("treasury_interest_budget_rp", 0) or 0)
+    remaining_cap = int(s.get("treasury_remaining_interest_capacity_rp", 0) or 0)
+
+    active_n = int(s.get("active_count", 0) or 0)
+    matured_n = int(s.get("matured_ready_count", 0) or 0)
+    settled_n = int(s.get("settled_count", 0) or 0)
+    broken_n = int(s.get("broken_early_count", 0) or 0)
+
+    cap_col = "#34d399" if remaining_cap > 0 else "#f87171"
+
+    return f"""
+    <div style="padding:14px;border-radius:12px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.72);color:#e2e8f0;">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div style="font-size:0.92rem;font-weight:800;color:#f8fafc;">Ringkasan Global &amp; Guardrail Likuiditas Deposito Berjangka</div>
+            <span style="display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:0.74rem;font-weight:700;background:{status_bg};border:1px solid {status_bd};color:{status_col};">Layanan {html.escape(status_lbl, quote=True)}</span>
+        </div>
+        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:12px;">
+            <span style="font-size:0.76rem;color:#94a3b8;margin-right:2px;">Tenor Aktif:</span>
+            {tenor_pills}
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;margin-bottom:10px;">
+            <div style="padding:9px 11px;border-radius:8px;background:rgba(30,41,59,0.65);border:1px solid rgba(148,163,184,0.18);">
+                <div style="font-size:0.71rem;color:#94a3b8;text-transform:uppercase;">Total Pokok Terkunci</div>
+                <div style="font-size:1.02rem;font-weight:800;color:#f8fafc;white-space:nowrap;">{html.escape(_rp_nbsp(locked_principal), quote=True)}</div>
+                <div style="font-size:0.70rem;color:#94a3b8;">{active_n} aktif &bull; {matured_n} siap cair</div>
+            </div>
+            <div style="padding:9px 11px;border-radius:8px;background:rgba(30,41,59,0.65);border:1px solid rgba(148,163,184,0.18);">
+                <div style="font-size:0.71rem;color:#94a3b8;text-transform:uppercase;">Kewajiban Bunga Aktif</div>
+                <div style="font-size:1.02rem;font-weight:800;color:#fbbf24;white-space:nowrap;">{html.escape(_rp_nbsp(active_interest), quote=True)}</div>
+                <div style="font-size:0.70rem;color:#94a3b8;">Proyeksi kontrak terbuka</div>
+            </div>
+            <div style="padding:9px 11px;border-radius:8px;background:rgba(30,41,59,0.65);border:1px solid rgba(148,163,184,0.18);">
+                <div style="font-size:0.71rem;color:#94a3b8;text-transform:uppercase;">Anggaran Bunga Guardrail</div>
+                <div style="font-size:1.02rem;font-weight:800;color:#38bdf8;white-space:nowrap;">{html.escape(_rp_nbsp(interest_budget), quote=True)}</div>
+                <div style="font-size:0.70rem;color:#94a3b8;">Buffer rasio {html.escape(f"{buffer_ratio:g}", quote=True)} &bull; Kas {html.escape(_rp_nbsp(treasury_bal), quote=True)}</div>
+            </div>
+            <div style="padding:9px 11px;border-radius:8px;background:rgba(30,41,59,0.65);border:1px solid rgba(148,163,184,0.18);">
+                <div style="font-size:0.71rem;color:#94a3b8;text-transform:uppercase;">Sisa Anggaran Bunga</div>
+                <div style="font-size:1.02rem;font-weight:800;color:{cap_col};white-space:nowrap;">{html.escape(_rp_nbsp(remaining_cap), quote=True)}</div>
+                <div style="font-size:0.70rem;color:#94a3b8;">Selesai: {settled_n} cair &bull; {broken_n} dini</div>
+            </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 16px;padding-top:8px;border-top:1px solid rgba(148,163,184,0.15);font-size:0.76rem;color:#cbd5e1;">
+            <span>Pokok Min: <strong>{html.escape(_rp_nbsp(min_principal), quote=True)}</strong></span>
+            <span>Maks Aktif / Akun: <strong>{html.escape(str(max_active), quote=True)} kontrak</strong></span>
+            <span>Penalti Cair Dini: <strong>{html.escape(f"{penalty_pct:g}%", quote=True)}</strong> (bunga hangus 0%)</span>
+            <span>Buffer Likuiditas Treasury: <strong>{html.escape(f"{buffer_ratio:g}", quote=True)}</strong></span>
+        </div>
+    </div>
+    """
+
+
+def render_customer_term_deposit_rules_html(cfg: dict | None, summary: dict | None = None) -> str:
+    """Ringkasan aturan aktif deposito berjangka untuk nasabah (dan ringkasan posisi akun bila tersedia)."""
+    clean_cfg = sanitize_term_deposit_config(cfg if isinstance(cfg, dict) else (summary or {}).get("config"))
+    enabled = bool(clean_cfg.get("enabled", True))
+    tenors = clean_cfg.get("tenors") or dict(DEFAULT_TERM_DEPOSIT_TENORS)
+    min_principal = int(clean_cfg.get("min_principal_rp", DEFAULT_MIN_PRINCIPAL_RP))
+    max_active = int(clean_cfg.get("max_active_per_account", DEFAULT_MAX_ACTIVE_PER_ACCOUNT))
+    penalty_pct = float(clean_cfg.get("early_break_penalty_pct", DEFAULT_EARLY_BREAK_PENALTY_PCT))
+
+    tenor_items = "".join(
+        f'<span style="display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;'
+        f'background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.30);'
+        f'color:#e0f2fe;font-size:0.76rem;font-weight:700;white-space:nowrap;">'
+        f'{html.escape(str(int(d)), quote=True)} Hari: {html.escape(f"{float(r):g}% p.a.", quote=True)}'
+        f'</span>'
+        for d, r in sorted(tenors.items(), key=lambda kv: int(kv[0]))
+    )
+    status_banner = (
+        '<span style="color:#6ee7b7;font-weight:700;">Layanan Aktif</span>'
+        if enabled
+        else '<span style="color:#fca5a5;font-weight:700;">Layanan Sedang Dinonaktifkan Sementara</span>'
+    )
+    penalty_txt = (
+        f"bunga hangus 0% + penalti {penalty_pct:g}% dari pokok"
+        if penalty_pct > 0
+        else "bunga hangus 0% (tanpa penalti pokok / 0%)"
+    )
+
+    pos_html = ""
+    if isinstance(summary, dict):
+        locked = int(summary.get("locked_principal_rp", 0) or 0)
+        interest = int(summary.get("active_interest_liability_rp", 0) or 0)
+        open_n = int(summary.get("open_count", 0) or 0)
+        matured_n = int(summary.get("matured_ready_count", 0) or 0)
+        pos_html = (
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-top:10px;">'
+            '<div style="padding:8px 10px;border-radius:8px;background:rgba(30,41,59,0.62);border:1px solid rgba(148,163,184,0.18);">'
+            '<div style="font-size:0.71rem;color:#94a3b8;text-transform:uppercase;">Pokok Deposito Anda</div>'
+            f'<div style="font-size:1rem;font-weight:800;color:#f8fafc;white-space:nowrap;">{html.escape(_rp_nbsp(locked), quote=True)}</div></div>'
+            '<div style="padding:8px 10px;border-radius:8px;background:rgba(30,41,59,0.62);border:1px solid rgba(148,163,184,0.18);">'
+            '<div style="font-size:0.71rem;color:#94a3b8;text-transform:uppercase;">Proyeksi Bunga Aktif</div>'
+            f'<div style="font-size:1rem;font-weight:800;color:#34d399;white-space:nowrap;">+{html.escape(_rp_nbsp(interest), quote=True)}</div></div>'
+            '<div style="padding:8px 10px;border-radius:8px;background:rgba(30,41,59,0.62);border:1px solid rgba(148,163,184,0.18);">'
+            '<div style="font-size:0.71rem;color:#94a3b8;text-transform:uppercase;">Kontrak Terbuka</div>'
+            f'<div style="font-size:1rem;font-weight:800;color:#f8fafc;">{open_n} / {max_active} aktif</div>'
+            f'<div style="font-size:0.70rem;color:#fbbf24;">{matured_n} siap dicairkan</div></div>'
+            '</div>'
+        )
+
+    return f"""
+    <div style="padding:13px 14px;border-radius:12px;border:1px solid rgba(148,163,184,0.22);background:rgba(15,23,42,0.72);color:#e2e8f0;font-size:0.82rem;line-height:1.45;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+            <strong style="font-size:0.9rem;color:#f8fafc;">Aturan Aktif Deposito Berjangka</strong>
+            <span>{status_banner}</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">{tenor_items}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px 16px;font-size:0.78rem;color:#cbd5e1;">
+            <span>Pokok minimal: <strong>{html.escape(_rp_nbsp(min_principal), quote=True)}</strong></span>
+            <span>Maksimal kontrak aktif: <strong>{html.escape(str(max_active), quote=True)} kontrak</strong></span>
+            <span>Pencairan dini: <strong>{html.escape(penalty_txt, quote=True)}</strong></span>
+        </div>
+        {pos_html}
+    </div>
+    """
+
+
+def render_customer_term_deposit_preview_html(principal_raw, tenor_days_raw, cfg: dict | None = None) -> str:
+    """Pratinjau estimasi bunga deposito berjangka tanpa mutasi disk."""
+    clean_cfg = sanitize_term_deposit_config(cfg)
+    if not clean_cfg.get("enabled", True):
+        return (
+            '<div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(239,68,68,0.4);'
+            'background:rgba(127,29,29,0.28);color:#fecaca;font-size:0.82rem;">'
+            'Layanan deposito berjangka sedang dinonaktifkan sementara oleh Admin Bank.'
+            '</div>'
+        )
+
+    principal = _safe_whole_opt(principal_raw)
+    tenor = _safe_whole_opt(tenor_days_raw)
+    min_principal = int(clean_cfg.get("min_principal_rp", DEFAULT_MIN_PRINCIPAL_RP))
+    tenors = clean_cfg.get("tenors") or {}
+    penalty_pct = float(clean_cfg.get("early_break_penalty_pct", DEFAULT_EARLY_BREAK_PENALTY_PCT))
+
+    if principal is None or principal <= 0:
+        return (
+            '<div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(148,163,184,0.25);'
+            'background:rgba(30,41,59,0.55);color:#cbd5e1;font-size:0.82rem;">'
+            f'Masukkan nominal pokok bulat minimal <strong>{html.escape(_rp_nbsp(min_principal), quote=True)}</strong> untuk melihat estimasi bunga.'
+            '</div>'
+        )
+    if principal < min_principal:
+        return (
+            '<div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(245,158,11,0.42);'
+            'background:rgba(120,53,15,0.28);color:#fde68a;font-size:0.82rem;">'
+            f'Nominal pokok di bawah batas minimal <strong>{html.escape(_rp_nbsp(min_principal), quote=True)}</strong>.'
+            '</div>'
+        )
+    if tenor is None or tenor not in tenors:
+        return (
+            '<div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(245,158,11,0.42);'
+            'background:rgba(120,53,15,0.28);color:#fde68a;font-size:0.82rem;">'
+            'Pilih tenor deposito yang tersedia pada konfigurasi aktif.'
+            '</div>'
+        )
+
+    rate_pct = float(tenors[tenor])
+    est_interest = calculate_expected_interest_rp(principal, rate_pct, tenor)
+    total_maturity = principal + est_interest
+    pen_rp = calculate_early_break_penalty_rp(principal, penalty_pct)
+    early_note = (
+        f"Jika dicairkan dini: bunga hangus 0% dan penalti {penalty_pct:g}% ({_rp(pen_rp)}) sehingga pokok kembali {_rp(principal - pen_rp)}."
+        if penalty_pct > 0
+        else "Jika dicairkan dini: bunga hangus 0% tanpa penalti pokok (100% pokok kembali)."
+    )
+
+    return (
+        '<div style="padding:11px 13px;border-radius:10px;border:1px solid rgba(16,185,129,0.38);'
+        'background:rgba(6,78,59,0.25);color:#e2e8f0;font-size:0.82rem;line-height:1.45;">'
+        '<div style="font-weight:700;color:#6ee7b7;margin-bottom:4px;">Pratinjau Estimasi Hasil Deposito (Bunga Terkunci)</div>'
+        f'<div>Pokok: <strong>{html.escape(_rp_nbsp(principal), quote=True)}</strong> &bull; '
+        f'Tenor: <strong>{html.escape(str(tenor), quote=True)} hari</strong> &bull; '
+        f'Bunga: <strong>{html.escape(f"{rate_pct:g}% p.a.", quote=True)}</strong></div>'
+        f'<div style="margin-top:4px;">Estimasi Bunga: <strong style="color:#34d399;">+{html.escape(_rp_nbsp(est_interest), quote=True)}</strong> &bull; '
+        f'Total Cair Jatuh Tempo: <strong style="color:#f8fafc;">{html.escape(_rp_nbsp(total_maturity), quote=True)}</strong></div>'
+        f'<div style="margin-top:5px;font-size:0.76rem;color:#fde68a;">{html.escape(early_note, quote=True)}</div>'
+        '</div>'
+    )
+
+
+def format_term_deposit_rows(contracts: List[dict] | None, include_username: bool = False) -> List[list]:
+    """Konversi daftar kontrak deposito ke baris tabel (murni, tanpa efek samping)."""
+    if not isinstance(contracts, list):
+        return []
+    rows: List[list] = []
+    for c in contracts:
+        if not isinstance(c, dict):
+            continue
+        eff_status = str(c.get("effective_status") or c.get("status") or "").strip().lower()
+        row = [str(c.get("deposit_id", "-"))]
+        if include_username:
+            row.append(str(c.get("username", "-")))
+        row.extend([
+            _rp(c.get("principal_rp", 0)),
+            f"{int(c.get('tenor_days', 0) or 0)} hr",
+            f"{float(c.get('annual_rate_pct', 0.0) or 0.0):g}%",
+            _rp(c.get("expected_interest_rp", 0)),
+            _time_short(c.get("maturity_at")),
+            _td_status_label(eff_status),
+            _td_payout_text(c),
+        ])
+        rows.append(row)
+    return rows
+
+
+def render_term_deposit_contracts_html(contracts: List[dict] | None, include_username: bool = False) -> str:
+    """Render tabel/daftar kontrak deposito berjangka dalam HTML aman (seluruh field di-escape)."""
+    items = [c for c in (contracts or []) if isinstance(c, dict)] if isinstance(contracts, list) else []
+    if not items:
+        return (
+            '<div style="padding:14px;border-radius:10px;border:1px dashed rgba(148,163,184,0.32);'
+            'background:rgba(15,23,42,0.45);color:#94a3b8;font-size:0.82rem;text-align:center;">'
+            'Belum ada kontrak deposito berjangka yang tercatat.'
+            '</div>'
+        )
+
+    headers = TERM_DEPOSIT_ADMIN_HEADERS if include_username else TERM_DEPOSIT_CUSTOMER_HEADERS
+    th_html = "".join(
+        f'<th style="padding:8px 10px;text-align:left;border-bottom:1px solid rgba(148,163,184,0.28);white-space:nowrap;">'
+        f'{html.escape(h, quote=True)}</th>'
+        for h in headers
+    )
+    body_rows = []
+    for row in format_term_deposit_rows(items, include_username=include_username):
+        tds = "".join(
+            f'<td style="padding:8px 10px;border-bottom:1px solid rgba(148,163,184,0.14);white-space:nowrap;">'
+            f'{html.escape(str(cell), quote=True)}</td>'
+            for cell in row
+        )
+        body_rows.append(f"<tr>{tds}</tr>")
+
+    return (
+        '<div style="overflow-x:auto;border:1px solid rgba(148,163,184,0.22);border-radius:10px;background:rgba(15,23,42,0.65);">'
+        '<table style="width:100%;border-collapse:collapse;font-size:0.80rem;color:#e2e8f0;">'
+        f'<thead><tr style="background:rgba(30,41,59,0.85);color:#cbd5e1;">{th_html}</tr></thead>'
+        f'<tbody>{"".join(body_rows)}</tbody>'
+        '</table></div>'
+    )

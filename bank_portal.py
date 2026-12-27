@@ -19,19 +19,26 @@ from bank_admin_features import (
     MONTHLY_FEE_PREVIEW_HEADERS,
     OVERRIDE_LOG_HEADERS,
     OVERRIDE_MODE_CHOICES,
+    TERM_DEPOSIT_ADMIN_HEADERS,
+    TERM_DEPOSIT_CUSTOMER_HEADERS,
     TIER_CHOICES,
     format_audit_rows,
     format_monthly_fee_preview_rows,
     format_override_log_rows,
+    format_term_deposit_rows,
     format_tier_cell,
     render_admin_market_monitor_html,
+    render_admin_term_deposit_overview_html,
     render_admin_tier_overview_html,
     render_arrears_friction_html,
     render_arrears_simulation_table_html,
     render_audit_totals_md,
+    render_customer_term_deposit_preview_html,
+    render_customer_term_deposit_rules_html,
     render_monthly_fee_impact_html,
     render_monthly_fee_preview_html,
     render_monthly_fee_summary_md,
+    render_term_deposit_contracts_html,
     render_tier_config_summary_md,
 )
 from bank_premium_features import (
@@ -67,6 +74,14 @@ from bank_priority_features import (
     get_wealth_dashboard_report,
     trade_investment,
 )
+from bank_term_deposit_engine import (
+    DEFAULT_EARLY_BREAK_PENALTY_PCT,
+    DEFAULT_MAX_ACTIVE_PER_ACCOUNT,
+    DEFAULT_MIN_PRINCIPAL_RP,
+    DEFAULT_TERM_DEPOSIT_CONFIG,
+    DEFAULT_TERM_DEPOSIT_TENORS,
+    DEFAULT_TREASURY_LIQUIDITY_BUFFER_RATIO,
+)
 from bank_tier_engine import (
     ARREARS_CONFIRM_PHRASE,
     DEFAULT_FX_SPREAD_PCT,
@@ -82,6 +97,7 @@ from bank_tier_engine import (
 from bank_service import (
     MAX_TRANSFER_PER_TX,
     attach_bank_session_to_vault,
+    break_term_deposit_early,
     create_demo_card,
     deposit_wallet,
     execute_monthly_admin_fee,
@@ -94,16 +110,21 @@ from bank_service import (
     get_bank_treasury_report,
     get_monthly_admin_fee_stats,
     get_revealed_card_details,
+    get_term_deposit_config,
+    get_term_deposit_summary,
     get_tier_config,
     has_bank_admin,
     link_dummy_card,
     list_admin_audit_log,
     list_bank_accounts_for_authority,
     list_bank_vault_accounts,
+    list_term_deposits,
     login_bank_user,
     logout_all_bank_vault_accounts,
     logout_bank_user,
     logout_bank_vault_account,
+    mature_or_settle_term_deposit,
+    open_term_deposit,
     override_customer_tier,
     preview_monthly_admin_fee,
     preview_transfer_quote,
@@ -119,6 +140,7 @@ from bank_service import (
     transfer_between_users,
     update_bank_settings,
     update_monthly_admin_fee_config,
+    update_term_deposit_config,
     update_tier_config,
 )
 from numeric_input import parse_whole_number
@@ -911,6 +933,10 @@ def _format_analytics_table_rows(report: dict | None) -> list:
         ["Pengeluaran", "Pajak Pembelian / Langganan", format_rupiah(report["payment_tax_rp"]), "Porsi pajak PAYMENT (terpisah)"],
         ["Pengeluaran", "Biaya Admin Transfer", format_rupiah(report["transfer_admin_fee_rp"]), "BIAYA_TRANSFER (terpisah dari pajak)"],
         ["Pengeluaran", "Biaya Admin & Layanan Bank", format_rupiah(report.get("monthly_admin_fee_rp", 0)), "MONTHLY_ADMIN_FEE (terpisah dari Deposit & pendapatan kerja)"],
+        ["Pemasukan", "Pengembalian Pokok Deposito", format_rupiah(report.get("term_deposit_principal_return_rp", 0)), "TERM_DEPOSIT_MATURE_PRINCIPAL / TERM_DEPOSIT_BREAK_EARLY"],
+        ["Pemasukan", "Bunga Deposito Berjangka", format_rupiah(report.get("term_deposit_interest_rp", 0)), "TERM_DEPOSIT_INTEREST"],
+        ["Pengeluaran", "Penempatan Deposito Berjangka", format_rupiah(report.get("term_deposit_open_rp", 0)), "TERM_DEPOSIT_OPEN"],
+        ["Pengeluaran", "Penalti Pencairan Dini Deposito", format_rupiah(report.get("term_deposit_penalty_rp", 0)), "TERM_DEPOSIT_PENALTY"],
         ["Pengeluaran", "Lainnya & Reversal Cashback", format_rupiah(report["other_outflow_rp"] + report["cashback_reversal_rp"]), "SLOT_BET / CASHBACK_REVERSAL"],
     ]
 
@@ -2779,6 +2805,323 @@ def handle_monthly_fee_execute(session_token: str, period: str, treasury_kw: str
     )
 
 
+# ─── Handlers Deposito Berjangka (Pilihan 2C-3, di luar AUTH_OUTPUT_COUNT = 71) ───
+
+_TD_STATUS_FILTER_CHOICES = [
+    ("Semua Status", "all"),
+    ("Aktif", "active"),
+    ("Jatuh Tempo (Siap Cair)", "matured"),
+    ("Cair (Jatuh Tempo)", "settled"),
+    ("Cair Dini", "broken_early"),
+]
+
+
+def _coerce_td_whole_number(val):
+    """Ubah float bulat dari gr.Number (mis. 100000.0) ke int; biarkan pecahan/tipe lain agar ditolak fail-closed."""
+    if isinstance(val, float) and val.is_integer():
+        return int(val)
+    return val
+
+
+def _td_status_filter_value(raw: str | None):
+    s = str(raw or "").strip().lower()
+    if not s or s == "all":
+        return None
+    return s
+
+
+def _td_tenor_choices(cfg: dict) -> list:
+    tenors = (cfg or {}).get("tenors") or DEFAULT_TERM_DEPOSIT_TENORS
+    return [
+        (f"{int(d)} Hari ({float(r):g}% p.a.)", int(d))
+        for d, r in sorted(tenors.items(), key=lambda kv: int(kv[0]))
+    ]
+
+
+def _td_open_contract_choices(contracts: List[dict]) -> list:
+    choices = []
+    for c in contracts or []:
+        if not isinstance(c, dict):
+            continue
+        eff = str(c.get("effective_status") or c.get("status") or "").strip().lower()
+        if eff not in ("active", "matured"):
+            continue
+        did = str(c.get("deposit_id", "")).strip()
+        if not did:
+            continue
+        tag = "Siap Cair" if eff == "matured" else "Aktif"
+        label = (
+            f"{did} — {format_rupiah(c.get('principal_rp', 0))} "
+            f"({int(c.get('tenor_days', 0) or 0)} hr, {tag})"
+        )
+        choices.append((label, did))
+    return choices
+
+
+def _td_early_break_warning_md(cfg: dict) -> str:
+    pen_pct = float((cfg or {}).get("early_break_penalty_pct", DEFAULT_EARLY_BREAK_PENALTY_PCT))
+    if pen_pct > 0:
+        return (
+            f"**Peringatan Pencairan Dini:** Bunga berjalan **hangus (0%)** dan dikenakan "
+            f"**penalti {pen_pct:g}%** dari pokok (sesuai nilai yang terkunci saat pembukaan kontrak)."
+        )
+    return (
+        "**Peringatan Pencairan Dini:** Bunga berjalan **hangus (0%)**. "
+        "Konfigurasi saat ini mengenakan penalti pokok **0%** (mengikuti nilai terkunci saat kontrak dibuka)."
+    )
+
+
+def handle_admin_td_load(session_token: str, status_filter: str = "all"):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s or res_s.get("role") != "bank_admin":
+        msg = res_s if not ok_s else "Akses ditolak: khusus Admin Celeste Bank."
+        gr.Warning(msg)
+        return (gr.update(),) * 10
+    cfg = get_term_deposit_config()
+    summary = get_term_deposit_summary()
+    contracts = list_term_deposits(status=_td_status_filter_value(status_filter))
+    tenors = cfg.get("tenors") or dict(DEFAULT_TERM_DEPOSIT_TENORS)
+    return (
+        render_admin_term_deposit_overview_html(summary, cfg),
+        bool(cfg.get("enabled", True)),
+        float(tenors.get(30, DEFAULT_TERM_DEPOSIT_TENORS[30])),
+        float(tenors.get(90, DEFAULT_TERM_DEPOSIT_TENORS[90])),
+        float(tenors.get(180, DEFAULT_TERM_DEPOSIT_TENORS[180])),
+        int(cfg.get("min_principal_rp", DEFAULT_MIN_PRINCIPAL_RP)),
+        int(cfg.get("max_active_per_account", DEFAULT_MAX_ACTIVE_PER_ACCOUNT)),
+        float(cfg.get("early_break_penalty_pct", DEFAULT_EARLY_BREAK_PENALTY_PCT)),
+        float(cfg.get("treasury_liquidity_buffer_ratio", DEFAULT_TREASURY_LIQUIDITY_BUFFER_RATIO)),
+        format_term_deposit_rows(contracts, include_username=True),
+    )
+
+
+def handle_admin_td_filter(session_token: str, status_filter: str = "all"):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s or res_s.get("role") != "bank_admin":
+        return gr.update(), gr.update()
+    cfg = get_term_deposit_config()
+    summary = get_term_deposit_summary()
+    contracts = list_term_deposits(status=_td_status_filter_value(status_filter))
+    return (
+        render_admin_term_deposit_overview_html(summary, cfg),
+        format_term_deposit_rows(contracts, include_username=True),
+    )
+
+
+def handle_admin_td_save(
+    session_token: str,
+    enabled,
+    rate_30,
+    rate_90,
+    rate_180,
+    min_principal,
+    max_active,
+    penalty_pct,
+    buffer_ratio,
+    reason: str = "",
+    status_filter: str = "all",
+):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 5
+    if res_s.get("role") != "bank_admin":
+        msg = "Akses ditolak: hanya Admin Bank yang dapat mengubah konfigurasi deposito berjangka."
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 5
+
+    cur_cfg = get_term_deposit_config()
+    tenors = dict(cur_cfg.get("tenors") or DEFAULT_TERM_DEPOSIT_TENORS)
+    tenors[30] = rate_30
+    tenors[90] = rate_90
+    tenors[180] = rate_180
+    raw_cfg = {
+        "enabled": enabled,
+        "tenors": tenors,
+        "min_principal_rp": _coerce_td_whole_number(min_principal),
+        "max_active_per_account": _coerce_td_whole_number(max_active),
+        "early_break_penalty_pct": penalty_pct,
+        "treasury_liquidity_buffer_ratio": buffer_ratio,
+    }
+    try:
+        ok, msg, saved = update_term_deposit_config(session_token, raw_cfg, reason=str(reason or ""))
+    except Exception:
+        _logger.exception("Gagal menyimpan konfigurasi deposito berjangka")
+        err_msg = "Gagal menyimpan konfigurasi deposito berjangka. Periksa kembali input Anda."
+        gr.Warning(err_msg)
+        return (format_status_html(f"**Gagal:** {err_msg}"),) + (gr.update(),) * 5
+
+    if not ok:
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 5
+
+    gr.Info("Konfigurasi Deposito Berjangka disimpan.")
+    summary = get_term_deposit_summary()
+    contracts = list_term_deposits(status=_td_status_filter_value(status_filter))
+    ovr_rows = format_override_log_rows(list_admin_audit_log(session_token))
+    admin_stats_html = _render_admin_stats_html(get_bank_treasury_report(session_token))
+    return (
+        format_status_html(f"**Berhasil:** {msg}"),
+        render_admin_term_deposit_overview_html(summary, saved),
+        format_term_deposit_rows(contracts, include_username=True),
+        ovr_rows,
+        admin_stats_html,
+        "",
+    )
+
+
+def _build_customer_td_panel(username: str, principal_raw, tenor_raw):
+    cfg = get_term_deposit_config()
+    summary = get_term_deposit_summary(username)
+    contracts = list_term_deposits(username)
+    t_choices = _td_tenor_choices(cfg)
+    valid_tenors = [val for _lbl, val in t_choices]
+    coerced_tenor = _coerce_td_whole_number(tenor_raw)
+    selected_tenor = coerced_tenor if coerced_tenor in valid_tenors else (valid_tenors[0] if valid_tenors else None)
+    c_choices = _td_open_contract_choices(contracts)
+    selected_contract = c_choices[0][1] if c_choices else None
+    rows = format_term_deposit_rows(contracts, include_username=False)
+    empty_html = _table_empty_html(
+        rows,
+        "Belum ada kontrak deposito berjangka",
+        "Pilih nominal dan tenor di atas untuk membuka kontrak deposito pertama Anda.",
+    )
+    return (
+        render_customer_term_deposit_rules_html(cfg, summary),
+        gr.update(choices=t_choices, value=selected_tenor),
+        render_customer_term_deposit_preview_html(principal_raw, selected_tenor, cfg),
+        empty_html,
+        rows,
+        gr.update(choices=c_choices, value=selected_contract),
+        _td_early_break_warning_md(cfg),
+        False,
+    )
+
+
+def handle_customer_td_load(session_token: str, principal_raw, tenor_raw):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s or res_s.get("role") == "bank_admin":
+        msg = res_s if not ok_s else "Akses ditolak: fitur deposito berjangka khusus nasabah."
+        gr.Warning(msg)
+        return (gr.update(),) * 8
+    return _build_customer_td_panel(res_s["username"], principal_raw, tenor_raw)
+
+
+def handle_customer_td_preview(session_token: str, principal_raw, tenor_raw):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s or res_s.get("role") == "bank_admin":
+        return gr.update()
+    cfg = get_term_deposit_config()
+    return render_customer_term_deposit_preview_html(principal_raw, tenor_raw, cfg)
+
+
+def handle_customer_td_open(session_token: str, principal_raw, tenor_raw):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    if res_s.get("role") == "bank_admin":
+        msg = "Akses ditolak: akun Admin Bank tidak dapat membuka deposito berjangka."
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 11
+
+    uname = res_s["username"]
+    ok, msg, _contract = open_term_deposit(
+        uname,
+        _coerce_td_whole_number(principal_raw),
+        _coerce_td_whole_number(tenor_raw),
+        session_token=session_token,
+    )
+    if ok:
+        gr.Info("Kontrak deposito berjangka berhasil dibuka.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    panel = _build_customer_td_panel(uname, principal_raw, tenor_raw)
+    snapshot = get_bank_snapshot(uname, is_token=False)
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        *panel,
+        _render_stats_html(snapshot),
+        _format_mutations(snapshot["mutations"], limit=5),
+        _format_mutations(snapshot["mutations"]),
+    )
+
+
+def handle_customer_td_settle(session_token: str, deposit_id: str, principal_raw, tenor_raw):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    if res_s.get("role") == "bank_admin":
+        msg = "Akses ditolak: fitur deposito berjangka khusus nasabah."
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 11
+
+    did = str(deposit_id or "").strip()
+    if not did:
+        msg = "Pilih kontrak deposito terlebih dahulu."
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 11
+
+    uname = res_s["username"]
+    ok, msg, _contract = mature_or_settle_term_deposit(uname, did, session_token=session_token)
+    if ok:
+        gr.Info("Deposito berjangka berhasil dicairkan.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    panel = _build_customer_td_panel(uname, principal_raw, tenor_raw)
+    snapshot = get_bank_snapshot(uname, is_token=False)
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        *panel,
+        _render_stats_html(snapshot),
+        _format_mutations(snapshot["mutations"], limit=5),
+        _format_mutations(snapshot["mutations"]),
+    )
+
+
+def handle_customer_td_break_early(
+    session_token: str,
+    deposit_id: str,
+    confirm_checked,
+    principal_raw,
+    tenor_raw,
+):
+    ok_s, res_s = _safe_bank_session(session_token)
+    if not ok_s:
+        return (_bank_session_expired_toast(res_s),) + (gr.update(),) * 11
+    if res_s.get("role") == "bank_admin":
+        msg = "Akses ditolak: fitur deposito berjangka khusus nasabah."
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 11
+
+    did = str(deposit_id or "").strip()
+    if not did:
+        msg = "Pilih kontrak deposito terlebih dahulu."
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 11
+    if not bool(confirm_checked):
+        msg = "Centang konfirmasi pencairan dini (bunga hangus 0%) terlebih dahulu."
+        gr.Warning(msg)
+        return (format_status_html(f"**Gagal:** {msg}"),) + (gr.update(),) * 11
+
+    uname = res_s["username"]
+    ok, msg, _contract = break_term_deposit_early(uname, did, session_token=session_token)
+    if ok:
+        gr.Info("Deposito berjangka dicairkan dini.")
+    else:
+        gr.Warning(msg)
+    prefix = "**Berhasil:**" if ok else "**Gagal:**"
+    panel = _build_customer_td_panel(uname, principal_raw, tenor_raw)
+    snapshot = get_bank_snapshot(uname, is_token=False)
+    return (
+        format_status_html(f"{prefix} {msg}"),
+        *panel,
+        _render_stats_html(snapshot),
+        _format_mutations(snapshot["mutations"], limit=5),
+        _format_mutations(snapshot["mutations"]),
+    )
+
+
 def _table_empty_html(rows, title: str, subtitle: str = "") -> str:
     return "" if rows else render_empty_state_html(title, subtitle)
 
@@ -3245,7 +3588,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             with gr.Row():
                                 mut_search_input = gr.Textbox(
                                     label="Filter Keterangan, Tipe, atau Tanggal",
-                                    placeholder="Contoh: GAJI, DEPOSIT, PAYMENT, TRANSFER, SETTLEMENT...",
+                                    placeholder="Contoh: GAJI, DEPOSIT, PAYMENT, TRANSFER, SETTLEMENT, TERM_DEPOSIT...",
                                     scale=3,
                                     min_width=240,
                                 )
@@ -3259,6 +3602,70 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                                 wrap=True,
                                 elem_classes=["ci-wide-table"],
                             )
+
+                    # TAB DEPOSITO BERJANGKA (NASABAH — Pilihan 2C-3, di luar AUTH_OUTPUT_COUNT = 71)
+                    with gr.TabItem("Deposito Berjangka") as customer_td_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            with gr.Row():
+                                gr.Markdown("### Deposito Berjangka (Term Deposit)", scale=3)
+                                cust_td_reload_btn = gr.Button("Muat Ulang", variant="secondary", scale=0)
+                            cust_td_rules_html = gr.HTML(
+                                render_customer_term_deposit_rules_html(DEFAULT_TERM_DEPOSIT_CONFIG)
+                            )
+
+                            with gr.Accordion("Buka Kontrak Deposito Baru", open=True):
+                                with gr.Row():
+                                    cust_td_principal_input = gr.Number(
+                                        value=DEFAULT_MIN_PRINCIPAL_RP,
+                                        minimum=1,
+                                        precision=0,
+                                        label="Nominal Pokok Deposito (Rp)",
+                                        scale=2,
+                                    )
+                                    cust_td_tenor_dd = gr.Dropdown(
+                                        choices=_td_tenor_choices(DEFAULT_TERM_DEPOSIT_CONFIG),
+                                        value=30,
+                                        allow_custom_value=False,
+                                        label="Pilih Tenor & Bunga p.a.",
+                                        scale=2,
+                                    )
+                                cust_td_preview_html = gr.HTML(
+                                    render_customer_term_deposit_preview_html(
+                                        DEFAULT_MIN_PRINCIPAL_RP,
+                                        30,
+                                        DEFAULT_TERM_DEPOSIT_CONFIG,
+                                    )
+                                )
+                                cust_td_open_btn = gr.Button("Buka Deposito Berjangka", variant="primary")
+
+                            with gr.Accordion("Daftar Kontrak & Pencairan Deposito", open=True):
+                                cust_td_status_html = gr.HTML("")
+                                cust_td_contracts_empty_html = gr.HTML("")
+                                cust_td_contracts_table = gr.Dataframe(
+                                    headers=TERM_DEPOSIT_CUSTOMER_HEADERS,
+                                    datatype=["str"] * len(TERM_DEPOSIT_CUSTOMER_HEADERS),
+                                    interactive=False,
+                                    label="Kontrak Deposito Berjangka Anda",
+                                    wrap=True,
+                                    elem_classes=["ci-wide-table"],
+                                )
+                                cust_td_select_dd = gr.Dropdown(
+                                    choices=[],
+                                    value=None,
+                                    allow_custom_value=False,
+                                    label="Pilih Kontrak Terbuka (Aktif / Jatuh Tempo)",
+                                )
+                                cust_td_early_warn_md = gr.Markdown(
+                                    _td_early_break_warning_md(DEFAULT_TERM_DEPOSIT_CONFIG)
+                                )
+                                cust_td_early_confirm_cb = gr.Checkbox(
+                                    value=False,
+                                    label="Saya memahami pencairan dini menghanguskan bunga (0%) dan mengikuti penalti kontrak",
+                                    elem_classes=["ci-confirm-check"],
+                                )
+                                with gr.Row():
+                                    cust_td_settle_btn = gr.Button("Cairkan (Jatuh Tempo)", variant="primary")
+                                    cust_td_break_btn = gr.Button("Cairkan Dini", variant="stop")
 
                     # TAB 6: ANALITIK KEUANGAN (PREMIUM & PRIORITY)
                     with gr.TabItem("Analitik Keuangan"):
@@ -3468,7 +3875,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             auth_treasury_md = gr.Markdown("")
                             auth_treasury_search = gr.Textbox(
                                 label="Filter Keterangan, Tipe, atau Tanggal Mutasi Kas",
-                                placeholder="Contoh: PAJAK_LANGGANAN, MONTHLY_ADMIN_FEE, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE...",
+                                placeholder="Contoh: PAJAK_LANGGANAN, MONTHLY_ADMIN_FEE, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE, TERM_DEPOSIT_OPEN, TERM_DEPOSIT_MATURE_PRINCIPAL, TERM_DEPOSIT_INTEREST, TERM_DEPOSIT_BREAK_EARLY, TERM_DEPOSIT_PENALTY...",
                             )
                             treasury_empty_html = gr.HTML("")
                             auth_treasury_table = gr.Dataframe(
@@ -3770,6 +4177,98 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                                 datatype=["str"] * len(MONTHLY_FEE_PREVIEW_HEADERS),
                                 interactive=False,
                                 label="Hasil Pratinjau / Eksekusi Biaya Admin Bulanan",
+                                wrap=True,
+                                elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB ADMIN 7 (Pilihan 2C-3): DEPOSITO BERJANGKA (di luar AUTH_OUTPUT_COUNT = 71)
+                    with gr.TabItem("Deposito Berjangka") as admin_td_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            with gr.Row():
+                                gr.Markdown("### Deposito Berjangka — Konfigurasi & Eksposur Global", scale=3)
+                                admin_td_reload_btn = gr.Button("Muat Ulang Ringkasan", variant="secondary", scale=0)
+                            admin_td_overview_html = gr.HTML(
+                                render_admin_term_deposit_overview_html(None, DEFAULT_TERM_DEPOSIT_CONFIG)
+                            )
+
+                        with gr.Accordion("Pengaturan Produk Deposito Berjangka (Forward-Only)", open=True):
+                            gr.Markdown(
+                                "Perubahan bunga, penalti, dan batas hanya berlaku untuk **kontrak baru**. "
+                                "Kontrak lama tetap memegang suku bunga & penalti yang terkunci saat pembukaan."
+                            )
+                            admin_td_enabled_cb = gr.Checkbox(
+                                value=bool(DEFAULT_TERM_DEPOSIT_CONFIG["enabled"]),
+                                label="Aktifkan layanan Deposito Berjangka untuk nasabah baru",
+                            )
+                            with gr.Row():
+                                admin_td_rate_30_input = gr.Number(
+                                    value=DEFAULT_TERM_DEPOSIT_TENORS[30],
+                                    minimum=0,
+                                    maximum=100,
+                                    step=0.1,
+                                    label="Bunga Tenor 30 Hari (% p.a.)",
+                                )
+                                admin_td_rate_90_input = gr.Number(
+                                    value=DEFAULT_TERM_DEPOSIT_TENORS[90],
+                                    minimum=0,
+                                    maximum=100,
+                                    step=0.1,
+                                    label="Bunga Tenor 90 Hari (% p.a.)",
+                                )
+                                admin_td_rate_180_input = gr.Number(
+                                    value=DEFAULT_TERM_DEPOSIT_TENORS[180],
+                                    minimum=0,
+                                    maximum=100,
+                                    step=0.1,
+                                    label="Bunga Tenor 180 Hari (% p.a.)",
+                                )
+                            with gr.Row():
+                                admin_td_min_principal_input = gr.Number(
+                                    value=DEFAULT_MIN_PRINCIPAL_RP,
+                                    minimum=1,
+                                    precision=0,
+                                    label="Pokok Minimum (Rp)",
+                                )
+                                admin_td_max_active_input = gr.Number(
+                                    value=DEFAULT_MAX_ACTIVE_PER_ACCOUNT,
+                                    minimum=1,
+                                    maximum=100,
+                                    precision=0,
+                                    label="Maks Kontrak Aktif / Akun",
+                                )
+                                admin_td_penalty_pct_input = gr.Number(
+                                    value=DEFAULT_EARLY_BREAK_PENALTY_PCT,
+                                    minimum=0,
+                                    maximum=100,
+                                    step=0.1,
+                                    label="Penalti Cair Dini (%)",
+                                )
+                                admin_td_buffer_ratio_input = gr.Number(
+                                    value=DEFAULT_TREASURY_LIQUIDITY_BUFFER_RATIO,
+                                    minimum=0.01,
+                                    maximum=1.0,
+                                    step=0.05,
+                                    label="Rasio Buffer Likuiditas Treasury (0.01–1.0)",
+                                )
+                            admin_td_reason_input = gr.Textbox(
+                                label="Alasan Perubahan (Opsional, tercatat di Log Audit)",
+                                placeholder="Contoh: Penyesuaian suku bunga Q1",
+                            )
+                            admin_td_save_btn = gr.Button("Simpan Konfigurasi Deposito", variant="primary")
+                            admin_td_status_html = gr.HTML("")
+
+                        with gr.Accordion("Daftar Kontrak Deposito Global (Read-Only)", open=True):
+                            admin_td_status_filter_dd = gr.Dropdown(
+                                choices=_TD_STATUS_FILTER_CHOICES,
+                                value="all",
+                                allow_custom_value=False,
+                                label="Filter Status Kontrak",
+                            )
+                            admin_td_contracts_table = gr.Dataframe(
+                                headers=TERM_DEPOSIT_ADMIN_HEADERS,
+                                datatype=["str"] * len(TERM_DEPOSIT_ADMIN_HEADERS),
+                                interactive=False,
+                                label="Seluruh Kontrak Deposito Nasabah",
                                 wrap=True,
                                 elem_classes=["ci-wide-table"],
                             )
@@ -4814,4 +5313,114 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
             auth_treasury_table,
         ],
         idle_label="Jalankan Biaya Admin Periode",
+    )
+
+    # Wiring Pilihan 2C-3: Deposito Berjangka Admin & Nasabah (di luar AUTH_OUTPUT_COUNT = 71)
+    _admin_td_load_outputs = [
+        admin_td_overview_html,
+        admin_td_enabled_cb,
+        admin_td_rate_30_input,
+        admin_td_rate_90_input,
+        admin_td_rate_180_input,
+        admin_td_min_principal_input,
+        admin_td_max_active_input,
+        admin_td_penalty_pct_input,
+        admin_td_buffer_ratio_input,
+        admin_td_contracts_table,
+    ]
+    admin_td_tab.select(
+        fn=handle_admin_td_load,
+        inputs=[bank_session_state, admin_td_status_filter_dd],
+        outputs=_admin_td_load_outputs,
+    )
+    admin_td_reload_btn.click(
+        fn=handle_admin_td_load,
+        inputs=[bank_session_state, admin_td_status_filter_dd],
+        outputs=_admin_td_load_outputs,
+    )
+    admin_td_status_filter_dd.change(
+        fn=handle_admin_td_filter,
+        inputs=[bank_session_state, admin_td_status_filter_dd],
+        outputs=[admin_td_overview_html, admin_td_contracts_table],
+        show_progress="hidden",
+    )
+    admin_td_save_btn.click(
+        fn=handle_admin_td_save,
+        inputs=[
+            bank_session_state,
+            admin_td_enabled_cb,
+            admin_td_rate_30_input,
+            admin_td_rate_90_input,
+            admin_td_rate_180_input,
+            admin_td_min_principal_input,
+            admin_td_max_active_input,
+            admin_td_penalty_pct_input,
+            admin_td_buffer_ratio_input,
+            admin_td_reason_input,
+            admin_td_status_filter_dd,
+        ],
+        outputs=[
+            admin_td_status_html,
+            admin_td_overview_html,
+            admin_td_contracts_table,
+            ovr_log_table,
+            bank_admin_stats_html,
+            admin_td_reason_input,
+        ],
+    )
+
+    _cust_td_panel_outputs = [
+        cust_td_rules_html,
+        cust_td_tenor_dd,
+        cust_td_preview_html,
+        cust_td_contracts_empty_html,
+        cust_td_contracts_table,
+        cust_td_select_dd,
+        cust_td_early_warn_md,
+        cust_td_early_confirm_cb,
+    ]
+    _cust_td_action_outputs = [
+        cust_td_status_html,
+        *_cust_td_panel_outputs,
+        bank_stats_html,
+        bank_recent_table,
+        bank_mutations_table,
+    ]
+    customer_td_tab.select(
+        fn=handle_customer_td_load,
+        inputs=[bank_session_state, cust_td_principal_input, cust_td_tenor_dd],
+        outputs=_cust_td_panel_outputs,
+    )
+    cust_td_reload_btn.click(
+        fn=handle_customer_td_load,
+        inputs=[bank_session_state, cust_td_principal_input, cust_td_tenor_dd],
+        outputs=_cust_td_panel_outputs,
+    )
+    for _cust_td_inp in (cust_td_principal_input, cust_td_tenor_dd):
+        _cust_td_inp.change(
+            fn=handle_customer_td_preview,
+            inputs=[bank_session_state, cust_td_principal_input, cust_td_tenor_dd],
+            outputs=[cust_td_preview_html],
+            show_progress="hidden",
+        )
+    cust_td_open_btn.click(
+        fn=handle_customer_td_open,
+        inputs=[bank_session_state, cust_td_principal_input, cust_td_tenor_dd],
+        outputs=_cust_td_action_outputs,
+    )
+    cust_td_settle_btn.click(
+        fn=handle_customer_td_settle,
+        inputs=[bank_session_state, cust_td_select_dd, cust_td_principal_input, cust_td_tenor_dd],
+        outputs=_cust_td_action_outputs,
+    )
+    cust_td_break_btn.click(
+        fn=handle_customer_td_break_early,
+        inputs=[
+            bank_session_state,
+            cust_td_select_dd,
+            cust_td_early_confirm_cb,
+            cust_td_principal_input,
+            cust_td_tenor_dd,
+        ],
+        outputs=_cust_td_action_outputs,
     )
