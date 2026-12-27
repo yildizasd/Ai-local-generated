@@ -9,13 +9,22 @@ import logging
 from pathlib import Path
 import re
 
+import config as _config
 from config import DATA_FOLDER
 from session_expiry import session_deadline
 from shop_journal import JOURNAL_NAME
+from work_economy_history import collect_work_economy_history as _collect_work_economy_history
 from work_economy_policy import (
     WORK_ECONOMY_CONFIG_PATH, WORK_ECONOMY_OVERRIDES_NAME,
     base_work_economy_policy, parse_work_economy_override,
 )
+
+_INITIAL_DATA_FOLDER = DATA_FOLDER
+
+
+def resolve_data_folder():
+    """Use patched status.DATA_FOLDER when overridden, otherwise follow config.DATA_FOLDER."""
+    return DATA_FOLDER if DATA_FOLDER != _INITIAL_DATA_FOLDER else _config.DATA_FOLDER
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -319,9 +328,14 @@ def _nonneg_int(value):
     return value if type(value) is int and value >= 0 else None
 
 
+def collect_work_economy_history():
+    """Read daily economy trend snapshots without locks, creation, or writes."""
+    return _collect_work_economy_history(data_folder=resolve_data_folder())
+
+
 def collect_work_economy_status():
     """Project policy and coverage from raw JSON without opening the Shop journal."""
-    root = Path(DATA_FOLDER)
+    root = Path(resolve_data_folder())
     try:
         config = _load_object(WORK_ECONOMY_CONFIG_PATH, optional=False)
         if type(config.get("economy_version")) is not int or config["economy_version"] != 2:

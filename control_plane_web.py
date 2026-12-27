@@ -59,12 +59,13 @@ from control_plane_status import (
     collect_app_override_targets, collect_bank_balance_targets,
     collect_bank_reconciliation_items,
     collect_bank_session_targets, collect_status_summary, collect_trial_reconcile_targets,
-    collect_work_admin_session_targets, collect_work_coin_targets, collect_work_economy_status,
-    collect_work_shop_journal_status,
-    collect_work_worker_session_targets,
+    collect_work_admin_session_targets, collect_work_coin_targets, collect_work_economy_history,
+    collect_work_economy_status, collect_work_shop_journal_status,
+    collect_work_worker_session_targets, resolve_data_folder,
     unresolved_trial_checkout, valid_app_override_target,
 )
 from numeric_input import parse_whole_number
+from work_economy_history import upsert_work_economy_snapshot
 from work_economy_policy import _POLICY_RANGES, validate_work_economy_policy
 
 
@@ -84,6 +85,7 @@ FREEZE_PATH = CONTROL_PATH + "api/freeze"
 APP_FREEZE_PATH = CONTROL_PATH + "api/freeze-app"
 WORK_FREEZE_PATH = CONTROL_PATH + "api/freeze-work"
 WORK_ECONOMY_PATH = CONTROL_PATH + "api/work-economy"
+WORK_ECONOMY_SNAPSHOT_PATH = CONTROL_PATH + "api/work-economy-snapshot"
 PANEL_PATH = "/control-access/"
 PENDING_COOKIE = "__Host-ci-control-pending"
 SESSION_COOKIE = "__Host-ci-control-session"
@@ -1195,6 +1197,13 @@ dashboard.addEventListener('click', (event) => {
 
 dashboard.addEventListener('submit', (event) => {
     const form = event.target;
+    if (form.matches('#work-economy-snapshot-form')) {
+        event.preventDefault();
+        if (!restricted && !button.disabled && !dialog.open) {
+            submitAction(form, event.submitter || form.querySelector('button'));
+        }
+        return;
+    }
     if (form.closest('#app-override') && form.matches('[action="/control/request-override-access"]')) {
         event.preventDefault();
         if (!restricted && !button.disabled && !dialog.open) {
@@ -1878,6 +1887,77 @@ _DASHBOARD_STYLE = """
   .guide-risk-moderate { background: var(--guide-warn-bg); color: var(--guide-warn-ink); border-color: var(--guide-warn-line); }
   .guide-risk-high { background: var(--guide-high-bg); color: var(--guide-high-ink); border-color: var(--guide-high-line); }
   .guide-risk-critical { background: var(--guide-danger-bg); color: var(--guide-danger-ink); border-color: var(--guide-danger-line); }
+  .work-economy-trend {
+    --trend-bg: #101827; --trend-surface: #1a2538; --trend-line: #3d4d65;
+    --trend-ink: #edf3fc; --trend-muted: #b5c3d8; --trend-accent: #38bdf8;
+    --trend-warn: #f59e0b; --trend-ok: #22c55e; --trend-danger: #ef4444;
+    margin-top: 1rem; padding: .85rem .95rem; border-radius: .7rem;
+    background: var(--trend-bg); color: var(--trend-ink); border: 1px solid var(--trend-line);
+    display: grid; gap: .7rem; min-width: 0; overflow-wrap: anywhere;
+  }
+  .trend-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; }
+  .trend-header-title { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .55rem; min-width: 0; }
+  .trend-header h4 { margin: 0; font-size: .92rem; color: var(--trend-ink); }
+  .trend-count-pill {
+    font-size: .72rem; padding: .12rem .5rem; border-radius: 1rem;
+    background: var(--trend-surface); border: 1px solid var(--trend-line);
+    color: var(--trend-muted); white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  #work-economy-snapshot-form { margin: 0; }
+  .trend-save-btn {
+    background: var(--trend-surface); color: var(--trend-ink);
+    border: 1px solid #4f7cc8; border-radius: .5rem; padding: .38rem .75rem;
+    font-size: .82rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .trend-save-btn:hover:not(:disabled) { background: #223451; }
+  .trend-save-btn:disabled { opacity: .55; cursor: not-allowed; }
+  .trend-empty, .trend-unavailable {
+    margin: 0; padding: .75rem .85rem; border-radius: .55rem;
+    background: var(--trend-surface); border: 1px dashed var(--trend-line);
+    color: var(--trend-muted); font-size: .84rem;
+  }
+  .trend-chart-wrap {
+    padding: .55rem .65rem; border-radius: .55rem;
+    background: var(--trend-surface); border: 1px solid var(--trend-line); min-width: 0;
+  }
+  .economy-trend-svg { width: 100%; max-width: 100%; height: auto; display: block; }
+  .trend-single-note { margin: .4rem 0 0; font-size: .76rem; color: var(--trend-muted); }
+  .trend-legend {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .85rem;
+    margin-top: .45rem; font-size: .72rem; color: var(--trend-muted);
+  }
+  .trend-legend-item { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
+  .trend-kr-note { white-space: normal; }
+  .trend-swatch-line { display: inline-block; width: .85rem; height: 2px; background: var(--trend-accent); border-radius: 1px; }
+  .trend-swatch-na {
+    display: inline-block; width: .52rem; height: .52rem;
+    border: 1.5px solid #cbd5e1; background: var(--trend-bg); transform: rotate(45deg);
+  }
+  .trend-swatch-ver { display: inline-block; width: .85rem; height: 0; border-top: 2px dashed var(--trend-warn); }
+  .trend-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .trend-table {
+    width: 100%; border-collapse: collapse; font-size: .78rem;
+    font-variant-numeric: tabular-nums; background: var(--trend-surface);
+    border: 1px solid var(--trend-line); border-radius: .55rem; overflow: hidden;
+  }
+  .trend-table th, .trend-table td {
+    padding: .42rem .55rem; border-bottom: 1px solid var(--trend-line);
+    text-align: left; vertical-align: middle;
+  }
+  .trend-table thead th { color: var(--trend-muted); font-size: .72rem; font-weight: 600; white-space: nowrap; }
+  .trend-table tbody tr:last-child td, .trend-table tbody tr:last-child th { border-bottom: 0; }
+  .trend-table tbody th { color: var(--trend-ink); font-weight: 600; white-space: nowrap; }
+  .trend-num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .trend-ver-badge {
+    display: inline-block; margin-left: .3rem; padding: .05rem .34rem; border-radius: .35rem;
+    background: #3f3112; border: 1px solid #eab308; color: #fef08a;
+    font-size: .66rem; font-weight: 700; white-space: nowrap;
+  }
+  .trend-na-pill {
+    display: inline-block; padding: .05rem .36rem; border-radius: .35rem;
+    background: var(--trend-bg); border: 1px dashed #64748b; color: #cbd5e1;
+    font-size: .71rem; white-space: nowrap;
+  }
   #override-details label { display: block; margin-bottom: .45rem; }
   #override-details input, #override-details select { max-width: 100%; }
   .scope-options { display: grid; gap: .5rem; margin: .5rem 0 .75rem; }
@@ -1940,6 +2020,9 @@ _DASHBOARD_STYLE = """
     .guide-kpi-row, .guide-flow-row { grid-template-columns: minmax(0, 1fr); }
     .guide-matrix { font-size: .72rem; }
     .guide-matrix th, .guide-matrix td { padding: .3rem .2rem; }
+    .work-economy-trend { padding: .7rem .7rem; }
+    .trend-table { font-size: .73rem; }
+    .trend-table th, .trend-table td { padding: .36rem .42rem; }
     .account-table th, .account-table td { padding: .53rem .45rem; }
     .account-table th[scope="row"] { width: auto; }
   }
@@ -3085,7 +3168,280 @@ def _render_work_economy_guide(snapshot):
     )
 
 
-def _render_work_economy_panel(snapshot, csrf):
+_TREND_RISK_COLORS = {
+    "Rendah": "#22c55e",
+    "Moderat": "#eab308",
+    "Tinggi": "#f97316",
+    "Kritis": "#ef4444",
+}
+
+
+def _format_pct_id(value):
+    return f"{value:,.2f}".translate(str.maketrans(",.", ".,")) + "%"
+
+
+def _render_work_economy_trend_svg(records):
+    chart_records = list(records[-30:])
+    x0, x1 = 50.0, 556.0
+    y0, y1 = 28.0, 166.0
+    width = x1 - x0
+    height = y1 - y0
+    non_null = [item["coverage_ratio_pct"] for item in chart_records if item["coverage_ratio_pct"] is not None]
+    if non_null:
+        raw_max = max(non_null)
+        padded_max = max(raw_max * 1.18, raw_max + 15.0)
+        y_max = max(125.0, float(ceil(padded_max / 25.0) * 25))
+        y_min = min(0.0, float((int(min(non_null)) // 25) * 25))
+    else:
+        y_max = 125.0
+        y_min = 0.0
+    span = y_max - y_min if y_max > y_min else 125.0
+
+    def map_x(index):
+        if len(chart_records) == 1:
+            return (x0 + x1) / 2.0
+        return x0 + (index / (len(chart_records) - 1)) * width
+
+    def map_y(value):
+        return y1 - ((value - y_min) / span) * height
+
+    band_parts = []
+    for band_lo, band_hi, band_fill, band_opacity, band_label, label_color in (
+        (100.0, y_max, "#22c55e", ".07", "Aman / Rendah", "#86efac"),
+        (75.0, 100.0, "#eab308", ".06", "Moderat", "#fde047"),
+        (50.0, 75.0, "#f97316", ".07", "Tinggi", "#fdba74"),
+        (y_min, 50.0, "#ef4444", ".08", "Kritis", "#fca5a5"),
+    ):
+        lo = max(band_lo, y_min)
+        hi = min(band_hi, y_max)
+        if hi > lo:
+            by_top = map_y(hi)
+            by_bot = map_y(lo)
+            mid_y = min(max((by_top + by_bot) / 2.0 + 3.0, y0 + 10.0), y1 - 3.0)
+            band_parts.append(
+                f'<rect x="{x0:.1f}" y="{by_top:.1f}" width="{width:.1f}" '
+                f'height="{by_bot - by_top:.1f}" fill="{band_fill}" opacity="{band_opacity}"/>'
+                f'<text x="{x1 + 6.0:.1f}" y="{mid_y:.1f}" text-anchor="start" '
+                f'fill="{label_color}" font-size="8.6" data-risk-zone="true">{escape(band_label)}</text>'
+            )
+
+    grid_parts = []
+    for level, color, dashed in (
+        (0.0, "#64748b", False),
+        (50.0, "#ef4444", True),
+        (75.0, "#eab308", True),
+        (100.0, "#22c55e", True),
+    ):
+        if y_min <= level <= y_max:
+            ly = map_y(level)
+            dash = ' stroke-dasharray="4 4"' if dashed else ""
+            grid_parts.append(
+                f'<line x1="{x0:.1f}" y1="{ly:.1f}" x2="{x1:.1f}" y2="{ly:.1f}" '
+                f'stroke="{color}" stroke-width="1" opacity=".55"{dash}/>'
+                f'<text x="{x0 - 6:.1f}" y="{ly + 3.2:.1f}" text-anchor="end" '
+                f'fill="#b5c3d8" font-size="9.5">{int(level)}%</text>'
+            )
+    top_y = map_y(y_max)
+    top_label = f"{int(y_max)}%" if y_max > 125.0 else "125%+"
+    grid_parts.append(
+        f'<line x1="{x0:.1f}" y1="{top_y:.1f}" x2="{x1:.1f}" y2="{top_y:.1f}" '
+        'stroke="#3d4d65" stroke-width="1" opacity=".55"/>'
+        f'<text x="{x0 - 6:.1f}" y="{top_y + 3.2:.1f}" text-anchor="end" '
+        f'fill="#94a3b8" font-size="9.5">{escape(top_label)}</text>'
+    )
+
+    last_non_null_idx = max(
+        (i for i, item in enumerate(chart_records) if item["coverage_ratio_pct"] is not None),
+        default=None,
+    )
+    show_all_labels = len(chart_records) <= 7
+
+    segments = []
+    current_segment = []
+    version_markers = []
+    point_markers = []
+    value_labels = []
+    prev = None
+    for idx, item in enumerate(chart_records):
+        cx = map_x(idx)
+        date_esc = escape(item["date"], quote=True)
+        pv = item["policy_version"]
+        fv = item["formula_version"]
+        risk = item["risk_level"]
+        risk_esc = escape(risk, quote=True)
+        if prev is not None and (prev["formula_version"], prev["policy_version"]) != (fv, pv):
+            label_x = min(max(cx, x0 + 24.0), x1 - 24.0)
+            prev_tag = f"K{prev['policy_version']}/R{prev['formula_version']}"
+            curr_tag = f"K{pv}/R{fv}"
+            version_markers.append(
+                f'<g data-version-change="true">'
+                f'<line x1="{cx:.1f}" y1="{y0:.1f}" x2="{cx:.1f}" y2="{y1:.1f}" '
+                'stroke="#f59e0b" stroke-width="1.2" stroke-dasharray="4 3" opacity=".85"/>'
+                f'<text x="{label_x:.1f}" y="{y0 - 7:.1f}" text-anchor="middle" '
+                f'fill="#fef08a" font-size="8.6">{escape(curr_tag)}</text>'
+                f'<title>{date_esc}: Perubahan versi {escape(prev_tag)} ke {escape(curr_tag)}</title>'
+                '</g>'
+            )
+
+        cov = item["coverage_ratio_pct"]
+        if cov is None:
+            if current_segment:
+                segments.append(current_segment)
+                current_segment = []
+            dy = y0 + 10.0
+            diamond = f"{cx:.1f},{dy - 4.8:.1f} {cx + 4.8:.1f},{dy:.1f} {cx:.1f},{dy + 4.8:.1f} {cx - 4.8:.1f},{dy:.1f}"
+            point_markers.append(
+                f'<g data-null-coverage="true">'
+                f'<line x1="{cx:.1f}" y1="{y0:.1f}" x2="{cx:.1f}" y2="{y1:.1f}" '
+                'stroke="#94a3b8" stroke-width="1" stroke-dasharray="2 3" opacity=".6"/>'
+                f'<polygon points="{diamond}" fill="#101827" stroke="#cbd5e1" stroke-width="1.5"/>'
+                f'<title>{date_esc}: Rasio cakupan N/A (Liabilitas Rp 0) · K{pv}/R{fv}</title>'
+                '</g>'
+            )
+        else:
+            cy = map_y(cov)
+            current_segment.append(f"{cx:.1f},{cy:.1f}")
+            color = _TREND_RISK_COLORS.get(risk, "#38bdf8")
+            cov_esc = escape(_format_pct_id(cov), quote=True)
+            point_markers.append(
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="4.2" fill="{color}" '
+                'stroke="#f8fafc" stroke-width="1.2" data-coverage-point="true">'
+                f'<title>{date_esc}: {cov_esc} ({risk_esc}) · K{pv}/R{fv}</title></circle>'
+            )
+            if show_all_labels or idx == last_non_null_idx:
+                if cx < x0 + 34.0:
+                    anchor, lx = "start", max(cx, x0 + 4.0)
+                elif cx > x1 - 34.0:
+                    anchor, lx = "end", min(cx, x1 - 4.0)
+                else:
+                    anchor, lx = "middle", cx
+                ly = cy + 15.0 if cy - 8.5 < y0 + 11.0 else cy - 8.5
+                value_labels.append(
+                    f'<text x="{lx:.1f}" y="{ly:.1f}" text-anchor="{anchor}" '
+                    f'fill="#e2e8f0" font-size="9" font-weight="600" '
+                    f'data-point-label="true">{cov_esc}</text>'
+                )
+        prev = item
+    if current_segment:
+        segments.append(current_segment)
+
+    line_parts = [
+        f'<polyline fill="none" stroke="#38bdf8" stroke-width="2.2" '
+        f'stroke-linejoin="round" stroke-linecap="round" points="{" ".join(seg)}"/>'
+        for seg in segments if len(seg) >= 2
+    ]
+
+    if len(chart_records) == 1:
+        label_indices = (0,)
+    elif len(chart_records) == 2:
+        label_indices = (0, 1)
+    else:
+        label_indices = (0, len(chart_records) // 2, len(chart_records) - 1)
+    x_labels = []
+    for idx in label_indices:
+        cx = map_x(idx)
+        anchor = "start" if idx == 0 and len(chart_records) > 1 else (
+            "end" if idx == len(chart_records) - 1 and len(chart_records) > 1 else "middle"
+        )
+        x_labels.append(
+            f'<text x="{cx:.1f}" y="188" text-anchor="{anchor}" fill="#b5c3d8" '
+            f'font-size="9.5">{escape(chart_records[idx]["date"])}</text>'
+        )
+
+    single_note = (
+        '<p class="trend-single-note">Baru 1 snapshot — butuh minimal 2 tanggal berbeda '
+        'untuk membentuk garis tren.</p>'
+        if len(chart_records) == 1 else ""
+    )
+
+    return (
+        '<div class="trend-chart-wrap">'
+        '<svg class="economy-trend-svg" viewBox="0 0 660 204" role="img" '
+        'aria-label="Grafik tren harian rasio cakupan ekonomi work dan bank">'
+        f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{width:.1f}" height="{height:.1f}" '
+        'rx="4" fill="#101827" stroke="#2c3a52" stroke-width="1"/>'
+        f'{"".join(band_parts)}{"".join(grid_parts)}{"".join(version_markers)}'
+        f'{"".join(line_parts)}{"".join(point_markers)}{"".join(value_labels)}'
+        f'{"".join(x_labels)}</svg>{single_note}'
+        '<div class="trend-legend">'
+        '<span class="trend-legend-item"><i class="trend-swatch-line"></i>Rasio Cakupan (%)</span>'
+        '<span class="trend-legend-item"><i class="trend-swatch-na"></i>Liabilitas 0 (N/A)</span>'
+        '<span class="trend-legend-item"><i class="trend-swatch-ver"></i>Perubahan Versi Rumus/Kebijakan</span>'
+        '<span class="trend-legend-item trend-kr-note"><strong>K</strong> = Versi Kebijakan '
+        '(<code>policy_version</code>), <strong>R</strong> = Versi Rumus (<code>formula_version</code>)</span>'
+        '</div></div>'
+    )
+
+
+def _render_work_economy_trend(history, snapshot_csrf):
+    count_pill = ""
+    if isinstance(history, list):
+        count_pill = f'<span class="trend-count-pill">{len(history)} / 365 hari</span>'
+    save_form = (
+        f'<form method="post" action="{WORK_ECONOMY_SNAPSHOT_PATH}" id="work-economy-snapshot-form">'
+        f'<input type="hidden" name="csrf" value="{escape(snapshot_csrf, quote=True)}">'
+        '<button class="trend-save-btn" type="submit">Simpan Snapshot Hari Ini</button></form>'
+    )
+    header = (
+        '<section class="work-economy-trend" id="work-economy-trend" '
+        'aria-labelledby="work-economy-trend-title">'
+        '<div class="trend-header">'
+        f'<div class="trend-header-title"><h4 id="work-economy-trend-title">Tren Harian Rasio Cakupan</h4>'
+        f'{count_pill}</div>{save_form}</div>'
+    )
+    if history is None:
+        return header + '<p class="trend-unavailable">Riwayat snapshot tidak tersedia.</p></section>'
+    if not history:
+        return header + (
+            '<p class="trend-empty">Belum ada snapshot harian tersimpan. '
+            'Tekan <strong>Simpan Snapshot Hari Ini</strong> untuk mulai mencatat tren rasio cakupan.</p></section>'
+        )
+
+    chart_html = _render_work_economy_trend_svg(history)
+    version_changed = set()
+    for idx in range(1, len(history)):
+        prev_item = history[idx - 1]
+        curr_item = history[idx]
+        if (prev_item["formula_version"], prev_item["policy_version"]) != (
+            curr_item["formula_version"], curr_item["policy_version"]
+        ):
+            version_changed.add(curr_item["date"])
+
+    table_rows = []
+    for item in reversed(history[-14:]):
+        date_esc = escape(item["date"])
+        cov = item["coverage_ratio_pct"]
+        cov_html = (
+            '<span class="trend-na-pill">N/A (Liab. 0)</span>'
+            if cov is None else escape(_format_pct_id(cov))
+        )
+        supply_txt = f"{item['coin_supply']:,}".replace(",", ".")
+        ver_text = f"K{item['policy_version']} / R{item['formula_version']}"
+        ver_badge = '<span class="trend-ver-badge">Berubah</span>' if item["date"] in version_changed else ""
+        table_rows.append(
+            '<tr>'
+            f'<th scope="row">{date_esc}</th>'
+            f'<td class="trend-num">{cov_html}</td>'
+            f'<td class="trend-num">{escape(_format_rp(item["treasury_rp"]))}</td>'
+            f'<td class="trend-num">{escape(supply_txt)}</td>'
+            f'<td class="trend-num">{escape(_format_rp(item["liability_rp"]))}</td>'
+            f'<td class="trend-num">{escape(_format_rp(item["idr_per_coin"]))}</td>'
+            f'<td class="trend-num">{escape(ver_text)}{ver_badge}</td>'
+            '</tr>'
+        )
+    table_html = (
+        '<div class="trend-table-wrap"><table class="trend-table">'
+        '<thead><tr>'
+        '<th scope="col">Tanggal</th><th scope="col">Rasio Cakupan</th>'
+        '<th scope="col">Kas Bank</th><th scope="col">Suplai Coin</th>'
+        '<th scope="col">Liabilitas</th><th scope="col">Kurs</th>'
+        '<th scope="col">Versi Kebijakan/Rumus</th>'
+        f'</tr></thead><tbody>{"".join(table_rows)}</tbody></table></div>'
+    )
+    return header + chart_html + table_html + "</section>"
+
+
+def _render_work_economy_panel(snapshot, csrf, history=None, snapshot_csrf=""):
     heading = (
         '<article class="dashboard-card" id="work-economy-policy">'
         '<div class="card-heading"><h3>Kebijakan Ekonomi &amp; Pengendali Inflasi <code>/work</code></h3></div>'
@@ -3108,6 +3464,7 @@ def _render_work_economy_panel(snapshot, csrf):
     )
     left_visuals = _render_work_economy_left_visuals(snapshot)
     guide = _render_work_economy_guide(snapshot)
+    trend = _render_work_economy_trend(history, snapshot_csrf)
     return (
         heading + '<dl class="work-economy-grid">'
         f'<div><dt>Total Coin Beredar</dt><dd>{supply_text}</dd></div>'
@@ -3128,7 +3485,7 @@ def _render_work_economy_panel(snapshot, csrf):
         f'<strong data-liability-after>{liability}</strong></div>'
         '<button class="action-danger" type="submit" data-work-economy-action '
         'data-confirm="Perbarui kebijakan ekonomi /work?">Tinjau Pembaruan</button>'
-        f'</form>{left_visuals}</div>{guide}</div></article>'
+        f'</form>{left_visuals}</div>{guide}</div>{trend}</article>'
     )
 
 
@@ -3634,7 +3991,14 @@ class ControlBrowser:
                     economy = collect_work_economy_status()
                     if not (status := self._session_details(request, token)) or status["bundle"] != SOVEREIGN:
                         return None
-                    targets = {"work_admin_sessions": rows, "work_economy": economy}
+                    history = collect_work_economy_history()
+                    if not (status := self._session_details(request, token)) or status["bundle"] != SOVEREIGN:
+                        return None
+                    targets = {
+                        "work_admin_sessions": rows,
+                        "work_economy": economy,
+                        "work_economy_history": history,
+                    }
                 if freeze is not None:
                     status["freeze"] = {key: freeze[key] for key in ("frozen", "changed_at")}
                     status["app_freeze"] = freeze["app_freeze"]
@@ -3891,7 +4255,10 @@ class ControlBrowser:
                 targets.get("work_admin_sessions"), _nonce(self.key, token, "execute"),
             )
             work_economy_panel = _render_work_economy_panel(
-                targets.get("work_economy"), _nonce(self.key, token, "work-economy"),
+                targets.get("work_economy"),
+                _nonce(self.key, token, "work-economy"),
+                history=targets.get("work_economy_history"),
+                snapshot_csrf=_nonce(self.key, token, "work-economy-snapshot"),
             )
             panels["system"] = _dashboard_panel(
                 "system",
@@ -4225,6 +4592,34 @@ class ControlBrowser:
         status = {"conflict": 409, "limit": 429, "busy": 503, "storage": 500}.get(result.get("reason"))
         return self._execution_denied(status or 403, clear=status is None)
 
+    def execute_work_economy_snapshot(self, request, form):
+        token = _cookie(request, SESSION_COOKIE)
+        if not token:
+            return self._execution_denied(clear=True)
+        if not _csrf_valid(self.key, token, "work-economy-snapshot", form):
+            return self._execution_denied()
+        authorization = self._call(request, "authorize_action", {"token": token, "capability": WORK_ECONOMY_POLICY})
+        if not authorization.get("ok"):
+            return self._execution_denied(clear=not authorization.get("session_active"))
+        if form.keys() != {"csrf"}:
+            return self._execution_denied(400)
+        epoch = authorization.get("vault_epoch")
+        snapshot = collect_work_economy_status()
+        if snapshot is None:
+            return self._execution_denied(503)
+        recheck = self._call(request, "authorize_action", {"token": token, "capability": WORK_ECONOMY_POLICY})
+        if not recheck.get("ok") or recheck.get("vault_epoch") != epoch:
+            return self._execution_denied(clear=not recheck.get("session_active"))
+        try:
+            record = upsert_work_economy_snapshot(snapshot, data_folder=resolve_data_folder())
+        except (OSError, ValueError, TypeError) as exc:
+            _LOGGER.error("Penyimpanan snapshot ekonomi /work gagal (%s)", type(exc).__name__)
+            return self._execution_denied(500)
+        after = self._call(request, "authorize_action", {"token": token, "capability": WORK_ECONOMY_POLICY})
+        if not after.get("ok") or after.get("vault_epoch") != epoch:
+            return self._execution_denied(clear=not after.get("session_active"))
+        return JSONResponse({"outcome": "succeeded", "record": record})
+
     def execute_work_freeze(self, request, form):
         token = _cookie(request, SESSION_COOKIE)
         if not token:
@@ -4436,6 +4831,10 @@ def install_control_browser(app, port):
     @app.post(WORK_ECONOMY_PATH, include_in_schema=False)
     async def control_execute_work_economy(request: Request):
         return await run_in_threadpool(browser.execute_work_economy, request, await _form(request, max_fields=9))
+
+    @app.post(WORK_ECONOMY_SNAPSHOT_PATH, include_in_schema=False)
+    async def control_execute_work_economy_snapshot(request: Request):
+        return await run_in_threadpool(browser.execute_work_economy_snapshot, request, await _form(request, max_fields=2))
 
     @app.post(CONTROL_PATH + "{action}", include_in_schema=False)
     async def control_mutate(request: Request, action: str):
