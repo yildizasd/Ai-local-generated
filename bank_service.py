@@ -54,6 +54,27 @@ from bank_tier_engine import (
     validate_monthly_admin_fee_fields,
     validate_tier_config,
 )
+from bank_term_deposit_engine import (
+    DEFAULT_TERM_DEPOSIT_CONFIG,
+    OPEN_STATUSES,
+    STATUS_ACTIVE,
+    STATUS_BROKEN_EARLY,
+    STATUS_MATURED,
+    STATUS_SETTLED,
+    TERMINAL_STATUSES,
+    build_term_deposit_contract,
+    calculate_early_break_penalty_rp,
+    calculate_expected_interest_rp,
+    check_treasury_interest_guardrail,
+    compute_effective_status,
+    compute_global_term_deposit_exposure,
+    ensure_term_deposit_schema,
+    normalize_datetime,
+    parse_contract_datetime,
+    sanitize_term_deposit_config,
+    validate_term_deposit_config,
+    validate_transition,
+)
 from config import DATA_FOLDER
 from file_lock import DynamicCrossProcessRLock, write_json_atomic, write_text_atomic
 from numeric_input import parse_whole_number
@@ -415,6 +436,7 @@ def _empty_ledger_store() -> dict:
         "version": 1,
         "settings": dict(DEFAULT_BANK_SETTINGS),
         "tier_config": sanitize_tier_config(None),
+        "term_deposit_config": sanitize_term_deposit_config(None),
         "treasury": {"balance_rp": 0, "mutations": [], "totals_by_type": {}},
         "promo_cashback_total_rp": 0,
         "transfer_idempotency": {},
@@ -459,6 +481,7 @@ def _new_account(username: str) -> dict:
         "mutations": [],
         "otp_inbox": [],
         "savings_goals": [],
+        "term_deposits": {},
         "monthly_fee_history": {},
         "total_arrears_rp": 0,
         "active_arrears_months": 0,
@@ -496,6 +519,7 @@ def _load_ledger_unlocked(*, strict: bool = False) -> dict:
     data.setdefault("version", 1)
     data["settings"] = _sanitize_bank_settings(data.get("settings"))
     data["tier_config"] = sanitize_tier_config(data.get("tier_config"))
+    data["term_deposit_config"] = sanitize_term_deposit_config(data.get("term_deposit_config"))
     if not isinstance(data.get("treasury"), dict):
         data["treasury"] = {"balance_rp": 0, "mutations": []}
     if not isinstance(data["treasury"].get("mutations"), list):
@@ -551,6 +575,8 @@ def _ensure_account_unlocked(ledger: dict, username: str) -> Tuple[dict, bool]:
     if ensure_benefits_schema(acc):
         changed = True
     if _ensure_monthly_fee_schema(acc):
+        changed = True
+    if ensure_term_deposit_schema(acc):
         changed = True
     return acc, changed
 
@@ -656,6 +682,10 @@ _TREASURY_NON_REVENUE_TYPES = frozenset({
     "INVEST_SELL",
     "CASHBACK_REVERSAL",
     "TRANSFER_PENUTUPAN_AKUN",
+    "TERM_DEPOSIT_OPEN",
+    "TERM_DEPOSIT_MATURE_PRINCIPAL",
+    "TERM_DEPOSIT_INTEREST",
+    "TERM_DEPOSIT_BREAK_EARLY",
 })
 
 
@@ -2111,6 +2141,11 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         invest_buy_principal_total = int(totals.get("INVEST_BUY", 0))
         invest_sell_payout_total = int(totals.get("INVEST_SELL", 0))
         monthly_admin_fee_total = int(totals.get("MONTHLY_ADMIN_FEE", 0))
+        term_deposit_open_total = int(totals.get("TERM_DEPOSIT_OPEN", 0))
+        term_deposit_mature_principal_total = int(totals.get("TERM_DEPOSIT_MATURE_PRINCIPAL", 0))
+        term_deposit_interest_total = int(totals.get("TERM_DEPOSIT_INTEREST", 0))
+        term_deposit_break_early_total = int(totals.get("TERM_DEPOSIT_BREAK_EARLY", 0))
+        term_deposit_penalty_total = int(totals.get("TERM_DEPOSIT_PENALTY", 0))
         priority_fee_total = fx_spread_total + invest_fee_total
         treasury_cashback_total = int(totals.get("CASHBACK", 0))
         treasury_cashback_reversal_total = int(totals.get("CASHBACK_REVERSAL", 0))
@@ -2152,7 +2187,7 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             _save_ledger_unlocked(ledger)
 
         tax_income_rp = tax_total + trf_tax_total
-        admin_fee_income_rp = fee_total + shop_fee_total + priority_fee_total + monthly_admin_fee_total
+        admin_fee_income_rp = fee_total + shop_fee_total + priority_fee_total + monthly_admin_fee_total + term_deposit_penalty_total
         cashback_paid_rp = int(ledger.get("promo_cashback_total_rp", 0))
         income_total_rp = tax_income_rp + admin_fee_income_rp
         return {
@@ -2173,6 +2208,11 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             "invest_buy_principal_total_rp": invest_buy_principal_total,
             "invest_sell_payout_total_rp": invest_sell_payout_total,
             "monthly_admin_fee_total_rp": monthly_admin_fee_total,
+            "term_deposit_open_total_rp": term_deposit_open_total,
+            "term_deposit_mature_principal_total_rp": term_deposit_mature_principal_total,
+            "term_deposit_interest_total_rp": term_deposit_interest_total,
+            "term_deposit_break_early_total_rp": term_deposit_break_early_total,
+            "term_deposit_penalty_total_rp": term_deposit_penalty_total,
             "total_customer_arrears_rp": total_customer_arrears_rp,
             "customers_with_arrears_count": customers_with_arrears_count,
             "priority_fee_income_total_rp": priority_fee_total,
@@ -3632,3 +3672,613 @@ def gateway_execute_slot_wager(
     if not is_bank_gateway_available():
         return False, BANK_GATEWAY_UNAVAILABLE_MSG, None
     return False, LEGACY_WORK_ENDPOINT_DISABLED_MSG, None
+
+
+# ═══════════════════════════════════════════════════════════════
+# SUB-TAHAP 2C-1: DEPOSITO BERJANGKA (TERM DEPOSITS)
+# ═══════════════════════════════════════════════════════════════
+
+def _parse_term_deposit_int(val, label: str) -> Tuple[bool, str, int]:
+    """Validasi angka bulat ketat untuk operasi deposito berjangka memakai numeric_input."""
+    if isinstance(val, (bool, float)) or val is None:
+        return False, f"{label} harus berupa angka bulat valid.", 0
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return False, f"{label} wajib diisi.", 0
+        raw = s
+    elif isinstance(val, int):
+        raw = val
+    else:
+        return False, f"{label} harus berupa angka bulat valid.", 0
+    try:
+        whole = parse_whole_number(raw)
+    except ValueError:
+        return False, f"{label} harus berupa angka bulat valid.", 0
+    return True, "", int(whole)
+
+
+def _validate_optional_td_session(
+    session_token: Optional[str],
+    target_username: str,
+) -> Tuple[bool, str]:
+    if session_token is None:
+        return True, ""
+    try:
+        sess_user = require_bank_session(session_token)
+    except gr.Error as exc:
+        return False, str(exc)
+    if _normalize_username(sess_user.get("username", "")) != _normalize_username(target_username):
+        return False, "Akses ditolak: sesi tidak cocok dengan pemilik rekening deposito."
+    return True, ""
+
+
+def _summarize_term_deposit_config_changes(old_cfg: dict, new_cfg: dict) -> str:
+    parts: List[str] = []
+    if old_cfg.get("enabled") != new_cfg.get("enabled"):
+        parts.append(f"enabled={new_cfg.get('enabled')}")
+    if old_cfg.get("tenors") != new_cfg.get("tenors"):
+        ten_str = ", ".join(f"{d}hr:{r:g}%" for d, r in sorted(new_cfg.get("tenors", {}).items()))
+        parts.append(f"tenors=[{ten_str}]")
+    if old_cfg.get("min_principal_rp") != new_cfg.get("min_principal_rp"):
+        parts.append(f"min={format_rupiah(int(new_cfg.get('min_principal_rp', 0)))}")
+    if old_cfg.get("max_active_per_account") != new_cfg.get("max_active_per_account"):
+        parts.append(f"max_aktif={new_cfg.get('max_active_per_account')}")
+    if old_cfg.get("early_break_penalty_pct") != new_cfg.get("early_break_penalty_pct"):
+        parts.append(f"penalti={float(new_cfg.get('early_break_penalty_pct', 0.0)):g}%")
+    if old_cfg.get("treasury_liquidity_buffer_ratio") != new_cfg.get("treasury_liquidity_buffer_ratio"):
+        parts.append(f"buffer={float(new_cfg.get('treasury_liquidity_buffer_ratio', 1.0)):g}")
+    return (", ".join(parts) if parts else "Tanpa perubahan nilai")[:120]
+
+
+def get_term_deposit_config() -> dict:
+    """Ambil salinan read-only konfigurasi deposito berjangka aktif (fallback aman untuk ledger lama)."""
+    with _bank_lock:
+        if not os.path.exists(BANK_LEDGER_PATH):
+            return sanitize_term_deposit_config(None)
+        ledger = _load_ledger_unlocked(strict=True)
+        return sanitize_term_deposit_config(ledger.get("term_deposit_config"))
+
+
+def update_term_deposit_config(
+    session_token: Optional[str],
+    raw_config: dict,
+    reason: str = "",
+) -> Tuple[bool, str, dict]:
+    """Simpan konfigurasi deposito berjangka (khusus Admin Bank, validasi fail-closed, tercatat di audit log)."""
+    admin = _require_bank_admin(session_token)
+    ok, err, clean_cfg = validate_term_deposit_config(raw_config)
+    if not ok:
+        return False, err, get_term_deposit_config()
+
+    with _bank_lock:
+        ledger = _load_ledger_unlocked()
+        old_cfg = sanitize_term_deposit_config(ledger.get("term_deposit_config"))
+        ledger["term_deposit_config"] = clean_cfg
+        summary = (reason or "").strip()[:120] or _summarize_term_deposit_config_changes(old_cfg, clean_cfg)
+        _append_admin_audit_unlocked(ledger, {
+            "action": "TERM_DEPOSIT_CONFIG_UPDATE",
+            "admin": admin["username"],
+            "target_username": "-",
+            "old_tier": "-",
+            "new_tier": "-",
+            "mode": "CONFIG",
+            "expires_at": None,
+            "reason": summary,
+        })
+        _save_ledger_unlocked(ledger)
+        saved = sanitize_term_deposit_config(ledger["term_deposit_config"])
+
+    return (
+        True,
+        f"Konfigurasi Deposito Berjangka berhasil diperbarui (rate berlaku untuk kontrak baru). Perubahan: **{summary}**.",
+        saved,
+    )
+
+
+def open_term_deposit(
+    username: str,
+    principal_rp,
+    tenor_days,
+    now: Optional[datetime] = None,
+    session_token: Optional[str] = None,
+) -> Tuple[bool, str, Optional[dict]]:
+    """
+    Buka kontrak deposito berjangka baru secara atomik (double-entry Δ = 0).
+    Pokok dipindahkan dari `balance_rp` nasabah ke `treasury` dengan tipe `TERM_DEPOSIT_OPEN`
+    (dikecualikan dari pendapatan organik), dan kontrak disimpan di `account["term_deposits"]`
+    terpisah dari `mutations` dengan `annual_rate_pct` & `early_break_penalty_pct` terkunci.
+    """
+    uname = _normalize_username(username)
+    if not uname:
+        return False, "Username nasabah wajib diisi.", None
+    ok_sess, err_sess = _validate_optional_td_session(session_token, uname)
+    if not ok_sess:
+        return False, err_sess, None
+
+    ok_p, err_p, principal = _parse_term_deposit_int(principal_rp, "Nominal pokok deposito")
+    if not ok_p:
+        return False, err_p, None
+    if principal <= 0:
+        return False, "Nominal pokok deposito harus lebih besar dari Rp 0.", None
+
+    ok_t, err_t, tenor = _parse_term_deposit_int(tenor_days, "Tenor deposito (hari)")
+    if not ok_t:
+        return False, err_t, None
+    if tenor <= 0:
+        return False, "Tenor deposito harus lebih besar dari 0 hari.", None
+
+    try:
+        now_dt = normalize_datetime(now)
+    except ValueError as exc:
+        return False, str(exc), None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        rec = users_data.get("users", {}).get(uname)
+        if not isinstance(rec, dict):
+            return False, "Akun nasabah tidak ditemukan.", None
+        if rec.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak dapat membuka deposito berjangka.", None
+        if rec.get("blocked"):
+            return False, _blocked_message(rec), None
+
+        ledger = _load_ledger_unlocked()
+        cfg = sanitize_term_deposit_config(ledger.get("term_deposit_config"))
+        if not cfg.get("enabled", True):
+            return False, "Layanan deposito berjangka sedang dinonaktifkan sementara.", None
+
+        min_principal = int(cfg["min_principal_rp"])
+        if principal < min_principal:
+            return False, f"Nominal pokok minimal deposito adalah {format_rupiah(min_principal)}.", None
+
+        tenors = cfg.get("tenors", {})
+        if tenor not in tenors:
+            return False, f"Tenor {tenor} hari tidak tersedia pada konfigurasi deposito aktif.", None
+
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        balance = int(acc.get("balance_rp", 0))
+        if balance < principal:
+            return (
+                False,
+                f"Saldo tidak cukup ({format_rupiah(balance)} / butuh {format_rupiah(principal)}).",
+                None,
+            )
+
+        max_active = int(cfg["max_active_per_account"])
+        open_count = sum(
+            1
+            for c in acc["term_deposits"].values()
+            if isinstance(c, dict) and str(c.get("status", "")).strip().lower() in OPEN_STATUSES
+        )
+        if open_count >= max_active:
+            return (
+                False,
+                f"Batas maksimal kontrak deposito aktif ({max_active}) untuk akun ini telah tercapai.",
+                None,
+            )
+
+        locked_rate_pct = float(tenors[tenor])
+        locked_penalty_pct = float(cfg["early_break_penalty_pct"])
+        expected_interest = calculate_expected_interest_rp(principal, locked_rate_pct, tenor)
+
+        locked_principal_total, active_interest_total = compute_global_term_deposit_exposure(
+            ledger.get("accounts", {})
+        )
+        treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0))
+        buffer_ratio = float(cfg.get("treasury_liquidity_buffer_ratio", 1.0))
+        ok_liq, budget_rp, projected_rp = check_treasury_interest_guardrail(
+            treasury_balance_rp=treasury_bal,
+            locked_principal_rp=locked_principal_total,
+            active_interest_liability_rp=active_interest_total,
+            new_interest_rp=expected_interest,
+            buffer_ratio=buffer_ratio,
+        )
+        if not ok_liq:
+            return (
+                False,
+                "Likuiditas Kas Bank belum mencukupi untuk menjamin kewajiban bunga deposito baru "
+                f"(butuh proyeksi bunga {format_rupiah(projected_rp)} > anggaran {format_rupiah(budget_rp)}).",
+                None,
+            )
+
+        # Buat deposit_id unik
+        deposit_id = ""
+        for _ in range(16):
+            cand = f"TD-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(4).upper()}"
+            if cand not in acc["term_deposits"]:
+                deposit_id = cand
+                break
+        if not deposit_id:
+            return False, "Gagal membuat ID kontrak deposito unik.", None
+
+        contract = build_term_deposit_contract(
+            deposit_id=deposit_id,
+            username=uname,
+            principal_rp=principal,
+            tenor_days=tenor,
+            annual_rate_pct=locked_rate_pct,
+            early_break_penalty_pct=locked_penalty_pct,
+            opened_dt=now_dt,
+        )
+
+        # Double-entry Δ = 0: pokok pindah dari balance_rp nasabah ke treasury
+        acc["balance_rp"] = balance - principal
+        _append_mutation(
+            acc,
+            "TERM_DEPOSIT_OPEN",
+            f"Pembukaan Deposito {deposit_id} ({tenor} hr @ {locked_rate_pct:g}% p.a.)",
+            -principal,
+        )
+        _append_treasury_mutation(
+            ledger,
+            "TERM_DEPOSIT_OPEN",
+            f"Tampungan Pokok Deposito {deposit_id} ({uname}, {tenor} hr)",
+            principal,
+        )
+        acc["term_deposits"][deposit_id] = contract
+        _eval_customer_tier(acc, as_of=now_dt.date(), tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+
+    return (
+        True,
+        f"Deposito `{deposit_id}` berhasil dibuka sebesar {format_rupiah(principal)} "
+        f"(tenor {tenor} hari, bunga terkunci {locked_rate_pct:g}% p.a., "
+        f"estimasi bunga {format_rupiah(expected_interest)}).",
+        copy.deepcopy(contract),
+    )
+
+
+def mature_or_settle_term_deposit(
+    username: str,
+    deposit_id: str,
+    now: Optional[datetime] = None,
+    session_token: Optional[str] = None,
+) -> Tuple[bool, str, Optional[dict]]:
+    """
+    Cairkan kontrak deposito berjangka saat/setelah jatuh tempo (`active`/`matured` -> `settled`).
+    Double-entry Δ = 0 dari `treasury` ke `balance_rp` nasabah (mutasi pokok dan bunga terpisah).
+    Idempoten: kontrak berstatus akhir tidak pernah dibayar dua kali.
+    """
+    uname = _normalize_username(username)
+    did = str(deposit_id or "").strip()
+    if not uname or not did:
+        return False, "Username dan ID deposito wajib diisi.", None
+    ok_sess, err_sess = _validate_optional_td_session(session_token, uname)
+    if not ok_sess:
+        return False, err_sess, None
+
+    try:
+        now_dt = normalize_datetime(now)
+    except ValueError as exc:
+        return False, str(exc), None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        rec = users_data.get("users", {}).get(uname)
+        if not isinstance(rec, dict):
+            return False, "Akun nasabah tidak ditemukan.", None
+        if rec.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak memiliki deposito berjangka.", None
+        if rec.get("blocked"):
+            return False, _blocked_message(rec), None
+
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        contract = acc["term_deposits"].get(did)
+        if not isinstance(contract, dict):
+            return False, f"Kontrak deposito `{did}` tidak ditemukan.", None
+
+        cur_status = str(contract.get("status", "")).strip().lower()
+        if cur_status == STATUS_SETTLED:
+            return False, f"Deposito `{did}` sudah dicairkan sebelumnya (idempoten).", copy.deepcopy(contract)
+        if cur_status == STATUS_BROKEN_EARLY:
+            return False, f"Deposito `{did}` sudah dicairkan dini sebelumnya.", copy.deepcopy(contract)
+
+        maturity_dt = parse_contract_datetime(contract.get("maturity_at"))
+        if maturity_dt is None:
+            return False, f"Tanggal jatuh tempo kontrak `{did}` tidak valid.", None
+
+        ok_tr, err_tr = validate_transition(cur_status, STATUS_SETTLED, now_dt, maturity_dt)
+        if not ok_tr:
+            return False, err_tr, copy.deepcopy(contract)
+
+        principal = int(contract.get("principal_rp", 0))
+        interest = int(contract.get("expected_interest_rp", 0))
+        total_payout = principal + interest
+
+        treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0))
+        if treasury_bal < total_payout:
+            return (
+                False,
+                "Kas Bank belum mencukupi untuk mencairkan pokok dan bunga deposito ini "
+                f"({format_rupiah(treasury_bal)} / butuh {format_rupiah(total_payout)}).",
+                copy.deepcopy(contract),
+            )
+
+        # Double-entry Δ = 0: kembalikan pokok + bunga dari treasury ke nasabah
+        acc["balance_rp"] = int(acc.get("balance_rp", 0)) + principal
+        _append_mutation(
+            acc,
+            "TERM_DEPOSIT_MATURE_PRINCIPAL",
+            f"Pencairan Pokok Deposito {did} (jatuh tempo)",
+            principal,
+        )
+        _append_treasury_mutation(
+            ledger,
+            "TERM_DEPOSIT_MATURE_PRINCIPAL",
+            f"Pencairan Pokok Deposito {did} ({uname})",
+            -principal,
+        )
+        if interest > 0:
+            acc["balance_rp"] = int(acc.get("balance_rp", 0)) + interest
+            _append_mutation(
+                acc,
+                "TERM_DEPOSIT_INTEREST",
+                f"Bunga Deposito {did} ({float(contract.get('annual_rate_pct', 0.0)):g}% p.a.)",
+                interest,
+            )
+            _append_treasury_mutation(
+                ledger,
+                "TERM_DEPOSIT_INTEREST",
+                f"Pembayaran Bunga Deposito {did} ({uname})",
+                -interest,
+            )
+
+        contract["status"] = STATUS_SETTLED
+        contract["settled_at"] = now_dt.isoformat(timespec="seconds")
+        contract["payout_principal_rp"] = principal
+        contract["payout_interest_rp"] = interest
+        contract["penalty_rp"] = 0
+
+        _eval_customer_tier(acc, as_of=now_dt.date(), tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+
+    return (
+        True,
+        f"Deposito `{did}` berhasil dicairkan: pokok {format_rupiah(principal)} + bunga {format_rupiah(interest)} "
+        f"= {format_rupiah(total_payout)}.",
+        copy.deepcopy(contract),
+    )
+
+
+def break_term_deposit_early(
+    username: str,
+    deposit_id: str,
+    now: Optional[datetime] = None,
+    session_token: Optional[str] = None,
+) -> Tuple[bool, str, Optional[dict]]:
+    """
+    Pencairan dini kontrak deposito berjangka sebelum jatuh tempo (`active` -> `broken_early`).
+    - Bunga hangus (0).
+    - Default `early_break_penalty_pct == 0.0`: 100% pokok kembali (Δ = 0).
+    - Jika `early_break_penalty_pct > 0.0`: `penalty_rp` ditahan di `treasury` sebagai pendapatan
+      organik `TERM_DEPOSIT_PENALTY` (dicatat lebih dulu sebelum debit pokok), sisanya kembali
+      ke nasabah (Δ = 0).
+    Idempoten: kontrak berstatus akhir tidak pernah dibayar dua kali.
+    """
+    uname = _normalize_username(username)
+    did = str(deposit_id or "").strip()
+    if not uname or not did:
+        return False, "Username dan ID deposito wajib diisi.", None
+    ok_sess, err_sess = _validate_optional_td_session(session_token, uname)
+    if not ok_sess:
+        return False, err_sess, None
+
+    try:
+        now_dt = normalize_datetime(now)
+    except ValueError as exc:
+        return False, str(exc), None
+
+    with _bank_lock:
+        users_data = _load_users_unlocked()
+        rec = users_data.get("users", {}).get(uname)
+        if not isinstance(rec, dict):
+            return False, "Akun nasabah tidak ditemukan.", None
+        if rec.get("role") == "bank_admin":
+            return False, "Akun Admin Bank tidak memiliki deposito berjangka.", None
+        if rec.get("blocked"):
+            return False, _blocked_message(rec), None
+
+        ledger = _load_ledger_unlocked()
+        acc, _ = _ensure_account_unlocked(ledger, uname)
+        contract = acc["term_deposits"].get(did)
+        if not isinstance(contract, dict):
+            return False, f"Kontrak deposito `{did}` tidak ditemukan.", None
+
+        cur_status = str(contract.get("status", "")).strip().lower()
+        if cur_status in TERMINAL_STATUSES:
+            return False, f"Deposito `{did}` sudah berstatus akhir `{cur_status}` (idempoten).", copy.deepcopy(contract)
+
+        maturity_dt = parse_contract_datetime(contract.get("maturity_at"))
+        if maturity_dt is None:
+            return False, f"Tanggal jatuh tempo kontrak `{did}` tidak valid.", None
+
+        ok_tr, err_tr = validate_transition(cur_status, STATUS_BROKEN_EARLY, now_dt, maturity_dt)
+        if not ok_tr:
+            return False, err_tr, copy.deepcopy(contract)
+
+        principal = int(contract.get("principal_rp", 0))
+        penalty_pct = float(contract.get("early_break_penalty_pct", 0.0))
+        penalty_rp = calculate_early_break_penalty_rp(principal, penalty_pct)
+        payout_principal = principal - penalty_rp
+
+        treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0))
+        if treasury_bal < payout_principal:
+            return (
+                False,
+                "Kas Bank belum mencukupi untuk pencairan dini deposito ini "
+                f"({format_rupiah(treasury_bal)} / butuh {format_rupiah(payout_principal)}).",
+                copy.deepcopy(contract),
+            )
+
+        # Double-entry Δ = 0
+        if payout_principal > 0:
+            acc["balance_rp"] = int(acc.get("balance_rp", 0)) + payout_principal
+            pen_note = f", penalti {format_rupiah(penalty_rp)}" if penalty_rp > 0 else ""
+            _append_mutation(
+                acc,
+                "TERM_DEPOSIT_BREAK_EARLY",
+                f"Pencairan Dini Deposito {did} (bunga hangus{pen_note})",
+                payout_principal,
+            )
+
+        if penalty_rp > 0:
+            # Catat pendapatan penalti lebih dulu agar balance_after_rp treasury tidak pernah negatif
+            _append_treasury_mutation(
+                ledger,
+                "TERM_DEPOSIT_PENALTY",
+                f"Penalti Pencairan Dini Deposito {did} ({uname}, {penalty_pct:g}%)",
+                penalty_rp,
+            )
+            _append_treasury_mutation(
+                ledger,
+                "TERM_DEPOSIT_BREAK_EARLY",
+                f"Pengembalian Pokok Deposito Cair Dini {did} ({uname})",
+                -principal,
+            )
+        else:
+            _append_treasury_mutation(
+                ledger,
+                "TERM_DEPOSIT_BREAK_EARLY",
+                f"Pengembalian Pokok Deposito Cair Dini {did} ({uname})",
+                -principal,
+            )
+
+        contract["status"] = STATUS_BROKEN_EARLY
+        contract["settled_at"] = now_dt.isoformat(timespec="seconds")
+        contract["payout_principal_rp"] = payout_principal
+        contract["payout_interest_rp"] = 0
+        contract["penalty_rp"] = penalty_rp
+
+        _eval_customer_tier(acc, as_of=now_dt.date(), tier_config=ledger.get("tier_config"))
+        _save_ledger_unlocked(ledger)
+
+    return (
+        True,
+        f"Deposito `{did}` dicairkan dini: pokok kembali {format_rupiah(payout_principal)}, "
+        f"bunga Rp 0, penalti {format_rupiah(penalty_rp)}.",
+        copy.deepcopy(contract),
+    )
+
+
+def list_term_deposits(
+    username: Optional[str] = None,
+    status: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> List[dict]:
+    """Daftar baca-saja kontrak deposito berjangka (mempromosikan `active` -> `matured` di tampilan bila jatuh tempo)."""
+    now_dt = normalize_datetime(now)
+    filter_user = _normalize_username(username) if username is not None else None
+    filter_status = str(status).strip().lower() if status is not None else None
+
+    with _bank_lock:
+        if not os.path.exists(BANK_LEDGER_PATH):
+            return []
+        ledger = _load_ledger_unlocked(strict=True)
+        accounts = ledger.get("accounts", {})
+        target_accounts = (
+            [accounts.get(filter_user)] if filter_user is not None else list(accounts.values())
+        )
+        items: List[dict] = []
+        for acc in target_accounts:
+            if not isinstance(acc, dict):
+                continue
+            deposits = acc.get("term_deposits")
+            if not isinstance(deposits, dict):
+                continue
+            for c in deposits.values():
+                if not isinstance(c, dict):
+                    continue
+                item = copy.deepcopy(c)
+                eff_status = compute_effective_status(item, now_dt)
+                item["effective_status"] = eff_status
+                if filter_status and eff_status != filter_status and item.get("status") != filter_status:
+                    continue
+                items.append(item)
+
+    items.sort(key=lambda r: (str(r.get("opened_at", "")), str(r.get("deposit_id", ""))), reverse=True)
+    return items
+
+
+def get_term_deposit_summary(
+    username: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> dict:
+    """Ringkasan baca-saja eksposur deposito berjangka (total pokok terkunci, kewajiban bunga aktif, jumlah kontrak)."""
+    now_dt = normalize_datetime(now)
+    filter_user = _normalize_username(username) if username is not None else None
+
+    with _bank_lock:
+        if not os.path.exists(BANK_LEDGER_PATH):
+            ledger = _empty_ledger_store()
+        else:
+            ledger = _load_ledger_unlocked(strict=True)
+
+        cfg = sanitize_term_deposit_config(ledger.get("term_deposit_config"))
+        accounts = ledger.get("accounts", {})
+        global_locked_principal, global_active_interest = compute_global_term_deposit_exposure(accounts)
+        treasury_bal = int(ledger.get("treasury", {}).get("balance_rp", 0))
+        available_for_interest = max(0, treasury_bal - global_locked_principal)
+        _, interest_budget_rp, _ = check_treasury_interest_guardrail(
+            treasury_balance_rp=treasury_bal,
+            locked_principal_rp=global_locked_principal,
+            active_interest_liability_rp=0,
+            new_interest_rp=0,
+            buffer_ratio=float(cfg.get("treasury_liquidity_buffer_ratio", 1.0)),
+        )
+        remaining_interest_capacity = max(0, interest_budget_rp - global_active_interest)
+
+        target_accounts = (
+            [accounts.get(filter_user)] if filter_user is not None else list(accounts.values())
+        )
+        locked_principal_rp = 0
+        active_interest_liability_rp = 0
+        active_count = 0
+        matured_ready_count = 0
+        settled_count = 0
+        broken_early_count = 0
+        total_count = 0
+
+        for acc in target_accounts:
+            if not isinstance(acc, dict):
+                continue
+            deposits = acc.get("term_deposits")
+            if not isinstance(deposits, dict):
+                continue
+            for c in deposits.values():
+                if not isinstance(c, dict):
+                    continue
+                total_count += 1
+                raw_status = str(c.get("status", "")).strip().lower()
+                eff_status = compute_effective_status(c, now_dt)
+                if raw_status in OPEN_STATUSES:
+                    locked_principal_rp += max(0, int(c.get("principal_rp", 0) or 0))
+                    active_interest_liability_rp += max(0, int(c.get("expected_interest_rp", 0) or 0))
+                if eff_status == STATUS_ACTIVE:
+                    active_count += 1
+                elif eff_status == STATUS_MATURED:
+                    matured_ready_count += 1
+                elif raw_status == STATUS_SETTLED:
+                    settled_count += 1
+                elif raw_status == STATUS_BROKEN_EARLY:
+                    broken_early_count += 1
+
+    return {
+        "username": filter_user,
+        "locked_principal_rp": locked_principal_rp,
+        "active_interest_liability_rp": active_interest_liability_rp,
+        "open_count": active_count + matured_ready_count,
+        "active_count": active_count,
+        "matured_ready_count": matured_ready_count,
+        "settled_count": settled_count,
+        "broken_early_count": broken_early_count,
+        "total_count": total_count,
+        "global_locked_principal_rp": global_locked_principal,
+        "global_active_interest_liability_rp": global_active_interest,
+        "treasury_balance_rp": treasury_bal,
+        "treasury_available_for_interest_rp": available_for_interest,
+        "treasury_interest_budget_rp": interest_budget_rp,
+        "treasury_remaining_interest_capacity_rp": remaining_interest_capacity,
+        "config": cfg,
+    }
