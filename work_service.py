@@ -35,6 +35,10 @@ from bank_service import (
 WORK_PORTAL_UNAVAILABLE_MSG = (
     "Layanan Celeste Work Hub sedang tidak tersedia sementara. Silakan coba lagi nanti."
 )
+SLOT_POOL_INSUFFICIENT_MSG = (
+    "Kas bandar Slot Mini belum mencukupi untuk menutup potensi hadiah maksimum taruhan ini. "
+    "Silakan turunkan nominal taruhan atau coba lagi nanti."
+)
 
 
 def get_control_plane_client():
@@ -71,6 +75,7 @@ from file_lock import DynamicCrossProcessRLock, write_bytes_atomic, write_json_a
 from numeric_input import parse_finite_number, parse_whole_number
 from session_expiry import SESSION_TTL, prune_expired_sessions
 from shop_journal import JOURNAL_NAME, recover_shop_journal
+import work_coin_pool
 from work_economy_policy import (
     WORK_ECONOMY_CONFIG_PATH, WORK_ECONOMY_OVERRIDES_NAME,
     base_work_economy_policy, parse_work_economy_override,
@@ -1047,6 +1052,15 @@ def _profile_state_lock():
         yield
 
 
+@contextmanager
+def _slot_pool_state_lock():
+    data_dir = os.path.dirname(WORK_PROFILES_PATH)
+    with _bank_auth_lock, work_coin_pool.work_coin_pool_lock(data_folder=data_dir), _work_lock:
+        bank_path = os.path.join(data_dir, "bank_ledger.json")
+        recover_shop_journal(bank_path, WORK_PROFILES_PATH)
+        yield data_dir
+
+
 def _load_profiles_unlocked(*, defaults: bool = True) -> dict:
     store = _read_state(WORK_PROFILES_PATH, {"version": 1, "profiles": {}, "stats": {}, "audit_log": []})
     if (
@@ -1388,6 +1402,11 @@ def login_work_admin(username: str, password: str):
 
     _sync_to_dev_vault(uname, password)
     return True, f"Selamat datang kembali, **{rec.get('display_name') or uname}**.", token
+
+
+def _ensure_work_portal_available() -> None:
+    if is_work_portal_available() is not True:
+        raise WorkServiceError(WORK_PORTAL_UNAVAILABLE_MSG)
 
 
 def _ensure_worker_bank_gateway() -> None:
@@ -2178,10 +2197,30 @@ def _draw_slot_round(mode: str, probabilities: dict):
     return "miss", _draw_digits_for_tier("miss")
 
 
+def _normalize_slot_idempotency_key(idempotency_key) -> Optional[str]:
+    if idempotency_key is None:
+        return None
+    if type(idempotency_key) is not str:
+        raise ValueError("Kunci idempotensi tidak valid.")
+    cleaned = idempotency_key.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > work_coin_pool.MAX_IDEMPOTENCY_KEY_LENGTH or any(
+        ord(ch) < 32 or ord(ch) == 127 for ch in cleaned
+    ):
+        raise ValueError("Kunci idempotensi tidak valid.")
+    return cleaned
+
+
 def _slot_bets(settings: dict, minimum: int, bet_amount_coin, package_id) -> List[int]:
     if package_id is None:
         bets = [bet for bet in settings["slot_bet_options"] if bet >= minimum]
-        amount = _whole(bet_amount_coin, minimum, _MAX_BET_COIN) if bet_amount_coin is not None else next(iter(bets), None)
+        if bet_amount_coin is not None:
+            if isinstance(bet_amount_coin, (bool, float)) or type(bet_amount_coin) is not int:
+                raise ValueError
+            amount = _whole(bet_amount_coin, minimum, _MAX_BET_COIN)
+        else:
+            amount = next(iter(bets), None)
         if amount is None or amount not in bets:
             raise ValueError
         return [amount]
@@ -2197,10 +2236,37 @@ def _slot_bets(settings: dict, minimum: int, bet_amount_coin, package_id) -> Lis
     return [per_spin + 1] * remainder + [per_spin] * (package["count"] - remainder)
 
 
+def get_slot_pool_status(settings: Optional[dict] = None) -> dict:
+    """Status baca-saja Pool Coin Slot Mini beserta `max_allowed_bet` sesuai `work_settings.json` aktif."""
+    active_settings = settings if settings is not None else get_work_settings()
+    try:
+        metrics = _rng_metrics(active_settings)
+    except (ValueError, ArithmeticError):
+        raise WorkServiceError("Parameter RNG Slot Mini tidak valid.") from None
+    max_mult = max(metrics["multipliers"].values(), default=0)
+    if isinstance(max_mult, bool) or type(max_mult) is not int or max_mult < 1:
+        raise WorkServiceError("Parameter multiplier Slot Mini tidak valid.")
+    data_dir = os.path.dirname(WORK_PROFILES_PATH)
+    try:
+        return work_coin_pool.get_pool_status(max_mult=max_mult, data_folder=data_dir)
+    except (work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, ValueError) as exc:
+        _logger.error("Status Pool Slot Mini gagal dibaca (%s).", type(exc).__name__)
+        raise WorkServiceError("Status kas bandar Slot Mini sementara tidak tersedia.") from None
+
+
 @_work_errors(lambda message: (False, message, None))
-def spin_mini_slot(worker_token: str, mode: str = "coin", bet_amount_coin=None, multi_pkg=None, *, package_id=None):
+def spin_mini_slot(
+    worker_token: str,
+    mode: str = "coin",
+    bet_amount_coin=None,
+    multi_pkg=None,
+    *,
+    package_id=None,
+    idempotency_key: Optional[str] = None,
+):
+    _ensure_work_portal_available()
     _ensure_worker_bank_gateway()
-    with _profile_state_lock():
+    with _slot_pool_state_lock() as data_dir:
         config, store, profile, _, settings = _worker_context_unlocked(worker_token)
         if mode != "coin":
             return False, "Slot Mini memakai Celeste Coin.", None
@@ -2210,8 +2276,37 @@ def spin_mini_slot(worker_token: str, mode: str = "coin", bet_amount_coin=None, 
             if multi_pkg is not None:
                 raise ValueError
             bets = _slot_bets(settings, config["slot_mini"]["min_bet_coin"], bet_amount_coin, package_id)
+            clean_idem_key = _normalize_slot_idempotency_key(idempotency_key)
         except ValueError:
-            return False, "Taruhan Coin atau ID paket Multi-Spin tidak valid.", None
+            return False, "Taruhan Coin, ID paket Multi-Spin, atau kunci idempotensi tidak valid.", None
+
+        total_bet = sum(bets)
+        pool_path = work_coin_pool._resolve_pool_path(data_folder=data_dir)
+        pool_state = (
+            work_coin_pool.ensure_pool_initialized_locked(profiles_snapshot=store, data_folder=data_dir)
+            if os.path.exists(pool_path)
+            else None
+        )
+
+        # Cek idempotensi sebelum memotong saldo, cek cooldown/limit, atau memutar RNG.
+        if clean_idem_key is not None and pool_state is not None:
+            existing = work_coin_pool.get_slot_idempotency_receipt(pool_state, clean_idem_key)
+            if existing is not None:
+                meta = existing.get("meta") if isinstance(existing.get("meta"), dict) else {}
+                if (
+                    meta.get("worker") != profile["bank_username"]
+                    or existing.get("wager_coin") != total_bet
+                    or meta.get("package_id") != package_id
+                ):
+                    return False, "Kunci idempotensi sudah digunakan untuk permintaan lain.", None
+                saved_result = meta.get("response_result")
+                saved_message = meta.get("response_message")
+                if isinstance(saved_result, dict) and isinstance(saved_message, str):
+                    replayed = copy.deepcopy(saved_result)
+                    replayed["idempotent_replay"] = True
+                    replayed["pool_invariant_delta"] = work_coin_pool.compute_pool_invariant_delta(pool_state)
+                    return True, saved_message, replayed
+                return False, "Hasil putaran sebelumnya tidak dapat dipulihkan.", None
 
         now = time.time()
         daily = profile["daily"]
@@ -2222,11 +2317,21 @@ def spin_mini_slot(worker_token: str, mode: str = "coin", bet_amount_coin=None, 
         limit = settings["slot_daily_spin_limit"]
         if limit and daily["slot_spins"] + count > limit:
             return False, "Sisa batas putaran harian tidak cukup.", None
-        total_bet = sum(bets)
         if total_bet > profile["celeste_coin"]:
             return False, "Saldo Celeste Coin tidak cukup.", None
 
+        # Guardrail likuiditas konservatif fail-closed sebelum CSPRNG `secrets` diputar.
         metrics = _rng_metrics(settings)
+        max_mult = max(metrics["multipliers"].values(), default=0)
+        max_payout = work_coin_pool.compute_max_slot_payout(total_bet, max_mult)
+        current_pool_balance = pool_state["balance_coin"] if pool_state is not None else 0
+        if current_pool_balance < max_payout:
+            return False, SLOT_POOL_INSUFFICIENT_MSG, None
+        if pool_state is None:
+            pool_state = work_coin_pool.ensure_pool_initialized_locked(
+                profiles_snapshot=store, data_folder=data_dir
+            )
+
         rounds = []
         for index, bet in enumerate(bets, start=1):
             tier, digits = _draw_slot_round(settings["slot_rng_mode"], metrics["probabilities"])
@@ -2238,36 +2343,95 @@ def spin_mini_slot(worker_token: str, mode: str = "coin", bet_amount_coin=None, 
             })
 
         best = max(rounds, key=lambda result: (_TIER_PRIORITY[result["tier"]], result["payout_coin"]))
-        payout = sum(result["payout_coin"] for result in rounds)
+        total_payout = sum(result["payout_coin"] for result in rounds)
         xp = sum(result["xp_gained"] for result in rounds)
         jackpots = sum(result["tier"] in ("mega_jackpot", "jackpot") for result in rounds)
-        net = payout - total_bet
-        profile["celeste_coin"] += net
+        net = total_payout - total_bet
+
+        user_before = profile["celeste_coin"]
+        user_after = user_before - total_bet + total_payout
+        pool_before = pool_state["balance_coin"]
+        pool_after = pool_before + total_bet - total_payout
+        if (
+            user_after < 0
+            or pool_after < 0
+            or (user_after + pool_after) != (user_before + pool_before)
+        ):
+            raise WorkServiceError(SLOT_POOL_INSUFFICIENT_MSG)
+
+        profile["celeste_coin"] = user_after
         profile["slot_spins"] = profile.get("slot_spins", 0) + count
         profile["slot_jackpots"] = profile.get("slot_jackpots", 0) + jackpots
         profile["slot_bet_total_coin"] += total_bet
-        profile["slot_payout_total_coin"] += payout
+        profile["slot_payout_total_coin"] += total_payout
         profile["xp"] += xp
         profile["last_slot_spin_ts"] = now
         daily["slot_spins"] += count
         stats = store["stats"]
         stats["total_slot_bet_coin"] += total_bet
-        stats["total_slot_payout_coin"] += payout
+        stats["total_slot_payout_coin"] += total_payout
         stats["total_slot_spins"] += count
         stats["total_slot_jackpots"] += jackpots
         _touch_streak(profile)
         badges = _evaluate_badges(profile)
         _record_activity_unlocked(store, profile, "Slot Mini", best["tier_label"], net, xp)
-        write_json_atomic(WORK_PROFILES_PATH, store)
 
-    return True, f"{best['tier_label']} Biaya {total_bet} Coin, hadiah {payout} Coin.", {
-        "spin_nonce": secrets.token_hex(6), "spin_count": count, "rounds": rounds,
-        "best_round_index": best["index"], "win_rounds_count": sum(item["payout_coin"] > 0 for item in rounds),
-        "digits": best["digits"], "tier": best["tier"], "tier_label": best["tier_label"], "mode": "coin",
-        "package_id": package_id, "bet_coin": total_bet, "payout_coin": payout, "net_coin": net,
-        "xp_gained": xp, "celeste_coin": profile["celeste_coin"], "new_badges": badges,
-        "new_badge_titles": [_badge_title(badge) for badge in badges],
-    }
+        spin_nonce = secrets.token_hex(6)
+        effective_idem_key = clean_idem_key or f"slot-{spin_nonce}-{secrets.token_hex(6)}"
+        message = f"{best['tier_label']} Biaya {total_bet} Coin, hadiah {total_payout} Coin."
+        result_payload = {
+            "spin_nonce": spin_nonce, "spin_count": count, "rounds": rounds,
+            "best_round_index": best["index"], "win_rounds_count": sum(item["payout_coin"] > 0 for item in rounds),
+            "digits": best["digits"], "tier": best["tier"], "tier_label": best["tier_label"], "mode": "coin",
+            "package_id": package_id, "bet_coin": total_bet, "payout_coin": total_payout, "net_coin": net,
+            "xp_gained": xp, "celeste_coin": user_after, "new_badges": badges,
+            "new_badge_titles": [_badge_title(badge) for badge in badges],
+            "pool_balance_after_coin": pool_after, "pool_invariant_delta": 0, "idempotent_replay": False,
+        }
+
+        work_coin_pool.apply_slot_round_to_pool_state(
+            pool_state,
+            wager_coin=total_bet,
+            payout_coin=total_payout,
+            idempotency_key=effective_idem_key,
+            receipt_meta={
+                "worker": profile["bank_username"],
+                "package_id": package_id,
+                "spin_count": count,
+                "tier": best["tier"],
+                "spin_nonce": spin_nonce,
+                "response_message": message,
+                "response_result": copy.deepcopy(result_payload),
+            },
+        )
+        if (
+            profile["celeste_coin"] < 0
+            or pool_state["balance_coin"] != pool_after
+            or pool_state["balance_coin"] < 0
+            or work_coin_pool.compute_pool_invariant_delta(pool_state) != 0
+        ):
+            raise WorkServiceError("Invarian kas Slot Mini tidak valid.")
+
+        try:
+            with open(pool_path, "rb") as fh:
+                prev_pool_bytes = fh.read()
+        except FileNotFoundError:
+            prev_pool_bytes = None
+
+        work_coin_pool.save_pool_state_locked(pool_state, data_folder=data_dir)
+        try:
+            write_json_atomic(WORK_PROFILES_PATH, store)
+        except Exception:
+            try:
+                if prev_pool_bytes is not None:
+                    write_bytes_atomic(pool_path, prev_pool_bytes)
+                elif os.path.exists(pool_path):
+                    os.remove(pool_path)
+            except OSError:
+                _logger.error("Rollback work_coin_pool.json gagal saat penulisan profil error.")
+            raise
+
+    return True, message, result_payload
 
 
 def _check_work_reward(profile: dict, config: dict, tab: str) -> dict:

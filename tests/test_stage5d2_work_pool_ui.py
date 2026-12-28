@@ -1,0 +1,264 @@
+"""Isolated UI tests for Stage 5D-2: work_coin_pool Admin /work UI & Slot Mini limits."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import importlib
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import gradio
+from gradio.state_holder import SessionState
+
+from tests import test_work_v2
+
+
+class Stage5D2WorkPoolUITests(unittest.TestCase):
+    def setUp(self) -> None:
+        fixture = test_work_v2.WorkV2Tests("test_config_strict_without_fallback_on_corruption")
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.fixture = fixture
+        self.work = fixture.work
+        self.data = fixture.data
+
+        sys.modules["config"].ENABLE_LAN = False
+        sys.modules.pop("work_coin_pool", None)
+        sys.modules.pop("central_bank_service", None)
+        sys.modules.pop("work_portal", None)
+
+        colab = patch.object(gradio.utils, "colab_check", return_value=False)
+        colab.start()
+        self.addCleanup(colab.stop)
+
+        self.wcp = importlib.import_module("work_coin_pool")
+        self.cb = importlib.import_module("central_bank_service")
+        self.portal = importlib.import_module("work_portal")
+        self.state = SessionState(self.portal.work_demo)
+
+        self.pool_path = self.data / self.wcp.WORK_COIN_POOL_FILENAME
+        self.pool_lock_path = self.data / self.wcp.WORK_COIN_POOL_LOCK_FILENAME
+        self.cb_path = self.data / self.cb.CENTRAL_BANK_FILENAME
+        self.cb_lock_path = self.data / self.cb.CENTRAL_BANK_LOCK_FILENAME
+
+    def _output(self, components, result, component):
+        self.assertEqual(len(components), len(result))
+        return result[components.index(component)]
+
+    def _transition_value(self, result, component):
+        return self._output(self.portal.transition_outputs, result, component)
+
+    def _run_event(self, handler, inputs):
+        demo = self.portal.work_demo
+        event = next(fn for fn in demo.fns.values() if fn.fn is handler)
+        response = asyncio.run(demo.process_api(event, inputs, state=self.state))
+        self.assertEqual(len(response["data"]), len(event.outputs))
+        return response["data"]
+
+    def test_admin_pool_card_read_only_when_files_missing(self) -> None:
+        p = self.portal
+        admin = self.fixture.admin()
+        boot = self._run_event(p.handle_boot, [admin, None, None])
+
+        card_html = self._transition_value(boot, p.adm_pool_status_html)
+        audit_html = self._transition_value(boot, p.adm_pool_audit_html)
+
+        for snippet in (
+            "0 Coin",
+            "Rp 0",
+            "Kurs Bank Sentral: Rp 1.000 / Coin (read-only · default)",
+            "Penyesuaian Manual Bersih",
+            "Kewajiban Bank Sentral (Read-Only)",
+            "Pokok Pinjaman",
+            "Tunggakan Bunga: 0 Coin",
+            "Taruhan Masuk: 0 Coin",
+            "Hadiah Keluar: 0 Coin",
+            "Δ = 0 · Valid",
+            "Belum diinisialisasi (read-only)",
+        ):
+            self.assertIn(snippet, card_html)
+        self.assertIn("Belum ada riwayat penyesuaian Pool", audit_html)
+
+        self.assertFalse(self.pool_path.exists())
+        self.assertFalse(self.pool_lock_path.exists())
+        self.assertFalse(self.cb_path.exists())
+        self.assertFalse(self.cb_lock_path.exists())
+
+    def test_admin_pool_card_reads_central_bank_without_modifying_file(self) -> None:
+        p = self.portal
+        admin = self.fixture.admin()
+        sovereign = {"role": "Sovereign", "username": "sov_admin", "bundle": "Sovereign"}
+
+        self.cb.update_celeste_fx_rate(
+            sovereign, 1_200, "Naikkan kurs untuk pengujian 5D-2", cb_path=self.cb_path, data_folder=self.data
+        )
+        self.cb.inject_work_coin_loan(
+            sovereign,
+            500,
+            "Pinjaman Coin pengujian 5D-2",
+            "cb-loan-5d2-ui",
+            cb_path=self.cb_path,
+            pool_path=self.pool_path,
+            data_folder=self.data,
+        )
+        # Tambahkan tunggakan bunga langsung di state cb terisolasi untuk verifikasi display read-only.
+        cb_raw = json.loads(self.cb_path.read_text(encoding="utf-8"))
+        cb_raw["coin_book"]["accrued_interest_due_coin"] = 17
+        self.cb_path.write_text(json.dumps(cb_raw), encoding="utf-8")
+
+        before_bytes = self.cb_path.read_bytes()
+        before_sha = hashlib.sha256(before_bytes).hexdigest()
+
+        boot = self._run_event(p.handle_boot, [admin, None, None])
+        card_html = self._transition_value(boot, p.adm_pool_status_html)
+
+        # 500 Coin * Rp 1.200 = Rp 600.000
+        self.assertIn("500 Coin", card_html)
+        self.assertIn("Rp 600.000", card_html)
+        self.assertIn("Kurs Bank Sentral: Rp 1.200 / Coin (read-only)", card_html)
+        self.assertIn("Tunggakan Bunga: 17 Coin", card_html)
+        self.assertIn("Δ = 0 · Valid", card_html)
+
+        after_bytes = self.cb_path.read_bytes()
+        self.assertEqual(hashlib.sha256(after_bytes).hexdigest(), before_sha)
+        self.assertEqual(after_bytes, before_bytes)
+
+    def test_admin_adjust_pool_success_and_strict_html_escape(self) -> None:
+        p = self.portal
+        admin = self.fixture.admin()
+        self._run_event(p.handle_boot, [admin, None, None])
+
+        res_add = self._run_event(
+            p.handle_admin_adjust_work_coin_pool,
+            [admin, "Tambah", "500", "<script>alert(1)</script> isi awal"],
+        )
+        self.assertIn("+500 Coin", res_add[2])
+        self.assertEqual(res_add[3], "")
+        self.assertEqual(res_add[4], "")
+        self.assertIn("500 Coin", res_add[0])
+        self.assertIn("Rp 500.000", res_add[0])
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; isi awal", res_add[1])
+        self.assertNotIn("<script>alert(1)</script>", res_add[1])
+
+        res_sub = self._run_event(
+            p.handle_admin_adjust_work_coin_pool,
+            [admin, "Kurang", "120", "<b>uji</b> koreksi saldo"],
+        )
+        self.assertIn("-120 Coin", res_sub[2])
+        self.assertIn("380 Coin", res_sub[0])
+        self.assertIn("+380 Coin", res_sub[0])
+        self.assertIn("&lt;b&gt;uji&lt;/b&gt; koreksi saldo", res_sub[1])
+        self.assertNotIn("<b>uji</b>", res_sub[1])
+
+        pool_raw = json.loads(self.pool_path.read_text(encoding="utf-8"))
+        self.assertEqual(pool_raw["balance_coin"], 380)
+        self.assertEqual(pool_raw["manual_adjustment_net_coin"], 380)
+        self.assertEqual(self.wcp.compute_pool_invariant_delta(pool_raw), 0)
+        self.assertEqual(len(pool_raw["manual_adjust_processed_keys"]), 2)
+        self.assertFalse(self.cb_path.exists())
+
+    def test_admin_adjust_pool_validation_and_insufficient_balance(self) -> None:
+        p = self.portal
+        admin = self.fixture.admin()
+        self._run_event(p.handle_boot, [admin, None, None])
+
+        invalid_cases = [
+            ("Tambah", "100", "", "minimal 3 karakter"),
+            ("Tambah", "100", "   ", "minimal 3 karakter"),
+            ("Tambah", "100", "ab", "minimal 3 karakter"),
+            ("Tambah", "100", "a b", "minimal 3 karakter"),
+            ("Tambah", "0", "Alasan valid", "bilangan bulat positif"),
+            ("Tambah", "-5", "Alasan valid", "bilangan bulat positif"),
+            ("Tambah", "1.5", "Alasan valid", "bilangan bulat positif"),
+            ("Tambah", "abc", "Alasan valid", "bilangan bulat positif"),
+            ("Tambah", "", "Alasan valid", "bilangan bulat positif"),
+            ("Lainnya", "10", "Alasan valid", "Tambah atau Kurang"),
+        ]
+        for action, amount, reason, expected in invalid_cases:
+            with self.subTest(action=action, amount=amount, reason=reason):
+                res = self._run_event(
+                    p.handle_admin_adjust_work_coin_pool,
+                    [admin, action, amount, reason],
+                )
+                self.assertIn(expected, res[2])
+
+        # Direct call checks for Python float / bool rejection.
+        for bad_amount in (True, False, 1.5, 0, -3):
+            with self.subTest(bad_amount=bad_amount):
+                res = p.handle_admin_adjust_work_coin_pool(admin, "Tambah", bad_amount, "Alasan valid")
+                self.assertIn("bilangan bulat positif", res[2])
+
+        self.assertFalse(self.pool_path.exists())
+
+        # Seed 50 Coin then reject subtraction > 50 Coin.
+        self._run_event(p.handle_admin_adjust_work_coin_pool, [admin, "Tambah", "50", "Seed saldo tes"])
+        res_over = self._run_event(
+            p.handle_admin_adjust_work_coin_pool, [admin, "Kurang", "51", "Tarik melebihi saldo"]
+        )
+        self.assertIn("tidak mencukupi", res_over[2].lower())
+        pool_raw = json.loads(self.pool_path.read_text(encoding="utf-8"))
+        self.assertEqual(pool_raw["balance_coin"], 50)
+
+    def test_admin_adjust_pool_rejects_guest_worker_and_hrd_fail_closed(self) -> None:
+        p = self.portal
+        worker = self.fixture.worker()
+
+        # Simulasikan pekerja yang juga tercatat sebagai tier 'hrd' pada work_office.json.
+        office_path = self.data / "work_office.json"
+        office_path.write_text(
+            json.dumps({"employees": {"alice": {"bank_username": "alice", "tier_id": "hrd"}}}),
+            encoding="utf-8",
+        )
+        hrd_role, hrd_ctx, _ = self.work.resolve_work_session(worker)
+        self.assertEqual(hrd_role, "worker")
+        self.assertIsNotNone(hrd_ctx)
+
+        for label, tok in (("guest", ""), ("worker", worker), ("hrd_worker", worker)):
+            with self.subTest(actor=label):
+                with self.assertRaisesRegex(gradio.Error, "Akses Admin Work Hub"):
+                    p.handle_admin_adjust_work_coin_pool(tok, "Tambah", "100", "Percobaan tidak sah")
+
+        self.assertFalse(self.pool_path.exists())
+
+    def test_slot_ui_shows_max_allowed_bet_and_refill_warning(self) -> None:
+        p = self.portal
+        worker = self.fixture.worker()
+        admin = self.fixture.admin()
+
+        # 1) Pool belum ada (balance_coin == 0): tampil max_allowed_bet = 0 & peringatan menunggu kas bandar.
+        boot = self._run_event(p.handle_boot, [worker, 1, None])
+        note_zero = self._transition_value(boot, p.slot_note_html)
+        self.assertIn("Batas taruhan maksimum saat ini:", note_zero)
+        self.assertIn("0 Coin", note_zero)
+        self.assertIn("Meja slot sementara menunggu pengisian kas bandar", note_zero)
+        self.assertFalse(self.pool_path.exists())
+
+        # Alur spin_mini_slot() tetap utuh dan menolak fail-closed.
+        spin_res = p._make_spin_handler(False)(worker, 1, None, p.MULTI_EXEC_INSTANT)
+        self.assertIn(self.work.SLOT_POOL_INSUFFICIENT_MSG, spin_res[-1])
+        self.assertFalse(self.pool_path.exists())
+
+        # 2) Seed 50 Coin (max_mult default 27 -> max_allowed_bet = 50 // 27 = 1 Coin).
+        self.wcp.admin_adjust_work_coin_pool(
+            admin, 50, "Seed parsial kas bandar", "seed-5d2-partial", data_folder=self.data
+        )
+        choice_safe = p.handle_slot_choice(worker, 1, None)
+        note_safe = choice_safe[4]
+        self.assertIn("1 Coin", note_safe)
+        self.assertIn("kas bandar 50 Coin", note_safe)
+        self.assertNotIn("Meja slot sementara menunggu pengisian kas bandar", note_safe)
+
+        # Pastikan nominal 5 Coin tersedia lalu pilih: harus muncul peringatan untuk taruhan 5 Coin.
+        self.work.admin_add_bet_option(admin, 5)
+        choice_high = p.handle_slot_choice(worker, 5, None)
+        note_high = choice_high[4]
+        self.assertIn("Meja slot sementara menunggu pengisian kas bandar", note_high)
+        self.assertIn("taruhan 5 Coin", note_high)
+        self.assertIn("135 Coin", note_high)
+
+
+if __name__ == "__main__":
+    unittest.main()

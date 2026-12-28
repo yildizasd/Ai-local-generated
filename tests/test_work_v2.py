@@ -41,6 +41,7 @@ class WorkV2Tests(unittest.TestCase):
             ],
             BANK_GATEWAY_UNAVAILABLE_MSG="Layanan transaksi Celeste Bank sedang tidak tersedia sementara. Silakan coba lagi nanti.",
             is_bank_gateway_available=Mock(return_value=True),
+            get_control_plane_client=Mock(return_value=None),
             gateway_verify_debit_card=Mock(return_value=(True, "", CARD)),
             gateway_check_card_binding=Mock(return_value=(True, "", CARD)),
             gateway_credit_work_reward=Mock(side_effect=AssertionError("Bank settlement called")),
@@ -739,6 +740,10 @@ class WorkV2Tests(unittest.TestCase):
             self.assertFalse(self.work.admin_remove_multi_package(admin, invalid)[0])
         self.assertFalse(self.work.update_work_settings(admin, {"slot_multi_packages": [packages[0]] * 2})[0])
         self.check_ok(self.work.update_work_settings(admin, {"slot_multi_packages": packages[::-1]}))
+        import work_coin_pool
+        work_coin_pool.admin_adjust_work_coin_pool(
+            admin, 1_000, "Seed pool tes paket slot", "seed-test-pkg-keep", data_folder=self.data
+        )
         with patch.object(self.work, "_draw_slot_round", return_value=("double", [4, 4, 0])):
             result = self.check_ok(self.work.spin_mini_slot(token, package_id="pkg_keep"))
         self.assertEqual(result["package_id"], "pkg_keep")

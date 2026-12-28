@@ -18,7 +18,10 @@ import base64
 import html
 import inspect
 import json
+import os
+import re
 import secrets
+import uuid
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -26,6 +29,9 @@ from typing import List, Optional
 
 import gradio as gr
 
+import central_bank_service
+import work_coin_pool
+import work_service
 from config import ENABLE_LAN
 from numeric_input import parse_whole_number
 from shop_service import SHOP_TITLES, confirm_shop, get_shop_snapshot, preview_shop
@@ -51,6 +57,7 @@ from work_service import (
     delete_work_inbox_message,
     get_admin_dashboard_data,
     get_admin_work_inbox,
+    get_slot_pool_status,
     get_work_browser_state_secret,
     get_work_mission_economy,
     get_work_settings,
@@ -837,6 +844,248 @@ def _signed_coin(amount: int) -> str:
     return ("+" if amount > 0 else "") + _coin(amount)
 
 
+def _work_data_dir() -> str:
+    return os.path.dirname(os.path.abspath(work_service.WORK_PROFILES_PATH))
+
+
+def _load_work_coin_pool_audit_log_readonly(data_dir: str, limit: int = 25) -> List[dict]:
+    pool_path = work_coin_pool._resolve_pool_path(data_folder=data_dir)
+    if not os.path.exists(pool_path):
+        return []
+    with work_coin_pool.work_coin_pool_lock(data_folder=data_dir):
+        state = work_coin_pool._load_state_unlocked(pool_path)
+    raw_log = state.get("audit_log") or []
+    return list(reversed(raw_log))[:limit]
+
+
+def _get_admin_work_coin_pool_snapshot(settings: Optional[dict] = None) -> dict:
+    data_dir = _work_data_dir()
+    try:
+        pool = get_slot_pool_status(settings)
+    except (WorkServiceError, work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, ValueError):
+        return {"available": False, "error": "Status Pool Celeste Coin sementara tidak tersedia."}
+
+    cb_available = True
+    cb_initialized = False
+    fx_rate_rp = central_bank_service.DEFAULT_CELESTE_FX_RATE_RP
+    outstanding_principal_coin = 0
+    accrued_interest_due_coin = 0
+    try:
+        fx_rate_rp = int(central_bank_service.get_celeste_fx_rate_rp(data_folder=data_dir))
+        cb_status = central_bank_service.get_central_bank_status(data_folder=data_dir)
+        cb_initialized = bool(cb_status.get("initialized", False))
+        coin_book = cb_status.get("coin_book") or {}
+        outstanding_principal_coin = int(coin_book.get("outstanding_principal_coin", 0))
+        accrued_interest_due_coin = int(coin_book.get("accrued_interest_due_coin", 0))
+    except Exception:
+        cb_available = False
+
+    audit_log: List[dict] = []
+    audit_error = ""
+    try:
+        audit_log = _load_work_coin_pool_audit_log_readonly(data_dir, limit=25)
+    except Exception:
+        audit_error = "Riwayat audit Pool sementara tidak tersedia."
+
+    balance_coin = int(pool["balance_coin"])
+    valuation_rp = balance_coin * fx_rate_rp
+    return {
+        "available": True,
+        "pool": pool,
+        "fx_rate_rp": fx_rate_rp,
+        "valuation_rp": valuation_rp,
+        "cb_available": cb_available,
+        "cb_initialized": cb_initialized,
+        "outstanding_principal_coin": outstanding_principal_coin,
+        "accrued_interest_due_coin": accrued_interest_due_coin,
+        "audit_log": audit_log,
+        "audit_error": audit_error,
+    }
+
+
+def _render_admin_work_coin_pool_card_html(pool_snap: Optional[dict]) -> str:
+    if pool_snap is None:
+        return ""
+    if not pool_snap.get("available"):
+        err_txt = html.escape(str(pool_snap.get("error") or "Status Pool Celeste Coin tidak tersedia."))
+        return render_status_html("warn", err_txt)
+
+    pool = pool_snap["pool"]
+    balance_coin = int(pool["balance_coin"])
+    valuation_rp = int(pool_snap["valuation_rp"])
+    fx_rate_rp = int(pool_snap["fx_rate_rp"])
+    cb_initialized = bool(pool_snap.get("cb_initialized"))
+    cb_available = bool(pool_snap.get("cb_available"))
+    if not cb_available:
+        fx_label = f"Kurs default: {_shop_rp(fx_rate_rp)} / Coin (Bank Sentral tidak tersedia)"
+    elif cb_initialized:
+        fx_label = f"Kurs Bank Sentral: {_shop_rp(fx_rate_rp)} / Coin (read-only)"
+    else:
+        fx_label = f"Kurs Bank Sentral: {_shop_rp(fx_rate_rp)} / Coin (read-only · default)"
+
+    manual_net = int(pool["manual_adjustment_net_coin"])
+    max_allowed_bet = int(pool["max_allowed_bet"])
+    max_mult = int(pool["max_mult"])
+    wagers_in = int(pool["total_wagers_in_coin"])
+    payouts_out = int(pool["total_payouts_out_coin"])
+    delta = int(pool["pool_invariant_delta"])
+    delta_label = "Δ = 0 · Valid" if delta == 0 else f"Δ = {delta} · Perlu Periksa"
+    delta_color = "#34d399" if delta == 0 else "#f87171"
+    pool_state_note = "File pool aktif" if pool.get("pool_exists") else "Belum diinisialisasi (read-only)"
+    outstanding = int(pool_snap["outstanding_principal_coin"])
+    accrued = int(pool_snap["accrued_interest_due_coin"])
+
+    return f"""
+    <div class="cw-stats-grid" style="margin-bottom: 12px;">
+        <div class="cw-stat-card">
+            <div class="cw-stat-label">Saldo Kas Bandar (work_coin_pool)</div>
+            <div class="cw-stat-value">{html.escape(_coin(balance_coin))}</div>
+            <div class="cw-stat-sub">Valuasi: {html.escape(_shop_rp(valuation_rp))} &bull; {html.escape(fx_label)}</div>
+            <div class="cw-stat-sub" style="opacity:0.8;">{html.escape(pool_state_note)}</div>
+        </div>
+        <div class="cw-stat-card">
+            <div class="cw-stat-label">Penyesuaian Manual Bersih</div>
+            <div class="cw-stat-value">{html.escape(_signed_coin(manual_net))}</div>
+            <div class="cw-stat-sub">Batas taruhan maks slot: {html.escape(_coin(max_allowed_bet))} ({html.escape(str(max_mult))}&times;)</div>
+        </div>
+        <div class="cw-stat-card cw-stat-card-violet">
+            <div class="cw-stat-label">Kewajiban Bank Sentral (Read-Only)</div>
+            <div class="cw-stat-value">{html.escape(_coin(outstanding))}</div>
+            <div class="cw-stat-sub">Pokok Pinjaman &bull; Tunggakan Bunga: {html.escape(_coin(accrued))}</div>
+        </div>
+        <div class="cw-stat-card cw-stat-card-violet">
+            <div class="cw-stat-label">Arus Slot Mini &amp; Invarian</div>
+            <div class="cw-stat-value" style="color:{delta_color};">{html.escape(delta_label)}</div>
+            <div class="cw-stat-sub">Taruhan Masuk: {html.escape(_coin(wagers_in))} &bull; Hadiah Keluar: {html.escape(_coin(payouts_out))}</div>
+        </div>
+    </div>
+    """
+
+
+def _render_admin_work_coin_pool_audit_html(pool_snap: Optional[dict]) -> str:
+    if pool_snap is None:
+        return ""
+    if pool_snap.get("audit_error"):
+        return render_status_html("warn", html.escape(str(pool_snap["audit_error"])))
+    entries = pool_snap.get("audit_log") or []
+    if not entries:
+        return render_empty_state_html(
+            "Belum ada riwayat penyesuaian Pool",
+            "Penyesuaian manual Admin /work atau mutasi Bank Sentral akan tercatat di sini.",
+        )
+
+    rows_html = []
+    for entry in entries:
+        details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
+        ts_txt = html.escape(str(entry.get("timestamp_wib") or "-"))
+        event_txt = html.escape(str(entry.get("event") or "-"))
+        actor_txt = html.escape(str(entry.get("actor") or "-"))
+        delta_val = details.get("delta_coin")
+        if delta_val is None:
+            delta_val = details.get("amount_coin")
+        if type(delta_val) is int and not isinstance(delta_val, bool):
+            delta_txt = html.escape(_signed_coin(delta_val))
+        else:
+            delta_txt = "-"
+        bal_after = details.get("balance_after_coin")
+        if type(bal_after) is int and not isinstance(bal_after, bool):
+            bal_txt = html.escape(_coin(bal_after))
+        else:
+            bal_txt = "-"
+        reason_raw = details.get("reason")
+        if reason_raw is None:
+            reason_raw = details.get("idempotency_key") or details.get("tx_id") or "-"
+        reason_txt = html.escape(str(reason_raw))
+        rows_html.append(
+            "<tr>"
+            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{ts_txt}</td>'
+            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{event_txt}</td>'
+            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);">{actor_txt}</td>'
+            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{delta_txt}</td>'
+            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{bal_txt}</td>'
+            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);">{reason_txt}</td>'
+            "</tr>"
+        )
+
+    return (
+        '<div style="overflow-x:auto;margin-top:10px;border:1px solid rgba(148,163,184,0.22);border-radius:10px;">'
+        '<table style="width:100%;border-collapse:collapse;font-size:0.86rem;text-align:left;">'
+        '<thead><tr style="background:rgba(15,23,42,0.65);">'
+        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Waktu (WIB)</th>'
+        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Event</th>'
+        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Aktor</th>'
+        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Perubahan</th>'
+        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Saldo Akhir</th>'
+        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Alasan / Detail</th>'
+        '</tr></thead>'
+        f'<tbody>{"".join(rows_html)}</tbody>'
+        '</table></div>'
+    )
+
+
+def _render_slot_note_html(snap: dict, bet=None, package_id=None) -> str:
+    settings = snap["settings"]
+    minimum = snap["min_bet_coin"]
+    slot_note = f"Taruhan minimum {html.escape(_coin(minimum))} &bull; {_slot_status(snap)}"
+
+    try:
+        pool_status = get_slot_pool_status(settings)
+    except (WorkServiceError, work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, ValueError):
+        pool_status = None
+
+    if pool_status is not None:
+        max_allowed = int(pool_status["max_allowed_bet"])
+        pool_bal = int(pool_status["balance_coin"])
+        max_mult = int(pool_status["max_mult"])
+        slot_note += (
+            f"<br>Batas taruhan maksimum saat ini: <strong>{html.escape(_coin(max_allowed))}</strong> "
+            f"(kas bandar {html.escape(_coin(pool_bal))} &bull; maks hadiah {html.escape(str(max_mult))}&times;)."
+        )
+        if max_allowed < minimum:
+            slot_note += (
+                '<br><span style="color:#fbbf24;"><strong>Meja slot sementara menunggu pengisian kas bandar.</strong> '
+                "Saldo kas bandar belum cukup menutup potensi hadiah maksimum taruhan minimum.</span>"
+            )
+        else:
+            valid_bets = _bet_choices(settings, minimum)
+            valid_pkgs = _package_choices(settings, minimum)
+            selected_bet = _valid_choice(valid_bets, bet)
+            selected_pkg_id = _valid_choice(valid_pkgs, package_id)
+            warnings = []
+            if type(selected_bet) is int and not isinstance(selected_bet, bool):
+                max_payout = work_coin_pool.compute_max_slot_payout(selected_bet, max_mult)
+                if pool_bal < max_payout:
+                    warnings.append(
+                        f"taruhan {html.escape(_coin(selected_bet))} (maks hadiah {html.escape(_coin(max_payout))})"
+                    )
+            if selected_pkg_id is not None:
+                pkg = _find_package(settings, selected_pkg_id)
+                if pkg is not None:
+                    pkg_price = int(pkg["price_coin"])
+                    max_payout = work_coin_pool.compute_max_slot_payout(pkg_price, max_mult)
+                    if pool_bal < max_payout:
+                        warnings.append(
+                            f"paket {html.escape(str(pkg['count']))}&times; {html.escape(_coin(pkg_price))} "
+                            f"(maks hadiah {html.escape(_coin(max_payout))})"
+                        )
+            if warnings:
+                slot_note += (
+                    '<br><span style="color:#fbbf24;"><strong>Meja slot sementara menunggu pengisian kas bandar</strong> '
+                    f"untuk {', '.join(warnings)}. "
+                    f"Silakan turunkan taruhan ke maks {html.escape(_coin(max_allowed))} atau coba lagi nanti.</span>"
+                )
+    else:
+        slot_note += (
+            '<br><span style="color:#fbbf24;">Status kas bandar sementara tidak tersedia.</span>'
+        )
+
+    if snap["celeste_coin"] < minimum:
+        slot_note += "<br>Saldo belum cukup. Selesaikan Tugas Cepat atau misi untuk memperoleh Coin."
+    if not _package_choices(settings, minimum):
+        slot_note += "<br>Belum ada paket Multi-Spin aktif."
+    return f'<div class="cw-ctrl-note">{slot_note}</div>'
+
+
 def _valid_choice(choices, selected):
     return selected if type(selected) in (int, str) and any(selected == value for _, value in choices) else None
 
@@ -1500,14 +1749,9 @@ def _worker_values(snap: Optional[dict], bet=None, package_id=None) -> tuple:
     empty = "" if rows else render_empty_state_html(
         "Belum ada riwayat aktivitas", "Selesaikan misi atau putar Slot Mini untuk mencatat aktivitas.",
     )
-    slot_note = f"Taruhan minimum {_coin(snap['min_bet_coin'])} &bull; {_slot_status(snap)}"
-    if snap["celeste_coin"] < snap["min_bet_coin"]:
-        slot_note += "<br>Saldo belum cukup. Selesaikan Tugas Cepat atau misi untuk memperoleh Coin."
-    if not _package_choices(snap["settings"], snap["min_bet_coin"]):
-        slot_note += "<br>Belum ada paket Multi-Spin aktif."
     return (
         _render_event_banner_html(snap), _render_career_html(snap), _render_worker_stats_html(snap),
-        f'<div class="cw-ctrl-note">{slot_note}</div>',
+        _render_slot_note_html(snap, bet=bet, package_id=package_id),
         *_slot_controls(snap, bet, package_id),
         f'<div class="cw-ctrl-note">{_mission_status(snap, "tugas_cepat")}</div>',
         *(_render_quick_job_card_html(job) for job in snap["quick_jobs"]),
@@ -1521,9 +1765,10 @@ def _worker_values(snap: Optional[dict], bet=None, package_id=None) -> tuple:
 
 def _monitoring_values(data: Optional[dict], keyword: str = "", worker=None, adjust_worker=None) -> tuple:
     if data is None:
-        return "", [], account_choices_update([]), [], "", "", account_choices_update([]), []
+        return "", [], account_choices_update([]), [], "", "", account_choices_update([]), [], "", ""
     workers = data["workers"]
     audit = data["audit_log"]
+    pool_snap = _get_admin_work_coin_pool_snapshot(data.get("settings"))
     return (
         _render_admin_stats_html(data),
         _format_admin_workers_rows(workers, data["economy"]["daily_cap_coin"]),
@@ -1544,6 +1789,8 @@ def _monitoring_values(data: Optional[dict], keyword: str = "", worker=None, adj
             ]
             for entry in data["coin_adjustments"]
         ],
+        _render_admin_work_coin_pool_card_html(pool_snap),
+        _render_admin_work_coin_pool_audit_html(pool_snap),
     )
 
 
@@ -1588,6 +1835,7 @@ def _transition_tuple(
         *_admin_inbox_values(admin_inbox, "global", None),
         _admin_status(False, admin_inbox_error) if admin_inbox_error else "",
         "global", "", "",
+        "", "", "",
     )
 
 
@@ -1662,8 +1910,11 @@ def handle_refresh_all(token: str, bet, package_id, audit_kw: str):
 def handle_slot_choice(token: str, bet, package_id):
     ok, _, snap = get_worker_snapshot(token)
     if ok:
-        return _slot_controls(snap, bet, package_id)
-    return account_choices_update([]), account_choices_update([]), gr.update(interactive=False), gr.update(interactive=False)
+        return (*_slot_controls(snap, bet, package_id), _render_slot_note_html(snap, bet=bet, package_id=package_id))
+    return (
+        account_choices_update([]), account_choices_update([]),
+        gr.update(interactive=False), gr.update(interactive=False), "",
+    )
 
 
 def _worker_feedback(token: str, bet, package_id, ok: bool, message: str):
@@ -1948,6 +2199,87 @@ def handle_admin_adjust_coin(token: str, pending, audit_kw, worker):
     updates = _monitoring_values(data, audit_kw, worker, target_user) if loaded else unchanged
     status = _admin_status(True, f"{message} Saldo sebelum {before}, saldo sesudah {after}.")
     return (*updates, status, "", "", "", None)
+
+
+def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
+    _require_admin(token)
+    if action not in ("Tambah", "Kurang"):
+        return gr.skip(), gr.skip(), _admin_status(False, "Pilih aksi Tambah atau Kurang yang valid."), gr.skip(), gr.skip()
+
+    if isinstance(amount, (bool, float)):
+        return (
+            gr.skip(), gr.skip(),
+            _admin_status(False, "Nominal Coin harus berupa bilangan bulat positif."),
+            gr.skip(), gr.skip(),
+        )
+    try:
+        parsed_amount = parse_whole_number(amount)
+        if isinstance(parsed_amount, bool) or type(parsed_amount) is not int or parsed_amount < 1:
+            raise ValueError
+    except ValueError:
+        return (
+            gr.skip(), gr.skip(),
+            _admin_status(False, "Nominal Coin harus berupa bilangan bulat positif."),
+            gr.skip(), gr.skip(),
+        )
+
+    if not isinstance(reason, str):
+        return gr.skip(), gr.skip(), _admin_status(False, "Alasan penyesuaian wajib diisi (minimal 3 karakter)."), gr.skip(), gr.skip()
+    clean_reason = re.sub(r"\s+", " ", reason).strip()
+    non_space_len = len(re.sub(r"\s+", "", clean_reason))
+    if non_space_len < work_coin_pool.MIN_REASON_NON_SPACE_CHARS:
+        return (
+            gr.skip(), gr.skip(),
+            _admin_status(False, f"Alasan penyesuaian wajib minimal {work_coin_pool.MIN_REASON_NON_SPACE_CHARS} karakter non-spasi."),
+            gr.skip(), gr.skip(),
+        )
+    if len(clean_reason) > work_coin_pool.MAX_REASON_LENGTH:
+        return (
+            gr.skip(), gr.skip(),
+            _admin_status(False, f"Alasan penyesuaian maksimal {work_coin_pool.MAX_REASON_LENGTH} karakter."),
+            gr.skip(), gr.skip(),
+        )
+
+    delta_coin = parsed_amount if action == "Tambah" else -parsed_amount
+    idem_key = f"WADM-POOL-{uuid.uuid4().hex}"
+    try:
+        res = work_coin_pool.admin_adjust_work_coin_pool(
+            token,
+            delta_coin,
+            clean_reason,
+            idem_key,
+            data_folder=_work_data_dir(),
+        )
+    except work_coin_pool.WorkCoinPoolAuthorizationError:
+        raise gr.Error("Akses Admin Work Hub diperlukan.") from None
+    except (
+        work_coin_pool.WorkCoinPoolError,
+        work_coin_pool.WorkCoinPoolStorageError,
+        work_coin_pool.WorkCoinPoolInvariantError,
+    ) as exc:
+        pool_snap = _get_admin_work_coin_pool_snapshot()
+        return (
+            _render_admin_work_coin_pool_card_html(pool_snap),
+            _render_admin_work_coin_pool_audit_html(pool_snap),
+            _admin_status(False, str(exc)),
+            gr.skip(),
+            gr.skip(),
+        )
+
+    pool_snap = _get_admin_work_coin_pool_snapshot()
+    before = _coin(res["balance_before_coin"])
+    after = _coin(res["balance_after_coin"])
+    status = _admin_status(
+        True,
+        f"Kas Pool berhasil disesuaikan ({_signed_coin(delta_coin)}). Saldo sebelum {before}, saldo sesudah {after}.",
+    )
+    return (
+        _render_admin_work_coin_pool_card_html(pool_snap),
+        _render_admin_work_coin_pool_audit_html(pool_snap),
+        status,
+        "",
+        "",
+    )
 
 
 def handle_admin_suspend(token: str, target_user: str, reason: str, audit_kw: str):
@@ -2915,6 +3247,18 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                             )
 
                         with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown("### Kas Bandar Slot Mini (`work_coin_pool`)")
+                            adm_pool_status_html = gr.HTML("")
+                            with gr.Row():
+                                adm_pool_action = gr.Radio(choices=["Tambah", "Kurang"], value="Tambah", label="Aksi Kas Pool")
+                                adm_pool_amount = gr.Textbox(label="Nominal Coin (Integer Positif)", placeholder="Contoh: 1000")
+                            adm_pool_reason = gr.Textbox(label="Alasan Penyesuaian (Wajib, min. 3 karakter)", placeholder="Contoh: Pengisian awal kas bandar")
+                            adm_pool_submit_btn = gr.Button("Terapkan Penyesuaian Kas Pool", variant="primary")
+                            adm_pool_status_md = gr.HTML("")
+                            gr.Markdown("#### Riwayat Penyesuaian & Audit Pool (Terbaru)")
+                            adm_pool_audit_html = gr.HTML("")
+
+                        with gr.Column(elem_classes=["ci-card"]):
                             gr.Markdown("### Audit Aktivitas Global (Read-Only)")
                             adm_audit_search = gr.Textbox(label="Filter Waktu, Pekerja, Kategori, atau Aktivitas", placeholder="Contoh: Slot, Kurasi, budi...")
                             work_admin_audit_empty_html = gr.HTML("")
@@ -2985,6 +3329,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         work_admin_stats_html, work_admin_workers_table, work_admin_target_dd, work_admin_audit_table,
         work_admin_workers_empty_html, work_admin_audit_empty_html,
         adm_coin_target, adm_coin_history,
+        adm_pool_status_html, adm_pool_audit_html,
     ]
 
     adm_inbox_outputs = [adm_inbox_worker, adm_inbox_history, adm_inbox_status]
@@ -3005,6 +3350,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         adm_multi_crud_status, work_admin_suspend_status,
         adm_coin_status, adm_coin_amount, adm_coin_reason, adm_coin_confirmation, adm_coin_pending,
         worker_inbox_html, *adm_inbox_outputs, adm_inbox_scope, adm_inbox_title, adm_inbox_body,
+        adm_pool_status_md, adm_pool_amount, adm_pool_reason,
     ]
     TRANSITION_OUTPUT_COUNT = len(transition_outputs)
 
@@ -3094,7 +3440,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
 
     # Terima pilihan lama dari klien untuk divalidasi pada daftar terbaru di service/handler.
     for control in (slot_bet_radio, slot_multi_dropdown):
-        control.input(fn=handle_slot_choice, inputs=slot_inputs, outputs=slot_choice_outputs, preprocess=False, show_progress="hidden")
+        control.input(fn=handle_slot_choice, inputs=slot_inputs, outputs=slot_choice_outputs + [slot_note_html], preprocess=False, show_progress="hidden")
     for multi, button in ((False, slot_spin_btn), (True, slot_multi_btn)):
         button.click(
             fn=_make_spin_handler(multi), inputs=slot_inputs + [slot_multi_exec_radio],
@@ -3213,6 +3559,12 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         inputs=[work_session_state, adm_coin_pending, adm_audit_search, work_admin_target_dd],
         outputs=monitoring_outputs + [adm_coin_status, adm_coin_amount, adm_coin_reason] + coin_confirmation_outputs,
         preprocess=False, **coin_adjustment_event,
+    )
+    adm_pool_submit_btn.click(
+        fn=handle_admin_adjust_work_coin_pool,
+        inputs=[work_session_state, adm_pool_action, adm_pool_amount, adm_pool_reason],
+        outputs=[adm_pool_status_html, adm_pool_audit_html, adm_pool_status_md, adm_pool_amount, adm_pool_reason],
+        preprocess=False, trigger_mode="once", api_visibility="private", show_progress="minimal",
     )
     adm_audit_search.input(
         fn=handle_admin_audit_filter, inputs=[work_session_state, adm_audit_search],

@@ -105,6 +105,10 @@ class WorkPortalV2Tests(unittest.TestCase):
         self.assertEqual(changed[2]["value"], package_id)
         self.assertEqual(changed[-3:], (4, 9, True))
         self.assertEqual(p.handle_admin_select_multi_pkg(admin, "pkg_1"), (5, 5, True))
+        import work_coin_pool
+        work_coin_pool.admin_adjust_work_coin_pool(
+            admin, 1_000, "Seed pool tes portal slot", "seed-test-portal-spin", data_folder=self.fixture.data
+        )
         with patch.object(self.work, "_draw_slot_round", return_value=("miss", [0, 4, 9])):
             result = p._make_spin_handler(True)(worker, 2, package_id, p.MULTI_EXEC_AUTO)
         self.assertIn('data-multi-exec="auto"', result[-2])
