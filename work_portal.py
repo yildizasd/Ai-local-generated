@@ -974,21 +974,50 @@ def _render_admin_work_coin_pool_audit_html(pool_snap: Optional[dict]) -> str:
             "Penyesuaian manual Admin /work atau mutasi Bank Sentral akan tercatat di sini.",
         )
 
+    def _is_strict_int(val) -> bool:
+        return type(val) is int and not isinstance(val, bool)
+
     rows_html = []
     for entry in entries:
         details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
         ts_txt = html.escape(str(entry.get("timestamp_wib") or "-"))
-        event_txt = html.escape(str(entry.get("event") or "-"))
+        raw_event = str(entry.get("event") or "")
+        event_txt = html.escape(raw_event or "-")
         actor_txt = html.escape(str(entry.get("actor") or "-"))
-        delta_val = details.get("delta_coin")
-        if delta_val is None:
-            delta_val = details.get("amount_coin")
-        if type(delta_val) is int and not isinstance(delta_val, bool):
+        delta_val = None
+        if raw_event == "CB_COIN_DEBIT":
+            raw_delta = details.get("delta_coin")
+            raw_total = details.get("total_debit_coin")
+            raw_interest = details.get("interest_paid_coin")
+            raw_principal = details.get("principal_repaid_coin")
+            raw_amount = details.get("amount_coin")
+            if _is_strict_int(raw_delta):
+                delta_val = raw_delta
+            elif _is_strict_int(raw_total) and raw_total > 0:
+                delta_val = -raw_total
+            elif (raw_interest is not None or raw_principal is not None) and (
+                (raw_interest is None or (_is_strict_int(raw_interest) and raw_interest >= 0))
+                and (raw_principal is None or (_is_strict_int(raw_principal) and raw_principal >= 0))
+            ):
+                debit_sum = (raw_interest if _is_strict_int(raw_interest) else 0) + (
+                    raw_principal if _is_strict_int(raw_principal) else 0
+                )
+                if debit_sum > 0:
+                    delta_val = -debit_sum
+            elif _is_strict_int(raw_amount) and raw_amount > 0:
+                delta_val = -raw_amount
+        else:
+            raw_delta = details.get("delta_coin")
+            if raw_delta is None:
+                raw_delta = details.get("amount_coin")
+            if _is_strict_int(raw_delta):
+                delta_val = raw_delta
+        if _is_strict_int(delta_val):
             delta_txt = html.escape(_signed_coin(delta_val))
         else:
             delta_txt = "-"
         bal_after = details.get("balance_after_coin")
-        if type(bal_after) is int and not isinstance(bal_after, bool):
+        if _is_strict_int(bal_after):
             bal_txt = html.escape(_coin(bal_after))
         else:
             bal_txt = "-"
@@ -1638,11 +1667,26 @@ def _format_activity_rows(items: List[dict], *, audit: bool = False) -> list:
     return rows
 
 
-def _render_admin_stats_html(data: dict) -> str:
+def _render_admin_stats_html(data: dict, pool_snap: Optional[dict] = None) -> str:
     stats = data["stats"]
     workers = data["workers"]
     balance = sum(worker["celeste_coin"] for worker in workers)
     today = sum(worker["earned_today_coin"] for worker in workers)
+    if pool_snap is None:
+        pool_snap = _get_admin_work_coin_pool_snapshot(data.get("settings"))
+    net_slot = int(stats["slot_net_house_coin"])
+    if pool_snap and pool_snap.get("available"):
+        pool_balance_txt = _coin(int(pool_snap["pool"]["balance_coin"]))
+        if pool_snap.get("cb_available", True):
+            cb_debt_coin = int(pool_snap.get("outstanding_principal_coin", 0)) + int(
+                pool_snap.get("accrued_interest_due_coin", 0)
+            )
+            cb_debt_txt = _coin(cb_debt_coin)
+        else:
+            cb_debt_txt = "Tidak tersedia"
+    else:
+        pool_balance_txt = "Tidak tersedia"
+        cb_debt_txt = "Tidak tersedia"
     return f"""
     <div class="cw-stats-grid">
         <div class="cw-stat-card">
@@ -1656,9 +1700,9 @@ def _render_admin_stats_html(data: dict) -> str:
             <div class="cw-stat-sub">Total Coin Hari Ini {_coin(today)}</div>
         </div>
         <div class="cw-stat-card cw-stat-card-violet">
-            <div class="cw-stat-label">Hasil Bersih Slot Mini</div>
-            <div class="cw-stat-value">{_signed_coin(stats['slot_net_house_coin'])}</div>
-            <div class="cw-stat-sub">Taruhan {_coin(stats['total_slot_bet_coin'])} &bull; Hadiah {_coin(stats['total_slot_payout_coin'])}</div>
+            <div class="cw-stat-label">Kas Bandar (Likuid)</div>
+            <div class="cw-stat-value">{html.escape(pool_balance_txt)}</div>
+            <div class="cw-stat-sub">Utang CB: {html.escape(cb_debt_txt)} &bull; Laba/Rugi Slot: {html.escape(_signed_coin(net_slot))}</div>
         </div>
         <div class="cw-stat-card cw-stat-card-violet">
             <div class="cw-stat-label">Aktivitas Slot Global</div>
@@ -1770,7 +1814,7 @@ def _monitoring_values(data: Optional[dict], keyword: str = "", worker=None, adj
     audit = data["audit_log"]
     pool_snap = _get_admin_work_coin_pool_snapshot(data.get("settings"))
     return (
-        _render_admin_stats_html(data),
+        _render_admin_stats_html(data, pool_snap=pool_snap),
         _format_admin_workers_rows(workers, data["economy"]["daily_cap_coin"]),
         account_choices_update(data["worker_choices"], worker),
         _format_activity_rows(audit, audit=True),
@@ -2204,13 +2248,13 @@ def handle_admin_adjust_coin(token: str, pending, audit_kw, worker):
 def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
     _require_admin(token)
     if action not in ("Tambah", "Kurang"):
-        return gr.skip(), gr.skip(), _admin_status(False, "Pilih aksi Tambah atau Kurang yang valid."), gr.skip(), gr.skip()
+        return gr.skip(), gr.skip(), _admin_status(False, "Pilih aksi Tambah atau Kurang yang valid."), gr.skip(), gr.skip(), gr.skip()
 
     if isinstance(amount, (bool, float)):
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, "Nominal Coin harus berupa bilangan bulat positif."),
-            gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(),
         )
     try:
         parsed_amount = parse_whole_number(amount)
@@ -2220,24 +2264,24 @@ def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, "Nominal Coin harus berupa bilangan bulat positif."),
-            gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(),
         )
 
     if not isinstance(reason, str):
-        return gr.skip(), gr.skip(), _admin_status(False, "Alasan penyesuaian wajib diisi (minimal 3 karakter)."), gr.skip(), gr.skip()
+        return gr.skip(), gr.skip(), _admin_status(False, "Alasan penyesuaian wajib diisi (minimal 3 karakter)."), gr.skip(), gr.skip(), gr.skip()
     clean_reason = re.sub(r"\s+", " ", reason).strip()
     non_space_len = len(re.sub(r"\s+", "", clean_reason))
     if non_space_len < work_coin_pool.MIN_REASON_NON_SPACE_CHARS:
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, f"Alasan penyesuaian wajib minimal {work_coin_pool.MIN_REASON_NON_SPACE_CHARS} karakter non-spasi."),
-            gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(),
         )
     if len(clean_reason) > work_coin_pool.MAX_REASON_LENGTH:
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, f"Alasan penyesuaian maksimal {work_coin_pool.MAX_REASON_LENGTH} karakter."),
-            gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(),
         )
 
     delta_coin = parsed_amount if action == "Tambah" else -parsed_amount
@@ -2258,15 +2302,34 @@ def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
         work_coin_pool.WorkCoinPoolInvariantError,
     ) as exc:
         pool_snap = _get_admin_work_coin_pool_snapshot()
+        try:
+            ok_dash, _, dash_data = get_admin_dashboard_data(token)
+            stats_html = (
+                _render_admin_stats_html(dash_data, pool_snap=pool_snap)
+                if ok_dash and dash_data is not None
+                else gr.skip()
+            )
+        except Exception:
+            stats_html = gr.skip()
         return (
             _render_admin_work_coin_pool_card_html(pool_snap),
             _render_admin_work_coin_pool_audit_html(pool_snap),
             _admin_status(False, str(exc)),
             gr.skip(),
             gr.skip(),
+            stats_html,
         )
 
     pool_snap = _get_admin_work_coin_pool_snapshot()
+    try:
+        ok_dash, _, dash_data = get_admin_dashboard_data(token)
+        stats_html = (
+            _render_admin_stats_html(dash_data, pool_snap=pool_snap)
+            if ok_dash and dash_data is not None
+            else gr.skip()
+        )
+    except Exception:
+        stats_html = gr.skip()
     before = _coin(res["balance_before_coin"])
     after = _coin(res["balance_after_coin"])
     status = _admin_status(
@@ -2279,6 +2342,7 @@ def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
         status,
         "",
         "",
+        stats_html,
     )
 
 
@@ -3563,7 +3627,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     adm_pool_submit_btn.click(
         fn=handle_admin_adjust_work_coin_pool,
         inputs=[work_session_state, adm_pool_action, adm_pool_amount, adm_pool_reason],
-        outputs=[adm_pool_status_html, adm_pool_audit_html, adm_pool_status_md, adm_pool_amount, adm_pool_reason],
+        outputs=[adm_pool_status_html, adm_pool_audit_html, adm_pool_status_md, adm_pool_amount, adm_pool_reason, work_admin_stats_html],
         preprocess=False, trigger_mode="once", api_visibility="private", show_progress="minimal",
     )
     adm_audit_search.input(

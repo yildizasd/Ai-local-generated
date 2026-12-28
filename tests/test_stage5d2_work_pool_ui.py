@@ -63,8 +63,18 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         admin = self.fixture.admin()
         boot = self._run_event(p.handle_boot, [admin, None, None])
 
+        stats_html = self._transition_value(boot, p.work_admin_stats_html)
         card_html = self._transition_value(boot, p.adm_pool_status_html)
         audit_html = self._transition_value(boot, p.adm_pool_audit_html)
+
+        for snippet in (
+            "Kas Bandar (Likuid)",
+            "0 Coin",
+            "Utang CB: 0 Coin",
+            "Laba/Rugi Slot: 0 Coin",
+        ):
+            self.assertIn(snippet, stats_html)
+        self.assertNotIn("Hasil Bersih Slot Mini", stats_html)
 
         for snippet in (
             "0 Coin",
@@ -113,7 +123,13 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         before_sha = hashlib.sha256(before_bytes).hexdigest()
 
         boot = self._run_event(p.handle_boot, [admin, None, None])
+        stats_html = self._transition_value(boot, p.work_admin_stats_html)
         card_html = self._transition_value(boot, p.adm_pool_status_html)
+
+        self.assertIn("Kas Bandar (Likuid)", stats_html)
+        self.assertIn("500 Coin", stats_html)
+        self.assertIn("Utang CB: 517 Coin", stats_html)
+        self.assertIn("Laba/Rugi Slot: 0 Coin", stats_html)
 
         # 500 Coin * Rp 1.200 = Rp 600.000
         self.assertIn("500 Coin", card_html)
@@ -142,6 +158,8 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         self.assertIn("Rp 500.000", res_add[0])
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; isi awal", res_add[1])
         self.assertNotIn("<script>alert(1)</script>", res_add[1])
+        self.assertIn("Kas Bandar (Likuid)", res_add[5])
+        self.assertIn("500 Coin", res_add[5])
 
         res_sub = self._run_event(
             p.handle_admin_adjust_work_coin_pool,
@@ -152,6 +170,7 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         self.assertIn("+380 Coin", res_sub[0])
         self.assertIn("&lt;b&gt;uji&lt;/b&gt; koreksi saldo", res_sub[1])
         self.assertNotIn("<b>uji</b>", res_sub[1])
+        self.assertIn("380 Coin", res_sub[5])
 
         pool_raw = json.loads(self.pool_path.read_text(encoding="utf-8"))
         self.assertEqual(pool_raw["balance_coin"], 380)
@@ -258,6 +277,68 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         self.assertIn("Meja slot sementara menunggu pengisian kas bandar", note_high)
         self.assertIn("taruhan 5 Coin", note_high)
         self.assertIn("135 Coin", note_high)
+
+    def test_admin_pool_audit_table_shows_cb_coin_debit_amount_and_fallback(self) -> None:
+        p = self.portal
+        admin = self.fixture.admin()
+        sovereign = {"role": "Sovereign", "username": "sov_admin", "bundle": "Sovereign"}
+
+        self.cb.inject_work_coin_loan(
+            sovereign,
+            500,
+            "Pinjaman CB untuk uji audit debit",
+            "cb-loan-audit-5d2",
+            cb_path=self.cb_path,
+            pool_path=self.pool_path,
+            data_folder=self.data,
+        )
+        self.wcp.apply_cb_coin_debit(
+            "CBTX-DEBIT-AUDIT-1",
+            "cb-debit-audit-5d2",
+            interest_paid_coin=15,
+            principal_repaid_coin=85,
+            fx_rate_used=1_000,
+            reason="Cicilan CB uji audit",
+            actor="sov_admin",
+            executed_at_wib=None,
+            data_folder=self.data,
+            pool_path=self.pool_path,
+        )
+
+        boot = self._run_event(p.handle_boot, [admin, None, None])
+        audit_html = self._transition_value(boot, p.adm_pool_audit_html)
+        self.assertIn("CB_COIN_LOAN", audit_html)
+        self.assertIn("+500 Coin", audit_html)
+        self.assertIn("CB_COIN_DEBIT", audit_html)
+        self.assertIn("-100 Coin", audit_html)
+
+        direct_html = p._render_admin_work_coin_pool_audit_html(
+            {
+                "audit_log": [
+                    {
+                        "timestamp_wib": "2026-12-28T20:00:00+07:00",
+                        "event": "CB_COIN_DEBIT",
+                        "actor": "sov_admin",
+                        "details": {
+                            "interest_paid_coin": 12,
+                            "principal_repaid_coin": 38,
+                            "balance_after_coin": 400,
+                            "reason": "<img src=x onerror=alert(1)>",
+                        },
+                    },
+                    {
+                        "timestamp_wib": "2026-12-28T19:00:00+07:00",
+                        "event": "CB_COIN_DEBIT",
+                        "actor": "sov_admin",
+                        "details": {},
+                    },
+                ]
+            }
+        )
+        self.assertIn("-50 Coin", direct_html)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", direct_html)
+        self.assertNotIn("<img src=x onerror=alert(1)>", direct_html)
+        self.assertIn(">sov_admin</td><td style=\"padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;\">-</td>", direct_html)
 
 
 if __name__ == "__main__":
