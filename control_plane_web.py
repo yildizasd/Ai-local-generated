@@ -1339,6 +1339,15 @@ function applyCbUiState() {
 }
 
 dashboard.addEventListener('click', (event) => {
+    const periodShortcut = event.target.closest('[data-cb-interest-period]');
+    if (periodShortcut) {
+        const input = dashboard.querySelector('#cb-run-interest-form input[name="target_period_ym"]');
+        if (input && !input.disabled) {
+            input.value = periodShortcut.dataset.cbInterestPeriod;
+            input.focus();
+        }
+        return;
+    }
     const historyTab = event.target.closest('[data-cb-history-tab]');
     if (historyTab && dashboard.contains(historyTab)) {
         activeCbHistoryTab = historyTab.dataset.cbHistoryTab;
@@ -4286,6 +4295,18 @@ _DASHBOARD_STYLE = """
   .cb-badge-err { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
   .cb-badge-warn { background: #fef3c7; color: #92400e; border-color: #f59e0b; }
   .cb-badge-muted { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+  .cb-interest-reminder {
+    display: grid; gap: .55rem; padding: .75rem .9rem; border: 1px solid var(--line);
+    border-radius: .65rem; background: var(--card); font-variant-numeric: tabular-nums;
+  }
+  .cb-interest-reminder[data-tone="warn"] { background: #fffbeb; border-color: #f59e0b; }
+  .cb-interest-reminder[data-tone="err"] { background: #fef2f2; border-color: #fca5a5; }
+  .cb-interest-reminder h4, .cb-interest-reminder p { margin: 0; }
+  .cb-interest-targets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem 1rem; }
+  .cb-interest-target { display: grid; justify-items: start; align-content: start; gap: .35rem; }
+  .cb-interest-shortcuts { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .daily-stats dd.cb-interest-daily { display: grid; gap: .25rem; font-size: .82rem; }
+  .cb-interest-daily .cb-badge, .cb-interest-target .cb-badge { white-space: normal; overflow-wrap: anywhere; }
   .cb-alert-danger {
     padding: .75rem .9rem; border-radius: .65rem; border: 1px solid #ef4444;
     background: #fee2e2; color: #7f1d1d; font-size: .84rem; display: grid; gap: .3rem;
@@ -4440,6 +4461,7 @@ _DASHBOARD_STYLE = """
   }
   @media (max-width: 56.25rem) {
     .daily-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cb-interest-targets { grid-template-columns: minmax(0, 1fr); }
     .cb-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cb-workspaces, .cb-valuation-grid, .cb-policy-grid { grid-template-columns: minmax(0, 1fr); }
   }
@@ -4595,7 +4617,7 @@ def _dashboard_tabs(keys, *, audit_available=False):
             f'<p>{tab_keys} Pilih tab{audit_keys} · <kbd>Esc</kbd> Tutup bantuan</p></details></nav>')
 
 
-def _render_daily_stats(status, central_bank):
+def _render_daily_stats(status, central_bank, interest_due):
     elevations = [entry for key, entry in status.items() if key.endswith("_elevation")]
     elevations.extend(status.get("override_elevations", {}).values())
     pending = sum(entry["state"] == "pending" for entry in elevations)
@@ -4611,6 +4633,18 @@ def _render_daily_stats(status, central_bank):
         f'<div><dt>{label}</dt><dd>{_fmt_cb_int(value) if value is not None else "—"}</dd></div>'
         for label, value in metrics
     )
+    if interest_due is not None:
+        period = escape(interest_due["current_period_ym"], quote=True)
+        targets = "".join(
+            f'<span>/{target} · {_render_cb_interest_badge(entry)}</span>'
+            for target, entry in interest_due["targets"].items()
+        )
+        missed = sum(entry["missed_count"] for entry in interest_due["targets"].values())
+        backlog = f'<span>Periode sebelumnya belum tercatat: {_fmt_cb_int(missed)} (per target)</span>' if missed else ""
+        cards += (
+            f'<div><dt>Bunga bulanan {period} WIB</dt>'
+            f'<dd class="cb-interest-daily">{targets}{backlog}</dd></div>'
+        )
     return f'<dl class="daily-stats" aria-label="Ringkasan sesi harian (WIB)">{cards}</dl>'
 
 
@@ -6042,7 +6076,8 @@ def _collect_central_bank_snapshot(data_folder=None):
 
     folder = data_folder or resolve_data_folder()
     try:
-        status = cb_mod.get_central_bank_status(data_folder=folder)
+        now_wib = datetime.now(_WIB)
+        status = cb_mod.get_central_bank_status(data_folder=folder, now=now_wib)
         try:
             pool_path = work_coin_pool._resolve_pool_path(data_folder=folder)
             pool_state = work_coin_pool._load_state_unlocked(pool_path)
@@ -6061,7 +6096,7 @@ def _collect_central_bank_snapshot(data_folder=None):
                 raise cb_mod.CentralBankStorageError("Root central_bank.json tidak valid.")
             audit_entries = raw.get("audit_log")
             if isinstance(audit_entries, list):
-                daily_audit_count = _count_cb_audit_today(audit_entries, datetime.now(_WIB).date())
+                daily_audit_count = _count_cb_audit_today(audit_entries, now_wib.date())
             transaction_count = len(raw.get("pending_txs", {}))
             for key, target in (
                 ("loan_history", loan_history),
@@ -6074,6 +6109,7 @@ def _collect_central_bank_snapshot(data_folder=None):
         rb = status["rupiah_book"]
         cb = status["coin_book"]
         snapshot = dict(status)
+        snapshot["current_period_ym"] = now_wib.strftime("%Y-%m")
         snapshot["manual_adjustment_net_coin"] = manual_adjustment
         snapshot["net_circulating_rp"] = (
             rb["total_issued_rp"] - rb["total_principal_repaid_rp"] - rb["total_interest_burned_rp"]
@@ -6165,7 +6201,103 @@ def _cb_tab_count(count):
     return f' <span class="cb-tab-count">{_fmt_cb_int(count)}</span>'
 
 
-def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_freeze_state, work_frozen):
+def _cb_interest_due(snapshot, *, bank_frozen, work_frozen):
+    current_period_ym = snapshot["current_period_ym"]
+    initialized = snapshot["initialized"]
+    initial_period_ym = snapshot["system_launch_ym"].strip()
+    runs = snapshot["interest_runs"]
+    previous_periods = []
+    if initialized:
+        start_year, start_month = map(int, initial_period_ym.split("-"))
+        end_year, end_month = map(int, current_period_ym.split("-"))
+        for month_index in range(start_year * 12 + start_month - 1, end_year * 12 + end_month - 1):
+            year, month = divmod(month_index, 12)
+            previous_periods.append(f"{year:04d}-{month + 1:02d}")
+
+    targets = {}
+    for target, principal, frozen in (
+        ("bank", snapshot["rupiah_book"]["outstanding_principal_rp"], bank_frozen),
+        ("work", snapshot["coin_book"]["outstanding_principal_coin"], work_frozen),
+    ):
+        run_key = f"{target}:{current_period_ym}"
+        last_status = None
+        if not initialized:
+            label, tone = "Belum diinisialisasi", "muted"
+        elif run_key in runs:
+            label, tone = "Sudah Dijalankan", "ok"
+            run = runs[run_key]
+            if isinstance(run, dict):
+                last_status = run.get("status")
+        elif current_period_ym < initial_period_ym:
+            label, tone = "Tidak Ada Kewajiban", "muted"
+        elif frozen:
+            label, tone = "Terblokir Freeze", "err"
+        elif principal > 0:
+            label, tone = "Perlu Dijalankan", "warn"
+        else:
+            label, tone = "Tidak Ada Kewajiban", "muted"
+
+        missed = [period for period in previous_periods if f"{target}:{period}" not in runs]
+        targets[target] = {
+            "label": label, "tone": tone, "last_status": last_status,
+            "missed_periods": missed[:3], "missed_count": len(missed), "frozen": frozen,
+        }
+    return {"current_period_ym": current_period_ym, "targets": targets}
+
+
+def _render_cb_interest_badge(entry):
+    label = entry["label"]
+    if entry["last_status"]:
+        label = f'{label} ({entry["last_status"]})'
+    return f'<span class="cb-badge cb-badge-{entry["tone"]}">{escape(label, quote=True)}</span>'
+
+
+def _cb_interest_shortcut(period):
+    period = escape(period, quote=True)
+    return (
+        f'<button type="button" data-cb-interest-period="{period}">Isi periode {period}</button>'
+    )
+
+
+def _render_cb_interest_reminder(interest_due):
+    targets = interest_due["targets"]
+    period = interest_due["current_period_ym"]
+    tone = "muted"
+    if any(entry["tone"] == "err" or (entry["frozen"] and entry["missed_count"]) for entry in targets.values()):
+        tone = "err"
+    elif any(entry["tone"] == "warn" or entry["missed_count"] for entry in targets.values()):
+        tone = "warn"
+
+    rows = []
+    for target, entry in targets.items():
+        backlog = ""
+        if entry["missed_count"]:
+            count = _fmt_cb_int(entry["missed_count"])
+            periods = entry["missed_periods"]
+            preview = escape(", ".join(periods), quote=True)
+            more = " …" if entry["missed_count"] > len(periods) else ""
+            blocked = " · Terblokir Freeze" if entry["frozen"] else ""
+            backlog = f'<p>Periode sebelumnya belum tercatat: <strong>{count}</strong> ({preview}{more}){blocked}</p>'
+            if not entry["frozen"]:
+                shortcuts = "".join(_cb_interest_shortcut(item) for item in periods)
+                backlog += f'<div class="cb-interest-shortcuts">{shortcuts}</div>'
+        rows.append(
+            f'<div class="cb-interest-target"><div>{_cb_target_pill(target)} '
+            f'{_render_cb_interest_badge(entry)}</div>{backlog}</div>'
+        )
+    current_shortcut = ""
+    if any(entry["tone"] == "warn" for entry in targets.values()):
+        current_shortcut = f'<div>{_cb_interest_shortcut(period)}</div>'
+    return (
+        f'<section id="cb-interest-reminder" class="cb-interest-reminder" data-tone="{tone}" '
+        'aria-labelledby="cb-interest-reminder-title">'
+        f'<h4 id="cb-interest-reminder-title">Bunga bulanan {escape(period, quote=True)} WIB</h4>'
+        f'<div class="cb-interest-targets">{"".join(rows)}</div>'
+        f'{current_shortcut}</section>'
+    )
+
+
+def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_freeze_state, work_frozen, interest_due):
     if snapshot is None:
         return (
             '<article class="portal-card cb-panel" id="central-bank-panel">'
@@ -6190,7 +6322,7 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
     inv_ok = bool(snapshot.get("invariant_ok"))
     pending_count = int(snapshot.get("pending_count", 0))
     pending_ids = snapshot.get("pending_tx_ids") or []
-    current_ym_wib = datetime.now(_WIB).strftime("%Y-%m")
+    current_ym_wib = snapshot["current_period_ym"]
 
     init_badge = (
         '<span class="cb-badge cb-badge-ok">Aktif</span>'
@@ -6479,6 +6611,7 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         f'<p class="cb-subtext">Periode awal sistem: <code>{escape(str(snapshot["system_launch_ym"]), quote=True)}</code></p></div>'
         f'<div class="cb-header-badges">{init_badge}{balance_badge}{pending_badge}</div>'
         '</div>'
+        f'{_render_cb_interest_reminder(interest_due)}'
         f'{invariant_alert_html}'
         '<p id="cb-action-result" class="cb-result" role="status" aria-live="polite"></p>'
 
@@ -7380,6 +7513,11 @@ class ControlBrowser:
         capabilities = status["capabilities"]
         global_status, app_status = status["freeze"], status["app_freeze"]
         bank_status, work_status = status["bank_freeze"], status["work_freeze"]
+        interest_due = None if cb_snapshot is None else _cb_interest_due(
+            cb_snapshot,
+            bank_frozen=global_status["frozen"] or bank_status["state"] == BANK_FREEZE_STATE_FULL,
+            work_frozen=global_status["frozen"] or work_status["frozen"],
+        )
         bank_only_state = (
             bank_status["state"]
             if bank_status["frozen"] and not global_status["frozen"]
@@ -7474,6 +7612,7 @@ class ControlBrowser:
                 global_frozen=bool(global_status["frozen"]),
                 bank_freeze_state=bank_status["state"],
                 work_frozen=bool(work_status["frozen"]),
+                interest_due=interest_due,
             )
             panels["system"] = _dashboard_panel(
                 "system",
@@ -7482,7 +7621,7 @@ class ControlBrowser:
             )
         return (
             f'<div id="dashboard-panels">{_dashboard_tabs(panels, audit_available=cb_snapshot is not None)}'
-            f'<div class="dashboard-shell dashboard-panel-content">{_render_daily_stats(status, cb_snapshot)}'
+            f'<div class="dashboard-shell dashboard-panel-content">{_render_daily_stats(status, cb_snapshot, interest_due)}'
             f'{"".join(panels.values())}</div></div>'
         )
 

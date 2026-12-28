@@ -60,10 +60,17 @@ reset.closest = (selector) => ({'#cb-history-audit': audit, '#cb-audit-reset': r
 
 const helpToggle = element();
 const help = element({summary: helpToggle});
+const interestPeriod = element();
+const interestTarget = {...element(), value: 'work'};
+const interestForm = element({'input[name="target_period_ym"]': interestPeriod, '[name="target"]': interestTarget});
+const interestShortcut = {...element(), dataset: {cbInterestPeriod: '2026-01'}};
+interestShortcut.closest = (selector) => selector === '[data-cb-interest-period]' ? interestShortcut : null;
 const dashboard = element({
     '#control-tabs': element({'[role="tab"]': tabs}),
     '#cb-history-audit': audit,
     '#shortcut-help': help,
+    '#cb-run-interest-form': interestForm,
+    '#cb-run-interest-form input[name="target_period_ym"]': interestPeriod,
     get '#shortcut-help[open]'() { return help.open ? help : null; },
 });
 const dialog = element({form: element()});
@@ -72,7 +79,8 @@ const document = element({
 });
 document.getElementById = (id) => panels[id];
 const forbidden = () => assert.fail('Shortcut triggered a click, submission or network request');
-for (const target of [...tabs, dashboard, dialog, search, kind, reset, document, document.querySelector('#summary-refresh')]) {
+for (const target of [...tabs, dashboard, dialog, search, kind, reset, document,
+                      interestForm, interestPeriod, interestShortcut, document.querySelector('#summary-refresh')]) {
     target.click = target.submit = target.requestSubmit = forbidden;
 }
 vm.runInNewContext(fs.readFileSync(0, 'utf8'), {document, fetch: forbidden, setInterval() {}, performance});
@@ -82,6 +90,10 @@ assert.equal(press('/'), false);
 assert.equal(press('2', dashboard, {altKey: true}), true);
 assert.equal(focused, tabs[1]);
 assert.equal(system.hidden, false);
+dashboard.dispatch('click', interestShortcut);
+assert.equal(interestPeriod.value, '2026-01');
+assert.equal(interestTarget.value, 'work');
+assert.equal(focused, interestPeriod);
 assert.equal(summary.hidden, true);
 audit.hidden = true;
 assert.equal(press('/'), false);

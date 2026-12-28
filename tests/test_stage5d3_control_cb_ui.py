@@ -181,6 +181,10 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
                           "Transaksi Bank Sentral tertunda", "Persetujuan sesi menunggu"):
                 self.assertIn(f"<dt>{label}</dt><dd>0</dd>", document.text)
             self.assertIn("Menampilkan 0 dari 0 entri", document.text)
+            self.assertIn('class="cb-interest-reminder" data-tone="muted"', document.text)
+            self.assertEqual(document.text.count('cb-badge-muted">Belum diinisialisasi</span>'), 4)
+            self.assertNotIn("Periode sebelumnya belum tercatat", document.text)
+            self.assertNotIn('data-cb-interest-period="', document.text)
 
         self.assertFalse(self.cb_file.exists())
         self.assertFalse(self.cb_lock.exists())
@@ -224,13 +228,45 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         self.assertFalse(self.cb_lock.exists())
 
     @unittest.skipUnless(which("node"), "Node.js is needed to run the dashboard script tests")
-    def test_audit_filter_and_navigation_shortcuts_in_javascript(self):
+    def test_audit_filter_navigation_and_interest_shortcuts_in_javascript(self):
         fixture = Path(__file__).with_name("control_dashboard_interactions.js")
         result = subprocess.run(
             ["node", str(fixture)], input=web._DASHBOARD_SCRIPT, encoding="utf-8",
             capture_output=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_interest_reminder_finds_per_target_gaps_at_wib_month_boundary(self):
+        state = cb._default_cb_state(now=datetime(2025, 12, 1, tzinfo=WIB_TZ))
+        self.cb_file.write_text(json.dumps(state), encoding="utf-8")
+        boundary = datetime(2026, 3, 31, 17, tzinfo=timezone.utc)
+        result = cb.run_monthly_interest(
+            "Sovereign", "2026-01", now=boundary, target="bank",
+            auth_verifier=lambda actor: True, data_folder=self.root,
+        )
+        self.assertEqual(result["results"]["bank"]["status"], cb.RUN_STATUS_ZERO_PRINCIPAL)
+
+        with patch.object(web, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = (boundary - timedelta(seconds=1)).astimezone(WIB_TZ)
+            march = self.browser.get(web.CONTROL_PATH)
+            clock.now.return_value = boundary.astimezone(WIB_TZ)
+            april = self.browser.get(web.CONTROL_PATH)
+
+        self.assertEqual(march.status_code, 200)
+        self.assertEqual(april.status_code, 200)
+        self.assertIn("Bunga bulanan 2026-03 WIB", march.text)
+        self.assertIn("Bunga bulanan 2026-04 WIB", april.text)
+        self.assertIn('value="2026-04" maxlength="7" required', april.text)
+        self.assertIn('class="cb-interest-reminder" data-tone="warn"', april.text)
+        self.assertIn('cb-badge-muted">Tidak Ada Kewajiban</span>', april.text)
+        self.assertIn("Periode sebelumnya belum tercatat: <strong>3</strong> (2025-12, 2026-02, 2026-03)", april.text)
+        self.assertIn("Periode sebelumnya belum tercatat: <strong>4</strong> (2025-12, 2026-01, 2026-02 …)", april.text)
+        self.assertIn("Periode sebelumnya belum tercatat: 7 (per target)", april.text)
+        self.assertEqual(april.text.count('data-cb-interest-period="2026-01"'), 1)
+        self.assertNotIn('data-cb-interest-period="2026-04"', april.text)
+        self.assertFalse(self.pool_file.exists())
+        self.assertFalse(self.pool_lock.exists())
+
     def test_work_pool_capital_displays_signed_manual_adjustments_read_only(self):
         def assert_pool_capital(adjustment, total):
             page = self.browser.get(web.STATUS_SUMMARY_PATH, headers={"Accept": "text/html"})
@@ -369,6 +405,10 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         self.assertEqual(loan_work.json()["result"]["fx_rate_used"], 1200)
 
         # 4. Jalankan bunga bulanan WIB (PAID lalu ALREADY_RUN)
+        due_page = self.browser.get(web.CONTROL_PATH)
+        self.assertIn('class="cb-interest-reminder" data-tone="warn"', due_page.text)
+        self.assertEqual(due_page.text.count('cb-badge-warn">Perlu Dijalankan</span>'), 4)
+        self.assertIn(f'type="button" data-cb-interest-period="{ym_now}"', due_page.text)
         run1 = self.post_cb(web.CENTRAL_BANK_INTEREST_RUN_PATH, {
             "csrf": self.csrf("cb-run-interest"),
             "target_period_ym": ym_now,
@@ -390,6 +430,10 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         results2 = run2.json()["result"]["results"]
         self.assertEqual(results2["bank"]["status"], "ALREADY_RUN")
         self.assertEqual(results2["work"]["status"], "ALREADY_RUN")
+        paid_page = self.browser.get(web.STATUS_SUMMARY_PATH, headers={"Accept": "text/html"})
+        self.assertIn('class="cb-interest-reminder" data-tone="muted"', paid_page.text)
+        self.assertEqual(paid_page.text.count('cb-badge-ok">Sudah Dijalankan (PAID)</span>'), 4)
+        self.assertNotIn('data-cb-interest-period="', paid_page.text)
 
         # 5. Pelunasan campuran (bunga tunggakan -> pokok) & pisah nilai historis vs berjalan
         with cb.central_bank_lock(data_folder=str(self.root)):
@@ -488,6 +532,10 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
     def test_freeze_disables_loan_buttons_and_shows_warning(self):
         from time import monotonic
 
+        state = cb._default_cb_state()
+        state["interest_runs"][f'work:{state["system_launch_ym"]}'] = {"status": "ZERO_PRINCIPAL"}
+        self.cb_file.write_text(json.dumps(state), encoding="utf-8")
+
         # Aktifkan freeze /bank FULL dan freeze /work
         bank_req = self.authority.peer_call("authorize_action", {
             "token": self.token, "capability": control.BANK_FREEZE_ENABLE,
@@ -523,6 +571,10 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         self.assertIn("Freeze /work sedang aktif.", page.text)
         self.assertIn('type="submit" disabled>Suntik Pinjaman /bank</button>', page.text)
         self.assertIn('type="submit" disabled>Suntik Pinjaman /work</button>', page.text)
+        self.assertIn('class="cb-interest-reminder" data-tone="err"', page.text)
+        self.assertEqual(page.text.count('cb-badge-err">Terblokir Freeze</span>'), 2)
+        self.assertEqual(page.text.count('cb-badge-ok">Sudah Dijalankan (ZERO_PRINCIPAL)</span>'), 2)
+        self.assertNotIn('data-cb-interest-period="', page.text)
 
     def test_strict_html_escaping_on_reason_and_audit_log(self):
         _seed_bank_ledger(self.ledger_file, balance_rp=0)
@@ -546,6 +598,7 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
 
         state = json.loads(self.cb_file.read_text(encoding="utf-8"))
         state["audit_log"][-1]["event"] = xss_reason
+        state["interest_runs"][f'bank:{state["system_launch_ym"]}'] = {"status": xss_reason}
         self.cb_file.write_text(json.dumps(state), encoding="utf-8")
         page = self.browser.get(web.CONTROL_PATH)
         self.assertEqual(page.status_code, 200)
@@ -556,6 +609,7 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         escaped = "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;&#x27;&amp;&lt;b&gt;bold&lt;/b&gt;"
         self.assertIn(f'data-audit-event="{escaped}"', page.text)
         self.assertIn(f'<option value="{escaped}">{escaped}</option>', page.text)
+        self.assertEqual(page.text.count(f'Sudah Dijalankan ({escaped})'), 2)
 
     def test_control_access_five_themes_remain_intact(self):
         for theme in ("modern", "old", "cyberpunk", "steampunk", "solarpunk"):
