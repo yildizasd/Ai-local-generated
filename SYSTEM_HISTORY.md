@@ -17,6 +17,18 @@
 9. [Tahap 5A `/work` — Otoritas Kebijakan Ekonomi Celeste Coin](#tahap-5a-work--otoritas-kebijakan-ekonomi-celeste-coin)
 10. [Tahap 5B `/work` — Override Runtime dan Telemetri Ekonomi](#tahap-5b-work--override-runtime-dan-telemetri-ekonomi)
 11. [Tahap 5C `/work` — Endpoint Web dan UI Kebijakan Ekonomi](#tahap-5c-work--endpoint-web-dan-ui-kebijakan-ekonomi)
+12. [Perbaikan Double-Entry Shop, Panduan Ekonomi, & Polesan `#work-economy-policy`](#perbaikan-pembukuan-double-entry-shop-shop_topup--shop_cashout--pendapatan-fee-kas-bank)
+13. [Gelombang 1 & 2 `/bank`, Panel Simulasi Pasar Admin, & Integrasi Cashback `treasury`](#gelombang-1--perbaikan-ekonomi--guardrail-kas-treasury)
+14. [Perbaikan Double-Counting Penutupan Akun & Pelabelan Mode Simulasi `deposit_wallet`](#perbaikan-double-counting-pokok-fx--investasi-pada-transfer_penutupan_akun)
+15. [Pilihan 2A — Snapshot Tren Harian Ekonomi `/work` ↔ `/bank`](#snapshot-tren-harian-ringan-ekonomi-work--bank-pilihan-2a)
+16. [Pilihan 2B — Biaya Admin Bulanan `/bank`](#biaya-admin-bulanan-bank-pilihan-2b)
+17. [Pilihan 2C — Deposito Berjangka `/bank` (2C-1, 2C-2, 2C-3)](#deposito-berjangka-bank-pilihan-2c-2c-1-2c-2-2c-3)
+18. [Tahap 1 `/work/office` — Fondasi Backend](#tahap-1-workoffice-workbaru--fondasi-backend-tanpa-mutasi-uang--tanpa-ui)
+19. [Tahap 2 `/work/office` — Payroll, `system_accounts`, `PAYROLL_SALARY`, `PAYROLL_TAX`, & Gate Freeze Ganda](#tahap-2-workoffice--payroll-system_accounts-payroll_salary-payroll_tax--gate-freeze-ganda)
+20. [Tahap 3 `/work/office` — UI, Tombol "Masuk Kantor", Panel HRD/Admin, & Analitik `/bank`](#tahap-3-workoffice--ui-tombol-masuk-kantor-panel-hrdadmin--analitik-bank)
+21. [Tahap 4 `/work/office` (4A + 4B) — Promosi Semi-Otomatis, 3 Mode Ujian Acak, & Kontrol Slot HRD](#tahap-4-workoffice-4a--4b--promosi-semi-otomatis-3-mode-ujian-acak--kontrol-slot-hrd)
+22. [Mode Testing / Debug Khusus Admin `/work/office` (Opsi B — Toggle UI)](#mode-testing--debug-khusus-admin-workoffice-opsi-b--toggle-ui)
+23. [Audit & Sinkronisasi Dokumentasi (2026-12-27, WIB)](#audit--sinkronisasi-dokumentasi--catatan-perubahan-terlewat-2026-12-27-wib)
 
 ---
 
@@ -645,3 +657,97 @@ Catatan penyelesaian kronologis fondasi portal, sistem tier, Personal Vault, har
   - Tes terarah (`tests.test_bank_term_deposit_ui`, `tests.test_bank_term_deposits`, `tests.test_bank_term_deposit_integration`, `tests.test_bank_monthly_admin_fee`): **23/23 lulus** (`7,876` detik).
   - Suite penuh (`unittest discover -s tests`, `GRADIO_ANALYTICS_ENABLED=False`): **550 tes dijalankan dalam `165,345` detik — 550 lulus, 0 gagal (`OK`)**.
   - Tidak ada file terlarang maupun `D:\CelesteImperia\data\` yang disentuh.
+
+### Tahap 1 `/work/office` (`/workBaru`) — Fondasi Backend (Tanpa Mutasi Uang & Tanpa UI)
+
+- **File baru**:
+  - `work_office_service.py` — fondasi backend murni (stdlib + `config`, `file_lock.py`, `numeric_input.py`) dengan penyimpanan atomik `work_office.json` dan lock terpisah `work_office.json.lock`, timezone server-side WIB (`UTC+7`, `YYYY-MM-DD`), serta guard *fail-closed* (menolak JSON corrupt/`NaN`/`Infinity`, bool/float/negatif, key tak dikenal, dan tidak menimpa data rusak).
+  - `tests/test_work_office_stage1.py` — 7 unit test terisolasi (`TemporaryDirectory`) mencakup validasi konfigurasi default (7 tier, kuota `5`/`1`, `daily`, pajak `10%`, masa percobaan `3`, `open_application_tiers=["junior_1"]`), alur penuh (`apply` → gagal tes & cooldown hari WIB yang sama → lulus tes `PENDING_HRD` → HRD approve `PROBATION` → 3 shift → promosi otomatis `PERMANENT`), kuota reguler vs HRD terpisah, anti-cheat & idempotensi (`correct_answer` tidak pernah bocor, double submit ditolak, batas 1 shift/hari WIB), kalkulasi simulasi gaji/pajak (`payout_status="PENDING_PHASE2"`, `tax_rp + net_rp == gross_rp`), hook `remove_employee_data`, validasi config *fail-closed*, penolakan lamaran, dan proteksi file corrupt.
+- **Isolasi & Non-regresi**: tidak menyentuh `bank_service.py`, `main.py`, `control_plane*.py`, `shop_service.py`, `bank_ledger.json`, `bank_users.json`, `work_profiles.json`, jalur kerja lama, maupun `AUTH_OUTPUT_COUNT = 71`.
+- **Verifikasi**: `pytest` tidak tersedia di interpreter Python `3.10.6`, sehingga pengujian dijalankan via `python -B -m unittest`:
+  - `tests/test_work_office_stage1.py -v`: **7/7 lulus** (`0,382` detik).
+  - Suite penuh (`unittest discover -s tests`, `GRADIO_ANALYTICS_ENABLED=False`): **557 tes dijalankan dalam `256,627` detik — 557 lulus, 0 gagal (`OK`)**.
+  - `D:\CelesteImperia\data\work_office.json` dan `.lock` tidak dibuat (data runtime bersih).
+
+### Tahap 2 `/work/office` — Payroll, `system_accounts`, `PAYROLL_SALARY`, `PAYROLL_TAX`, & Gate Freeze Ganda
+
+- **File baru**:
+  - `work_office_payroll.py` — logika top-up kas perusahaan bulanan (`topup_company_cash_to_cap`), cek kecukupan kas (`check_company_cash_sufficient`, `get_company_cash_status`), pembayaran gaji + pajak atomik (`pay_completed_shift`) dengan idempotensi `payroll:{shift_id}`, gate Freeze ganda pra-lock (`check_payroll_freeze_gates`, `assert_payroll_gates_open`), serta helper konservasi (`compute_system_conservation_total`, `compute_monthly_company_cash_cap`).
+  - `tests/test_work_office_stage2_payroll.py` — 8 unit test terisolasi (`TemporaryDirectory`) mencakup top-up batas bulan 28/29/30/31 hari WIB (termasuk batas UTC→WIB) & idempotensi saat penuh, konservasi `Δ = 0` pada top-up maupun pembayaran gaji (`PAYROLL_SALARY` + `PAYROLL_TAX`, plus kasus pajak `0`), idempotensi & rekonsiliasi crash per `shift_id`, penolakan *fail-closed* `start_daily_shift` saat `company_cash < max_possible_shift_gross_rp`, gate Freeze ganda pra-lock (Work Freeze, Bank Freeze `full`, Global Freeze, IPC putus; plus `web_only` tetap diizinkan), urutan lock `.bank.lock` → `.work.lock` → `work_office.json.lock`, serta isolasi `system_accounts` dari loop nasabah, biaya admin bulanan, `treasury` report, dan validasi non-negatif `control_plane_status`.
+- **Perubahan minimal**:
+  - `bank_service.py` — menambahkan namespace terpisah `ledger["system_accounts"]` (`company_cash >= 0`, `issuance_account <= 0`) dan `ledger["payroll_idempotency"]`, helper `_default_system_accounts`, `_ensure_system_accounts_unlocked`, `_append_system_account_mutation`, `get_system_accounts_snapshot`, `get_company_cash_balance_rp`, parameter opsional `ledger_path`/`users_path`, serta klasifikasi `PAYROLL_TAX` sebagai pendapatan pajak organik (`payroll_tax_total_rp` dan `tax_income_total_rp`, di luar `_TREASURY_NON_REVENUE_TYPES`).
+  - `work_service.py` — menambahkan `WORK_PORTAL_UNAVAILABLE_MSG`, `get_control_plane_client()`, dan `is_work_portal_available()` (*fail-closed* terhadap `portal_requests_allowed(scope="/work") is True`, memakai akses `getattr` terhadap modul `bank_service` agar tetap kompatibel dengan stub `tests/test_work_v2.py`).
+  - `work_office_service.py` — menambahkan `PAYOUT_STATUS_PAID = "PAID"`, `WorkOfficeInsufficientCashError`, `compute_max_possible_shift_gross_rp`, `mark_shift_paid_unlocked`, serta integrasi cek sisa kas perusahaan *fail-closed* di `start_daily_shift` dengan urutan lock `.bank.lock` → `.work.lock` → `work_office.json.lock`.
+- **Non-regresi & isolasi**: tidak menyentuh `main.py`, `control_plane*.py`, `shop_service.py`, `bank_portal.py`, `bank_premium_features.py`, 7 file tes lama `deposit_wallet`, jalur kerja lama (`claim_work_job`, `gateway_credit_work_reward`, `gateway_execute_slot_wager`), maupun `AUTH_OUTPUT_COUNT = 71`.
+- **Hasil Verifikasi**: `pytest` tidak terpasang pada `D:\Tools\pyenv-win\versions\3.10.6\python.exe`, sehingga pengujian dijalankan via `python -B -m unittest`:
+  - `tests.test_work_office_stage1` + `tests.test_work_office_stage2_payroll`: **15/15 lulus** (`2,412` detik).
+  - Suite penuh (`unittest discover -s tests`, `GRADIO_ANALYTICS_ENABLED=False`): **565 tes dijalankan dalam `249,958` detik — 565 lulus, 0 gagal (`OK`)**.
+  - `D:\CelesteImperia\data\` bersih (tidak ada `work_office.json` atau `.lock` baru).
+
+### Tahap 3 `/work/office` — UI, Tombol "Masuk Kantor", Panel HRD/Admin, & Analitik `/bank`
+
+- **File baru**:
+  - `work_office_portal.py` — FastAPI `APIRouter(prefix="/work/office")` (tanpa impor `gradio` di level modul agar cold-import `main.py` tetap ringan) dengan halaman HTML dark-mode responsif dan endpoint API:
+    - Halaman: `GET /work/office`, `GET /work/office/` (redirect `303` ke `/work/` atau `401` JSON jika belum login; `Cache-Control: no-store`, `X-Frame-Options: DENY`).
+    - API User: `GET /work/office/api/state`, `POST /work/office/api/apply`, `POST /work/office/api/test/submit`, `POST /work/office/api/shift/start`, `POST /work/office/api/shift/submit`.
+    - API HRD/Admin (`role == "work_admin"`, user biasa ditolak `HTTP 403` fail-closed): `GET /work/office/api/admin/overview`, `POST /work/office/api/admin/applications/approve`, `POST /work/office/api/admin/applications/reject`, `POST /work/office/api/admin/employees/remove`, `POST /work/office/api/admin/cash/topup`, `POST /work/office/api/admin/config`, `POST /work/office/api/admin/payroll/pay`.
+    - Keamanan: memakai sesi `/work` (`celeste_work_session` / header `X-Work-Session`), validasi `Origin` & CSRF HMAC-SHA256 terikat sesi (`X-Office-CSRF`), dan sanitasi rekursif `_strip_secret_keys()` agar `correct_answer` tidak pernah bocor ke HTML/JSON.
+  - `tests/test_work_office_stage3_ui.py` — 6 tes integrasi & keamanan terisolasi (`TemporaryDirectory`) mencakup tombol `"Masuk Kantor"` di `/work`, akses belum login *fail-closed*, alur user lengkap tanpa kebocoran kunci jawaban + validasi CSRF, otorisasi HRD/Admin (*fail-closed* `403` untuk pekerja biasa), blokir Work Freeze & Global Freeze lewat `_GlobalFreezeMiddleware` (`HTTP 503`), serta pengenalan eksplisit `PAYROLL_SALARY` & `PAYROLL_TAX` di `/bank`.
+- **Perubahan minimal**:
+  - `work_portal.py` — menambahkan tombol **Masuk Kantor** (`href="/work/office"`) di `_render_topbar_html` dan menyinkronkan cookie `celeste_work_session` (`Path=/work; SameSite=Strict`) saat token `WRKS-`/`WADM-` berubah (`TRANSITION_OUTPUT_COUNT` tetap).
+  - `main.py` — memanggil `install_work_office_routes(app)` di `_create_portal_app()` sebelum `gr.mount_gradio_app(app, work_demo, path="/work", ...)` tanpa mengubah `_GlobalFreezeMiddleware`.
+  - `bank_premium_features.py` — menambahkan cabang eksplisit `elif tx_type == "PAYROLL_SALARY":`, kategori `payroll_salary` (`"Gaji Kantor (/work/office)"`), dan field `payroll_salary_rp` di `compute_financial_analytics` tanpa *double-counting*.
+  - `bank_portal.py` — menambahkan `_MUTATION_TYPE_LABELS` untuk `PAYROLL_SALARY` & `PAYROLL_TAX` di `_format_mutations`, baris `Total Pajak Payroll (/work/office)` di `_render_treasury_summary_md`, baris `Gaji Kantor (/work/office)` di `_format_analytics_table_rows`, serta placeholder filter `PAYROLL_SALARY` / `PAYROLL_TAX` (`AUTH_OUTPUT_COUNT = 71` tetap utuh).
+  - `bank_admin_features.py` — menambahkan `PAYROLL_SALARY` & `PAYROLL_TAX` di `_ACTION_LABELS` dan memperbarui sub-label kartu `Pendapatan Pajak`.
+- **Hasil Verifikasi**: `pytest` tidak terpasang pada `D:\Tools\pyenv-win\versions\3.10.6\python.exe`, sehingga pengujian dijalankan via `python -B -m unittest`:
+  - `tests.test_work_office_stage1` + `tests.test_work_office_stage2_payroll` + `tests.test_work_office_stage3_ui`: **21/21 lulus** (`5,468` detik).
+  - Suite penuh (`unittest discover -s tests`, `GRADIO_ANALYTICS_ENABLED=False`): **571 tes dijalankan dalam `196,861` detik — 571 lulus, 0 gagal (`OK`)**.
+  - `D:\CelesteImperia\data\` bersih (tidak ada `work_office.json` atau `.lock` baru).
+
+### Tahap 4 `/work/office` (4A + 4B) — Promosi Semi-Otomatis, 3 Mode Ujian Acak, & Kontrol Slot HRD
+
+- **Tahap 4A — Backend (`work_office_promotion.py`, `work_office_service.py`)**:
+  - Menambahkan konfigurasi *backward-compatible*: `hrd_slot_locked: true`, `promotion_cooldown_days: 2` (rentang `1..30` hari kalender WIB), dan `promotion_rules` (`junior_1`→`junior_2` 10 shift/70%/1 ujian, `junior_2`→`junior_3` 20/75%/1 ujian, `junior_3`→`senior_1` 35/80%/2 ujian berbeda, `senior_1`→`senior_2` 50/82%/2 ujian berbeda, `senior_2`→`senior_3` 70/85%/2 ujian berbeda, `senior_3`→`hrd` khusus pengangkatan manual Admin).
+  - State promosi terpisah (`promotion_status`: `NONE`, `ELIGIBLE`, `EXAM_IN_PROGRESS`, `COOLDOWN`, `PENDING_HRD_APPROVAL`; plus `promotion_target_tier`, `promotion_cooldown_until`, `promotion_exam`) tanpa menimpa `status` utama `PERMANENT` sehingga shift harian tetap berjalan.
+  - 3 mode ujian acak server-side dengan timestamp presisi mikrodetik (`timespec="microseconds"`) dan zero secret leakage (`sanitize_promotion_exam`): `advanced_quiz` (3/90s Junior, 4/120s Senior), `vault_defense` (grid 3×4, 2 stage Junior / 3 stage Senior, resolusi deterministik server), dan `rapid_validation` (`moving_target` 4×4/5×5 + jebakan `"Anomali"` 45s atau `number_sequence` 1..12/1..16 45s–55s) dengan anti-cheat nonce, `step_index`, deadline ketat, dan deteksi klik `< 80 ms`.
+  - Fungsi publik Admin baru di `work_office_service.py`: `approve_promotion`, `reject_promotion`, `set_hrd_slot_locked`, `appoint_hrd_manual`, dan `demote_hrd_to_senior3`. Tier `hrd` adalah jabatan simulasi dan tidak pernah memberi hak Admin sistem `/work`.
+- **Tahap 4B — UI Mini-Game, Panel HRD/Admin, & Rute `/work/office/*` (`work_office_portal.py`)**:
+  - Memperluas `_strip_secret_keys()` untuk membuang seluruh 8 field rahasia server (`correct_answer`, `wave_schedule`, `server_target`, `server_anomalies`, `server_expected_number`, `server_expected_cell_index`, `fast_click_count`, `click_intervals_ms`).
+  - Rute pekerja baru (otomatis ikut `_GlobalFreezeMiddleware`, wajib CSRF `X-Office-CSRF` pada POST): `GET /work/office/api/promotion/status`, `POST /work/office/api/promotion/exam/start`, `POST /work/office/api/promotion/exam/quiz/submit`, `POST /work/office/api/promotion/exam/vault/turn`, `POST /work/office/api/promotion/exam/rapid/action`.
+  - Rute HRD/Admin baru (wajib `role == "work_admin"`; user biasa & tier simulasi `hrd` ditolak `HTTP 403`): `POST /work/office/api/admin/promotions/approve`, `POST /work/office/api/admin/promotions/reject`, `POST /work/office/api/admin/hrd-slot/lock`, `POST /work/office/api/admin/hrd/appoint`, `POST /work/office/api/admin/hrd/demote`.
+  - UI vanilla HTML/CSS/JS dark-mode responsif (tanpa library JS eksternal): kartu **Promosi Tier** dengan countdown timer & 3 mini-game interaktif (form kuis analisis, papan grid Vault Defense 3×4 + antrean aksi AP, grid Rapid Validation target bergerak/urutan angka), serta pembaruan Panel HRD/Admin (toggle kunci slot HRD, antrean `PENDING_HRD_APPROVAL`, tombol `Angkat ke HRD` pada `senior_3`, `Turunkan ke Senior 3` pada `hrd`, dan input `promotion_cooldown_days`).
+- **Pengujian (`tests/test_work_office_stage4_promotion.py`) & Hasil Verifikasi**:
+  - 9 unit test Tahap 4A + 3 tes integrasi Tahap 4B (CSRF, anti-leak HTML/JSON ketiga mini-game, karyawan tier `hrd` tetap `403` pada seluruh endpoint Admin, penolakan `409` saat kuota penuh, blokir Work Freeze/Global Freeze `503`, dan `AUTH_OUTPUT_COUNT == 71`).
+  - `pytest` tidak terpasang di interpreter Python `3.10.6`, sehingga dijalankan via `python -B -m unittest`:
+    - Tes terarah Tahap 1–4B: **33/33 lulus** (`8,630` detik).
+    - Suite penuh (`unittest discover -s tests`, `GRADIO_ANALYTICS_ENABLED=False`): **583 tes dijalankan dalam `241,318` detik — 583 lulus, 0 gagal (`OK`)**.
+
+### Mode Testing / Debug Khusus Admin `/work/office` (Opsi B — Toggle UI)
+
+- **Backend (`work_office_service.py`, `work_office_promotion.py`)**:
+  - Menambahkan flag *backward-compatible* `debug_mode_enabled: false` (tanpa environment variable) di `DEFAULT_OFFICE_CONFIG` dan validasi `_validate_loaded_config` (disengaja di luar `_ALLOWED_CONFIG_KEYS` agar perubahan hanya lewat `set_debug_mode_enabled` dengan audit `DEBUG_MODE_TOGGLED`), konstanta `PAYOUT_STATUS_DEBUG_SKIPPED = "DEBUG_SKIPPED"`, `MAX_DEBUG_SIMULATED_SHIFTS = 500`, serta exception `WorkOfficeDebugDisabledError`.
+  - Helper baru di `work_office_service.py`: `is_debug_mode_enabled(data_folder=None)`, `set_debug_mode_enabled(actor, enabled, *, now=None, data_folder=None)`, dan `debug_set_employee_state(...)` untuk mengatur `status` (`PERMANENT`/`PROBATION`), `tier` (`junior_1`..`senior_3`), shift selesai simulasi (`payout_status="DEBUG_SKIPPED"`, tanggal WIB unik, nol mutasi ke `bank_ledger.json`/`treasury`/`company_cash`), `clear_cooldown`, dan `reset_promotion` — tercatat sebagai `DEBUG_EMPLOYEE_STATE_UPDATED`.
+  - Helper baru di `work_office_promotion.py`: `debug_start_promotion_exam(worker_id, *, actor="work_admin", forced_mode=None, forced_rapid_variant=None, ...)` dengan dukungan opsional `forced_subvariant` pada `_create_rapid_validation` / `_create_exam_instance`, aktif **hanya** saat `debug_mode_enabled is True`, tercatat sebagai `DEBUG_PROMOTION_EXAM_FORCED`, tanpa mengubah perilaku acak normal `start_promotion_exam`.
+- **UI Admin & Rute API (`work_office_portal.py`)**:
+  - Gate ganda *fail-closed*: (1) `config["debug_mode_enabled"] == True` (kecuali toggle) dan (2) ketat `role == "work_admin"` (user biasa & tier simulasi `hrd` ditolak `HTTP 403` pada seluruh rute debug termasuk `toggle`).
+  - Rute baru di bawah `/work/office/api/admin/debug/*` (otomatis tercakup `_GlobalFreezeMiddleware`, validasi `Origin`, dan CSRF `X-Office-CSRF`):
+    - `POST /work/office/api/admin/debug/toggle`
+    - `POST /work/office/api/admin/debug/employee-state`
+    - `POST /work/office/api/admin/debug/promotion/force-exam`
+  - Isolasi script di `_render_office_page()`: `_OFFICE_DEBUG_TOGGLE_JS` hanya disematkan pada mode `admin`, dan `_OFFICE_DEBUG_ADMIN_JS` (**Panel Testing (DEBUG MODE AKTIF)**) hanya disematkan saat mode `admin` **dan** `debug_mode_enabled is True` (preset `promo_junior`, `promo_senior`, `senior_3_hrd`, `reset_promotion`, form custom state, serta tombol paksa mulai `advanced_quiz`, `vault_defense`, `rapid_validation (moving_target)`, `rapid_validation (number_sequence)`). Shift `DEBUG_SKIPPED` diberi badge info dan tidak menampilkan tombol `Bayar`.
+- **Pengujian (`tests/test_work_office_debug_tools.py`) & Hasil Verifikasi**:
+  - 5 tes baru mencakup default `OFF`/kompatibilitas store lama/UI tersembunyi (termasuk bersih dari HTML worker), otorisasi ketat & CSRF/Origin (worker biasa dan tier simulasi `hrd` ditolak `HTTP 403` di ketiga endpoint), preset & custom state tanpa menyentuh byte `bank_ledger.json`, `force-exam` keempat mode/varian tanpa kebocoran field rahasia + audit `DEBUG_*`, blokir Work Freeze/Global Freeze (`HTTP 503`), serta `AUTH_OUTPUT_COUNT == 71`.
+  - Hasil `D:\Tools\pyenv-win\versions\3.10.6\python.exe -B -m unittest tests.test_work_office_stage1 tests.test_work_office_stage2_payroll tests.test_work_office_stage3_ui tests.test_work_office_stage4_promotion tests.test_work_office_debug_tools -v`: **38 tes dijalankan dalam `6,896` detik — 38 lulus, 0 gagal (`OK`)**.
+
+### Audit & Sinkronisasi Dokumentasi + Catatan Perubahan Terlewat (2026-12-27, WIB)
+
+- **Perbaikan toleransi float precision IEEE-754 (commit `3649224`, `2026-12-27`)** *(sebelumnya belum tercatat di `SYSTEM_HISTORY.md`)*: penyesuaian toleransi pada 5 file tes `control_plane*` legacy (`tests/test_control_plane_app_override.py`, `tests/test_control_plane_bank_adjust.py`, `tests/test_control_plane_bank_reconcile.py`, `tests/test_control_plane_bank_sessions.py`, `tests/test_control_plane_work_sessions.py`), mengembalikan hasil suite penuh ke `0` gagal (`550/550` pada 2C-3 dan `557/557` pada `/work/office` Tahap 1).
+- **Perubahan lokal belum di-commit pada `model_loader.py` (`2026-12-27`)**: `_apply_cpu_optimizations` diubah dari `pipe.enable_vae_slicing()` / `pipe.enable_vae_tiling()` menjadi `pipe.vae.enable_slicing()` / `pipe.vae.enable_tiling()`. Status: *uncommitted working tree change*, belum diverifikasi ulang terhadap suite tes penuh.
+- **Status aktual `/work/office` Tahap 1 (`work_office_service.py`, `tests/test_work_office_stage1.py`)**: berstatus *untracked* di git, masih tahap awal backend-only tanpa UI maupun mutasi Rupiah/ledger (`payout_status="PENDING_PHASE2"`), dan `remove_employee_data` belum dihubungkan ke `dev_vault.py`.
+- **Ringkasan sinkronisasi `SYSTEM_MAP.md` & `SYSTEM_HISTORY.md`**:
+  - Menambahkan modul/file yang sebelumnya terlewat di `SYSTEM_MAP.md`: `account_dropdown.py` / `account_dropdown.pyi`, `bank_term_deposit_engine.py`, `generator.py`, `shop_journal.py`, `vault_backup.py`, `requirements-vault.txt`, `assets/celeste_coin.png`, serta baris ringkasan 36 file tes di `tests/`.
+  - Mengoreksi path checkpoint GFPGAN (`D:\Models\GFPGAN\GFPGANv1.4.pth`, menghapus klaim usang `gfpgan/weights/`).
+  - Melengkapi daftar 12 tipe `_TREASURY_NON_REVENUE_TYPES` (menambahkan `TERM_DEPOSIT_OPEN`, `TERM_DEPOSIT_MATURE_PRINCIPAL`, `TERM_DEPOSIT_INTEREST`, `TERM_DEPOSIT_BREAK_EARLY`).
+  - Melengkapi daftar rute `/control/api/status`, `/control/pairing.{kind}`, `/control-access/*` (Vault `7861`), serta rute backup `/vault/api/backup/export`, `/vault/api/backup/restore/preview`, dan `/vault/api/backup/restore/execute`.
+  - Melengkapi daftar lock independen di luar DAG portal (`work_economy_history.json.lock`, `work_office.json.lock`) serta field `bank_ledger.json` (`term_deposit_config`, `term_deposits`, `monthly_fee_history`).
+  - Merapikan label historis `Suite terbaru` menjadi `Suite sebelumnya` pada Bagian 6 `SYSTEM_MAP.md`, menambahkan catatan `walkthrough.md` sebagai snapshot arsitektur lama, serta memperbarui `Daftar Isi` `SYSTEM_HISTORY.md`.
