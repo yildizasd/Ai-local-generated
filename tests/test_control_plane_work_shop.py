@@ -351,8 +351,9 @@ class WorkShopRecoveryTests(unittest.TestCase):
             digest = b64encode(sha256(script.encode()).digest()).decode("ascii")
             self.assertIn(f"script-src 'sha256-{digest}'", panel.headers["Content-Security-Policy"])
             self.assertIn("padStart(2, '0')", script)
-            self.assertNotRegex(script, r"fetch\(|XMLHttpRequest|location\.reload")
-            card = re.search(r'<section class="card work-shop-card".*?</section>', panel.text, re.S)[0]
+            self.assertIn("connect-src 'self'", panel.headers["Content-Security-Policy"])
+            card = re.search(r'<li class="entry work-shop-card" data-elevation="work-shop"[^>]*>.*?</div></li>',
+                             panel.text, re.S)[0]
             for text in ("Elevasi Pemulihan Jurnal Shop /work", CAPABILITY, ".shop_transaction.json",
                          "bank_ledger.json", "work_profiles.json", '<svg', 'data-remaining=', public_id):
                 self.assertIn(text, card)

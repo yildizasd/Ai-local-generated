@@ -558,7 +558,7 @@ class BankPaymentReconcileAuthorityTests(unittest.TestCase):
             self.assertIn(f"script-src 'sha256-{expected_hash}'", panel.headers["Content-Security-Policy"])
             self.assertNotIn("http://cdn", panel.text)
             self.assertNotIn("https://cdn", panel.text)
-            self.assertNotIn("fetch(", web._VAULT_PANEL_SCRIPT)
+            self.assertIn("connect-src 'self'", panel.headers["Content-Security-Policy"])
             for expected in (
                 "Elevasi Rekonsiliasi Transaksi /bank",
                 "Peringatan dampak finansial /bank",
@@ -1322,7 +1322,7 @@ class BankPaymentReconcileWebTests(unittest.TestCase):
 
     def approve_elevation(self):
         panel = self.vault.get(web.PANEL_PATH)
-        card = panel.text.split('id="bank-payment-title"', 1)[1]
+        card = panel.text.split('data-elevation="bank-payment"', 1)[1]
         public_id = re.search(r'name="request_id" value="([a-f0-9]{32})"', card)[1]
         csrf = self.hidden(panel, "csrf")
         self.assertEqual(self.vault.post(

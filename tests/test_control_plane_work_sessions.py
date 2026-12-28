@@ -673,7 +673,7 @@ class WorkSessionRevocationAuthorityTests(unittest.TestCase):
             self.assertIn(f"script-src 'sha256-{expected_hash}'", panel.headers["Content-Security-Policy"])
             self.assertNotIn("http://cdn", panel.text)
             self.assertNotIn("https://cdn", panel.text)
-            self.assertNotIn("fetch(", web._VAULT_PANEL_SCRIPT)
+            self.assertIn("connect-src 'self'", panel.headers["Content-Security-Policy"])
             for expected in (
                 "Elevasi Pencabutan Sesi Pekerja /work",
                 "Peringatan dampak sesi pekerja /work",
@@ -1527,7 +1527,7 @@ class WorkSessionWebTests(unittest.TestCase):
 
     def approve_elevation(self):
         panel = self.vault.get(web.PANEL_PATH)
-        card = panel.text.split('id="work-session-title"', 1)[1]
+        card = panel.text.split('data-elevation="work-session"', 1)[1]
         approve_form = re.search(
             rf'<form method="post" action="{re.escape(web.PANEL_PATH + "work-session-approve")}">(.*?)</form>',
             card, re.S,

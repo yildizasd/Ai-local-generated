@@ -379,15 +379,38 @@ class WorkCoinTests(unittest.TestCase):
 
         self.assertTrue(self.request()["ok"])
         public_id = self.status()["public_id"]
+        for operation in ("app", "bank_balance"):
+            self.assertTrue(self.call(f"request_{operation}_elevation", {
+                "token": self.token, "commit_deadline": self.deadline(),
+            })["ok"])
+        [balance] = self.authority.operator_panel(self.vault_token)["bank_balance_elevations"]
+        self.assertTrue(self.authority.operator_bank_balance_elevation(
+            self.vault_token, "bank-balance-approve", balance["public_id"],
+        ))
         headers = {"Origin": ORIGIN}
-        card_pattern = r'<section class="card work-coin-card".*?</section>'
+        card_pattern = (r'<li class="entry work-coin-card" data-elevation="work-coin"[^>]*>'
+                        r'.*?(?:</div>|</form>)</li>')
         with TestClient(app, base_url=ORIGIN.replace("http:", "https:"), follow_redirects=False,
                         client=("127.0.0.1", 12345)) as vault:
             vault.get("/")
             vault.post("/test-bind", headers=headers)
             panel = vault.get(web.PANEL_PATH)
             self.assertEqual(panel.status_code, 200)
-            card = re.search(card_pattern, panel.text, re.S)[0]
+            queue = panel.text.split('id="approval-queue"', 1)[1].split("</section>", 1)[0]
+            active_elevations = panel.text.split('id="active-elevations"', 1)[1].split("</section>", 1)[0]
+            catalog = panel.text.split('id="elevation-catalog"', 1)[1].split("</main>", 1)[0]
+            self.assertIn("2 tertunda", panel.text)
+            self.assertNotIn('id="approval-picker"', panel.text)
+            self.assertEqual(re.findall(r'data-elevation="([^"]+)"', queue), ["app", "work-coin"])
+            self.assertIn('data-elevation="bank-balance"', active_elevations)
+            self.assertEqual(catalog.count('class="card '), 9)
+            self.assertEqual(catalog.count('<details class="impact-details">'), 6)
+            self.assertNotRegex(catalog, r"<details[^>]*\bopen\b")
+            self.assertEqual(catalog.count("data-queue-link"), 2)
+            self.assertIn(f'href="#request-{public_id}" data-queue-link', catalog)
+            self.assertNotIn("Peringatan perubahan suplai Celeste Coin", catalog)
+            self.assertNotIn('<form method="post"', catalog)
+            card = re.search(card_pattern, queue, re.S)[0]
             for content in ("Elevasi Penyesuaian Celeste Coin /work", CAPABILITY, "celeste_coin", "suplai",
                             "<svg", "data-remaining=", public_id, "Setujui", "Tolak"):
                 self.assertIn(content, card)
@@ -398,7 +421,7 @@ class WorkCoinTests(unittest.TestCase):
             script_hash = b64encode(sha256(script.encode()).digest()).decode("ascii")
             self.assertIn(f"script-src 'sha256-{script_hash}'", panel.headers["Content-Security-Policy"])
             self.assertIn("padStart(2, '0')", script)
-            self.assertNotRegex(script, r"fetch\(|XMLHttpRequest|location\.reload")
+            self.assertIn("connect-src 'self'", panel.headers["Content-Security-Policy"])
             csrf = re.search(r'name="csrf" value="([a-f0-9]{64})"', card)[1]
             form = {"csrf": csrf, "request_id": public_id}
             approval = web.PANEL_PATH + "work-coin-approve"
