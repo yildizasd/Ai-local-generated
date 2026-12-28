@@ -341,5 +341,43 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         self.assertIn(">sov_admin</td><td style=\"padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;\">-</td>", direct_html)
 
 
+    def test_coin_issuance_monitoring_is_read_only_and_counts_gross_credits(self):
+        self.fixture.worker()
+        admin = self.fixture.admin()
+        self.fixture.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Tambah", 9, '<b title="x">'))
+        self.fixture.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Kurang", 3, "Koreksi"))
+        worker = self.fixture.worker()
+        self.fixture.check_ok(self.work.claim_quick_job(worker, test_work_v2.JOBS[0]))
+        self.wcp.admin_adjust_work_coin_pool(admin, 17, "Modal awal", "test-credit", data_folder=self.data)
+        self.wcp.admin_adjust_work_coin_pool(admin, -4, "Koreksi modal", "test-debit", data_folder=self.data)
+        store = self.fixture.read(self.fixture.profiles)
+        self.work._append_audit(store, {"category": "SHOP_TOPUP", "net_coin": 8})
+        self.work._append_audit(store, {"category": "SHOP_TOPUP", "net_coin": 2, "time": "2000-01-01T12:00:00"})
+        self.work._append_audit(store, {"category": "SHOP_CASHOUT", "net_coin": -2})
+        self.work._append_audit(store, {"category": "Slot Mini", "net_coin": 40})
+        self.fixture.write(self.fixture.profiles, store)
+
+        def snapshot():
+            return {path.name: (path.read_bytes(), path.stat().st_mtime_ns) for path in self.data.iterdir() if path.is_file()}
+
+        self.pool_lock_path.unlink()
+        baseline = snapshot()
+        p = self.portal
+        refreshed = p.handle_admin_refresh_monitoring(admin, "filter yang tidak cocok")
+        rendered = refreshed[0]
+        self.assertIn("Sumber Emisi Coin Non-CB", rendered)
+        self.assertIn("Kumulatif tercatat", rendered)
+        self.assertIn('<th scope="row">Total tercatat</th><td>60 Coin</td><td>62 Coin</td>', rendered)
+        self.assertNotIn('<b title="x">', rendered)
+        self.assertEqual(snapshot(), baseline)
+
+        missing_dir = self.data / "missing"
+        with patch.object(self.work, "WORK_PROFILES_PATH", str(missing_dir / "work_profiles.json")):
+            empty = p.handle_admin_refresh_monitoring(admin, "")[0]
+        self.assertIn('<th scope="row">Total tercatat</th><td>0 Coin</td><td>0 Coin</td>', empty)
+        self.assertFalse(missing_dir.exists())
+        self.assertEqual(snapshot(), baseline)
+
+
 if __name__ == "__main__":
     unittest.main()

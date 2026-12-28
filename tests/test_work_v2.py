@@ -78,6 +78,48 @@ class WorkV2Tests(unittest.TestCase):
     def worker(self):
         return self.check_ok(self.work.login_worker_with_card("9999000000001234", "12/35", "000"))
 
+    def test_configurable_coin_emission_limits_fail_closed(self):
+        worker = self.worker()
+        current = self.profiles.read_bytes()
+        baseline = copy.deepcopy(self.work.DEFAULT_WORK_ECONOMY)
+        for field, invalid in (
+            ("starter_coin", (-1, True, 25.0, self.work.MAX_STARTER_COIN + 1)),
+            ("daily_cap_coin", (0, True, self.work.MAX_DAILY_MISSION_COIN + 1)),
+            ("reward_coin", (0, -1, True, self.work.MAX_DAILY_MISSION_COIN + 1)),
+            ("max_per_day", (0, -1, True, self.work.MAX_DAILY_MISSION_COIN + 1)),
+        ):
+            for value in invalid:
+                with self.subTest(field=field, value=value):
+                    config = copy.deepcopy(baseline)
+                    target = config if field in config else config["tab_rules"]["tugas_cepat"]
+                    target[field] = value
+                    self.write(self.config_path, config)
+                    self.assertFalse(self.work.claim_quick_job(worker, JOBS[0])[0])
+                    self.assertEqual(self.profiles.read_bytes(), current)
+        self.write(self.config_path, baseline)
+        settings = Path(self.work.WORK_SETTINGS_PATH)
+        for value in (0, -1, True, 1.0, self.work.MAX_DAILY_MISSION_COIN + 1):
+            with self.subTest(stored_reward=value):
+                self.write(settings, {"economy_version": 2, "mission_rewards_coin": {"tugas_cepat": value}})
+                self.assertFalse(self.work.claim_quick_job(worker, JOBS[0])[0])
+                self.assertEqual(self.profiles.read_bytes(), current)
+
+    def test_manual_coin_adjustment_enforces_same_bound_in_preview_and_commit(self):
+        self.worker()
+        admin = self.admin()
+        cap = self.work.MAX_WORK_COIN_ADJUST_AMOUNT
+        original = self.profiles.read_bytes()
+        for amount in (cap + 1, 10**200, "1e9", True, 1.0, -1, 0):
+            for action in ("Tambah", "Kurang"):
+                with self.subTest(amount=amount, action=action):
+                    self.assertIsNone(self.work.preview_admin_coin_adjustment(admin, action, "alice", amount)[2])
+                    self.assertFalse(self.work.admin_adjust_coin_balance(admin, "alice", action, amount, "Audit")[0])
+                    self.assertEqual(self.profiles.read_bytes(), original)
+        self.assertEqual(self.work.preview_admin_coin_adjustment(admin, "Tambah", "alice", str(cap))[2]["delta"], cap)
+        self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Tambah", str(cap), "Audit"))
+        self.check_ok(self.work.admin_adjust_coin_balance(admin, "alice", "Kurang", cap, "Audit"))
+        self.assertEqual(self.profile()["celeste_coin"], 25)
+
     def admin(self):
         return self.check_ok(self.work.setup_first_work_admin("work_admin", PASSWORD, PASSWORD))
 

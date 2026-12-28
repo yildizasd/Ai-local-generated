@@ -7,13 +7,16 @@ from pathlib import Path
 WORK_ECONOMY_CONFIG_PATH = Path(__file__).with_name("work_economy_v2.json")
 WORK_ECONOMY_OVERRIDES_NAME = "work_economy_overrides.json"
 WORK_ECONOMY_OVERRIDE_VERSION = 1
+MAX_STARTER_COIN = 1_000
+MAX_DAILY_MISSION_COIN = 10_000
+MAX_WORK_COIN_ADJUST_AMOUNT = 100_000
 
 # Bounds from the Stage 5A Sovereign IPC contract.
 _POLICY_RANGES = {
     "idr_per_coin": (100, 100_000),
     "cashout_fee_pct": (0, 50),
     "min_cashout_coin": (1, 100_000),
-    "daily_cap_coin": (1, 10_000),
+    "daily_cap_coin": (1, MAX_DAILY_MISSION_COIN),
     "daily_cashout_cap_coin": (0, 1_000_000),
     "topup_spread_pct": (0, 50),
 }
@@ -35,6 +38,8 @@ def base_work_economy_policy(config):
             raise ValueError("Invalid base Work economy policy")
     if policy["cashout_fee_pct"] > 100:
         raise ValueError("Invalid base Work economy fee")
+    if policy["daily_cap_coin"] > MAX_DAILY_MISSION_COIN:
+        raise ValueError("Invalid base Work economy daily cap")
     return policy
 
 

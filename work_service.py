@@ -77,6 +77,7 @@ from session_expiry import SESSION_TTL, prune_expired_sessions
 from shop_journal import JOURNAL_NAME, recover_shop_journal
 import work_coin_pool
 from work_economy_policy import (
+    MAX_DAILY_MISSION_COIN, MAX_STARTER_COIN, MAX_WORK_COIN_ADJUST_AMOUNT,
     WORK_ECONOMY_CONFIG_PATH, WORK_ECONOMY_OVERRIDES_NAME,
     base_work_economy_policy, parse_work_economy_override,
 )
@@ -690,13 +691,19 @@ def _validate_config_fields(data: dict, defaults: dict) -> None:
     if not isinstance(data, dict) or data.keys() != defaults.keys():
         raise ValueError("Struktur konfigurasi tidak valid.")
     zero_allowed = {"starter_coin", "cashout_fee_pct", "cost_coin", "max_skips_per_day"}
+    ceilings = {
+        "starter_coin": MAX_STARTER_COIN,
+        "daily_cap_coin": MAX_DAILY_MISSION_COIN,
+        "reward_coin": MAX_DAILY_MISSION_COIN,
+        "max_per_day": MAX_DAILY_MISSION_COIN,
+    }
     for key, default in defaults.items():
         if isinstance(default, dict):
             _validate_config_fields(data[key], default)
         else:
             if type(data[key]) is not int:
                 raise ValueError("Konfigurasi membutuhkan bilangan bulat JSON.")
-            _whole(data[key], 0 if key in zero_allowed else 1)
+            _whole(data[key], 0 if key in zero_allowed else 1, ceilings.get(key))
 
 
 def _economy_file_signature(path):
@@ -949,7 +956,8 @@ def _validate_settings(raw: dict) -> dict:
     rewards = clean["mission_rewards_coin"]
     if not isinstance(rewards, dict) or rewards.keys() - DEFAULT_WORK_ECONOMY["tab_rules"].keys():
         raise ValueError("Upah misi Coin tidak valid.")
-    clean["mission_rewards_coin"] = {tab: _whole(value, 1) for tab, value in rewards.items()}
+    if any(type(value) is not int or not 1 <= value <= MAX_DAILY_MISSION_COIN for value in rewards.values()):
+        raise ValueError("Upah misi Coin di luar batas.")
     for key, upper in (
         ("curate_xp", 500), ("quiz_xp", 500), ("batch_xp", 500),
         ("slot_cooldown_seconds", 60), ("slot_daily_spin_limit", 1000),
@@ -1153,6 +1161,7 @@ def _ensure_economy_v2_unlocked(config: dict) -> dict:
         _append_audit(store, {
             "category": "WORK_V2_MIGRATION", "title": "Migrasi Celeste Coin v2",
             "economy_version": ECONOMY_VERSION, "migrated_accounts": len(legacy),
+            "starter_coin_issued": len(legacy) * config["starter_coin"],
         })
     write_json_atomic(WORK_PROFILES_PATH, store)
     return store
@@ -1176,6 +1185,11 @@ def _ensure_profile_unlocked(store: dict, config: dict, bank_info: dict) -> dict
         }
         _initialize_coin_profile(profile, config["starter_coin"])
         store["profiles"][username] = profile
+        if config["starter_coin"]:
+            _append_audit(store, {
+                "category": "WORK_STARTER_COIN", "title": "Starter Coin",
+                "worker": username, "net_coin": config["starter_coin"],
+            })
     if type(profile.get("celeste_coin")) is not int or profile["celeste_coin"] < 0:
         raise WorkServiceError("Saldo Celeste Coin tidak valid.")
     for key in ("account_number", "holder_name"):
@@ -1684,47 +1698,84 @@ def _worker_choice(username: str, profile: dict) -> tuple:
     return label, username
 
 
+def _summarize_coin_issuance(store: dict, workers: list, stats: dict, today: str) -> dict:
+    """Use gross rewards and credits. Work audit history has a bounded retention."""
+    today_date = date.fromisoformat(today)
+    totals = {
+        "missions": [sum(worker["earned_today_coin"] for worker in workers), stats["total_reward_coin"]],
+        "starter": [0, 0], "worker_adjust": [0, 0], "topup": [0, 0],
+    }
+    sources = {
+        "WORK_STARTER_COIN": "starter", "WORK_V2_MIGRATION": "starter",
+        "admin_adjust": "worker_adjust", "SHOP_TOPUP": "topup",
+    }
+    for entry in store["audit_log"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("category"), str):
+            continue
+        source = sources.get(entry["category"])
+        delta = entry.get("starter_coin_issued" if entry["category"] == "WORK_V2_MIGRATION" else "net_coin")
+        if source is None or type(delta) is not int or delta <= 0:
+            continue
+        totals[source][1] += delta
+        try:
+            entry_date = datetime.fromisoformat(entry["time"]).astimezone().date()
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+        if entry_date == today_date:
+            totals[source][0] += delta
+    try:
+        totals["pool_adjust"] = work_coin_pool.get_manual_coin_issuance(
+            today=today_date, data_folder=os.path.dirname(WORK_PROFILES_PATH),
+        )
+    except (work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, OSError, OverflowError):
+        totals["pool_adjust"] = None
+    return totals
+
+
 @_work_errors(lambda message: (False, message, {}))
 def get_admin_dashboard_data(admin_token: str, audit_keyword: str = ""):
-    with _profile_state_lock():
-        config, store = _admin_context_unlocked(admin_token)
-        settings = _load_settings_unlocked()
-        today = date.today().isoformat()
-        workers, choices = [], []
-        for username, profile in sorted(store["profiles"].items()):
-            rank = compute_rank_info(profile.get("xp", 0))
-            workers.append({
-                "bank_username": profile.get("bank_username", username), "level": rank["level"],
-                "rank_title": rank["title"], "xp": rank["xp"],
-                **{key: profile.get(key, 0) for key in (
-                    "celeste_coin", "total_reward_coin", "streak_days", "slot_spins", "slot_jackpots",
-                )},
-                **{key: profile.get(key, "") for key in (
-                    "suspended", "suspend_reason", "last_seen",
-                )},
-                "earned_today_coin": (
-                    profile["daily"]["reward_coin"] if profile.get("daily", {}).get("date") == today else 0
-                ),
-            })
-            choices.append(_worker_choice(username, profile))
-        keyword = (audit_keyword or "").strip().lower()
-        rows = [
-            item for item in store["audit_log"] if isinstance(item, dict)
-            and keyword in " ".join(str(item.get(key, "")) for key in ("time", "worker", "category", "title")).lower()
-        ]
-        stats = {**_default_stats(), **store["stats"]}
-        stats.update(
-            worker_count=len(workers), suspended_count=sum(bool(worker.get("suspended")) for worker in workers),
-            slot_net_house_coin=stats["total_slot_bet_coin"] - stats["total_slot_payout_coin"],
-        )
-        return True, "", {
-            "stats": stats, "workers": workers, "worker_choices": choices,
-            "audit_log": rows[:200],
-            "coin_adjustments": [
-                item for item in store["audit_log"] if isinstance(item, dict) and item.get("category") == "admin_adjust"
-            ][:10],
-            "settings": settings, "economy": get_work_mission_economy(settings, config),
-        }
+    """Read monitoring data without refreshing sessions, migrating, or recovering Shop."""
+    _require_work_admin_unlocked(admin_token, {}, read_only=True)
+    config = get_active_work_economy_config()
+    store = _load_profiles_unlocked()
+    settings = _load_settings_unlocked()
+    today = date.today().isoformat()
+    workers, choices = [], []
+    for username, profile in sorted(store["profiles"].items()):
+        rank = compute_rank_info(profile.get("xp", 0))
+        workers.append({
+            "bank_username": profile.get("bank_username", username), "level": rank["level"],
+            "rank_title": rank["title"], "xp": rank["xp"],
+            **{key: profile.get(key, 0) for key in (
+                "celeste_coin", "total_reward_coin", "streak_days", "slot_spins", "slot_jackpots",
+            )},
+            **{key: profile.get(key, "") for key in (
+                "suspended", "suspend_reason", "last_seen",
+            )},
+            "earned_today_coin": (
+                profile["daily"]["reward_coin"] if profile.get("daily", {}).get("date") == today else 0
+            ),
+        })
+        choices.append(_worker_choice(username, profile))
+    keyword = (audit_keyword or "").strip().lower()
+    rows = [
+        item for item in store["audit_log"] if isinstance(item, dict)
+        and keyword in " ".join(str(item.get(key, "")) for key in ("time", "worker", "category", "title")).lower()
+    ]
+    stats = {**_default_stats(), **store["stats"]}
+    stats.update(
+        worker_count=len(workers), suspended_count=sum(bool(worker.get("suspended")) for worker in workers),
+        slot_net_house_coin=stats["total_slot_bet_coin"] - stats["total_slot_payout_coin"],
+    )
+    return True, "", {
+        "stats": stats, "workers": workers, "worker_choices": choices,
+        "coin_issuance": _summarize_coin_issuance(store, workers, stats, today),
+        "audit_log": rows[:200],
+        "coin_adjustments": [
+            item for item in store["audit_log"] if isinstance(item, dict) and item.get("category") == "admin_adjust"
+        ][:10],
+        "settings": settings, "economy": get_work_mission_economy(settings, config),
+    }
 
 
 def _prune_work_inbox_unlocked(store: dict, now: Optional[datetime] = None) -> bool:
@@ -1923,6 +1974,19 @@ _MONETARY_EXPANSION_RISKS = (
 )
 
 
+WORK_COIN_ADJUST_AMOUNT_ERROR = (
+    f"Nominal Coin harus berupa bilangan bulat positif (maksimal {MAX_WORK_COIN_ADJUST_AMOUNT:,} Coin per aksi)."
+).replace(",", ".")
+
+
+def parse_admin_coin_adjust_amount(value) -> int:
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,6}", value.strip()):
+        value = int(value.strip())
+    if type(value) is not int or not 1 <= value <= MAX_WORK_COIN_ADJUST_AMOUNT:
+        raise WorkServiceError(WORK_COIN_ADJUST_AMOUNT_ERROR)
+    return value
+
+
 @_work_errors(lambda message: (False, message, None))
 def preview_admin_coin_adjustment(admin_token: str, mode: str, target_username: str, raw_amount):
     """Hitung dampak dari satu snapshot tanpa migrasi, pemulihan, atau penulisan sesi."""
@@ -1933,9 +1997,9 @@ def preview_admin_coin_adjustment(admin_token: str, mode: str, target_username: 
         if not target or mode not in ("Tambah", "Kurang"):
             return True, prompt, None
         try:
-            amount = _whole(raw_amount, 1)
-        except ValueError:
-            return True, prompt, None
+            amount = parse_admin_coin_adjust_amount(raw_amount)
+        except WorkServiceError as exc:
+            return True, str(exc), None
 
         journal_path = os.path.join(os.path.dirname(WORK_PROFILES_PATH), JOURNAL_NAME)
         journal = _read_state(journal_path, {})
@@ -1988,6 +2052,7 @@ def preview_admin_coin_adjustment(admin_token: str, mode: str, target_username: 
 @_work_errors(lambda message: (False, message, None))
 def admin_adjust_coin_balance(admin_token: str, bank_username: str, action: str, amount_coin, reason: str):
     """Simpan saldo, riwayat, audit, dan notifikasi dalam satu commit."""
+    amount = parse_admin_coin_adjust_amount(amount_coin)
     with _profile_state_lock():
         store = _ensure_economy_v2_unlocked(get_work_economy_config())
         admin = _require_work_admin_unlocked(admin_token, store)
@@ -1996,10 +2061,6 @@ def admin_adjust_coin_balance(admin_token: str, bank_username: str, action: str,
         profile = store["profiles"].get(username)
         if not username or profile is None or action not in ("Tambah", "Kurang"):
             raise WorkServiceError("Pilihan pekerja atau aksi tidak valid.")
-        try:
-            amount = _whole(amount_coin, 1)
-        except ValueError:
-            raise WorkServiceError("Nominal Coin harus berupa bilangan bulat positif.") from None
         note = reason.strip() if isinstance(reason, str) else ""
         if not note:
             raise WorkServiceError("Alasan penyesuaian wajib diisi.")
@@ -2463,7 +2524,9 @@ def _grant_work_reward(store: dict, profile: dict, config: dict, tab: str, count
     stats[split] += reward
     _touch_streak(profile)
     badges = _evaluate_badges(profile)
-    _record_activity_unlocked(store, profile, category, title, net, xp)
+    _record_activity_unlocked(
+        store, profile, category, title, net, xp, reward_coin=reward, cost_coin=rule["cost_coin"],
+    )
     return {
         "reward_coin": reward, "cost_coin": rule["cost_coin"], "net_coin": net,
         "celeste_coin": profile["celeste_coin"], "xp_gained": xp, "new_badges": badges,

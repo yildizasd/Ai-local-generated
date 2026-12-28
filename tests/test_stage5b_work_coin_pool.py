@@ -432,6 +432,19 @@ class Stage5BWorkCoinPoolTests(unittest.TestCase):
     # 3. VALIDASI FAIL-CLOSED, OTORISASI, & FREEZE GATE
     # ═══════════════════════════════════════════════════════════════
 
+    def test_invalid_stored_manual_limit_cannot_authorize_a_credit(self) -> None:
+        wcp.admin_adjust_work_coin_pool(self.admin_actor, 100, "Saldo awal tes", "init", now=self.t0)
+        state = json.loads(self.pool_path.read_text(encoding="utf-8"))
+        for invalid in (100_001, True, -1, 1.0):
+            with self.subTest(invalid=invalid):
+                self.pool_path.write_text(json.dumps({**state, "max_manual_adjust_coin": invalid}), encoding="utf-8")
+                before = self.pool_path.read_bytes()
+                if invalid == 100_001:
+                    self.assertEqual(wcp.get_pool_status()["pool_invariant_delta"], 0)
+                with self.assertRaises((wcp.WorkCoinPoolStorageError, wcp.WorkCoinPoolValidationError)):
+                    wcp.admin_adjust_work_coin_pool(self.admin_actor, 1, "Kredit tes", "invalid", now=self.t0)
+                self.assertEqual(self.pool_path.read_bytes(), before)
+
     def test_fail_closed_validation_admin_cb_and_slot(self) -> None:
         wcp.admin_adjust_work_coin_pool(
             self.admin_actor, 100, "Saldo awal tes", "val-init", now=self.t0

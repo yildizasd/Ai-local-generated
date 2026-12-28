@@ -32,6 +32,7 @@ import dev_vault
 from file_lock import get_process_file_lock, write_bytes_atomic, write_json_atomic
 from shop_journal import JOURNAL_NAME
 from work_economy_policy import (
+    MAX_WORK_COIN_ADJUST_AMOUNT,
     WORK_ECONOMY_OVERRIDES_NAME, WORK_ECONOMY_OVERRIDE_VERSION,
     parse_work_economy_override, validate_work_economy_policy,
 )
@@ -42,7 +43,6 @@ _TARGET_ID = re.compile(r"[a-z0-9_.-]{3,32}")
 MAX_APP_OVERRIDE_CREDIT = 1_000_000
 MAX_APP_OVERRIDE_REASON_LENGTH = 200
 MAX_BANK_BALANCE_ADJUST_RP = 100_000_000
-MAX_WORK_COIN_ADJUST_AMOUNT = 100_000
 _BANK_ADJUST_TIERS = ("regular", "premium", "priority")
 
 

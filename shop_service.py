@@ -19,6 +19,8 @@ SHOP_ERROR = "Permintaan Shop tidak dapat diproses."
 SHOP_RATE_ERROR = "Terlalu banyak permintaan Shop. Coba lagi sebentar."
 SHOP_POLICY_ERROR = "Kebijakan Shop telah berubah. Buat pratinjau baru sebelum konfirmasi."
 SHOP_CASHOUT_CAP_ERROR = "Plafon cashout harian Celeste Coin terlampaui."
+MAX_SHOP_TOPUP_COIN = 100_000
+SHOP_TOPUP_CAP_ERROR = "Batas Top-up adalah 100.000 Celeste Coin per transaksi."
 SHOP_TREASURY_ERROR = "Kas Bank belum mencukupi untuk mencairkan jumlah ini. Silakan coba lagi nanti."
 SHOP_WINDOW_SECONDS = 60
 SHOP_REQUEST_LIMIT = 30
@@ -90,6 +92,7 @@ def _shop_operation(operation):
                 "rate_limit": SHOP_RATE_ERROR,
                 "policy_changed": SHOP_POLICY_ERROR,
                 "daily_cashout_cap": SHOP_CASHOUT_CAP_ERROR,
+                "topup_cap": SHOP_TOPUP_CAP_ERROR,
                 "treasury_balance": SHOP_TREASURY_ERROR,
             }.get(reason, SHOP_ERROR)
             return False, message, None
@@ -127,10 +130,13 @@ def _worker_context(token):
     return config, profiles, profile, ledger, account
 
 
-def _parse_amount(raw_amount):
+def _parse_amount(raw_amount, *, topup=False):
     try:
         if isinstance(raw_amount, str) and len(raw_amount) > 64:
             raise ValueError
+        if topup and type(raw_amount) is not int:
+            if not isinstance(raw_amount, str) or not raw_amount.strip().isascii() or not raw_amount.strip().isdecimal():
+                raise ValueError
         amount = parse_whole_number(raw_amount)
     except ValueError:
         raise ShopRejected("amount") from None
@@ -145,6 +151,8 @@ def _quote_terms(kind, amount, config):
         coin, remainder = divmod(amount, rate)
         if remainder:
             raise ShopRejected("rate_multiple")
+        if not 1 <= coin <= MAX_SHOP_TOPUP_COIN:
+            raise ShopRejected("topup_cap")
         gross, fee_pct = amount, config["topup_spread_pct"]
         fee = (gross * fee_pct + 99) // 100
         net = gross + fee
@@ -210,7 +218,7 @@ def get_shop_snapshot(token):
 def preview_shop(token, kind, amount):
     with work._profile_state_lock():
         config, _, profile, ledger, account = _worker_context(token)
-        terms = _quote_terms(kind, _parse_amount(amount), config)
+        terms = _quote_terms(kind, _parse_amount(amount, topup=kind == "topup"), config)
         _check_balance(terms, profile, account)
         if kind == "cashout":
             _cashout_total(account, datetime.now().date().isoformat(), terms["coin"], config["daily_cashout_cap_coin"])
@@ -226,7 +234,7 @@ def confirm_shop(token, quote, amount):
             raise ShopRejected("confirmation")
         if quote.policy_version != config["policy_version"]:
             raise ShopRejected("policy_changed")
-        confirmed_amount = _parse_amount(amount)
+        confirmed_amount = _parse_amount(amount, topup=quote.terms["kind"] == "topup")
         if confirmed_amount != quote.terms["amount"]:
             raise ShopRejected("confirmation")
         receipts = account.setdefault("shop_receipts", {})

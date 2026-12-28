@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import copy
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import re
@@ -619,12 +619,12 @@ def get_pool_status(
     """Status Pool baca-saja (tidak membuat file/lock bila `work_coin_pool.json` belum ada)."""
     mult = _require_strict_int(max_mult, "max_mult", min_val=1)
     resolved = _resolve_pool_path(data_folder=data_folder, pool_path=pool_path)
-    pool_exists = os.path.exists(resolved)
-    if pool_exists:
-        with work_coin_pool_lock(data_folder=data_folder, pool_path=pool_path):
-            state = _load_state_unlocked(resolved)
-    else:
+    try:
+        state = _load_state_unlocked(resolved)
+        pool_exists = True
+    except FileNotFoundError:
         state = _default_pool_state()
+        pool_exists = False
 
     invariant_delta = compute_pool_invariant_delta(state)
     balance = state["balance_coin"]
@@ -657,6 +657,28 @@ def get_pool_status(
         "manual_adjust_idempotency_count": len(state["manual_adjust_processed_keys"]),
         "cb_idempotency_count": len(state["cb_processed_tx_keys"]),
     }
+
+
+def get_manual_coin_issuance(
+    *, today: date, data_folder: os.PathLike | str,
+) -> tuple[int, int]:
+    """Hitung kredit bruto dari receipt manual dalam satu snapshot baca-saja."""
+    try:
+        state = _load_state_unlocked(_resolve_pool_path(data_folder=data_folder))
+    except FileNotFoundError:
+        return 0, 0
+
+    daily = total = 0
+    for receipt in state["manual_adjust_processed_keys"].values():
+        if not isinstance(receipt, dict) or type(receipt.get("delta_coin")) is not int:
+            raise WorkCoinPoolStorageError("Receipt penyesuaian Pool tidak valid.")
+        delta = receipt["delta_coin"]
+        if delta > 0:
+            executed = _parse_wib_timestamp(receipt.get("executed_at_wib"))
+            total += delta
+            if executed.astimezone().date() == today:
+                daily += delta
+    return daily, total
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -727,21 +749,30 @@ def admin_adjust_work_coin_pool(
     _assert_work_freeze_open()
     actor_name = _resolve_work_admin_actor(actor_session_token_or_user)
 
-    delta = _require_strict_int(delta_coin, "delta_coin", allow_zero=False)
+    delta = _require_strict_int(
+        delta_coin, "delta_coin", allow_zero=False,
+        min_val=-DEFAULT_MAX_MANUAL_ADJUST_COIN, max_val=DEFAULT_MAX_MANUAL_ADJUST_COIN,
+    )
     clean_reason = _validate_reason(reason)
     idem_key = _validate_non_empty_text(idempotency_key, "idempotency_key")
 
     with work_coin_pool_lock(data_folder=data_folder, pool_path=pool_path):
-        state = ensure_pool_initialized_locked(
-            profiles_snapshot=profiles_snapshot,
-            data_folder=data_folder,
-            pool_path=pool_path,
-            now=now,
+        resolved = _resolve_pool_path(data_folder=data_folder, pool_path=pool_path)
+        try:
+            state = _load_state_unlocked(resolved)
+        except FileNotFoundError:
+            state = _default_pool_state()
+        max_adjust = _require_strict_int(
+            state["max_manual_adjust_coin"], "max_manual_adjust_coin",
+            min_val=1, max_val=DEFAULT_MAX_MANUAL_ADJUST_COIN,
         )
-        max_adjust = state["max_manual_adjust_coin"]
         if abs(delta) > max_adjust:
             raise WorkCoinPoolValidationError(
                 f"abs(delta_coin) melebihi batas max_manual_adjust_coin ({max_adjust})."
+            )
+        if not state["migration_initialized"]:
+            state = ensure_pool_initialized_locked(
+                profiles_snapshot=profiles_snapshot, data_folder=data_folder, pool_path=pool_path, now=now,
             )
 
         manual_keys = state["manual_adjust_processed_keys"]

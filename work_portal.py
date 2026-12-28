@@ -850,10 +850,10 @@ def _work_data_dir() -> str:
 
 def _load_work_coin_pool_audit_log_readonly(data_dir: str, limit: int = 25) -> List[dict]:
     pool_path = work_coin_pool._resolve_pool_path(data_folder=data_dir)
-    if not os.path.exists(pool_path):
-        return []
-    with work_coin_pool.work_coin_pool_lock(data_folder=data_dir):
+    try:
         state = work_coin_pool._load_state_unlocked(pool_path)
+    except FileNotFoundError:
+        return []
     raw_log = state.get("audit_log") or []
     return list(reversed(raw_log))[:limit]
 
@@ -871,12 +871,15 @@ def _get_admin_work_coin_pool_snapshot(settings: Optional[dict] = None) -> dict:
     outstanding_principal_coin = 0
     accrued_interest_due_coin = 0
     try:
-        fx_rate_rp = int(central_bank_service.get_celeste_fx_rate_rp(data_folder=data_dir))
-        cb_status = central_bank_service.get_central_bank_status(data_folder=data_dir)
-        cb_initialized = bool(cb_status.get("initialized", False))
-        coin_book = cb_status.get("coin_book") or {}
-        outstanding_principal_coin = int(coin_book.get("outstanding_principal_coin", 0))
-        accrued_interest_due_coin = int(coin_book.get("accrued_interest_due_coin", 0))
+        cb_state = central_bank_service._load_state_unlocked(
+            central_bank_service._resolve_cb_path(data_folder=data_dir)
+        )
+        cb_initialized = True
+        fx_rate_rp = cb_state["config"]["celeste_fx_rate_rp"]
+        outstanding_principal_coin = cb_state["coin_book"]["outstanding_principal_coin"]
+        accrued_interest_due_coin = cb_state["coin_book"]["accrued_interest_due_coin"]
+    except FileNotFoundError:
+        pass
     except Exception:
         cb_available = False
 
@@ -1667,6 +1670,39 @@ def _format_activity_rows(items: List[dict], *, audit: bool = False) -> list:
     return rows
 
 
+def _render_coin_issuance_html(issuance: dict) -> str:
+    if not issuance:
+        return ""
+    sources = (
+        ("missions", "Hadiah tugas dan misi"),
+        ("starter", "Starter Coin dan migrasi"),
+        ("worker_adjust", "Kredit manual pekerja"),
+        ("pool_adjust", "Kredit manual kas bandar"),
+        ("topup", "Top-up Shop"),
+    )
+
+    def row(label, amounts):
+        values = ["Tidak tersedia"] * 2 if amounts is None else [_coin(amount) for amount in amounts]
+        cells = "".join(f"<td>{html.escape(value, quote=True)}</td>" for value in values)
+        return f'<tr><th scope="row">{html.escape(label, quote=True)}</th>{cells}</tr>'
+
+    rows = "".join(row(label, issuance[key]) for key, label in sources)
+    totals = [sum(period) for period in zip(*(pair for pair in issuance.values() if pair is not None))]
+    return f"""
+    <section class="ci-card" id="cw-coin-issuance" aria-labelledby="cw-coin-issuance-title">
+        <h3 id="cw-coin-issuance-title">Sumber Emisi Coin Non-CB</h3>
+        <p>Kredit bruto tercatat menurut tanggal server. Starter, kredit pekerja, dan Top-up
+        mengikuti retensi audit Work. Starter lama tanpa catatan nominal berada di luar cakupan.</p>
+        <table>
+            <thead><tr><th scope="col">Sumber</th><th scope="col">Hari ini</th>
+                <th scope="col">Kumulatif tercatat</th></tr></thead>
+            <tbody>{rows}</tbody>
+            <tfoot>{row("Total tercatat", totals)}</tfoot>
+        </table>
+    </section>
+    """
+
+
 def _render_admin_stats_html(data: dict, pool_snap: Optional[dict] = None) -> str:
     stats = data["stats"]
     workers = data["workers"]
@@ -1697,7 +1733,7 @@ def _render_admin_stats_html(data: dict, pool_snap: Optional[dict] = None) -> st
         <div class="cw-stat-card">
             <div class="cw-stat-label">Total Saldo Coin</div>
             <div class="cw-stat-value">{_coin(balance)}</div>
-            <div class="cw-stat-sub">Total Coin Hari Ini {_coin(today)}</div>
+            <div class="cw-stat-sub">Hadiah Misi Hari Ini {_coin(today)}</div>
         </div>
         <div class="cw-stat-card cw-stat-card-violet">
             <div class="cw-stat-label">Kas Bandar (Likuid)</div>
@@ -1710,6 +1746,7 @@ def _render_admin_stats_html(data: dict, pool_snap: Optional[dict] = None) -> st
             <div class="cw-stat-sub">Jackpot {stats['total_slot_jackpots']} kali</div>
         </div>
     </div>
+    {_render_coin_issuance_html(data.get("coin_issuance"))}
     """
 
 
@@ -2029,7 +2066,13 @@ def handle_batch_refresh(token: str, bet, package_id):
     return (*worker, "" if ok else gr.update(), status)
 
 
-def _require_admin(token: str) -> None:
+def _require_admin(token: str, *, read_only: bool = False) -> None:
+    if read_only:
+        try:
+            work_service._require_work_admin_unlocked(token, {}, read_only=True)
+            return
+        except WorkServiceError:
+            raise gr.Error("Akses Admin Work Hub diperlukan.") from None
     role, _, _ = resolve_work_session(token)
     if role != "work_admin":
         raise gr.Error("Akses Admin Work Hub diperlukan.")
@@ -2182,14 +2225,14 @@ def _monitoring_result(token: str, keyword: str, worker, message: str, ok: bool 
 
 
 def handle_admin_refresh_monitoring(token: str, audit_kw: str, worker=None, adjust_worker=None):
-    _require_admin(token)
+    _require_admin(token, read_only=True)
     return _monitoring_result(
         token, audit_kw, worker, "Data monitoring dan audit diperbarui.", adjust_worker=adjust_worker,
     )
 
 
 def handle_admin_audit_filter(token: str, audit_kw: str):
-    _require_admin(token)
+    _require_admin(token, read_only=True)
     ok, _, data = get_admin_dashboard_data(token, audit_keyword=audit_kw)
     if not ok:
         return gr.update(), gr.update()
@@ -2207,11 +2250,9 @@ def handle_admin_preview_coin_adjustment(token: str, target_user, action, amount
         error = "Alasan penyesuaian wajib diisi."
     else:
         try:
-            amount = parse_whole_number(amount)
-            if amount < 1:
-                raise ValueError
-        except ValueError:
-            error = "Nominal Coin harus berupa bilangan bulat positif."
+            amount = work_service.parse_admin_coin_adjust_amount(amount)
+        except WorkServiceError as exc:
+            error = str(exc)
     if error:
         return "", None, _admin_status(False, error)
 
@@ -3292,7 +3333,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                             with gr.Row():
                                 adm_coin_target = AccountDropdown(choices=[], allow_custom_value=False, label="Pilih Pekerja")
                                 adm_coin_action = gr.Radio(choices=["Tambah", "Kurang"], value="Tambah", label="Aksi")
-                                adm_coin_amount = gr.Textbox(label="Nominal Coin", placeholder="Contoh: 25")
+                                adm_coin_amount = gr.Textbox(
+                                    label=f"Nominal Coin (maks. {_coin(work_service.MAX_WORK_COIN_ADJUST_AMOUNT)} per aksi)",
+                                    placeholder="Contoh: 25",
+                                )
                             adm_coin_reason = gr.Textbox(label="Alasan (Wajib)", placeholder="Contoh: Bonus, Koreksi, atau Uji Coba")
                             adm_coin_submit = gr.Button("Terapkan Penyesuaian", variant="primary", elem_id="cw-coin-submit")
                             adm_coin_status = gr.HTML("")
