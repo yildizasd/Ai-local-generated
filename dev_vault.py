@@ -47,6 +47,7 @@ _logger = logging.getLogger(__name__)
 from session_expiry import session_deadline
 from shop_journal import recover_shop_journal
 from vault_backup import InvalidBackup, decode_backup, encode_backup, password_bytes, read_json_object
+import work_office_service
 
 VAULT_PATH = os.path.join(DATA_FOLDER, "dev_vault.enc.json")
 VAULT_INBOX_PATH = os.path.join(DATA_FOLDER, "dev_vault_inbox.enc.json")
@@ -2313,9 +2314,13 @@ def _safe_user_output_dir(username: str) -> Optional[str]:
         return None
 
 
+def _account_deletion_office_path() -> str:
+    return work_office_service._resolve_office_path(Path(WORK_PROFILES_PATH).parent)
+
+
 @contextmanager
 def _acquire_cross_module_locks():
-    """Urutan lock DAG bebas deadlock lintas modul & proses tanpa impor modul /app, /bank, atau /work."""
+    """Ambil lock lintas modul dan proses sesuai urutan DAG."""
     acquired = []
     candidates = [
         _deletion_tx_lock,
@@ -2323,6 +2328,7 @@ def _acquire_cross_module_locks():
         getattr(sys.modules.get("bank_service"), "_bank_lock", None),
         _bank_file_lock,
         _work_file_lock,
+        get_process_file_lock(_account_deletion_office_path() + ".lock"),
         get_process_file_lock(APP_USERS_PATH + ".lock"),
         getattr(sys.modules.get("auth"), "_sessions_lock", None),
         getattr(sys.modules.get("credit_system"), "_ledger_lock", None),
@@ -2458,7 +2464,7 @@ def _recover_account_deletion_unlocked() -> None:
 
     allowed_paths = (
         BANK_USERS_PATH, BANK_LEDGER_PATH, BANK_SESSIONS_PATH,
-        WORK_PROFILES_PATH, WORK_SESSIONS_PATH,
+        WORK_PROFILES_PATH, WORK_SESSIONS_PATH, _account_deletion_office_path(),
         APP_USERS_PATH, APP_CREDIT_LEDGER_PATH, APP_BILLING_PATH, APP_SESSIONS_PATH,
         VAULT_PATH, VAULT_INBOX_PATH,
     )
@@ -2964,7 +2970,7 @@ def execute_permanent_account_deletion(
     """
     Hapus permanen akun secara atomik (all-or-nothing) lintas:
     - /bank  : hapus kartu, batalkan intent pending, likuidasi saldo IDR + FX + Investasi ke Kas Admin /bank, hapus akun.
-    - /work  : arsipkan kepemilikan hasil kerja & audit ke Admin /work, hapus profil user.
+    - /work  : arsipkan kepemilikan hasil kerja & audit ke Admin /work, hapus profil, karyawan, dan shift.
     - /app   : hapus akun, kredit, pending checkout, & folder gambar user (invoice historis dipertahankan).
     - Sesi   : putus paksa semua sesi aktif di /app (disk + RAM), /bank, dan /work.
     - /vault : hapus kredensial & entri inbox milik user tanpa mengubah enkripsi brankas.
@@ -3295,6 +3301,18 @@ def execute_permanent_account_deletion(
 
         # ── 6. Commit atomik (all-or-nothing) ──
         try:
+            office_path = _account_deletion_office_path()
+            try:
+                office_state = work_office_service._load_unlocked(office_path)
+            except FileNotFoundError:
+                pass
+            else:
+                office_result = work_office_service._remove_employee_data_unlocked(
+                    office_state, uname, "vault", now_dt=work_office_service._now_wib(None),
+                )
+                if office_result["removed"] or office_result["removed_shifts"]:
+                    file_writes[office_path] = _serialize_json_bytes(office_state)
+
             _commit_account_deletion_unlocked(
                 file_writes,
                 output_user=uname if dir_to_remove else None,

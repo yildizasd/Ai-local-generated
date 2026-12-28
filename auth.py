@@ -911,6 +911,21 @@ def update_user_tier(
     if tier not in VALID_USER_TIERS:
         return False, "Tier harus salah satu dari: free, pro, atau ultra."
 
+    exp_iso = None
+    if duration_days is not None:
+        try:
+            if isinstance(duration_days, float):
+                raise ValueError
+            days = parse_whole_number(duration_days)
+        except ValueError:
+            return False, "Durasi hari harus berupa bilangan bulat."
+        now = datetime.now()
+        max_days = min(365, (datetime.max.date() - now.date()).days)
+        if not 1 <= days <= max_days:
+            return False, f"Durasi hari harus di antara 1 dan {max_days}."
+        if tier != "free":
+            exp_iso = (now + timedelta(days=days)).isoformat(timespec="seconds")
+
     with _users_lock:
         data = _load_users_unlocked()
         record = data["users"].get(uname)
@@ -921,18 +936,10 @@ def update_user_tier(
 
         old_tier = str(record.get("tier", "free")).upper()
         record["tier"] = tier
-        if tier == "free" or duration_days is None:
-            record["tier_expires_at"] = None
-            exp_note = ""
-        else:
-            days = int(duration_days)
-            if days <= 0:
-                return False, "Durasi hari harus lebih dari 0."
-            exp_iso = (datetime.now() + timedelta(days=days)).isoformat(timespec="seconds")
-            record["tier_expires_at"] = exp_iso
-            exp_note = f" (aktif hingga {exp_iso[:10]})"
+        record["tier_expires_at"] = exp_iso
         _save_users_unlocked(data)
 
+    exp_note = f" (aktif hingga {exp_iso[:10]})" if exp_iso else ""
     return True, f"Tier akun '{uname}' berhasil diubah dari {old_tier} → {tier.upper()}{exp_note}."
 
 

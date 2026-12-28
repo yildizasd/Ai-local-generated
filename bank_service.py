@@ -2078,18 +2078,28 @@ def update_bank_settings(
     transfer_tax_pct,
     allow_bank_registration: bool,
 ) -> Tuple[bool, str, dict]:
+    from numeric_input import parse_finite_number
+
     _require_bank_admin(session_token)
     try:
-        sub_tax = float(subscription_tax_pct)
-        fee_rp = int(transfer_fee_rp)
-        trf_tax = float(transfer_tax_pct)
-    except (TypeError, ValueError):
-        return False, "Input tarif pajak atau biaya transfer tidak valid.", get_bank_settings()
+        sub_tax = parse_finite_number(subscription_tax_pct)
+        trf_tax = parse_finite_number(transfer_tax_pct)
+    except ValueError:
+        return False, "Tarif pajak harus berupa angka terbatas yang valid.", get_bank_settings()
+
+    try:
+        if isinstance(transfer_fee_rp, float):
+            raise ValueError
+        fee_rp = parse_whole_number(transfer_fee_rp)
+    except ValueError:
+        return False, "Biaya admin transfer harus berupa nominal Rupiah bulat.", get_bank_settings()
 
     if not (0.0 <= sub_tax <= 50.0):
         return False, "Tarif pajak langganan harus di antara 0% dan 50%.", get_bank_settings()
     if fee_rp < 0:
         return False, "Biaya admin transfer tidak boleh bernilai negatif.", get_bank_settings()
+    if fee_rp > MAX_MONTHLY_ADMIN_FEE_RP:
+        return False, f"Biaya admin transfer maksimal {format_rupiah(MAX_MONTHLY_ADMIN_FEE_RP)}.", get_bank_settings()
     if not (0.0 <= trf_tax <= 50.0):
         return False, "Tarif pajak transfer harus di antara 0% dan 50%.", get_bank_settings()
 
