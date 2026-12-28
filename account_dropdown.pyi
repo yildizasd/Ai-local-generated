@@ -1,13 +1,15 @@
 """Gradio account pickers backed by a refreshable list of choices."""
 
+from collections.abc import Iterable
+from typing import Any
+
 import gradio as gr
 
 
-def account_choices_update(choices, selected=None):
-    values = [choice[1] if isinstance(choice, (tuple, list)) else choice for choice in choices]
-    return gr.update(choices=choices, value=selected if selected in values else None)
+def account_choices_update(
+    choices: Iterable[object], selected: object = None,
+) -> dict[str, Any]: ...
 
-from gradio.events import Dependency
 
 class AccountDropdown(gr.Dropdown):
     def get_block_name(self):
