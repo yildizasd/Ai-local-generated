@@ -1466,6 +1466,8 @@ def submit_advanced_quiz(
     data_folder: Optional[os.PathLike | str] = None,
 ) -> Dict[str, Any]:
     """Nilai jawaban ujian Mode 1 (`advanced_quiz`) dengan validasi timer & nonce server."""
+    if type(nonce) is not str or not nonce.strip() or not nonce.isascii():
+        raise WorkOfficeAntiCheatError("Nonce sesi ujian tidak valid.")
     wid = wos._validate_text_identifier(worker_id, "worker_id", wos.MAX_WORKER_ID_LEN)
     now_dt = wos._now_wib(now)
 
@@ -1490,7 +1492,7 @@ def submit_advanced_quiz(
             wos._save_unlocked(path, state)
             raise WorkOfficeAntiCheatError("Timestamp pengiriman ujian tidak valid.")
 
-        if nonce is not None and not _verify_nonce(nonce, current.get("nonce")):
+        if not _verify_nonce(nonce, current.get("nonce")):
             wos._append_audit(
                 state,
                 event="PROMOTION_ANTICHEAT_REJECTED",

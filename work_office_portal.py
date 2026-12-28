@@ -127,14 +127,32 @@ def _resolve_session(request: Request) -> Tuple[Optional[str], Optional[dict], s
 
 
 def _verify_origin(request: Request) -> Optional[JSONResponse]:
-    origin = (request.headers.get("origin") or "").strip()
-    if not origin:
+    origins = request.headers.getlist("origin")
+    if not origins:
+        if (
+            request.method == "POST"
+            and not request.headers.get(OFFICE_SESSION_HEADER, "").strip()
+            and request.cookies.get(OFFICE_SESSION_COOKIE, "").strip()
+        ):
+            return _json_response({"ok": False, "error": "Origin permintaan ditolak."}, 403)
         return None
-    if origin.lower() == "null":
+    if len(origins) != 1:
         return _json_response({"ok": False, "error": "Origin permintaan ditolak."}, 403)
-    parsed = urlparse(origin)
+    origin = origins[0].strip()
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return _json_response({"ok": False, "error": "Origin permintaan ditolak."}, 403)
+    if (
+        parsed.scheme not in ("http", "https")
+        or parsed.path not in ("", "/")
+        or parsed.params or parsed.query or parsed.fragment
+        or parsed.username is not None or parsed.password is not None
+        or any(char in origin for char in ";?#\t\r\n")
+    ):
+        return _json_response({"ok": False, "error": "Origin permintaan ditolak."}, 403)
     req_host = (request.headers.get("host") or "").strip().lower()
-    if not parsed.netloc or (req_host and parsed.netloc.lower() != req_host):
+    if not req_host or parsed.netloc.lower() != req_host:
         return _json_response({"ok": False, "error": "Origin permintaan tidak cocok."}, 403)
     return None
 
@@ -1162,12 +1180,17 @@ _OFFICE_JS = r"""
     if (promoQuizForm && curExam && curExam.mode === "advanced_quiz") {
       promoQuizForm.addEventListener("submit", async (e) => {
         e.preventDefault();
+        const nonce = curExam.nonce;
+        if (typeof nonce !== "string" || !nonce) {
+          showToast("Sesi ujian tidak valid. Muat ulang halaman.", "warn");
+          return;
+        }
         const answers = collectAnswers(promoQuizForm, curExam.questions);
         if (!answers) { showToast("Jawab semua soal ujian terlebih dahulu.", "warn"); return; }
         try {
           const data = await api("/work/office/api/promotion/exam/quiz/submit", "POST", {
             answers,
-            nonce: curExam.nonce,
+            nonce,
           });
           showToast(data.message || "Jawaban ujian terkirim.", data.result && data.result.passed ? "ok" : "warn");
           render(data.state);
@@ -2180,6 +2203,11 @@ async def api_start_shift(request: Request):
 
 @router.post("/api/shift/submit")
 async def api_submit_shift(request: Request):
+    try:
+        wop.assert_payroll_gates_open()
+    except wop.WorkOfficeFreezeError as exc:
+        return _json_response({"ok": False, "error": str(exc)}, 503)
+
     worker_id, token, err_resp = _require_worker_api(request)
     if err_resp is not None or worker_id is None:
         return err_resp
@@ -2220,6 +2248,8 @@ async def api_submit_shift(request: Request):
             "payroll": payroll_result,
             "state": _build_user_state(worker_id),
         })
+    except wop.WorkOfficeFreezeError as exc:
+        return _json_response({"ok": False, "error": str(exc)}, 503)
     except wos.WorkOfficeError as exc:
         return _json_response({"ok": False, "error": str(exc)}, 400)
     except Exception:
@@ -2294,7 +2324,7 @@ async def api_promotion_quiz_submit(request: Request):
         res = wopromo.submit_advanced_quiz(
             worker_id,
             body.get("answers"),
-            nonce=str(body.get("nonce") or "").strip() or None,
+            nonce=body.get("nonce"),
         )
         if res.get("timed_out"):
             msg = f"Waktu ujian habis. Cooldown promosi hingga {res.get('promotion_cooldown_until')} WIB."
@@ -2444,13 +2474,10 @@ async def api_admin_approve(request: Request):
     actor = str(ctx.get("username") or "work_admin")
     worker_id = str(body.get("worker_id") or "").strip()
     tier_id = body.get("tier_id")
-    raw_salary = body.get("daily_salary_rp")
-    salary: Optional[int] = None
-    if raw_salary not in (None, ""):
-        try:
-            salary = parse_whole_number(raw_salary)
-        except ValueError:
-            return _json_response({"ok": False, "error": "Nominal gaji harian harus bilangan bulat."}, 400)
+    try:
+        salary = _parse_optional_strict_int(body.get("daily_salary_rp"), "daily_salary_rp")
+    except ValueError:
+        return _json_response({"ok": False, "error": "Nominal gaji harian harus bilangan bulat."}, 400)
     try:
         emp = wos.approve_application(
             worker_id,

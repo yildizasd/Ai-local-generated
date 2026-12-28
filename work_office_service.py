@@ -546,19 +546,24 @@ def _validate_loaded_store(data: Any) -> Dict[str, Any]:
     return data
 
 
-def _load_or_init_unlocked(path: str) -> Dict[str, Any]:
+def _load_unlocked(path: str) -> Dict[str, Any]:
     try:
         with open(path, "r", encoding="utf-8") as fh:
             raw = json.load(fh, parse_constant=_reject_json_constant)
-    except FileNotFoundError:
-        state = _default_store()
-        write_json_atomic(path, state)
-        return state
-    except WorkOfficeStorageError:
+    except (FileNotFoundError, WorkOfficeStorageError):
         raise
     except (OSError, ValueError, TypeError, RecursionError) as exc:
         raise WorkOfficeStorageError(f"Gagal membaca work_office.json: {type(exc).__name__}") from exc
     return _validate_loaded_store(raw)
+
+
+def _load_or_init_unlocked(path: str) -> Dict[str, Any]:
+    try:
+        return _load_unlocked(path)
+    except FileNotFoundError:
+        state = _default_store()
+        write_json_atomic(path, state)
+        return state
 
 
 def _save_unlocked(path: str, state: Dict[str, Any]) -> None:
@@ -1040,6 +1045,28 @@ def compute_max_possible_shift_gross_rp(base_salary_rp: int, max_accuracy_bonus_
     base = _validate_strict_int(base_salary_rp, "base_salary_rp", 1, 1_000_000_000)
     pct = _validate_strict_int(max_accuracy_bonus_pct, "max_accuracy_bonus_pct", 0, MAX_ACCURACY_BONUS_PCT)
     return base + (base * pct) // 100
+
+
+def _reserved_shift_gross_rp_unlocked(state: Mapping[str, Any], today_wib: str) -> int:
+    """Hitung kas yang masih terikat pada shift aktif dan payroll tertunda."""
+    reserved_rp = 0
+    bonus_pct = state["config"]["max_accuracy_bonus_pct"]
+    for shift in state["shifts"].values():
+        if shift.get("debug_reset_released") is True:
+            continue
+        slip = shift.get("payroll_estimate")
+        payout_status = slip.get("payout_status") if isinstance(slip, Mapping) else None
+        if payout_status == PAYOUT_STATUS_DEBUG_SKIPPED:
+            continue
+
+        if shift["status"] == SHIFT_STATUS_IN_PROGRESS and shift["shift_date_wib"] >= today_wib:
+            employee = state["employees"].get(shift["worker_id"])
+            if employee is None:
+                raise WorkOfficeStorageError("Karyawan untuk shift aktif tidak ditemukan.")
+            reserved_rp += compute_max_possible_shift_gross_rp(employee["daily_salary_rp"], bonus_pct)
+        elif shift["status"] == SHIFT_STATUS_COMPLETED and payout_status == PAYOUT_STATUS_PENDING_PHASE2:
+            reserved_rp += _validate_strict_int(slip.get("gross_rp"), "gross_rp", 1, 10**12)
+    return reserved_rp
 
 
 def mark_shift_paid_unlocked(
@@ -1675,33 +1702,34 @@ def remove_employee_data(
     lock_path = _resolve_lock_path(data_folder)
     with get_process_file_lock(lock_path):
         state = _load_or_init_unlocked(path)
-        existed = wid in state["employees"]
-        removed_emp = state["employees"].pop(wid, None)
-
-        shift_ids_to_delete = [
-            sid for sid, sh in state["shifts"].items() if sh.get("worker_id") == wid
-        ]
-        for sid in shift_ids_to_delete:
-            state["shifts"].pop(sid, None)
-
-        _append_audit(
-            state,
-            event="EMPLOYEE_DATA_REMOVED",
-            actor=act,
-            worker_id=wid,
-            now_dt=now_dt,
-            details={
-                "removed": existed,
-                "previous_status": removed_emp.get("status") if removed_emp else None,
-                "removed_shifts": len(shift_ids_to_delete),
-            },
-        )
+        result = _remove_employee_data_unlocked(state, wid, act, now_dt=now_dt)
         _save_unlocked(path, state)
-        return {
-            "worker_id": wid,
+        return result
+
+
+def _remove_employee_data_unlocked(
+    state: Dict[str, Any], worker_id: str, actor: str, *, now_dt: datetime,
+) -> Dict[str, Any]:
+    """Siapkan penghapusan di memori saat pemanggil memegang lock Kantor."""
+    existed = worker_id in state["employees"]
+    removed_emp = state["employees"].pop(worker_id, None)
+    shift_ids = [sid for sid, shift in state["shifts"].items() if shift.get("worker_id") == worker_id]
+    for sid in shift_ids:
+        del state["shifts"][sid]
+
+    _append_audit(
+        state,
+        event="EMPLOYEE_DATA_REMOVED",
+        actor=actor,
+        worker_id=worker_id,
+        now_dt=now_dt,
+        details={
             "removed": existed,
-            "removed_shifts": len(shift_ids_to_delete),
-        }
+            "previous_status": removed_emp.get("status") if removed_emp else None,
+            "removed_shifts": len(shift_ids),
+        },
+    )
+    return {"worker_id": worker_id, "removed": existed, "removed_shifts": len(shift_ids)}
 
 
 def start_daily_shift(
@@ -1715,7 +1743,7 @@ def start_daily_shift(
     """Mulai shift harian (3 tugas acak tanpa kunci jawaban) secara idempoten per hari WIB.
 
     Fail-closed: saat cek kas perusahaan aktif, shift baru ditolak jika
-    `company_cash < max_possible_shift_gross_rp` agar tidak menciptakan utang gaji.
+    `company_cash - reserved_rp < max_possible_shift_gross_rp`.
     Urutan lock wajib: `.bank.lock` -> `.work.lock` -> `work_office.json.lock`.
     """
     wid = _validate_text_identifier(worker_id, "worker_id", MAX_WORKER_ID_LEN)
@@ -1781,10 +1809,12 @@ def start_daily_shift(
                     raise WorkOfficeStorageError(
                         f"Gagal membaca saldo kas perusahaan: {type(exc).__name__}"
                     ) from exc
-            if company_cash_rp < max_gross_rp:
+            reserved_rp = _reserved_shift_gross_rp_unlocked(state, today_wib)
+            available_rp = max(0, company_cash_rp - reserved_rp)
+            if available_rp < max_gross_rp:
                 raise WorkOfficeInsufficientCashError(
                     f"Kas perusahaan tidak mencukupi untuk memulai shift baru "
-                    f"(dibutuhkan minimal {_fmt_rp(max_gross_rp)}, tersedia {_fmt_rp(company_cash_rp)}). "
+                    f"(dibutuhkan minimal {_fmt_rp(max_gross_rp)}, tersedia {_fmt_rp(available_rp)}). "
                     f"Shift ditolak fail-closed tanpa utang gaji."
                 )
 
@@ -1828,6 +1858,9 @@ def submit_daily_shift(
     data_folder: Optional[os.PathLike | str] = None,
 ) -> Dict[str, Any]:
     """Nilai 3 tugas shift, hitung simulasi gaji/pajak, dan promosi masa percobaan."""
+    import work_office_payroll as _wop
+
+    _wop.assert_payroll_gates_open()
     wid = _validate_text_identifier(worker_id, "worker_id", MAX_WORKER_ID_LEN)
     sid = _validate_text_identifier(shift_id, "shift_id", 64)
     now_dt = _now_wib(now)
@@ -1853,6 +1886,8 @@ def submit_daily_shift(
             raise WorkOfficeStateError(
                 f"Shift '{sid}' sudah selesai atau tidak aktif (status: '{shift.get('status')}')."
             )
+        if shift["shift_date_wib"] < _format_wib_date(now_dt):
+            raise WorkOfficeStateError(f"Shift '{sid}' sudah kedaluwarsa.")
 
         tasks = shift.get("tasks", [])
         correct_count = _normalize_and_grade_answers(tasks, answers)
