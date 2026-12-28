@@ -29,6 +29,7 @@
 21. [Tahap 4 `/work/office` (4A + 4B) — Promosi Semi-Otomatis, 3 Mode Ujian Acak, & Kontrol Slot HRD](#tahap-4-workoffice-4a--4b--promosi-semi-otomatis-3-mode-ujian-acak--kontrol-slot-hrd)
 22. [Mode Testing / Debug Khusus Admin `/work/office` (Opsi B — Toggle UI)](#mode-testing--debug-khusus-admin-workoffice-opsi-b--toggle-ui)
 23. [Audit & Sinkronisasi Dokumentasi (2026-12-27, WIB)](#audit--sinkronisasi-dokumentasi--catatan-perubahan-terlewat-2026-12-27-wib)
+24. [Audit Regresi Lintas Portal (Batch 1 dan 2)](#audit-regresi-lintas-portal-batch-1-dan-2)
 
 ---
 
@@ -747,11 +748,28 @@ Catatan penyelesaian kronologis fondasi portal, sistem tier, Personal Vault, har
 
 - **Perbaikan toleransi float precision IEEE-754 (commit `3649224`, `2026-12-27`)** *(sebelumnya belum tercatat di `SYSTEM_HISTORY.md`)*: penyesuaian toleransi pada 5 file tes `control_plane*` legacy (`tests/test_control_plane_app_override.py`, `tests/test_control_plane_bank_adjust.py`, `tests/test_control_plane_bank_reconcile.py`, `tests/test_control_plane_bank_sessions.py`, `tests/test_control_plane_work_sessions.py`), mengembalikan hasil suite penuh ke `0` gagal (`550/550` pada 2C-3 dan `557/557` pada `/work/office` Tahap 1).
 - **Perubahan lokal belum di-commit pada `model_loader.py` (`2026-12-27`)**: `_apply_cpu_optimizations` diubah dari `pipe.enable_vae_slicing()` / `pipe.enable_vae_tiling()` menjadi `pipe.vae.enable_slicing()` / `pipe.vae.enable_tiling()`. Status: *uncommitted working tree change*, belum diverifikasi ulang terhadap suite tes penuh.
-- **Status aktual `/work/office` Tahap 1 (`work_office_service.py`, `tests/test_work_office_stage1.py`)**: berstatus *untracked* di git, masih tahap awal backend-only tanpa UI maupun mutasi Rupiah/ledger (`payout_status="PENDING_PHASE2"`), dan `remove_employee_data` belum dihubungkan ke `dev_vault.py`.
+- **Snapshot awal `/work/office` Tahap 1 (`work_office_service.py`, `tests/test_work_office_stage1.py`)** mencatat fondasi backend dengan `payout_status="PENDING_PHASE2"`. Integrasi helper `remove_employee_data` ke transaksi `/vault` selesai di [Batch 2 audit regresi](#audit-regresi-lintas-portal-batch-1-dan-2).
 - **Ringkasan sinkronisasi `SYSTEM_MAP.md` & `SYSTEM_HISTORY.md`**:
   - Menambahkan modul/file yang sebelumnya terlewat di `SYSTEM_MAP.md`: `account_dropdown.py` / `account_dropdown.pyi`, `bank_term_deposit_engine.py`, `generator.py`, `shop_journal.py`, `vault_backup.py`, `requirements-vault.txt`, `assets/celeste_coin.png`, serta baris ringkasan 36 file tes di `tests/`.
   - Mengoreksi path checkpoint GFPGAN (`D:\Models\GFPGAN\GFPGANv1.4.pth`, menghapus klaim usang `gfpgan/weights/`).
   - Melengkapi daftar 12 tipe `_TREASURY_NON_REVENUE_TYPES` (menambahkan `TERM_DEPOSIT_OPEN`, `TERM_DEPOSIT_MATURE_PRINCIPAL`, `TERM_DEPOSIT_INTEREST`, `TERM_DEPOSIT_BREAK_EARLY`).
   - Melengkapi daftar rute `/control/api/status`, `/control/pairing.{kind}`, `/control-access/*` (Vault `7861`), serta rute backup `/vault/api/backup/export`, `/vault/api/backup/restore/preview`, dan `/vault/api/backup/restore/execute`.
-  - Melengkapi daftar lock independen di luar DAG portal (`work_economy_history.json.lock`, `work_office.json.lock`) serta field `bank_ledger.json` (`term_deposit_config`, `term_deposits`, `monthly_fee_history`).
+  - Mendokumentasikan lock riwayat ekonomi `work_economy_history.json.lock`, lock Kantor `work_office.json.lock`, serta field `bank_ledger.json` (`term_deposit_config`, `term_deposits`, `monthly_fee_history`). Posisi lock Kantor di DAG aktif tercantum di [`SYSTEM_MAP.md`](SYSTEM_MAP.md#4-urutan-lock-dag--atomisitas-penyimpanan).
   - Merapikan label historis `Suite terbaru` menjadi `Suite sebelumnya` pada Bagian 6 `SYSTEM_MAP.md`, menambahkan catatan `walkthrough.md` sebagai snapshot arsitektur lama, serta memperbarui `Daftar Isi` `SYSTEM_HISTORY.md`.
+
+### Audit Regresi Lintas Portal (Batch 1 dan 2)
+
+| Temuan | Batch | Perbaikan |
+| :--- | :--- | :--- |
+| #1 (High) | 1 | Pembuatan shift baru memperhitungkan kewajiban shift `IN_PROGRESS` dan pembayaran `PENDING_PHASE2` di bawah lock payroll agar kas perusahaan tidak teralokasi melebihi saldo. |
+| #2 (High) | 2 | `update_bank_settings` memakai `parse_finite_number` untuk pajak 0–50% dan `parse_whole_number` untuk biaya transfer. Plafon Rp 10.000.000 mengikuti `MAX_MONTHLY_ADMIN_FEE_RP`. `update_user_tier` memakai `parse_whole_number` dan membatasi durasi ke 365 hari, sejalan dengan plafon override tier manual di `/bank`, serta membatasi tanggal ke rentang `datetime`. Kedua fungsi menolak `bool`, `NaN`, `Infinity`, dan input `float` untuk nominal atau hari sebelum menyimpan. |
+| #3 (Low) | 1 | Persetujuan lamaran Kantor memeriksa gaji harian dengan parser bilangan bulat ketat. |
+| #4 (Medium) | 1 | `/work/office` memvalidasi `Origin` HTTP(S) dan host yang cocok, serta mewajibkannya untuk POST yang memakai sesi cookie. |
+| #5 (Medium) | 1 | Pengiriman shift memeriksa gate Freeze payroll sebelum memutasi state. |
+| #6 (Medium) | 1 | Pengiriman jawaban `advanced_quiz` mewajibkan nonce sesi yang valid di backend. |
+| #7 (Low) | 2 | Hapus Permanen Akun memakai helper unlocked yang juga dipakai `remove_employee_data` untuk menghapus karyawan dan shift terkait serta membebaskan kuota. Lock `work_office.json.lock` diambil setelah `.work.lock` dan sebelum `users.json.lock`. Jurnal `.dev_vault_account_deletion.json` mencadangkan `work_office.json` dan memulihkan byte aslinya bersama penyimpanan lain jika transaksi gagal. |
+
+`tests/test_system_edge_cases.py` dipertahankan sebagai suite regresi permanen. Tes baru menyuntikkan `OSError` setelah `work_office.json` terganti dan memeriksa bahwa seluruh snapshot kembali persis seperti semula serta jurnal dihapus. Tes CSRF memakai jam tetap di layanan `/work` agar penyegaran `last_seen` saat detik berganti tidak memengaruhi perbandingan snapshot.
+
+- `tests.test_system_edge_cases` lulus **24/24** dalam `31,722` detik dengan Python `3.10.6`. `AUTH_OUTPUT_COUNT = 71` juga diverifikasi.
+- Suite penuh `-B -m unittest discover -s tests` lulus **613/613** dalam `268,738` detik dengan `0` gagal dan `0` error. Run memakai Python `3.10.6` dan `GRADIO_ANALYTICS_ENABLED=False`. `config.OUTPUT_FOLDER` dialihkan ke direktori sementara untuk proses tes agar pemanggilan Vault dari tes lama juga memakai data terisolasi.
