@@ -523,6 +523,7 @@ def _create_portal_app():
     from ui import demo
     from ui_theme import APP_CSS, APP_THEME, BANK_CSS, BANK_THEME, DARK_MODE_HEAD, UI_ENHANCE_JS, WORK_CSS, WORK_THEME
     from vault import VAULT_CSS, VAULT_JS, vault_demo
+    from work_office_portal import install_work_office_routes
     from work_portal import WORK_JS, work_demo
 
     for portal in (demo, bank_demo, work_demo, vault_demo):
@@ -532,6 +533,7 @@ def _create_portal_app():
     app.add_middleware(_GlobalFreezeMiddleware)
     install_control_browser(app, SERVER_PORT)
     app.include_router(_routes)
+    install_work_office_routes(app)
 
     mount_params = inspect.signature(gr.mount_gradio_app).parameters
     blocked_sensitive_paths = [DATA_FOLDER]

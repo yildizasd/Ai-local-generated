@@ -52,12 +52,12 @@ def _apply_cpu_optimizations(pipe):
 
     # Gunakan vae_slicing dan vae_tiling sebagai alternatif hemat RAM di CPU
     try:
-        pipe.enable_vae_slicing()
+        pipe.vae.enable_slicing()
     except Exception:
         pass
 
     try:
-        pipe.enable_vae_tiling()
+        pipe.vae.enable_tiling()
     except Exception:
         pass
 
