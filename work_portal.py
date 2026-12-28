@@ -906,6 +906,76 @@ def _get_admin_work_coin_pool_snapshot(settings: Optional[dict] = None) -> dict:
     }
 
 
+_POOL_STATS_CSS = """
+.cw-pool-stats-grid { margin-bottom: 12px; }
+.cw-pool-state-note { opacity: 0.85; color: var(--ci-text-muted, var(--body-text-color-subdued)); }
+.cw-pool-delta-ok { color: var(--ci-success-text, #065f46) !important; }
+.cw-pool-delta-err { color: var(--ci-danger-text, #b91c1c) !important; }
+"""
+
+_POOL_AUDIT_TABLE_CSS = """
+.cw-pool-audit-wrap {
+    overflow-x: auto;
+    margin-top: 10px;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: 10px;
+    background: var(--ci-surface, var(--background-fill-primary));
+}
+.cw-pool-audit-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+    text-align: left;
+    color: var(--ci-text, var(--body-text-color));
+}
+.cw-pool-audit-table thead tr {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+}
+.cw-pool-audit-table th {
+    padding: 8px;
+    border-bottom: 1px solid var(--ci-border-strong, var(--border-color-primary));
+    color: var(--ci-text-heading, var(--body-text-color));
+    font-weight: 700;
+    white-space: nowrap;
+}
+.cw-pool-audit-table td {
+    padding: 8px;
+    border-bottom: 1px solid var(--ci-border, var(--border-color-primary));
+    color: var(--ci-text, var(--body-text-color));
+}
+.cw-pool-audit-table tbody tr:hover {
+    background: var(--ci-row-hover, transparent);
+}
+.cw-pool-audit-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.cw-pool-audit-nowrap {
+    white-space: nowrap;
+}
+"""
+
+_SLOT_NOTE_CSS = """
+.cw-slot-warn {
+    color: var(--ci-warn-text, #92400e);
+    font-weight: 500;
+}
+"""
+
+_SLOT_CABINET_CONTRAST_CSS = """
+.cw-slot-cabinet {
+    outline: 1px solid var(--ci-border-strong, rgba(148, 163, 184, 0.35));
+    box-shadow: var(--ci-shadow-md, 0 14px 30px rgba(15, 23, 42, 0.32));
+}
+.cw-slot-cabinet .cw-slot-head {
+    text-shadow: 0 1px 2px rgba(2, 6, 23, 0.85);
+}
+.cw-slot-cabinet .cw-slot-banner {
+    color: #f8fafc;
+    text-shadow: 0 1px 2px rgba(2, 6, 23, 0.85);
+}
+"""
+
+
 def _render_admin_work_coin_pool_card_html(pool_snap: Optional[dict]) -> str:
     if pool_snap is None:
         return ""
@@ -933,18 +1003,18 @@ def _render_admin_work_coin_pool_card_html(pool_snap: Optional[dict]) -> str:
     payouts_out = int(pool["total_payouts_out_coin"])
     delta = int(pool["pool_invariant_delta"])
     delta_label = "Δ = 0 · Valid" if delta == 0 else f"Δ = {delta} · Perlu Periksa"
-    delta_color = "#34d399" if delta == 0 else "#f87171"
+    delta_cls = "cw-pool-delta-ok" if delta == 0 else "cw-pool-delta-err"
     pool_state_note = "File pool aktif" if pool.get("pool_exists") else "Belum diinisialisasi (read-only)"
     outstanding = int(pool_snap["outstanding_principal_coin"])
     accrued = int(pool_snap["accrued_interest_due_coin"])
 
     return f"""
-    <div class="cw-stats-grid" style="margin-bottom: 12px;">
+    <div class="cw-stats-grid cw-pool-stats-grid">
         <div class="cw-stat-card">
             <div class="cw-stat-label">Saldo Kas Bandar (work_coin_pool)</div>
             <div class="cw-stat-value">{html.escape(_coin(balance_coin))}</div>
             <div class="cw-stat-sub">Valuasi: {html.escape(_shop_rp(valuation_rp))} &bull; {html.escape(fx_label)}</div>
-            <div class="cw-stat-sub" style="opacity:0.8;">{html.escape(pool_state_note)}</div>
+            <div class="cw-stat-sub cw-pool-state-note">{html.escape(pool_state_note)}</div>
         </div>
         <div class="cw-stat-card">
             <div class="cw-stat-label">Penyesuaian Manual Bersih</div>
@@ -958,7 +1028,7 @@ def _render_admin_work_coin_pool_card_html(pool_snap: Optional[dict]) -> str:
         </div>
         <div class="cw-stat-card cw-stat-card-violet">
             <div class="cw-stat-label">Arus Slot Mini &amp; Invarian</div>
-            <div class="cw-stat-value" style="color:{delta_color};">{html.escape(delta_label)}</div>
+            <div class="cw-stat-value {delta_cls}">{html.escape(delta_label)}</div>
             <div class="cw-stat-sub">Taruhan Masuk: {html.escape(_coin(wagers_in))} &bull; Hadiah Keluar: {html.escape(_coin(payouts_out))}</div>
         </div>
     </div>
@@ -1030,25 +1100,25 @@ def _render_admin_work_coin_pool_audit_html(pool_snap: Optional[dict]) -> str:
         reason_txt = html.escape(str(reason_raw))
         rows_html.append(
             "<tr>"
-            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{ts_txt}</td>'
-            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{event_txt}</td>'
-            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);">{actor_txt}</td>'
-            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{delta_txt}</td>'
-            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;">{bal_txt}</td>'
-            f'<td style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);">{reason_txt}</td>'
+            f'<td class="cw-pool-audit-nowrap">{ts_txt}</td>'
+            f'<td class="cw-pool-audit-nowrap">{event_txt}</td>'
+            f'<td>{actor_txt}</td>'
+            f'<td class="cw-pool-audit-nowrap">{delta_txt}</td>'
+            f'<td class="cw-pool-audit-nowrap">{bal_txt}</td>'
+            f'<td>{reason_txt}</td>'
             "</tr>"
         )
 
     return (
-        '<div style="overflow-x:auto;margin-top:10px;border:1px solid rgba(148,163,184,0.22);border-radius:10px;">'
-        '<table style="width:100%;border-collapse:collapse;font-size:0.86rem;text-align:left;">'
-        '<thead><tr style="background:rgba(15,23,42,0.65);">'
-        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Waktu (WIB)</th>'
-        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Event</th>'
-        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Aktor</th>'
-        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Perubahan</th>'
-        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Saldo Akhir</th>'
-        '<th style="padding:8px;border-bottom:1px solid rgba(148,163,184,0.28);">Alasan / Detail</th>'
+        '<div class="cw-pool-audit-wrap">'
+        '<table class="cw-pool-audit-table">'
+        '<thead><tr>'
+        '<th>Waktu (WIB)</th>'
+        '<th>Event</th>'
+        '<th>Aktor</th>'
+        '<th>Perubahan</th>'
+        '<th>Saldo Akhir</th>'
+        '<th>Alasan / Detail</th>'
         '</tr></thead>'
         f'<tbody>{"".join(rows_html)}</tbody>'
         '</table></div>'
@@ -1075,7 +1145,7 @@ def _render_slot_note_html(snap: dict, bet=None, package_id=None) -> str:
         )
         if max_allowed < minimum:
             slot_note += (
-                '<br><span style="color:#fbbf24;"><strong>Meja slot sementara menunggu pengisian kas bandar.</strong> '
+                '<br><span class="cw-slot-warn"><strong>Meja slot sementara menunggu pengisian kas bandar.</strong> '
                 "Saldo kas bandar belum cukup menutup potensi hadiah maksimum taruhan minimum.</span>"
             )
         else:
@@ -1102,13 +1172,13 @@ def _render_slot_note_html(snap: dict, bet=None, package_id=None) -> str:
                         )
             if warnings:
                 slot_note += (
-                    '<br><span style="color:#fbbf24;"><strong>Meja slot sementara menunggu pengisian kas bandar</strong> '
+                    '<br><span class="cw-slot-warn"><strong>Meja slot sementara menunggu pengisian kas bandar</strong> '
                     f"untuk {', '.join(warnings)}. "
                     f"Silakan turunkan taruhan ke maks {html.escape(_coin(max_allowed))} atau coba lagi nanti.</span>"
                 )
     else:
         slot_note += (
-            '<br><span style="color:#fbbf24;">Status kas bandar sementara tidak tersedia.</span>'
+            '<br><span class="cw-slot-warn">Status kas bandar sementara tidak tersedia.</span>'
         )
 
     if snap["celeste_coin"] < minimum:
@@ -1437,7 +1507,7 @@ def _render_slot_machine_html(
     skin = str(settings.get("slot_skin", "imperial_gold"))
     reel_style = str(settings.get("slot_reel_style", "classic"))
     custom_accent = str(settings.get("slot_custom_accent", "") or "").strip()
-    inline_style = f' style="--cw-cab-accent: {html.escape(custom_accent)};"' if custom_accent else ""
+    inline_style = f' style="--cw-cab-accent: {html.escape(custom_accent, quote=True)};"' if custom_accent else ""
     slot_title = html.escape(str(settings.get("slot_title", "CELESTE MINI SLOT • 3-REEL ANGKA ACAK")))
     speed = str(settings.get("slot_spin_speed", "normal"))
     confetti = "1" if settings.get("slot_confetti_enabled", True) else "0"
@@ -2472,14 +2542,15 @@ _COIN_DIALOG_CSS = """
     max-height: 100%;
     overflow: auto;
     padding: clamp(1.25rem, 4vw, 2rem);
-    border: 1px solid var(--border-color-primary);
+    border: 1px solid var(--ci-border-strong, var(--border-color-primary));
     border-radius: 1rem;
-    background: var(--background-fill-primary);
-    color: var(--body-text-color);
-    box-shadow: 0 1rem 3rem #0005;
+    background: var(--ci-surface, var(--background-fill-primary));
+    color: var(--ci-text, var(--body-text-color));
+    box-shadow: var(--ci-shadow-pop, 0 1rem 3rem rgba(15, 23, 42, 0.32));
 }
-.cw-coin-dialog::backdrop { position: fixed; inset: 0; background: #0f172ab8; }
-.cw-coin-panel h3 { margin: 0 0 .75rem; font-size: 1.45rem; line-height: 1.25; }
+.cw-coin-dialog::backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.56); }
+.cw-coin-dialog:is(html[data-ci-theme="dark"] *)::backdrop { background: rgba(2, 6, 23, 0.72); }
+.cw-coin-panel h3 { margin: 0 0 .75rem; font-size: 1.45rem; line-height: 1.25; color: var(--ci-text-heading, var(--body-text-color)); }
 .cw-coin-panel p { margin: .75rem 0; }
 .cw-coin-risk {
     display: inline-block;
@@ -2490,33 +2561,43 @@ _COIN_DIALOG_CSS = """
     font-weight: 800;
     font-variant-numeric: tabular-nums;
 }
-.cw-coin-risk.critical { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+.cw-coin-risk.critical {
+    background: var(--ci-danger-bg, #fee2e2);
+    color: var(--ci-danger-text, #991b1b);
+    border-color: var(--ci-danger-border, #fca5a5);
+}
 .cw-coin-risk.high { background: #ffedd5; color: #9a3412; border-color: #fdba74; }
-.cw-coin-risk.moderate { background: #fef3c7; color: #78350f; border-color: #fcd34d; }
-.cw-coin-risk.low { background: #dcfce7; color: #166534; border-color: #86efac; }
-.cw-coin-risk.neutral { background: #e2e8f0; color: #334155; border-color: #cbd5e1; }
-.cw-coin-risk.critical:is(html[data-ci-theme="dark"] *) {
-    background: rgba(127, 29, 29, .4); color: #fca5a5; border-color: #b91c1c;
+.cw-coin-risk.moderate {
+    background: var(--ci-warn-bg, #fef3c7);
+    color: var(--ci-warn-text, #78350f);
+    border-color: var(--ci-warn-border, #fcd34d);
+}
+.cw-coin-risk.low {
+    background: var(--ci-success-bg, #dcfce7);
+    color: var(--ci-success-text, #166534);
+    border-color: var(--ci-success-border, #86efac);
+}
+.cw-coin-risk.neutral {
+    background: var(--ci-surface-muted, #e2e8f0);
+    color: var(--ci-text-secondary, #334155);
+    border-color: var(--ci-border-strong, #cbd5e1);
 }
 .cw-coin-risk.high:is(html[data-ci-theme="dark"] *) {
     background: rgba(124, 45, 18, .4); color: #fdba74; border-color: #c2410c;
 }
-.cw-coin-risk.moderate:is(html[data-ci-theme="dark"] *) {
-    background: rgba(120, 53, 15, .4); color: #fde68a; border-color: #a16207;
-}
-.cw-coin-risk.low:is(html[data-ci-theme="dark"] *) {
-    background: rgba(20, 83, 45, .4); color: #86efac; border-color: #15803d;
-}
-.cw-coin-risk.neutral:is(html[data-ci-theme="dark"] *) {
-    background: rgba(51, 65, 85, .5); color: #e2e8f0; border-color: #64748b;
-}
 .cw-coin-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; margin: .9rem 0; }
-.cw-coin-metrics div { background: var(--background-fill-secondary); border-radius: .65rem; padding: .85rem; }
-.cw-coin-metrics dt, .cw-coin-advisory { color: var(--body-text-color-subdued); font-size: .82rem; }
+.cw-coin-metrics div {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: .65rem;
+    padding: .85rem;
+}
+.cw-coin-metrics dt, .cw-coin-advisory { color: var(--ci-text-muted, var(--body-text-color-subdued)); font-size: .82rem; }
 .cw-coin-metrics dd {
     margin: .3rem 0 0;
     font-size: 1.1rem;
     font-weight: 700;
+    color: var(--ci-text-heading, var(--body-text-color));
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
@@ -2526,16 +2607,24 @@ _COIN_DIALOG_CSS = """
 .cw-coin-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: 1rem; }
 .cw-coin-dialog-actions button {
     padding: .55rem 1rem;
-    border: 1px solid var(--border-color-primary);
+    border: 1px solid var(--ci-btn-sec-border, var(--border-color-primary));
     border-radius: .6rem;
-    background: var(--button-secondary-background-fill);
-    color: var(--button-secondary-text-color);
+    background: var(--ci-btn-sec-bg, var(--button-secondary-background-fill));
+    color: var(--ci-btn-sec-text, var(--button-secondary-text-color));
     font-weight: 700;
     cursor: pointer;
 }
+.cw-coin-dialog-actions button:hover:not(:disabled) {
+    background: var(--ci-btn-sec-hover, var(--background-fill-secondary));
+}
 .cw-coin-dialog-actions button[data-coin-event="submit"] {
-    background: var(--button-primary-background-fill);
-    color: var(--button-primary-text-color);
+    background: var(--ci-accent, var(--button-primary-background-fill));
+    border-color: var(--ci-accent, transparent);
+    color: #ffffff;
+}
+.cw-coin-dialog-actions button[data-coin-event="submit"]:hover:not(:disabled) {
+    background: var(--ci-accent-hover, var(--button-primary-background-fill-hover));
+    border-color: var(--ci-accent-hover, transparent);
 }
 .cw-coin-dialog-actions button:disabled { opacity: .6; cursor: wait; }
 """
@@ -2655,12 +2744,15 @@ def _fmt_inbox_time(iso_str: str) -> str:
 
 _INBOX_CSS = """
 .cw-inbox-button, .cw-inbox-drawer button {
-    border: 1px solid var(--border-color-primary);
+    border: 1px solid var(--ci-btn-sec-border, var(--border-color-primary));
     border-radius: .6rem;
-    background: var(--button-secondary-background-fill);
-    color: var(--button-secondary-text-color);
+    background: var(--ci-btn-sec-bg, var(--button-secondary-background-fill));
+    color: var(--ci-btn-sec-text, var(--button-secondary-text-color));
     padding: .35rem .65rem;
     cursor: pointer;
+}
+.cw-inbox-button:hover:not(:disabled), .cw-inbox-drawer button:hover:not(:disabled) {
+    background: var(--ci-btn-sec-hover, var(--background-fill-secondary));
 }
 .cw-inbox-button { position: relative; font-size: 1.3rem; min-width: 2.75rem; min-height: 2.75rem; }
 .cw-inbox-badge {
@@ -2670,8 +2762,9 @@ _INBOX_CSS = """
     min-width: 1.25rem;
     padding: .1rem .25rem;
     border-radius: 999px;
-    background: #b91c1c;
-    color: #fff;
+    background: #dc2626;
+    color: #ffffff;
+    border: 2px solid var(--ci-surface, var(--background-fill-primary));
     font-size: .72rem;
     font-weight: 700;
     line-height: 1.2;
@@ -2687,37 +2780,40 @@ _INBOX_CSS = """
     max-height: 100%;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--border-color-primary);
+    border: 1px solid var(--ci-border-strong, var(--border-color-primary));
     border-radius: .85rem 0 0 .85rem;
-    background: var(--background-fill-primary);
-    color: var(--body-text-color);
-    box-shadow: 0 1rem 3rem #0005;
+    background: var(--ci-surface, var(--background-fill-primary));
+    color: var(--ci-text, var(--body-text-color));
+    box-shadow: var(--ci-shadow-pop, 0 1rem 3rem rgba(15, 23, 42, 0.32));
 }
 .cw-inbox-drawer[open] { display: flex; flex-direction: column; }
-.cw-inbox-drawer::backdrop { background: #0f172a99; }
-.cw-inbox-header { flex: none; padding: 1rem; border-bottom: 1px solid var(--border-color-primary); }
+.cw-inbox-drawer::backdrop { background: rgba(15, 23, 42, 0.45); }
+.cw-inbox-drawer:is(html[data-ci-theme="dark"] *)::backdrop { background: rgba(2, 6, 23, 0.68); }
+.cw-inbox-header { flex: none; padding: 1rem; border-bottom: 1px solid var(--ci-border, var(--border-color-primary)); }
 .cw-inbox-heading, .cw-inbox-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
 .cw-inbox-heading { justify-content: space-between; }
-.cw-inbox-heading h2 { margin: 0; }
+.cw-inbox-heading h2 { margin: 0; color: var(--ci-text-heading, var(--body-text-color)); }
 .cw-inbox-actions { margin-top: .65rem; }
-.cw-inbox-actions p { margin: 0 auto 0 0; }
+.cw-inbox-actions p { margin: 0 auto 0 0; color: var(--ci-text-secondary, var(--body-text-color)); }
 .cw-inbox-drawer button:disabled { opacity: .55; cursor: default; }
 .cw-inbox-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem; }
 .cw-inbox-card {
     margin-bottom: .65rem;
     padding: .85rem;
-    border: 1px solid var(--border-color-primary);
+    border: 1px solid var(--ci-border, var(--border-color-primary));
     border-radius: .65rem;
+    background: var(--ci-surface, var(--background-fill-primary));
+    color: var(--ci-text, var(--body-text-color));
     overflow-wrap: anywhere;
 }
 .cw-inbox-card.unread {
-    border-inline-start: .2rem solid var(--ci-accent);
-    background: var(--background-fill-secondary);
+    border-inline-start: .22rem solid var(--ci-accent);
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
 }
 .cw-inbox-card-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .65rem; }
-.cw-inbox-card-heading h3 { margin: 0; font-size: 1rem; line-height: 1.35; }
-.cw-inbox-card:not(.unread) h3 { color: var(--body-text-color-subdued); }
-.cw-inbox-meta { margin: .25rem 0 0; font-size: .8rem; color: var(--body-text-color-subdued); }
+.cw-inbox-card-heading h3 { margin: 0; font-size: 1rem; line-height: 1.35; color: var(--ci-text-heading, var(--body-text-color)); }
+.cw-inbox-card:not(.unread) h3 { color: var(--ci-text-muted, var(--body-text-color-subdued)); }
+.cw-inbox-meta { margin: .25rem 0 0; font-size: .8rem; color: var(--ci-text-muted, var(--body-text-color-subdued)); }
 .cw-inbox-unread {
     display: inline-flex;
     align-items: center;
@@ -3031,9 +3127,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                             )
                             with gr.Row(elem_classes=["cw-slot-workspace"]):
                                 with gr.Column(scale=6, min_width=280, elem_classes=["cw-slot-stage-col"]):
-                                    slot_machine_html = gr.HTML(_render_slot_machine_html(_init_settings))
+                                    slot_machine_html = gr.HTML(_render_slot_machine_html(_init_settings), css_template=_SLOT_CABINET_CONTRAST_CSS)
                                 with gr.Column(scale=5, min_width=280, elem_classes=["cw-slot-ctrl-col"]):
-                                    slot_note_html = gr.HTML("")
+                                    slot_note_html = gr.HTML("", css_template=_SLOT_NOTE_CSS)
                                     with gr.Column(elem_classes=["cw-ctrl-card", "cw-ctrl-single"]):
                                         slot_bet_radio = gr.Radio(
                                             choices=_bet_choices(_init_settings), value=None, label="Nominal Taruhan 1× (Coin)",
@@ -3203,7 +3299,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                 adm_slot_near_miss_cb = gr.Checkbox(value=_init_settings["slot_near_miss_enabled"], label="Aktifkan Near-Miss Suspense Reel 3")
                                 adm_slot_sound_cb = gr.Checkbox(value=_init_settings["slot_sound_default"], label="Aktifkan Efek Suara (Default)")
                             gr.Markdown("#### Pratinjau Langsung Kabinet Slot Mini")
-                            adm_slot_preview_html = gr.HTML(_render_slot_machine_html(_init_settings, is_preview=True))
+                            adm_slot_preview_html = gr.HTML(_render_slot_machine_html(_init_settings, is_preview=True), css_template=_SLOT_CABINET_CONTRAST_CSS)
                             adm_save_visual_btn = gr.Button("Simpan Pengaturan Visual & Branding", variant="primary")
                             adm_visual_status_md = gr.HTML("")
 
@@ -3356,7 +3452,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
 
                         with gr.Column(elem_classes=["ci-card"]):
                             gr.Markdown("### Kas Bandar Slot Mini (`work_coin_pool`)")
-                            adm_pool_status_html = gr.HTML("")
+                            adm_pool_status_html = gr.HTML("", css_template=_POOL_STATS_CSS)
                             with gr.Row():
                                 adm_pool_action = gr.Radio(choices=["Tambah", "Kurang"], value="Tambah", label="Aksi Kas Pool")
                                 adm_pool_amount = gr.Textbox(label="Nominal Coin (Integer Positif)", placeholder="Contoh: 1000")
@@ -3364,7 +3460,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                             adm_pool_submit_btn = gr.Button("Terapkan Penyesuaian Kas Pool", variant="primary")
                             adm_pool_status_md = gr.HTML("")
                             gr.Markdown("#### Riwayat Penyesuaian & Audit Pool (Terbaru)")
-                            adm_pool_audit_html = gr.HTML("")
+                            adm_pool_audit_html = gr.HTML("", css_template=_POOL_AUDIT_TABLE_CSS)
 
                         with gr.Column(elem_classes=["ci-card"]):
                             gr.Markdown("### Audit Aktivitas Global (Read-Only)")

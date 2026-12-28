@@ -338,8 +338,55 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         self.assertIn("-50 Coin", direct_html)
         self.assertIn("&lt;img src=x onerror=alert(1)&gt;", direct_html)
         self.assertNotIn("<img src=x onerror=alert(1)>", direct_html)
-        self.assertIn(">sov_admin</td><td style=\"padding:8px;border-bottom:1px solid rgba(148,163,184,0.18);white-space:nowrap;\">-</td>", direct_html)
+        self.assertIn('>sov_admin</td><td class="cw-pool-audit-nowrap">-</td>', direct_html)
 
+
+    def test_work_portal_adaptive_theme_tokens_without_hardcoded_inline_colors(self) -> None:
+        p = self.portal
+        admin = self.fixture.admin()
+        worker = self.fixture.worker()
+        boot_admin = self._run_event(p.handle_boot, [admin, None, None])
+        pool_card = self._transition_value(boot_admin, p.adm_pool_status_html)
+        self.assertIn("cw-pool-stats-grid", pool_card)
+        self.assertIn("cw-pool-delta-ok", pool_card)
+        self.assertNotIn("#34d399", pool_card)
+        self.assertNotIn("#f87171", pool_card)
+        self.assertNotIn("margin-bottom: 12px;", pool_card)
+
+        audit_html = p._render_admin_work_coin_pool_audit_html(
+            {
+                "audit_log": [
+                    {
+                        "timestamp_wib": "2026-12-29T05:00:00+07:00",
+                        "event": "ADMIN_MANUAL_ADJUST",
+                        "actor": "admin",
+                        "details": {"delta_coin": 10, "balance_after_coin": 10, "reason": "<b>cek</b>"},
+                    }
+                ]
+            }
+        )
+        self.assertIn('class="cw-pool-audit-wrap"', audit_html)
+        self.assertIn('class="cw-pool-audit-table"', audit_html)
+        self.assertIn('class="cw-pool-audit-nowrap"', audit_html)
+        self.assertIn("&lt;b&gt;cek&lt;/b&gt;", audit_html)
+        self.assertNotIn("rgba(15,23,42,0.65)", audit_html)
+        self.assertNotIn("border-bottom:1px solid rgba(148,163,184", audit_html)
+
+        boot_worker = self._run_event(p.handle_boot, [worker, 1, None])
+        slot_note = self._transition_value(boot_worker, p.slot_note_html)
+        self.assertIn('class="cw-slot-warn"', slot_note)
+        self.assertNotIn("color:#fbbf24", slot_note)
+
+        for css_name in (
+            "_POOL_STATS_CSS",
+            "_POOL_AUDIT_TABLE_CSS",
+            "_SLOT_NOTE_CSS",
+            "_SLOT_CABINET_CONTRAST_CSS",
+            "_COIN_DIALOG_CSS",
+            "_INBOX_CSS",
+        ):
+            with self.subTest(css=css_name):
+                self.assertIn("--ci-", getattr(p, css_name))
 
     def test_coin_issuance_monitoring_is_read_only_and_counts_gross_credits(self):
         self.fixture.worker()
