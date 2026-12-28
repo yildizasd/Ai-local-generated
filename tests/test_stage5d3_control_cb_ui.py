@@ -124,7 +124,7 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         csp = response.headers["content-security-policy"]
         self.assertIn("frame-ancestors 'none'", csp)
         if is_document:
-            for tag, expected_count in (("script", 1), ("style", 2)):
+            for tag, expected_count in (("script", 2), ("style", 2)):
                 blocks = re.findall(fr"<{tag}>(.*?)</{tag}>", response.text, re.S)
                 self.assertEqual(len(blocks), expected_count)
                 allowed = re.search(fr"(?:^|; ){tag}-src ([^;]+)", csp)[1].split()
@@ -132,6 +132,9 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
                     f"'sha256-{b64encode(sha256(block.encode()).digest()).decode('ascii')}'"
                     for block in blocks
                 ])
+            self.assertNotIn("'unsafe-inline'", re.search(r"(?:^|; )style-src ([^;]+)", csp)[1])
+            self.assertNotIn("'unsafe-inline'", re.search(r"(?:^|; )script-src ([^;]+)", csp)[1])
+            self.assertIn("connect-src 'self'", csp)
 
     def test_panel_is_read_only_when_central_bank_file_missing(self):
         page = self.browser.get(web.CONTROL_PATH)
@@ -617,6 +620,95 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
             if theme != "modern":
                 self.assertIn(f'data-theme="{theme}"', web._VAULT_PANEL_STYLE)
         self.assertIn("data-theme", web._VAULT_PANEL_STYLE)
+
+    def test_dashboard_theme_toggle_markup_csp_init_script_and_isolation(self):
+        page = self.browser.get(web.CONTROL_PATH)
+        self.assertEqual(page.status_code, 200)
+        self.assert_csp_and_headers(page, is_document=True)
+        head_html = page.text.split("</head>", 1)[0]
+        self.assertIn(f"<script>{web._DASHBOARD_THEME_INIT_SCRIPT}</script>", head_html)
+        for marker in (
+            'id="control-theme-toggle"',
+            'role="group"',
+            'aria-label="Pilih tema tampilan"',
+            '<button type="button" data-theme-option="system" aria-pressed="true">Sistem</button>',
+            '<button type="button" data-theme-option="light" aria-pressed="false">Terang</button>',
+            '<button type="button" data-theme-option="dark" aria-pressed="false">Gelap</button>',
+            "celeste_control_theme",
+        ):
+            self.assertIn(marker, page.text)
+
+        # Verify existing palette tokens and strict dashboard scoping.
+        for token in (
+            "--page: #f2f5f9", "--card: #fff", "--ink: #16243a", "--accent: #1746a2",
+            "--page: #101827", "--card: #1a2538", "--ink: #edf3fc", "--accent: #b0caff",
+            ':root[data-theme="light"]:has(.dashboard)',
+            ':root[data-theme="dark"]:has(.dashboard)',
+            ':root:not([data-theme="light"])',
+            "color-scheme: light;",
+            "color-scheme: dark;",
+        ):
+            self.assertIn(token, web._DASHBOARD_STYLE)
+        self.assertNotIn("control_access_theme", web._DASHBOARD_STYLE)
+        self.assertNotIn("control_access_theme", web._DASHBOARD_SCRIPT)
+        self.assertNotIn("control_access_theme", web._DASHBOARD_THEME_INIT_SCRIPT)
+        self.assertNotIn("celeste_control_theme", web._PAGE_STYLE)
+
+        # Non-dashboard restricted /control/ page must stay isolated.
+        self.set_session(None)
+        try:
+            restricted = self.browser.get(web.CONTROL_PATH)
+        finally:
+            self.set_session(self.token)
+        self.assertEqual(restricted.status_code, 403)
+        self.assertEqual(restricted.headers["content-security-policy"], web._HEADERS["Content-Security-Policy"])
+        for leak in ("celeste_control_theme", "control-theme-toggle", web._DASHBOARD_THEME_INIT_SCRIPT):
+            self.assertNotIn(leak, restricted.text)
+
+        # /control-access/ 403 path must stay isolated with base _HEADERS CSP.
+        vault_app = FastAPI()
+        web.install_vault_control_panel(vault_app, self.authority, "127.0.0.1:7861")
+        with TestClient(vault_app, base_url="https://127.0.0.1:7861",
+                        follow_redirects=False, client=("127.0.0.1", 12345)) as vault_client:
+            denied_panel = vault_client.get(web.PANEL_PATH)
+        self.assertEqual(denied_panel.status_code, 403)
+        self.assertEqual(denied_panel.headers["content-security-policy"], web._HEADERS["Content-Security-Policy"])
+        for leak in ("celeste_control_theme", "control-theme-toggle", web._DASHBOARD_THEME_INIT_SCRIPT):
+            self.assertNotIn(leak, denied_panel.text)
+
+        if which("node"):
+            check = subprocess.run(
+                [
+                    "node", "-e",
+                    """
+                    const assert = require('node:assert/strict');
+                    const fs = require('node:fs');
+                    const vm = require('node:vm');
+                    const init = fs.readFileSync(0, 'utf8');
+                    function run(saved, fail = false) {
+                      const attrs = new Map();
+                      const doc = { documentElement: {
+                        setAttribute: (k, v) => attrs.set(k, String(v)),
+                        removeAttribute: (k) => attrs.delete(k),
+                      }};
+                      const storage = { getItem: () => { if (fail) throw new Error('blocked'); return saved; } };
+                      vm.runInNewContext(init, { document: doc, localStorage: storage });
+                      return attrs.has('data-theme') ? attrs.get('data-theme') : null;
+                    }
+                    assert.equal(run('light'), 'light');
+                    assert.equal(run('dark'), 'dark');
+                    assert.equal(run('system'), null);
+                    assert.equal(run('invalid'), null);
+                    assert.equal(run(null), null);
+                    assert.equal(run('dark', true), null);
+                    """,
+                ],
+                input=web._DASHBOARD_THEME_INIT_SCRIPT,
+                encoding="utf-8",
+                capture_output=True,
+                timeout=15,
+            )
+            self.assertEqual(check.returncode, 0, check.stderr)
 
 
 if __name__ == "__main__":
