@@ -33,6 +33,7 @@
 25. [Redesign Panel Control Plane Access](#redesign-panel-control-plane-access)
 26. [Lima Tema Panel Control Plane Access](#lima-tema-panel-control-plane-access)
 27. [Tahap 3D-1 — Delapan Mode Tema Dashboard Control Plane](#tahap-3d-1--delapan-mode-tema-dashboard-control-plane)
+28. [Tahap 3D-2 — Lima Gaya Tema Ringan Portal App](#tahap-3d-2--lima-gaya-tema-ringan-portal-app)
 
 ---
 
@@ -1114,3 +1115,17 @@ Dashboard `/control/` kini memiliki pemilih tema di toolbar. Sistem mengikuti pr
 Palet dashboard membedakan lajur `/bank` dan `/work`, mempertahankan angka tabular dan penanda risiko, serta mengikuti preferensi pengurangan gerak. CSS menggunakan gradien dan font sistem. CSP memakai hash SHA-256 dari blok inline yang dirender dengan `connect-src 'self'` dan `img-src 'self'`. Tes memeriksa hash dan isolasi respons 403 pada `/control/` serta `/control-access/`.
 
 Sebanyak **152 tes lulus** pada Python 3.10.6 dengan `-B`, `GRADIO_ANALYTICS_ENABLED=False`, dan direktori data sementara. Fixture Node.js lulus untuk pilihan kedelapan mode, pemulihan tema sebelum paint, nilai kosong atau tidak valid, dan kegagalan `localStorage`. Dari 53 entri yang diperiksa di `D:\CelesteImperia\data\`, satu-satunya perbedaan metadata adalah waktu akses direktori induk setelah pemeriksaan direktori.
+
+### Tahap 3D-2 — Lima Gaya Tema Ringan Portal App
+
+Topbar `/app` menambahkan pemilih **Gaya tampilan** dengan Bawaan portal, Sistem, Modern, Old, Cyberpunk, Steampunk, dan Solarpunk. Komponen Gradio topbar memuat CSS lokal dan mengatur `data-app-theme` saat pertama dirender. Pada lebar hingga 900 px, kontrol navigasi dapat membungkus di baris tersendiri.
+
+- **Bawaan portal** mengikuti mode terang atau gelap bersama. Tombol yang ada tetap memperbarui `celeste_theme_mode` untuk sinkronisasi `/app`, `/bank`, dan `/work`.
+- **Sistem** mengikuti preferensi perangkat hanya di `/app` dan menyimpan pilihan itu melalui `celeste_app_follow_system`. Menggunakan tombol terang atau gelap mengakhiri pilihan Sistem.
+- **Modern** memakai panel navy dan aksen biru es. **Old** memakai warna arsip hangat dengan bingkai kuningan dan judul serif. **Cyberpunk** memakai latar karbon, aksen sian, dan sudut tegas. **Steampunk** memakai besi gelap, tembaga, kuningan, dan patina. **Solarpunk** memakai zamrud gelap, garis emas, dan aksen teal.
+
+`celeste_app_theme_style` menyimpan `default` atau salah satu dari lima gaya. Nilai kosong, tidak valid, atau galat penyimpanan memakai Bawaan portal. Gaya opsional memakai palet gelap lokal melalui token CSS dan mengikuti preferensi pengurangan gerak. Konfigurasi bersama tetap digunakan oleh Vault, Bank, dan Work.
+
+Sebanyak **80 tes lulus** pada Python 3.10.6 dengan `-B`, `GRADIO_ANALYTICS_ENABLED=False`, dan direktori data sementara. Pengujian mencakup pemilih dan penyimpanan gaya, mode Sistem, akses dan Freeze `/app`, override, serta entrypoint. Pemeriksaan konfigurasi mount utama menemukan gaya hanya di `/app/config`.
+
+Perbandingan 52 entri di `D:\CelesteImperia\data\` menunjukkan metadata file identik. Waktu akses direktori induk tercatat berubah setelah pemeriksaan direktori.
