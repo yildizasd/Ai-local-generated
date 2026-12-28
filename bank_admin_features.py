@@ -60,6 +60,8 @@ _ACTION_LABELS = {
     "MARKET_SIM_RESET": "Reset Hari Pasar",
     "TERM_DEPOSIT_CONFIG_UPDATE": "Ubah Konfigurasi Deposito",
     "TERM_DEPOSIT_CLOSED_ON_ACCOUNT_DELETE": "Penutupan Deposito (Hapus Akun)",
+    "PAYROLL_SALARY": "Gaji Kantor (/work/office)",
+    "PAYROLL_TAX": "Pajak Payroll (/work/office)",
 }
 
 
@@ -131,7 +133,7 @@ def render_admin_tier_overview_html(treasury: dict) -> str:
         <div class="cb-stat-card">
             <div class="cb-stat-label">Pendapatan Pajak</div>
             <div class="cb-stat-value">{html.escape(_rp(tax_income))}</div>
-            <div class="cb-adm-sub">Pajak langganan + pajak transfer (neto refund)</div>
+            <div class="cb-adm-sub">Pajak langganan, transfer &amp; payroll (neto refund)</div>
         </div>
         <div class="cb-stat-card">
             <div class="cb-stat-label">Pendapatan Biaya Admin</div>

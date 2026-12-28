@@ -228,6 +228,7 @@ def compute_financial_analytics(
     cashback_gross = 0
     cashback_reversal = 0
     deposit_simulation = 0
+    payroll_salary = 0
     work_income = 0
     refund_and_settlement = 0
     term_deposit_open = 0
@@ -250,6 +251,8 @@ def compute_financial_analytics(
                 refund_and_settlement += amt
             elif tx_type == "DEPOSIT":
                 deposit_simulation += amt
+            elif tx_type == "PAYROLL_SALARY":
+                payroll_salary += amt
             elif tx_type == "TERM_DEPOSIT_MATURE_PRINCIPAL":
                 term_deposit_mature_principal += amt
             elif tx_type == "TERM_DEPOSIT_BREAK_EARLY":
@@ -300,6 +303,7 @@ def compute_financial_analytics(
     ]
     inflow_categories = [
         {"key": "deposit_simulation", "label": "Deposit Simulasi (Non-Kas Bank)", "amount_rp": deposit_simulation, "pct": _pct(deposit_simulation, total_inflow), "color": "fee"},
+        {"key": "payroll_salary", "label": "Gaji Kantor (/work/office)", "amount_rp": payroll_salary, "pct": _pct(payroll_salary, total_inflow), "color": "inflow"},
         {"key": "work_income", "label": "Pendapatan Kerja", "amount_rp": work_income, "pct": _pct(work_income, total_inflow), "color": "inflow"},
         {"key": "term_deposit_principal_return", "label": "Pengembalian Pokok Deposito", "amount_rp": term_deposit_principal_return, "pct": _pct(term_deposit_principal_return, total_inflow), "color": "transfer"},
         {"key": "term_deposit_interest", "label": "Bunga Deposito Berjangka", "amount_rp": term_deposit_interest, "pct": _pct(term_deposit_interest, total_inflow), "color": "cashback"},
@@ -344,6 +348,7 @@ def compute_financial_analytics(
         "cashback_reversal_rp": cashback_reversal,
         "cashback_net_rp": cashback_net,
         "deposit_simulation_rp": deposit_simulation,
+        "payroll_salary_rp": payroll_salary,
         "work_income_rp": work_income,
         "deposit_and_work_rp": deposit_and_work,
         "refund_and_settlement_rp": refund_and_settlement,

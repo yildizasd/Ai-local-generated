@@ -141,6 +141,10 @@ MAX_DEPOSIT_PER_TX = 100_000_000
 MAX_TRANSFER_PER_TX = (1 << 53) - 1  # Batas bilangan bulat aman di browser.
 MAX_MUTATIONS = 500
 MAX_TREASURY_MUTATIONS = 1000
+MAX_SYSTEM_ACCOUNT_MUTATIONS = 1000
+SYSTEM_ACCOUNT_COMPANY_CASH = "company_cash"
+SYSTEM_ACCOUNT_ISSUANCE = "issuance_account"
+_SYSTEM_ACCOUNT_KEYS = (SYSTEM_ACCOUNT_COMPANY_CASH, SYSTEM_ACCOUNT_ISSUANCE)
 MAX_OTP_MESSAGES = 20
 MAX_PAYMENTS = 2000
 MAX_TRANSFER_IDEMPOTENCY = 2000
@@ -326,26 +330,27 @@ def _empty_users_store() -> dict:
     return {"version": 1, "users": {}}
 
 
-def _load_users_unlocked(*, strict: bool = False) -> dict:
-    if not os.path.exists(BANK_USERS_PATH):
+def _load_users_unlocked(*, strict: bool = False, users_path: Optional[str] = None) -> dict:
+    path = users_path if users_path is not None else BANK_USERS_PATH
+    if not os.path.exists(path):
         data = _empty_users_store()
         if not strict:
-            _write_json_atomic(BANK_USERS_PATH, data)
+            _write_json_atomic(path, data)
         return data
     try:
-        with open(BANK_USERS_PATH, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:
         if strict:
             raise
         data = _empty_users_store()
-        _write_json_atomic(BANK_USERS_PATH, data)
+        _write_json_atomic(path, data)
         return data
     if not isinstance(data, dict) or not isinstance(data.get("users"), dict):
         if strict:
             raise ValueError("Data akun Celeste Bank tidak valid.")
         data = _empty_users_store()
-        _write_json_atomic(BANK_USERS_PATH, data)
+        _write_json_atomic(path, data)
         return data
     return data
 
@@ -431,6 +436,115 @@ def _sanitize_bank_settings(raw: Optional[dict]) -> dict:
     return cfg
 
 
+def _default_system_accounts() -> dict:
+    return {
+        SYSTEM_ACCOUNT_COMPANY_CASH: {"balance_rp": 0, "mutations": []},
+        SYSTEM_ACCOUNT_ISSUANCE: {"balance_rp": 0, "mutations": []},
+    }
+
+
+def _ensure_system_accounts_unlocked(ledger: dict, *, strict: bool = False) -> dict:
+    """Validasi/inisialisasi namespace `system_accounts` terpisah dari `accounts` nasabah."""
+    if "system_accounts" not in ledger:
+        sa = _default_system_accounts()
+        ledger["system_accounts"] = sa
+        return sa
+    sa = ledger.get("system_accounts")
+    if not isinstance(sa, dict):
+        if strict:
+            raise ValueError("Invalid Bank system_accounts container")
+        sa = _default_system_accounts()
+        ledger["system_accounts"] = sa
+        return sa
+    for key in _SYSTEM_ACCOUNT_KEYS:
+        if key not in sa:
+            sa[key] = {"balance_rp": 0, "mutations": []}
+            continue
+        acct = sa.get(key)
+        if not isinstance(acct, dict):
+            if strict:
+                raise ValueError(f"Invalid system account entry: {key}")
+            sa[key] = {"balance_rp": 0, "mutations": []}
+            continue
+        bal = acct.get("balance_rp")
+        muts = acct.get("mutations")
+        valid_bal = (
+            type(bal) is int
+            and (bal >= 0 if key == SYSTEM_ACCOUNT_COMPANY_CASH else bal <= 0)
+        )
+        valid_muts = isinstance(muts, list)
+        if not valid_bal or not valid_muts:
+            if strict:
+                raise ValueError(f"Invalid system account state: {key}")
+            acct["balance_rp"] = bal if valid_bal else 0
+            acct["mutations"] = muts if valid_muts else []
+    return sa
+
+
+def _append_system_account_mutation(
+    ledger: dict,
+    account_key: str,
+    tx_type: str,
+    description: str,
+    amount_rp: int,
+    *,
+    timestamp_iso: Optional[str] = None,
+    extra: Optional[dict] = None,
+) -> dict:
+    """Mutasi akun sistem dengan penjagaan tanda saldo fail-closed."""
+    if account_key not in _SYSTEM_ACCOUNT_KEYS:
+        raise ValueError(f"Unknown system account: {account_key}")
+    if isinstance(amount_rp, bool) or type(amount_rp) is not int:
+        raise ValueError("System account amount_rp must be a strict int")
+    sa = _ensure_system_accounts_unlocked(ledger, strict=True)
+    acct = sa[account_key]
+    new_bal = int(acct["balance_rp"]) + amount_rp
+    if account_key == SYSTEM_ACCOUNT_COMPANY_CASH and new_bal < 0:
+        raise ValueError("company_cash balance cannot become negative")
+    if account_key == SYSTEM_ACCOUNT_ISSUANCE and new_bal > 0:
+        raise ValueError("issuance_account balance cannot become positive")
+    acct["balance_rp"] = new_bal
+    entry = {
+        "id": f"SYS-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}",
+        "time": timestamp_iso or datetime.now().isoformat(timespec="seconds"),
+        "type": tx_type,
+        "description": description,
+        "amount_rp": amount_rp,
+        "balance_after_rp": new_bal,
+    }
+    if extra:
+        for k, v in extra.items():
+            if k not in entry:
+                entry[k] = v
+    acct["mutations"].insert(0, entry)
+    acct["mutations"] = acct["mutations"][:MAX_SYSTEM_ACCOUNT_MUTATIONS]
+    return entry
+
+
+def get_system_accounts_snapshot(*, strict: bool = True, ledger_path: Optional[str] = None) -> dict:
+    """Ambil salinan baca-saja `ledger['system_accounts']` di bawah `.bank.lock`."""
+    from file_lock import get_process_file_lock
+
+    target_path = os.path.abspath(ledger_path) if ledger_path is not None else BANK_LEDGER_PATH
+    if ledger_path is None:
+        lock_cm = _bank_lock
+    else:
+        lock_dir = os.path.dirname(target_path) or "."
+        lock_cm = get_process_file_lock(os.path.join(lock_dir, ".bank.lock"))
+    with lock_cm:
+        if not os.path.exists(target_path):
+            return _default_system_accounts()
+        ledger = _load_ledger_unlocked(strict=strict, ledger_path=target_path)
+        sa = _ensure_system_accounts_unlocked(ledger, strict=strict)
+        return copy.deepcopy(sa)
+
+
+def get_company_cash_balance_rp(*, ledger_path: Optional[str] = None) -> int:
+    """Ambil saldo `company_cash` (Rp >= 0) dari `ledger['system_accounts']`."""
+    snap = get_system_accounts_snapshot(strict=True, ledger_path=ledger_path)
+    return int(snap[SYSTEM_ACCOUNT_COMPANY_CASH]["balance_rp"])
+
+
 def _empty_ledger_store() -> dict:
     return {
         "version": 1,
@@ -438,6 +552,8 @@ def _empty_ledger_store() -> dict:
         "tier_config": sanitize_tier_config(None),
         "term_deposit_config": sanitize_term_deposit_config(None),
         "treasury": {"balance_rp": 0, "mutations": [], "totals_by_type": {}},
+        "system_accounts": _default_system_accounts(),
+        "payroll_idempotency": {},
         "promo_cashback_total_rp": 0,
         "transfer_idempotency": {},
         "admin_audit_log": [],
@@ -491,29 +607,30 @@ def _new_account(username: str) -> dict:
     return acc
 
 
-def _load_ledger_unlocked(*, strict: bool = False) -> dict:
-    recover_shop_journal(BANK_LEDGER_PATH, os.path.join(os.path.dirname(BANK_LEDGER_PATH), "work_profiles.json"))
-    if not os.path.exists(BANK_LEDGER_PATH):
+def _load_ledger_unlocked(*, strict: bool = False, ledger_path: Optional[str] = None) -> dict:
+    path = ledger_path if ledger_path is not None else BANK_LEDGER_PATH
+    recover_shop_journal(path, os.path.join(os.path.dirname(path), "work_profiles.json"))
+    if not os.path.exists(path):
         if strict:
-            raise FileNotFoundError(BANK_LEDGER_PATH)
+            raise FileNotFoundError(path)
         data = _empty_ledger_store()
-        _write_json_atomic(BANK_LEDGER_PATH, data)
+        _write_json_atomic(path, data)
         return data
     try:
-        with open(BANK_LEDGER_PATH, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:
         if strict:
             raise
         data = _empty_ledger_store()
-        _write_json_atomic(BANK_LEDGER_PATH, data)
+        _write_json_atomic(path, data)
         return data
 
     if not isinstance(data, dict) or not isinstance(data.get("accounts"), dict):
         if strict:
             raise ValueError("Invalid Bank ledger")
         data = _empty_ledger_store()
-        _write_json_atomic(BANK_LEDGER_PATH, data)
+        _write_json_atomic(path, data)
         return data
 
     data.setdefault("version", 1)
@@ -532,6 +649,13 @@ def _load_ledger_unlocked(*, strict: bool = False) -> dict:
                 t = str(m.get("type", ""))
                 baseline[t] = baseline.get(t, 0) + int(m.get("amount_rp", 0))
         data["treasury"]["totals_by_type"] = baseline
+    _ensure_system_accounts_unlocked(data, strict=strict)
+    if "payroll_idempotency" not in data:
+        data["payroll_idempotency"] = {}
+    elif not isinstance(data.get("payroll_idempotency"), dict):
+        if strict:
+            raise ValueError("Invalid Bank payroll_idempotency container")
+        data["payroll_idempotency"] = {}
     if not isinstance(data.get("admin_audit_log"), list):
         data["admin_audit_log"] = []
     if not isinstance(data.get("transfer_log"), list):
@@ -547,8 +671,8 @@ def _load_ledger_unlocked(*, strict: bool = False) -> dict:
     return data
 
 
-def _save_ledger_unlocked(data: dict) -> None:
-    _write_json_atomic(BANK_LEDGER_PATH, data)
+def _save_ledger_unlocked(data: dict, *, ledger_path: Optional[str] = None) -> None:
+    _write_json_atomic(ledger_path if ledger_path is not None else BANK_LEDGER_PATH, data)
 
 
 def _ensure_account_unlocked(ledger: dict, username: str) -> Tuple[dict, bool]:
@@ -2129,6 +2253,7 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         tax_total = int(totals.get("PAJAK_LANGGANAN", 0)) + int(totals.get("REFUND_PAJAK", 0))
         fee_total = int(totals.get("BIAYA_TRANSFER", 0))
         trf_tax_total = int(totals.get("PAJAK_TRANSFER", 0))
+        payroll_tax_total = int(totals.get("PAYROLL_TAX", 0))
         shop_cashout_fee_total = int(totals.get("SHOP_CASHOUT_FEE", 0))
         shop_topup_spread_total = int(totals.get("SHOP_TOPUP_SPREAD", 0))
         shop_fee_total = shop_cashout_fee_total + shop_topup_spread_total
@@ -2186,7 +2311,7 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         if ledger_changed:
             _save_ledger_unlocked(ledger)
 
-        tax_income_rp = tax_total + trf_tax_total
+        tax_income_rp = tax_total + trf_tax_total + payroll_tax_total
         admin_fee_income_rp = fee_total + shop_fee_total + priority_fee_total + monthly_admin_fee_total + term_deposit_penalty_total
         cashback_paid_rp = int(ledger.get("promo_cashback_total_rp", 0))
         income_total_rp = tax_income_rp + admin_fee_income_rp
@@ -2196,6 +2321,7 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             "subscription_tax_total_rp": tax_total,
             "transfer_fee_total_rp": fee_total,
             "transfer_tax_total_rp": trf_tax_total,
+            "payroll_tax_total_rp": payroll_tax_total,
             "shop_cashout_fee_total_rp": shop_cashout_fee_total,
             "shop_topup_spread_total_rp": shop_topup_spread_total,
             "shop_fee_income_total_rp": shop_fee_total,

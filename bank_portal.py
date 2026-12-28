@@ -618,20 +618,32 @@ def _render_otp_inbox_html(inbox: List[dict]) -> str:
     return f'<div class="cb-otp-list">{"".join(cards_html)}</div>'
 
 
+_MUTATION_TYPE_LABELS = {
+    "PAYROLL_SALARY": "PAYROLL_SALARY · Gaji Kantor",
+    "PAYROLL_TAX": "PAYROLL_TAX · Pajak Payroll",
+}
+
+
 def _format_mutations(mutations: List[dict], keyword: str = "", limit: int = 0) -> list:
     kw = (keyword or "").strip().lower()
     rows = []
     for m in mutations:
         desc = str(m.get("description", ""))
         tx_type = str(m.get("type", ""))
+        tx_display = _MUTATION_TYPE_LABELS.get(tx_type.upper(), tx_type)
         ts = _format_time_short(m.get("time", ""))
-        if kw and (kw not in desc.lower() and kw not in tx_type.lower() and kw not in ts.lower()):
+        if kw and (
+            kw not in desc.lower()
+            and kw not in tx_type.lower()
+            and kw not in tx_display.lower()
+            and kw not in ts.lower()
+        ):
             continue
         amt = int(m.get("amount_rp", 0))
         amt_str = f"+{format_rupiah(amt)}" if amt > 0 else format_rupiah(amt)
         rows.append([
             ts,
-            tx_type,
+            tx_display,
             desc,
             amt_str,
             format_rupiah(m.get("balance_after_rp", 0)),
@@ -675,6 +687,7 @@ def _render_treasury_summary_md(treasury: dict) -> str:
         f"- Total Biaya Admin Transfer P2P: **{format_rupiah(treasury.get('transfer_fee_total_rp', 0))}**\n"
         f"- Total Biaya Admin Bulanan: **{format_rupiah(treasury.get('monthly_admin_fee_total_rp', 0))}**\n"
         f"- Total Pajak Transfer P2P: **{format_rupiah(treasury.get('transfer_tax_total_rp', 0))}**\n"
+        f"- Total Pajak Payroll (/work/office): **{format_rupiah(treasury.get('payroll_tax_total_rp', 0))}**\n"
         f"- Total Potongan Fee Cashout Shop: **{format_rupiah(treasury.get('shop_cashout_fee_total_rp', 0))}**\n"
         f"- Total Spread Top-up Shop: **{format_rupiah(treasury.get('shop_topup_spread_total_rp', 0))}**\n"
         f"- Total Spread Multi-Currency FX: **{format_rupiah(treasury.get('fx_spread_total_rp', 0))}**\n"
@@ -923,6 +936,7 @@ def _format_analytics_table_rows(report: dict | None) -> list:
         return []
     return [
         ["Pemasukan", "Deposit Simulasi", format_rupiah(report.get("deposit_simulation_rp", 0)), "DEPOSIT (Mode Simulasi — tidak mengurangi Kas Bank)"],
+        ["Pemasukan", "Gaji Kantor (/work/office)", format_rupiah(report.get("payroll_salary_rp", 0)), "PAYROLL_SALARY (Gaji bersih setelah pajak payroll)"],
         ["Pemasukan", "Pendapatan Kerja", format_rupiah(report.get("work_income_rp", 0)), "Gaji, misi, cashout Shop & pemasukan kerja lainnya"],
         ["Pemasukan", "Transfer Masuk", format_rupiah(report["transfer_in_rp"]), "TRANSFER_IN"],
         ["Pemasukan", "Cashback Diterima (Bruto)", format_rupiah(report["cashback_gross_rp"]), "Benefit tier pembelian/langganan"],
@@ -3588,7 +3602,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             with gr.Row():
                                 mut_search_input = gr.Textbox(
                                     label="Filter Keterangan, Tipe, atau Tanggal",
-                                    placeholder="Contoh: GAJI, DEPOSIT, PAYMENT, TRANSFER, SETTLEMENT, TERM_DEPOSIT...",
+                                    placeholder="Contoh: GAJI, PAYROLL_SALARY, DEPOSIT, PAYMENT, TRANSFER, SETTLEMENT, TERM_DEPOSIT...",
                                     scale=3,
                                     min_width=240,
                                 )
@@ -3875,7 +3889,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             auth_treasury_md = gr.Markdown("")
                             auth_treasury_search = gr.Textbox(
                                 label="Filter Keterangan, Tipe, atau Tanggal Mutasi Kas",
-                                placeholder="Contoh: PAJAK_LANGGANAN, MONTHLY_ADMIN_FEE, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE, TERM_DEPOSIT_OPEN, TERM_DEPOSIT_MATURE_PRINCIPAL, TERM_DEPOSIT_INTEREST, TERM_DEPOSIT_BREAK_EARLY, TERM_DEPOSIT_PENALTY...",
+                                placeholder="Contoh: PAJAK_LANGGANAN, PAYROLL_TAX, MONTHLY_ADMIN_FEE, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE, TERM_DEPOSIT_OPEN, TERM_DEPOSIT_MATURE_PRINCIPAL, TERM_DEPOSIT_INTEREST, TERM_DEPOSIT_BREAK_EARLY, TERM_DEPOSIT_PENALTY...",
                             )
                             treasury_empty_html = gr.HTML("")
                             auth_treasury_table = gr.Dataframe(
