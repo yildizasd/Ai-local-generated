@@ -30,6 +30,7 @@
 22. [Mode Testing / Debug Khusus Admin `/work/office` (Opsi B — Toggle UI)](#mode-testing--debug-khusus-admin-workoffice-opsi-b--toggle-ui)
 23. [Audit & Sinkronisasi Dokumentasi (2026-12-27, WIB)](#audit--sinkronisasi-dokumentasi--catatan-perubahan-terlewat-2026-12-27-wib)
 24. [Audit Regresi Lintas Portal (Batch 1 dan 2)](#audit-regresi-lintas-portal-batch-1-dan-2)
+25. [Redesign Panel Control Plane Access](#redesign-panel-control-plane-access)
 
 ---
 
@@ -773,3 +774,22 @@ Catatan penyelesaian kronologis fondasi portal, sistem tier, Personal Vault, har
 
 - `tests.test_system_edge_cases` lulus **24/24** dalam `31,722` detik dengan Python `3.10.6`. `AUTH_OUTPUT_COUNT = 71` juga diverifikasi.
 - Suite penuh `-B -m unittest discover -s tests` lulus **613/613** dalam `268,738` detik dengan `0` gagal dan `0` error. Run memakai Python `3.10.6` dan `GRADIO_ANALYTICS_ENABLED=False`. `config.OUTPUT_FOLDER` dialihkan ke direktori sementara untuk proses tes agar pemanggilan Vault dari tes lama juga memakai data terisolasi.
+
+### Redesign Panel Control Plane Access
+
+- `control_plane_web.py` merangkum status otoritas, jumlah permintaan tertunda, dan navigasi di header. Grid desktop membagi ruang sesi dan TTL dengan antrean sekitar 36% dan 64%. Antrean muncul sebelum panel sesi pada ponsel.
+- Antrean menyatukan permintaan bundle dan elevasi dari sembilan kategori. Permintaan elevasi yang menunggu tampil lebih dulu, lalu permintaan bundle, kemudian elevasi aktif. Pemilih antrean menampilkan satu permintaan pada satu waktu, dengan cakupan capability, referensi, peringatan dampak, dan aksi pada kartu yang sama. Katalog menampilkan sembilan kartu dengan filter modul dan otomatis membuka kartu berisi elevasi aktif atau menunggu.
+- Enam file tes Control Plane menyesuaikan selector dari kartu katalog ke form di antrean. Tes Celeste Coin juga memeriksa permintaan lintas `/app`, `/bank`, dan `/work` dalam satu halaman, urutan antrean, penghitung permintaan, serta status buka katalog.
+- Chrome headless pada fixture `1024×600` dan `375×667` memverifikasi tombol aksi terlihat tanpa scroll halaman untuk sembilan kategori dan permintaan Sovereign, tanpa overflow horizontal. Pemilih antrean, filter katalog, kondisi kosong, dan stepper TTL juga lolos.
+- `unittest` dengan Python `3.10.6` memverifikasi `test_control_plane_*.py` dan `test_vault_*.py` dengan data terisolasi di direktori sementara. **416/416 tes lulus dalam 115,023 detik**, termasuk validasi Origin dan CSRF serta alur persetujuan, penolakan, dan pencabutan.
+
+### Penyempurnaan UX Panel `/control-access/` (2026-12-28, WIB)
+
+- **Permintaan Tertunda** menampilkan kartu bundle dan elevasi langsung di `#approval-queue`. Setiap kartu memuat referensi, hitung mundur, progress bar, peringatan dampak, dan aksi per permintaan. Antrean memakai scroll internal saat berisi lebih dari tiga kartu. Kontrol cabut elevasi aktif berada di `#active-elevations` pada panel sesi.
+- **Katalog Elevasi** menampilkan status dan penghitung pada filter **Semua**, `/app`, `/bank`, dan `/work`. Tautan **Lihat di Antrean** menggulir ke kartu yang sesuai, memindahkan fokus, dan menyorotnya singkat. Untuk kategori kosong, **Detail dampak** dapat dibuka dari katalog.
+- Tombol pada kartu dinonaktifkan selama keputusan diproses. Keberhasilan menampilkan toast dengan referensi pendek dan memudarkan serta menyusutkan kartu selama 250 ms. Pengaman klik menahan aktivasi di posisi penunjuk sebelumnya saat kartu berikutnya bergeser. Panel menghormati preferensi pengurangan gerak.
+- **Perbarui** dan polling 30 detik saat tab terlihat mengambil snapshot melalui rute panel yang sama. Refresh mempertahankan posisi antrean dan menunggu keputusan yang sedang berjalan. CSP panel mengizinkan koneksi same-origin untuk alur ini.
+- Enam file tes Control Plane menyesuaikan pemeriksaan CSP untuk refresh same-origin. Tes Work Coin dan Work Shop juga menyesuaikan selector kartu. Pemeriksaan POST, Origin, CSRF, persetujuan, penolakan, dan pencabutan tetap mencakup kontrak yang sama.
+- Chrome headless pada fixture lokal `1440×900` dan `375×667` memverifikasi tata letak tanpa overflow horizontal, filter, scroll dan fokus dari katalog, posisi antrean saat refresh manual dan otomatis, penguncian tombol saat tindakan diproses, toast, transisi, serta blokir klik berulang pada koordinat yang sama. Tidak ada error JavaScript.
+- `unittest` dengan Python `3.10.6` menjalankan `test_control_plane_*.py` dan `test_vault_*.py` dengan data terisolasi di direktori sementara. **416/416 tes lulus** dalam 178,961 detik.
+- Suite audit lintas portal `test_system_edge_cases.py` lulus **24/24** pada Python `3.10.6` dalam 38,495 detik, termasuk pemeriksaan `AUTH_OUTPUT_COUNT == 71`.
