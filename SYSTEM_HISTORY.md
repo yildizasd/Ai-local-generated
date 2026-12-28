@@ -32,6 +32,7 @@
 24. [Audit Regresi Lintas Portal (Batch 1 dan 2)](#audit-regresi-lintas-portal-batch-1-dan-2)
 25. [Redesign Panel Control Plane Access](#redesign-panel-control-plane-access)
 26. [Lima Tema Panel Control Plane Access](#lima-tema-panel-control-plane-access)
+27. [Tahap 3D-1 — Delapan Mode Tema Dashboard Control Plane](#tahap-3d-1--delapan-mode-tema-dashboard-control-plane)
 
 ---
 
@@ -1097,3 +1098,19 @@ Verifikasi dengan Python 3.10.6, `-B`, dan `GRADIO_ANALYTICS_ENABLED=False` meng
 - **Zona terlarang utuh**: `/control-access/`, `control_plane_web.py`, `ui_theme.py`, `vault.py`, `main.py`, `bank_portal.py`, `ui.py`, file backend/ekonomi, dan `D:\CelesteImperia\data\` tidak diubah.
 - **Verifikasi (Python 3.10.6 `-B`, `GRADIO_ANALYTICS_ENABLED="False"`, `PYTHONPATH="tests"`, direktori data sementara)**:
   - `tests.test_work_v2`, `tests.test_work_portal_v2`, `tests.test_stage5b_work_coin_pool`, `tests.test_stage5d2_work_pool_ui`, `tests.test_stage5d1_bank_cb_ui`, `tests.test_main_entrypoint`, `tests.test_bank_deposit_simulation_analytics`, `tests.test_bank_term_deposits`, `tests.test_bank_term_deposit_integration`, `tests.test_bank_term_deposit_ui`: **`Ran 101 tests in 57.614s` (`OK`)**.
+
+### Tahap 3D-1 — Delapan Mode Tema Dashboard Control Plane
+
+Dashboard `/control/` kini memiliki pemilih tema di toolbar. Sistem mengikuti preferensi perangkat. Terang dan Gelap memakai palet Tahap 3B. Lima tema bergaya memakai skema gelap.
+
+- **Modern** memakai panel navy beraksen biru es dan emerald dengan sudut membulat.
+- **Old** memakai tekstur arsip hangat, tipografi serif dan mesin tik, bingkai ganda, serta tombol letterpress.
+- **Cyberpunk** memakai grafit, garis kisi tipis, aksen sian dan amber, serta sudut tajam.
+- **Steampunk** memakai besi tempa, aksen tembaga, kuningan, dan patina, serta rivet CSS.
+- **Solarpunk** memakai kaca zamrud, pola geometris tipis, serta aksen emas matahari dan teal.
+
+`celeste_control_theme` menyimpan pilihan lokal. Skrip di `<head>` menerapkannya sebelum paint dan kembali ke Sistem jika penyimpanan kosong, nilainya tidak valid, atau gagal dibaca. Toolbar beralih ke satu kolom pada lebar 900 px ke bawah.
+
+Palet dashboard membedakan lajur `/bank` dan `/work`, mempertahankan angka tabular dan penanda risiko, serta mengikuti preferensi pengurangan gerak. CSS menggunakan gradien dan font sistem. CSP memakai hash SHA-256 dari blok inline yang dirender dengan `connect-src 'self'` dan `img-src 'self'`. Tes memeriksa hash dan isolasi respons 403 pada `/control/` serta `/control-access/`.
+
+Sebanyak **152 tes lulus** pada Python 3.10.6 dengan `-B`, `GRADIO_ANALYTICS_ENABLED=False`, dan direktori data sementara. Fixture Node.js lulus untuk pilihan kedelapan mode, pemulihan tema sebelum paint, nilai kosong atau tidak valid, dan kegagalan `localStorage`. Dari 53 entri yang diperiksa di `D:\CelesteImperia\data\`, satu-satunya perbedaan metadata adalah waktu akses direktori induk setelah pemeriksaan direktori.
