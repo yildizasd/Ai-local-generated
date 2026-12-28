@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 
 let focused;
@@ -67,11 +68,18 @@ const interestShortcut = {...element(), dataset: {cbInterestPeriod: '2026-01'}};
 interestShortcut.closest = (selector) => selector === '[data-cb-interest-period]' ? interestShortcut : null;
 const dialog = element({form: element()});
 const forbidden = () => assert.fail('Shortcut triggered a click, submission or network request');
-const scriptSource = fs.readFileSync(0, 'utf8');
+const source = process.argv.includes('--stdin') ? null : fs.readFileSync(
+    path.join(__dirname, '..', 'control_plane_web.py'), 'utf8',
+).replace(/\r\n/g, '\n');
+const [themeInit, scriptSource] = source === null ? JSON.parse(fs.readFileSync(0, 'utf8')) :
+    ['_DASHBOARD_THEME_INIT_SCRIPT', '_DASHBOARD_SCRIPT'].map((name) =>
+        source.match(new RegExp('^' + name + ' = """([\\s\\S]*?)^"""', 'm'))[1],
+    );
 
 function createRoot() {
     const attrs = new Map();
     return {
+        style: {colorScheme: ''},
         setAttribute(name, value) { attrs.set(name, String(value)); },
         removeAttribute(name) { attrs.delete(name); },
         getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
@@ -93,30 +101,15 @@ function createStorage(initial = {}, fail = false) {
     };
 }
 
-function makeThemeControls() {
-    const buttons = ['system', 'light', 'dark'].map((mode) => {
-        const btn = {
-            ...element(),
-            dataset: {themeOption: mode},
-            getAttribute(name) { return this[name]; },
-        };
-        btn.closest = (selector) => selector === '#control-theme-toggle [data-theme-option]' ? btn : null;
-        return btn;
-    });
-    const toggle = element({'[data-theme-option]': buttons});
-    return {toggle, buttons};
-}
-
-function makeDashboardEnv(storage) {
-    const theme = makeThemeControls();
-    const root = createRoot();
+function makeDashboardEnv(storage, root = createRoot()) {
+    const theme = element();
     const dash = element({
         '#control-tabs': element({'[role="tab"]': tabs}),
         '#cb-history-audit': audit,
         '#shortcut-help': help,
         '#cb-run-interest-form': interestForm,
         '#cb-run-interest-form input[name="target_period_ym"]': interestPeriod,
-        '#control-theme-toggle': theme.toggle,
+        '#control-theme-select': theme,
         get '#shortcut-help[open]'() { return help.open ? help : null; },
     });
     const doc = element({
@@ -124,9 +117,7 @@ function makeDashboardEnv(storage) {
     });
     doc.documentElement = root;
     doc.getElementById = (id) => panels[id];
-    for (const target of [theme.toggle, ...theme.buttons]) {
-        target.click = target.submit = target.requestSubmit = forbidden;
-    }
+    theme.click = theme.submit = theme.requestSubmit = forbidden;
     vm.runInNewContext(scriptSource, {
         document: doc, localStorage: storage, fetch: forbidden, setInterval() {}, performance,
     });
@@ -140,49 +131,47 @@ for (const target of [...tabs, dashboard, dialog, search, kind, reset, document,
     target.click = target.submit = target.requestSubmit = forbidden;
 }
 
-const pressedStates = (buttons) => buttons.map((btn) => btn['aria-pressed']);
-assert.equal(root.getAttribute('data-theme'), null);
-assert.deepEqual(pressedStates(theme.buttons), ['true', 'false', 'false']);
+const visualThemes = ['modern', 'old', 'cyberpunk', 'steampunk', 'solarpunk'];
+const modes = ['light', 'dark', ...visualThemes, 'system'];
+const key = 'celeste_control_theme';
+function assertRootTheme(root, mode) {
+    assert.equal(root.getAttribute('data-theme'), mode === 'system' ? null : mode);
+    assert.equal(root.style.colorScheme, visualThemes.includes(mode) ? 'dark' : '');
+}
+function assertThemeBoot(storage, expected) {
+    const snapshot = storage.snapshot();
+    const bootRoot = createRoot();
+    vm.runInNewContext(themeInit, {document: {documentElement: bootRoot}, localStorage: storage});
+    assertRootTheme(bootRoot, expected);
+    const boot = makeDashboardEnv(storage, bootRoot);
+    assertRootTheme(boot.root, expected);
+    assert.equal(boot.theme.value, expected);
+    assert.deepEqual(storage.snapshot(), snapshot);
+    return boot;
+}
 
-dashboard.dispatch('click', theme.buttons[1]);
-assert.equal(root.getAttribute('data-theme'), 'light');
-assert.equal(themeStorage.getItem('celeste_control_theme'), 'light');
-assert.deepEqual(pressedStates(theme.buttons), ['false', 'true', 'false']);
+assertRootTheme(root, 'system');
+assert.equal(theme.value, 'system');
+for (const mode of modes) {
+    theme.value = mode;
+    theme.dispatch('change', theme);
+    assertRootTheme(root, mode);
+    assert.equal(themeStorage.getItem(key), mode);
+    assertThemeBoot(createStorage({[key]: mode}), mode);
+}
 
-dashboard.dispatch('click', theme.buttons[2]);
-assert.equal(root.getAttribute('data-theme'), 'dark');
-assert.equal(themeStorage.getItem('celeste_control_theme'), 'dark');
-assert.deepEqual(pressedStates(theme.buttons), ['false', 'false', 'true']);
-
-dashboard.dispatch('click', theme.buttons[0]);
-assert.equal(root.getAttribute('data-theme'), null);
-assert.equal(themeStorage.getItem('celeste_control_theme'), 'system');
-assert.deepEqual(pressedStates(theme.buttons), ['true', 'false', 'false']);
-
-const darkBoot = makeDashboardEnv(createStorage({celeste_control_theme: 'dark'}));
-assert.equal(darkBoot.root.getAttribute('data-theme'), 'dark');
-assert.deepEqual(pressedStates(darkBoot.theme.buttons), ['false', 'false', 'true']);
-
-const lightBoot = makeDashboardEnv(createStorage({celeste_control_theme: 'light'}));
-assert.equal(lightBoot.root.getAttribute('data-theme'), 'light');
-assert.deepEqual(pressedStates(lightBoot.theme.buttons), ['false', 'true', 'false']);
-
-const invalidBoot = makeDashboardEnv(createStorage({celeste_control_theme: 'sepia'}));
-assert.equal(invalidBoot.root.getAttribute('data-theme'), null);
-assert.deepEqual(pressedStates(invalidBoot.theme.buttons), ['true', 'false', 'false']);
-
-const blockedBoot = makeDashboardEnv(createStorage({}, true));
-assert.equal(blockedBoot.root.getAttribute('data-theme'), null);
-assert.deepEqual(pressedStates(blockedBoot.theme.buttons), ['true', 'false', 'false']);
-blockedBoot.dashboard.dispatch('click', blockedBoot.theme.buttons[2]);
-assert.equal(blockedBoot.root.getAttribute('data-theme'), 'dark');
-assert.deepEqual(pressedStates(blockedBoot.theme.buttons), ['false', 'false', 'true']);
-blockedBoot.dashboard.dispatch('click', blockedBoot.theme.buttons[1]);
-assert.equal(blockedBoot.root.getAttribute('data-theme'), 'light');
-assert.deepEqual(pressedStates(blockedBoot.theme.buttons), ['false', 'true', 'false']);
-blockedBoot.dashboard.dispatch('click', blockedBoot.theme.buttons[0]);
-assert.equal(blockedBoot.root.getAttribute('data-theme'), null);
-assert.deepEqual(pressedStates(blockedBoot.theme.buttons), ['true', 'false', 'false']);
+for (const stored of [{}, {[key]: ''}, {[key]: 'sepia'}, {control_access_theme: 'steampunk'}]) {
+    assertThemeBoot(createStorage(stored), 'system');
+}
+const blockedStorage = createStorage({[key]: 'cyberpunk'}, true);
+const blockedBoot = assertThemeBoot(blockedStorage, 'system');
+for (const mode of ['solarpunk', 'light', 'system']) {
+    blockedBoot.theme.value = mode;
+    blockedBoot.theme.dispatch('change', blockedBoot.theme);
+    assertRootTheme(blockedBoot.root, mode);
+    assert.equal(blockedBoot.theme.value, mode);
+    assert.deepEqual(blockedStorage.snapshot(), {[key]: 'cyberpunk'});
+}
 
 // Restore active tabs/panels to a clean state for keyboard & filter checks.
 summary.hidden = false;

@@ -134,7 +134,8 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
                 ])
             self.assertNotIn("'unsafe-inline'", re.search(r"(?:^|; )style-src ([^;]+)", csp)[1])
             self.assertNotIn("'unsafe-inline'", re.search(r"(?:^|; )script-src ([^;]+)", csp)[1])
-            self.assertIn("connect-src 'self'", csp)
+            self.assertIn("connect-src 'self'", csp.split("; "))
+            self.assertIn("img-src 'self'", csp.split("; "))
 
     def test_panel_is_read_only_when_central_bank_file_missing(self):
         page = self.browser.get(web.CONTROL_PATH)
@@ -231,10 +232,11 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         self.assertFalse(self.cb_lock.exists())
 
     @unittest.skipUnless(which("node"), "Node.js is needed to run the dashboard script tests")
-    def test_audit_filter_navigation_and_interest_shortcuts_in_javascript(self):
+    def test_themes_audit_filter_navigation_and_interest_shortcuts_in_javascript(self):
         fixture = Path(__file__).with_name("control_dashboard_interactions.js")
         result = subprocess.run(
-            ["node", str(fixture)], input=web._DASHBOARD_SCRIPT, encoding="utf-8",
+            ["node", str(fixture), "--stdin"],
+            input=json.dumps([web._DASHBOARD_THEME_INIT_SCRIPT, web._DASHBOARD_SCRIPT]), encoding="utf-8",
             capture_output=True, timeout=15,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -621,22 +623,22 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
                 self.assertIn(f'data-theme="{theme}"', web._VAULT_PANEL_STYLE)
         self.assertIn("data-theme", web._VAULT_PANEL_STYLE)
 
-    def test_dashboard_theme_toggle_markup_csp_init_script_and_isolation(self):
+    def test_dashboard_theme_selector_markup_csp_init_script_and_isolation(self):
         page = self.browser.get(web.CONTROL_PATH)
         self.assertEqual(page.status_code, 200)
         self.assert_csp_and_headers(page, is_document=True)
         head_html = page.text.split("</head>", 1)[0]
         self.assertIn(f"<script>{web._DASHBOARD_THEME_INIT_SCRIPT}</script>", head_html)
-        for marker in (
-            'id="control-theme-toggle"',
-            'role="group"',
-            'aria-label="Pilih tema tampilan"',
-            '<button type="button" data-theme-option="system" aria-pressed="true">Sistem</button>',
-            '<button type="button" data-theme-option="light" aria-pressed="false">Terang</button>',
-            '<button type="button" data-theme-option="dark" aria-pressed="false">Gelap</button>',
-            "celeste_control_theme",
-        ):
-            self.assertIn(marker, page.text)
+        toolbar = page.text.split('<div class="dashboard-toolbar">', 1)[1]
+        selector = re.match(r'<select id="control-theme-select" aria-label="Pilih tema tampilan">(.*?)</select>', toolbar)
+        self.assertIsNotNone(selector)
+        self.assertEqual(re.findall(r'<option value="([^"]+)">([^<]+)</option>', selector[1]), [
+            ("system", "Sistem"), ("light", "Terang"), ("dark", "Gelap"),
+            ("modern", "Modern"), ("old", "Old"), ("cyberpunk", "Cyberpunk"),
+            ("steampunk", "Steampunk"), ("solarpunk", "Solarpunk"),
+        ])
+        self.assertLess(head_html.index("<script>"), head_html.index("<style>"))
+        self.assertNotIn("data:image/svg+xml", page.text.lower())
 
         # Verify existing palette tokens and strict dashboard scoping.
         for token in (
@@ -644,11 +646,25 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
             "--page: #101827", "--card: #1a2538", "--ink: #edf3fc", "--accent: #b0caff",
             ':root[data-theme="light"]:has(.dashboard)',
             ':root[data-theme="dark"]:has(.dashboard)',
-            ':root:not([data-theme="light"])',
+            ':root:is(:not([data-theme]), [data-theme="dark"])',
             "color-scheme: light;",
             "color-scheme: dark;",
         ):
             self.assertIn(token, web._DASHBOARD_STYLE)
+        for theme, tokens in {
+            "modern": ("#090e1a", "#131d31", "#60a5fa", "--control-radius: 8px"),
+            "old": ("repeating-linear-gradient", "3px double", '"Palatino Linotype"', '"Courier New"'),
+            "cyberpunk": ("#04070d", "#22d3ee", '"Cascadia Mono"', "--control-radius: 0px"),
+            "steampunk": ("#1b1c1d", "#d96f32", '"Bahnschrift"', "--panel-edge: 2px solid"),
+            "solarpunk": ("#071713", "rgba(20,52,42,0.78)", "rgba(255,238,178,0.35)"),
+        }.items():
+            with self.subTest(theme=theme):
+                palette = re.search(rf':root\[data-theme="{theme}"\] body:has\(\.dashboard\) \{{([^}}]+)\}}',
+                                    web._DASHBOARD_STYLE)[1]
+                for token in (*tokens, "--bank:", "--work:", "--warning:", "--danger:"):
+                    self.assertIn(token, palette)
+        self.assertIn("font-variant-numeric: tabular-nums", web._DASHBOARD_STYLE)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", web._DASHBOARD_STYLE)
         self.assertNotIn("control_access_theme", web._DASHBOARD_STYLE)
         self.assertNotIn("control_access_theme", web._DASHBOARD_SCRIPT)
         self.assertNotIn("control_access_theme", web._DASHBOARD_THEME_INIT_SCRIPT)
@@ -662,7 +678,9 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
             self.set_session(self.token)
         self.assertEqual(restricted.status_code, 403)
         self.assertEqual(restricted.headers["content-security-policy"], web._HEADERS["Content-Security-Policy"])
-        for leak in ("celeste_control_theme", "control-theme-toggle", web._DASHBOARD_THEME_INIT_SCRIPT):
+        dashboard_only = ("celeste_control_theme", "control-theme-select", web._DASHBOARD_STYLE,
+                          web._DASHBOARD_THEME_INIT_SCRIPT, web._DASHBOARD_SCRIPT)
+        for leak in dashboard_only:
             self.assertNotIn(leak, restricted.text)
 
         # /control-access/ 403 path must stay isolated with base _HEADERS CSP.
@@ -673,42 +691,8 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
             denied_panel = vault_client.get(web.PANEL_PATH)
         self.assertEqual(denied_panel.status_code, 403)
         self.assertEqual(denied_panel.headers["content-security-policy"], web._HEADERS["Content-Security-Policy"])
-        for leak in ("celeste_control_theme", "control-theme-toggle", web._DASHBOARD_THEME_INIT_SCRIPT):
+        for leak in dashboard_only:
             self.assertNotIn(leak, denied_panel.text)
-
-        if which("node"):
-            check = subprocess.run(
-                [
-                    "node", "-e",
-                    """
-                    const assert = require('node:assert/strict');
-                    const fs = require('node:fs');
-                    const vm = require('node:vm');
-                    const init = fs.readFileSync(0, 'utf8');
-                    function run(saved, fail = false) {
-                      const attrs = new Map();
-                      const doc = { documentElement: {
-                        setAttribute: (k, v) => attrs.set(k, String(v)),
-                        removeAttribute: (k) => attrs.delete(k),
-                      }};
-                      const storage = { getItem: () => { if (fail) throw new Error('blocked'); return saved; } };
-                      vm.runInNewContext(init, { document: doc, localStorage: storage });
-                      return attrs.has('data-theme') ? attrs.get('data-theme') : null;
-                    }
-                    assert.equal(run('light'), 'light');
-                    assert.equal(run('dark'), 'dark');
-                    assert.equal(run('system'), null);
-                    assert.equal(run('invalid'), null);
-                    assert.equal(run(null), null);
-                    assert.equal(run('dark', true), null);
-                    """,
-                ],
-                input=web._DASHBOARD_THEME_INIT_SCRIPT,
-                encoding="utf-8",
-                capture_output=True,
-                timeout=15,
-            )
-            self.assertEqual(check.returncode, 0, check.stderr)
 
 
 if __name__ == "__main__":
