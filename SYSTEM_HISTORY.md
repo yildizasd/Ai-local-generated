@@ -1017,3 +1017,26 @@ Chrome headless pada fixture lokal dengan viewport 1440 dan 375 piksel memverifi
   - `tests.test_stage5d2_work_pool_ui -v`: **`Ran 7 tests in 12.534s` (`OK`)**.
   - `discover -s tests -p "test_work_portal_v2.py" -v`: **`Ran 16 tests in 26.594s` (`OK`)**.
   - Total: **23/23 lulus, 0 gagal**.
+
+### Penyempurnaan Panel Bank Sentral di `/control/` (2026-12-28, WIB)
+
+- Kedua buku memakai label **Total Pinjaman Bank Sentral**. Kartu `/work` menampilkan **Penyesuaian Manual /work** dengan tanda plus atau minus dan **Total Modal Masuk Pool** yang menjumlahkan pinjaman Coin dan penyesuaian manual bersih. Pembacaan pool memakai snapshot tervalidasi tanpa mengambil lock dan memakai nilai nol saat file pool belum ada.
+- Tombol likuiditas memakai biru untuk `/bank` dan amber untuk `/work`. Kurs, bunga, dan rekonsiliasi memakai warna slate, dengan penanda amber saat ada transaksi tertunda. Ringkasan tetap menampilkan empat KPI, satu badge keseimbangan, dan rincian ? beserta satuan saat ada selisih.
+- Keempat tab riwayat menampilkan jumlah baris termasuk nol dan dapat dipilih memakai tombol panah, Home, atau End. Dashboard menghitung hash CSP dari kedua blok CSS dan blok JavaScript yang dikirim.
+- Verifikasi dengan Python 3.10.6, `-B`, dan `GRADIO_ANALYTICS_ENABLED=False` menghasilkan **7 tes UI (0.747s), 5 tes entrypoint (1.271s), dan 113 tes regresi (27.758s)**, seluruhnya `OK`. Suite Control Plane memakai direktori data sementara karena fixture Vault membuka file lock. Perbandingan nama, ukuran, mtime, dan SHA-256 memastikan 51 jalur di `D:\CelesteImperia\data\` tetap identik.
+- Verifikasi tambahan mencocokkan hash CSP dengan isi respons dan memeriksa perpindahan serta fokus tab di Node. Sandbox menolak peluncuran Chrome headless sehingga tampilan responsif belum diperiksa di browser.
+
+### Pembersihan diagnostic dropdown akun dan autentikasi (2026-12-28, WIB)
+
+- Hapus impor `Dependency` yang tidak dipakai di `account_dropdown.pyi` dan gunakan deklarasi bertipe untuk `account_choices_update`. Bagian kelas mengikuti keluaran Gradio. Impor runtime terverifikasi mempertahankan isi stub.
+- Pyright 1.1.414 mode standard dengan pemeriksaan impor tak terpakai melaporkan 0 error dan 0 warning. Pyflakes dan kompilasi sintaks lulus untuk stub, implementasi dropdown, dan `auth.py`.
+- Python 3.10.6 dengan `-B` dan `GRADIO_ANALYTICS_ENABLED=False` meluluskan 26 tes dropdown dan akses App (4.611s), 22 tes edge case (14.320s), serta 5 tes entrypoint (0.981s), termasuk cold import. Tes dropdown memakai pramuat modul Kantor dengan direktori data sementara agar fixture Vault dapat berjalan.
+- Pemeriksaan sebelum dan sesudah mencocokkan 53 jalur runtime, termasuk ukuran, mtime, dan SHA-256 untuk 52 file. `AUTH_OUTPUT_COUNT = 71` terverifikasi.
+
+### Filter audit, statistik sesi, dan pintasan Control Plane (2026-12-28, WIB)
+
+- Tab **Kontrol Sistem → Bank Sentral → Log Audit** menyediakan pencarian teks dan filter jenis aksi, jumlah hasil, serta tombol reset. Filter bertahan saat ringkasan dimuat ulang. Opsi dan isi tabel memakai `html.escape(..., quote=True)`, dan JavaScript memfilter baris yang sudah dirender.
+- Strip sesi menampilkan jumlah elevasi yang menunggu persetujuan. Untuk Sovereign, strip juga menampilkan aksi Bank Sentral pada tanggal WIB dari seluruh log audit tersimpan, total transaksi yang tercatat dalam jurnal Bank Sentral, dan jumlah transaksi tertunda. Jika `central_bank.json` belum ada, ketiga angka Bank Sentral bernilai nol. Jalur baca saat file Bank Sentral atau pool belum ada tidak membuat JSON maupun lock.
+- `Alt+1` hingga nomor tab terakhir memindahkan tab menurut urutan tampilan. `/` memfokuskan pencarian saat Log Audit terbuka. `Esc` mereset filter dari kolom pencarian atau menutup bantuan pintasan. Navigasi melalui pintasan dinonaktifkan saat fokus ada di elemen yang dapat diedit atau saat dialog konfirmasi terbuka. Pintasan tidak mengirim formulir.
+- Python 3.10.6 dengan `-B` dan `GRADIO_ANALYTICS_ENABLED=False` meluluskan 10 tes UI Bank Sentral (0,950 detik), 5 tes entrypoint termasuk cold import (1,514 detik), dan 113 tes regresi Control Plane (25,912 detik). Tes memeriksa hash CSP untuk kedua blok CSS dan JavaScript, escaping data audit, pergantian tanggal WIB, jalur baca saat file belum ada, serta interaksi filter dan pintasan di Node.js. Suite UI dan regresi memakai direktori data sementara.
+- Perbandingan nama, ukuran, mtime, dan SHA-256 mencocokkan 52 file di `D:\CelesteImperia\data\` sebelum dan sesudah pengujian.
