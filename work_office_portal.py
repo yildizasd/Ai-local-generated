@@ -255,12 +255,14 @@ def _build_user_state(worker_id: str) -> Dict[str, Any]:
         (
             sh for sh in shifts
             if sh.get("shift_date_wib") == today_wib
+            and sh.get("debug_reset_released") is not True
             and sh.get("status") == wos.SHIFT_STATUS_IN_PROGRESS
         ),
         None,
     )
     today_shift_completed = any(
         sh.get("shift_date_wib") == today_wib
+        and sh.get("debug_reset_released") is not True
         and sh.get("status") == wos.SHIFT_STATUS_COMPLETED
         for sh in shifts
     )
@@ -366,6 +368,47 @@ def _build_admin_state(actor: str) -> Dict[str, Any]:
     shifts = _list_sanitized_shifts()
     freeze_open, freeze_message = work_office_freeze_status()
 
+    today_shifts_by_worker: Dict[str, List[Mapping[str, Any]]] = {}
+    for sh in shifts:
+        if sh.get("shift_date_wib") != today_wib or sh.get("debug_reset_released") is True:
+            continue
+        swid = str(sh.get("worker_id") or "")
+        if swid:
+            today_shifts_by_worker.setdefault(swid, []).append(sh)
+
+    worker_summaries: Dict[str, Dict[str, Any]] = {}
+    for emp in employees:
+        wid = str(emp.get("worker_id") or "")
+        w_today = today_shifts_by_worker.get(wid, [])
+        in_prog = next((sh for sh in w_today if sh.get("status") == wos.SHIFT_STATUS_IN_PROGRESS), None)
+        comp = next((sh for sh in w_today if sh.get("status") == wos.SHIFT_STATUS_COMPLETED), None)
+        if in_prog is not None:
+            has_shift_today = True
+            today_status = wos.SHIFT_STATUS_IN_PROGRESS
+            today_payout = None
+        elif comp is not None:
+            has_shift_today = True
+            today_status = wos.SHIFT_STATUS_COMPLETED
+            pe = comp.get("payroll_estimate")
+            today_payout = pe.get("payout_status") if isinstance(pe, Mapping) else None
+        else:
+            has_shift_today = False
+            today_status = "NONE"
+            today_payout = None
+
+        emp["has_shift_today_wib"] = has_shift_today
+        emp["today_shift_status"] = today_status
+        emp["today_shift_payout_status"] = today_payout
+        worker_summaries[wid] = {
+            "status": emp.get("status"),
+            "tier": emp.get("tier_id") or emp.get("applied_tier_id"),
+            "completed_shifts": int(emp.get("total_shifts_completed", 0)),
+            "promotion_status": emp.get("promotion_status") or wos.PROMOTION_STATUS_NONE,
+            "has_shift_today_wib": has_shift_today,
+            "today_shift_status": today_status,
+            "today_shift_payout_status": today_payout,
+        }
+
     return _strip_secret_keys({
         "mode": "admin",
         "actor": actor,
@@ -376,6 +419,7 @@ def _build_admin_state(actor: str) -> Dict[str, Any]:
         "pending_applicants": pending,
         "pending_promotions": pending_promotions,
         "employees": employees,
+        "worker_summaries": worker_summaries,
         "shifts": shifts,
         "freeze_open": freeze_open,
         "freeze_message": freeze_message,
@@ -529,12 +573,108 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .rv-target { background: rgba(16, 185, 129, 0.22); border-color: rgba(52, 211, 153, 0.65); color: #d1fae5; }
 .rv-anomaly { background: rgba(239, 68, 68, 0.22); border-color: rgba(248, 113, 113, 0.65); color: #fee2e2; }
 .rv-done { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+/* Panel Testing (Debug Mode) */
+.dbg-card {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: linear-gradient(180deg, rgba(24, 31, 48, 0.96), rgba(17, 26, 46, 0.96));
+}
+.dbg-header {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px;
+}
+.dbg-note {
+  margin: 6px 0 0; font-size: 0.8rem; color: var(--muted); line-height: 1.4;
+}
+.dbg-note code { color: #cbd5e1; }
+.dbg-feedback { margin-top: 10px; }
+.dbg-feedback .notice { margin-bottom: 0; font-size: 0.82rem; padding: 9px 12px; }
+.dbg-step {
+  border-top: 1px solid var(--border); margin-top: 14px; padding-top: 14px;
+}
+.dbg-step-title {
+  margin: 0 0 10px; font-size: 0.72rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+}
+.dbg-target-row {
+  display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 10px;
+}
+.dbg-summary-strip {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  padding: 9px 12px; border-radius: 10px; background: #0d1526;
+  border: 1px solid var(--border); margin-top: 10px; font-size: 0.8rem;
+}
+.dbg-stat {
+  display: inline-flex; align-items: center; gap: 6px; color: var(--text);
+}
+.dbg-stat-lbl { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.dbg-quick-grid {
+  display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.35fr); gap: 12px;
+}
+.dbg-subcard {
+  background: var(--panel-soft); border: 1px solid var(--border);
+  border-radius: 11px; padding: 12px 14px;
+}
+.dbg-subcard-title {
+  margin: 0 0 8px; font-size: 0.84rem; font-weight: 700; color: #f1f5f9;
+}
+.dbg-subcard-desc {
+  margin: 0 0 10px; font-size: 0.76rem; color: var(--muted); line-height: 1.4;
+}
+.dbg-stack-actions {
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+}
+.dbg-btn-sm { padding: 6px 11px; font-size: 0.78rem; }
+.dbg-preset-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+}
+.dbg-preset-btn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  text-align: left; padding: 9px 11px; border-radius: 9px;
+  border: 1px solid var(--border); background: #0f182c; color: var(--text);
+  cursor: pointer; transition: 0.15s ease; width: 100%;
+}
+.dbg-preset-btn:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.07); }
+.dbg-preset-title { font-size: 0.83rem; font-weight: 700; color: #f8fafc; }
+.dbg-preset-sub { font-size: 0.72rem; color: var(--muted); line-height: 1.3; }
+.dbg-advanced-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start;
+}
+.dbg-inline-form {
+  display: flex; gap: 8px; align-items: stretch;
+}
+.dbg-inline-form select { flex: 1; min-width: 0; }
+.dbg-inline-form .btn { flex-shrink: 0; }
+.dbg-details > summary {
+  cursor: pointer; font-size: 0.84rem; font-weight: 700; color: #f1f5f9;
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+  user-select: none;
+}
+.dbg-details > summary::-webkit-details-marker { display: none; }
+.dbg-details > summary::after {
+  content: "+"; font-size: 1rem; color: var(--muted); line-height: 1;
+}
+.dbg-details[open] > summary::after { content: "−"; }
+.dbg-details[open] > summary { margin-bottom: 10px; }
+.dbg-custom-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px;
+}
+.dbg-checks {
+  display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between;
+}
+.dbg-check-label {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text); cursor: pointer;
+}
+@media (max-width: 768px) {
+  .dbg-quick-grid, .dbg-advanced-grid { grid-template-columns: 1fr; }
+}
 @media (max-width: 640px) {
   .wrap { padding: 12px 10px 36px; }
   .topbar { padding: 12px; }
   .card { padding: 14px; }
   .vd-cell { min-height: 64px; padding: 6px; }
   .rv-cell { min-height: 48px; font-size: 0.82rem; }
+  .dbg-target-row, .dbg-preset-grid, .dbg-custom-grid { grid-template-columns: 1fr; }
+  .dbg-inline-form { flex-direction: column; }
 }
 #toast { margin-bottom: 12px; }
 """
@@ -1498,100 +1638,289 @@ _OFFICE_DEBUG_TOGGLE_JS = r"""
 
 _OFFICE_DEBUG_ADMIN_JS = r"""
 (() => {
+  let selectedWorker = "";
+  let customWorker = "";
+  let customFormOpen = false;
+  let lastFeedback = null;
+  let selectedForceKey = "advanced_quiz";
+
   window.__mountOfficeDebugPanel = (s, ctx) => {
     const slot = document.getElementById("admin-debug-slot");
     if (!slot) return;
     const { api, esc, showToast, render } = ctx;
-    const empOpts = (s.employees || []).map((e) =>
-      `<option value="${esc(e.worker_id)}">${esc(e.worker_id)} (${esc(e.status)} / ${esc(e.tier_id || e.applied_tier_id)})</option>`
-    ).join("");
+    const employees = s.employees || [];
+    const summaries = s.worker_summaries || {};
+
+    if (selectedWorker && !employees.some((e) => e.worker_id === selectedWorker)) {
+      selectedWorker = "";
+    }
+
+    const empOpts = employees.map((e) => {
+      const wid = String(e.worker_id || "");
+      const sel = wid === selectedWorker ? " selected" : "";
+      return `<option value="${esc(wid)}"${sel}>${esc(wid)} (${esc(e.status)} / ${esc(e.tier_id || e.applied_tier_id)})</option>`;
+    }).join("");
     const tiers = ["junior_1", "junior_2", "junior_3", "senior_1", "senior_2", "senior_3"];
     const tierOpts = tiers.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
 
+    const badgeFor = (st) => {
+      const v = String(st || "");
+      if (v === "PERMANENT" || v === "PAID" || v === "ELIGIBLE") return `<span class="badge badge-ok">${esc(v)}</span>`;
+      if (v === "PROBATION" || v === "PENDING_HRD" || v === "IN_PROGRESS" || v === "PENDING_HRD_APPROVAL") {
+        return `<span class="badge badge-warn">${esc(v)}</span>`;
+      }
+      if (v === "EXAM_IN_PROGRESS" || v === "DEBUG_SKIPPED") return `<span class="badge badge-info">${esc(v)}</span>`;
+      if (v === "TEST_FAILED" || v === "TERMINATED" || v === "RESIGNED" || v === "COOLDOWN") {
+        return `<span class="badge badge-bad">${esc(v)}</span>`;
+      }
+      return `<span class="badge">${esc(v || "NONE")}</span>`;
+    };
+
+    const renderSummaryStrip = (wid) => {
+      if (!wid) {
+        return `<span style="color:var(--muted);">Pilih atau ketik <code>worker_id</code> untuk melihat ringkasan status live.</span>`;
+      }
+      const sum = summaries[wid];
+      if (!sum) {
+        return `<span style="color:var(--muted);">Target baru: <strong>${esc(wid)}</strong> (belum terdaftar di <code>work_office.json</code> — akan dibuat saat preset/custom state diterapkan).</span>`;
+      }
+      let todayHtml = `<span class="badge">Belum ada</span>`;
+      if (sum.has_shift_today_wib) {
+        const pay = sum.today_shift_payout_status ? ` · ${badgeFor(sum.today_shift_payout_status)}` : "";
+        todayHtml = `${badgeFor(sum.today_shift_status)}${pay}`;
+      }
+      return `
+        <span class="dbg-stat"><span class="dbg-stat-lbl">Status</span> ${badgeFor(sum.status)}</span>
+        <span class="dbg-stat"><span class="dbg-stat-lbl">Tier</span> <strong>${esc(sum.tier || "-")}</strong></span>
+        <span class="dbg-stat"><span class="dbg-stat-lbl">Shift</span> <strong>${esc(sum.completed_shifts ?? 0)}</strong></span>
+        <span class="dbg-stat"><span class="dbg-stat-lbl">Promosi</span> ${badgeFor(sum.promotion_status || "NONE")}</span>
+        <span class="dbg-stat"><span class="dbg-stat-lbl">Hari Ini (WIB)</span> ${todayHtml}</span>`;
+    };
+
+    const activeTarget = () => (customWorker.trim() || selectedWorker.trim());
+    const feedbackHtml = lastFeedback
+      ? `<div class="notice ${lastFeedback.kind === "bad" ? "notice-bad" : (lastFeedback.kind === "warn" ? "notice-warn" : "notice-ok")}">${esc(lastFeedback.msg)}</div>`
+      : "";
+
+    const forceOptions = [
+      { key: "advanced_quiz", label: "advanced_quiz" },
+      { key: "vault_defense", label: "vault_defense" },
+      { key: "rapid_validation:moving_target", label: "rapid_validation · moving_target" },
+      { key: "rapid_validation:number_sequence", label: "rapid_validation · number_sequence" },
+    ];
+    const forceOptHtml = forceOptions.map((o) =>
+      `<option value="${esc(o.key)}"${o.key === selectedForceKey ? " selected" : ""}>${esc(o.label)}</option>`
+    ).join("");
+
     slot.innerHTML = `
-      <div class="card" style="border-color:rgba(251,191,36,0.55);background:rgba(30,27,18,0.68);">
-        <div class="promo-head">
+      <div class="card dbg-card">
+        <div class="dbg-header">
           <h2 style="margin:0;color:#fde68a;">Panel Testing (DEBUG MODE AKTIF)</h2>
           <span class="badge badge-warn">DEBUG MODE AKTIF &middot; Metadata Only</span>
         </div>
-        <div class="notice notice-warn">
-          Mode ini hanya mengubah metadata <code>work_office.json</code> (shift simulasi <code>DEBUG_SKIPPED</code>).
-          Tidak ada mutasi ke <code>bank_ledger.json</code>, <code>treasury</code>, maupun <code>company_cash</code>.
-        </div>
-        <div class="grid" style="margin-bottom:10px;">
-          <label class="fld">Pilih worker_id
-            <select id="dbg-worker-select">
-              <option value="">-- Pilih dari daftar --</option>
-              ${empOpts}
-            </select>
-          </label>
-          <label class="fld">Atau ketik worker_id baru
-            <input type="text" id="dbg-worker-custom" placeholder="mis. andi" />
-          </label>
-        </div>
-        <h3>Preset Cepat</h3>
-        <div class="row-actions" style="margin-bottom:10px;">
-          <button type="button" class="btn btn-ok" data-dbg-preset="promo_junior">Siapkan Promosi Junior (PERMANENT, junior_1, 10 shift, 85%)</button>
-          <button type="button" class="btn btn-ok" data-dbg-preset="promo_senior">Siapkan Promosi Senior (PERMANENT, senior_1, 50 shift, 88%)</button>
-          <button type="button" class="btn btn-primary" data-dbg-preset="senior_3_hrd">Set senior_3 (PERMANENT, siap angkat HRD)</button>
-          <button type="button" class="btn btn-danger" data-dbg-preset="reset_promotion">Reset Cooldown / State Promosi</button>
-        </div>
-        <h3>Form Custom State Karyawan</h3>
-        <form id="dbg-custom-form">
-          <div class="grid" style="margin-bottom:8px;">
-            <label class="fld">Status
-              <select id="dbg-status">
-                <option value="PERMANENT">PERMANENT</option>
-                <option value="PROBATION">PROBATION</option>
+        <p class="dbg-note">Hanya mengubah metadata <code>work_office.json</code> (shift simulasi <code>DEBUG_SKIPPED</code>); tanpa mutasi ke <code>bank_ledger.json</code>, <code>treasury</code>, maupun <code>company_cash</code>.</p>
+        <div class="dbg-feedback" id="dbg-feedback">${feedbackHtml}</div>
+
+        <div class="dbg-step">
+          <div class="dbg-step-title">Langkah 1 &mdash; Target Karyawan</div>
+          <div class="dbg-target-row">
+            <label class="fld">Pilih worker_id
+              <select id="dbg-worker-select">
+                <option value="">-- Pilih karyawan --</option>
+                ${empOpts}
               </select>
             </label>
-            <label class="fld">Tier
-              <select id="dbg-tier">${tierOpts}</select>
-            </label>
-            <label class="fld">Jumlah Shift Selesai
-              <input type="number" id="dbg-shifts" min="0" max="500" value="10" />
-            </label>
-            <label class="fld">Akurasi (%)
-              <input type="number" id="dbg-accuracy" min="0" max="100" step="0.5" value="85" />
+            <label class="fld">Atau ketik worker_id baru
+              <input type="text" id="dbg-worker-custom" value="${esc(customWorker)}" placeholder="mis. andi" />
             </label>
           </div>
-          <div class="row-actions" style="margin-bottom:10px;">
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;">
-              <input type="checkbox" id="dbg-clear-cd" /> Hapus Cooldown
-            </label>
-            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;">
-              <input type="checkbox" id="dbg-reset-promo" /> Reset State Promosi
-            </label>
-            <button type="submit" class="btn btn-primary">Terapkan Custom State</button>
+          <div class="dbg-summary-strip" id="dbg-worker-summary">${renderSummaryStrip(activeTarget())}</div>
+        </div>
+
+        <div class="dbg-step">
+          <div class="dbg-step-title">Langkah 2 &mdash; Aksi Cepat</div>
+          <div class="dbg-quick-grid">
+            <div class="dbg-subcard">
+              <div class="dbg-subcard-title">Reset Shift Harian</div>
+              <p class="dbg-subcard-desc">Bebaskan slot shift hari ini (WIB) agar worker dapat langsung memulai shift baru. Shift <code>PAID</code> tetap aman sebagai arsip audit.</p>
+              <div class="dbg-stack-actions">
+                <button type="button" class="btn btn-primary" data-dbg-reset-shift="today">Reset Shift Hari Ini</button>
+                <button type="button" class="btn dbg-btn-sm" data-dbg-reset-shift="debug_only">Bersihkan Shift Dummy <code>DEBUG_SKIPPED</code></button>
+              </div>
+            </div>
+            <div class="dbg-subcard">
+              <div class="dbg-subcard-title">Preset Promosi</div>
+              <div class="dbg-preset-grid">
+                <button type="button" class="dbg-preset-btn" data-dbg-preset="promo_junior">
+                  <span class="dbg-preset-title">Promosi Junior</span>
+                  <span class="dbg-preset-sub">PERMANENT &middot; junior_1 &middot; 10 shift &middot; 85%</span>
+                </button>
+                <button type="button" class="dbg-preset-btn" data-dbg-preset="promo_senior">
+                  <span class="dbg-preset-title">Promosi Senior</span>
+                  <span class="dbg-preset-sub">PERMANENT &middot; senior_1 &middot; 50 shift &middot; 88%</span>
+                </button>
+                <button type="button" class="dbg-preset-btn" data-dbg-preset="senior_3_hrd">
+                  <span class="dbg-preset-title">Siap Angkat HRD</span>
+                  <span class="dbg-preset-sub">PERMANENT &middot; senior_3</span>
+                </button>
+                <button type="button" class="dbg-preset-btn" data-dbg-preset="reset_promotion">
+                  <span class="dbg-preset-title">Reset Promosi / Cooldown</span>
+                  <span class="dbg-preset-sub">Hapus cooldown &amp; reset ujian</span>
+                </button>
+              </div>
+            </div>
           </div>
-        </form>
-        <h3>Paksa Mulai Ujian Promosi</h3>
-        <div class="row-actions">
-          <button type="button" class="btn" data-dbg-force-mode="advanced_quiz">advanced_quiz</button>
-          <button type="button" class="btn" data-dbg-force-mode="vault_defense">vault_defense</button>
-          <button type="button" class="btn" data-dbg-force-mode="rapid_validation" data-dbg-rapid-variant="moving_target">rapid_validation (moving_target)</button>
-          <button type="button" class="btn" data-dbg-force-mode="rapid_validation" data-dbg-rapid-variant="number_sequence">rapid_validation (number_sequence)</button>
+        </div>
+
+        <div class="dbg-step">
+          <div class="dbg-step-title">Langkah 3 &mdash; Pengujian Lanjutan</div>
+          <div class="dbg-advanced-grid">
+            <div class="dbg-subcard">
+              <div class="dbg-subcard-title">Paksa Ujian Promosi</div>
+              <p class="dbg-subcard-desc">Pilih mode ujian promosi untuk langsung dijalankan oleh target karyawan.</p>
+              <div class="dbg-inline-form">
+                <select id="dbg-force-mode-select">${forceOptHtml}</select>
+                <button type="button" class="btn btn-primary" id="btn-dbg-force-exam">Mulai Ujian</button>
+              </div>
+            </div>
+            <details class="dbg-subcard dbg-details" id="dbg-custom-details"${customFormOpen ? " open" : ""}>
+              <summary>Form Custom State</summary>
+              <form id="dbg-custom-form">
+                <div class="dbg-custom-grid">
+                  <label class="fld">Status
+                    <select id="dbg-status">
+                      <option value="PERMANENT">PERMANENT</option>
+                      <option value="PROBATION">PROBATION</option>
+                    </select>
+                  </label>
+                  <label class="fld">Tier
+                    <select id="dbg-tier">${tierOpts}</select>
+                  </label>
+                  <label class="fld">Jumlah Shift
+                    <input type="number" id="dbg-shifts" min="0" max="500" value="10" />
+                  </label>
+                  <label class="fld">Akurasi (%)
+                    <input type="number" id="dbg-accuracy" min="0" max="100" step="0.5" value="85" />
+                  </label>
+                </div>
+                <div class="dbg-checks">
+                  <div style="display:flex;flex-wrap:wrap;gap:10px;">
+                    <label class="dbg-check-label"><input type="checkbox" id="dbg-clear-cd" /> Hapus Cooldown</label>
+                    <label class="dbg-check-label"><input type="checkbox" id="dbg-reset-promo" /> Reset Promosi</label>
+                  </div>
+                  <button type="submit" class="btn btn-primary">Terapkan</button>
+                </div>
+              </form>
+            </details>
+          </div>
         </div>
       </div>`;
 
-    const pickWorker = () => {
-      const typed = (document.getElementById("dbg-worker-custom").value || "").trim();
-      if (typed) return typed;
-      return (document.getElementById("dbg-worker-select").value || "").trim();
+    const selEl = document.getElementById("dbg-worker-select");
+    const customEl = document.getElementById("dbg-worker-custom");
+    const summaryEl = document.getElementById("dbg-worker-summary");
+    const detailsEl = document.getElementById("dbg-custom-details");
+    const forceSelEl = document.getElementById("dbg-force-mode-select");
+
+    const syncSummary = () => {
+      if (summaryEl) summaryEl.innerHTML = renderSummaryStrip(activeTarget());
     };
+
+    if (selEl) {
+      selEl.addEventListener("change", () => {
+        selectedWorker = (selEl.value || "").trim();
+        if (selectedWorker && customEl) {
+          customWorker = "";
+          customEl.value = "";
+        }
+        syncSummary();
+      });
+    }
+
+    if (customEl) {
+      customEl.addEventListener("input", () => {
+        customWorker = customEl.value || "";
+        syncSummary();
+      });
+    }
+
+    if (detailsEl) {
+      detailsEl.addEventListener("toggle", () => {
+        customFormOpen = detailsEl.open;
+      });
+    }
+
+    if (forceSelEl) {
+      forceSelEl.addEventListener("change", () => {
+        selectedForceKey = forceSelEl.value || "advanced_quiz";
+      });
+    }
+
+    const setFeedback = (msg, kind = "ok") => {
+      lastFeedback = { msg, kind };
+      showToast(msg, kind);
+      const fbEl = document.getElementById("dbg-feedback");
+      if (fbEl) {
+        const cls = kind === "bad" ? "notice-bad" : (kind === "warn" ? "notice-warn" : "notice-ok");
+        fbEl.innerHTML = `<div class="notice ${cls}">${esc(msg)}</div>`;
+      }
+    };
+
+    const keepWorkerAfterSuccess = (wid, nextState) => {
+      const nextEmps = (nextState && nextState.employees) || [];
+      if (nextEmps.some((e) => e.worker_id === wid)) {
+        selectedWorker = wid;
+        customWorker = "";
+      } else {
+        customWorker = wid;
+      }
+    };
+
+    const requireTarget = () => {
+      const wid = activeTarget();
+      if (!wid) {
+        setFeedback("Pilih atau ketik worker_id terlebih dahulu.", "warn");
+        return "";
+      }
+      return wid;
+    };
+
+    slot.querySelectorAll("[data-dbg-reset-shift]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const wid = requireTarget();
+        if (!wid) return;
+        const mode = btn.dataset.dbgResetShift || "today";
+        try {
+          const data = await api("/work/office/api/admin/debug/shift/reset", "POST", {
+            worker_id: wid,
+            mode,
+          });
+          keepWorkerAfterSuccess(wid, data.state);
+          lastFeedback = { msg: data.message || "Shift harian berhasil direset.", kind: "ok" };
+          showToast(lastFeedback.msg, "ok");
+          render(data.state);
+        } catch (err) {
+          setFeedback(err.message, "bad");
+        }
+      });
+    });
 
     slot.querySelectorAll("[data-dbg-preset]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const wid = pickWorker();
-        if (!wid) { showToast("Pilih atau ketik worker_id terlebih dahulu.", "warn"); return; }
+        const wid = requireTarget();
+        if (!wid) return;
         try {
           const data = await api("/work/office/api/admin/debug/employee-state", "POST", {
             worker_id: wid,
             preset: btn.dataset.dbgPreset,
           });
-          showToast(data.message || "Preset debug diterapkan.", "ok");
+          keepWorkerAfterSuccess(wid, data.state);
+          lastFeedback = { msg: data.message || "Preset debug diterapkan.", kind: "ok" };
+          showToast(lastFeedback.msg, "ok");
           render(data.state);
-        } catch (err) { showToast(err.message, "bad"); }
+        } catch (err) {
+          setFeedback(err.message, "bad");
+        }
       });
     });
 
@@ -1599,8 +1928,8 @@ _OFFICE_DEBUG_ADMIN_JS = r"""
     if (form) {
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const wid = pickWorker();
-        if (!wid) { showToast("Pilih atau ketik worker_id terlebih dahulu.", "warn"); return; }
+        const wid = requireTarget();
+        if (!wid) return;
         try {
           const data = await api("/work/office/api/admin/debug/employee-state", "POST", {
             worker_id: wid,
@@ -1611,30 +1940,42 @@ _OFFICE_DEBUG_ADMIN_JS = r"""
             clear_cooldown: document.getElementById("dbg-clear-cd").checked,
             reset_promotion: document.getElementById("dbg-reset-promo").checked,
           });
-          showToast(data.message || "Custom state debug diterapkan.", "ok");
+          keepWorkerAfterSuccess(wid, data.state);
+          lastFeedback = { msg: data.message || "Custom state debug diterapkan.", kind: "ok" };
+          showToast(lastFeedback.msg, "ok");
           render(data.state);
-        } catch (err) { showToast(err.message, "bad"); }
+        } catch (err) {
+          setFeedback(err.message, "bad");
+        }
       });
     }
 
-    slot.querySelectorAll("[data-dbg-force-mode]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const wid = pickWorker();
-        if (!wid) { showToast("Pilih atau ketik worker_id terlebih dahulu.", "warn"); return; }
+    const forceBtn = document.getElementById("btn-dbg-force-exam");
+    if (forceBtn) {
+      forceBtn.addEventListener("click", async () => {
+        const wid = requireTarget();
+        if (!wid) return;
+        const raw = (forceSelEl && forceSelEl.value) || "advanced_quiz";
+        selectedForceKey = raw;
+        const parts = raw.split(":");
         const payload = {
           worker_id: wid,
-          forced_mode: btn.dataset.dbgForceMode,
+          forced_mode: parts[0],
         };
-        if (btn.dataset.dbgRapidVariant) {
-          payload.forced_rapid_variant = btn.dataset.dbgRapidVariant;
+        if (parts[1]) {
+          payload.forced_rapid_variant = parts[1];
         }
         try {
           const data = await api("/work/office/api/admin/debug/promotion/force-exam", "POST", payload);
-          showToast(data.message || "Ujian promosi berhasil dipicu.", "ok");
+          keepWorkerAfterSuccess(wid, data.state);
+          lastFeedback = { msg: data.message || "Ujian promosi berhasil dipicu.", kind: "ok" };
+          showToast(lastFeedback.msg, "ok");
           render(data.state);
-        } catch (err) { showToast(err.message, "bad"); }
+        } catch (err) {
+          setFeedback(err.message, "bad");
+        }
       });
-    });
+    }
   };
 })();
 """
@@ -2632,6 +2973,56 @@ async def api_admin_debug_force_exam(request: Request):
     except Exception:
         _logger.exception("Gagal memaksa mulai ujian promosi debug /work/office")
         return _json_response({"ok": False, "error": "Gagal memicu ujian promosi debug."}, 500)
+
+
+@router.post("/api/admin/debug/shift/reset")
+async def api_admin_debug_reset_shift(request: Request):
+    ctx, token, err_resp = _require_admin_api(request)
+    if err_resp is not None or ctx is None:
+        return err_resp
+    body, body_err = await _parse_json_body(request)
+    if body_err is not None or body is None:
+        return body_err
+    csrf_err = _verify_origin_and_csrf(request, token, str(body.get("csrf_token") or ""))
+    if csrf_err is not None:
+        return csrf_err
+
+    actor = str(ctx.get("username") or "work_admin")
+    worker_id = str(body.get("worker_id") or "").strip()
+    mode = str(body.get("mode") or "today").strip()
+    raw_date = body.get("target_date_wib")
+    target_date_wib = str(raw_date).strip() if raw_date not in (None, "") else None
+
+    try:
+        res = wos.debug_reset_daily_shift(
+            worker_id,
+            actor,
+            target_date_wib=target_date_wib,
+            mode=mode,
+        )
+        if mode == "debug_only":
+            msg = (
+                f"Pembersihan shift dummy '{worker_id}' selesai "
+                f"({res['removed_count']} shift dummy/aktif dihapus; riwayat PAID tetap utuh)."
+            )
+        else:
+            msg = (
+                f"Slot shift harian '{worker_id}' ({res['target_date_wib']} WIB) direset "
+                f"({res['released_count']} di-release, {res['removed_count']} dihapus; tanpa mutasi ledger)."
+            )
+        return _json_response({
+            "ok": True,
+            "message": msg,
+            "result": res,
+            "state": _build_admin_state(actor),
+        })
+    except wos.WorkOfficeDebugDisabledError as exc:
+        return _json_response({"ok": False, "error": str(exc)}, 403)
+    except wos.WorkOfficeError as exc:
+        return _json_response({"ok": False, "error": str(exc)}, 400)
+    except Exception:
+        _logger.exception("Gagal mereset shift harian debug /work/office")
+        return _json_response({"ok": False, "error": "Gagal mereset shift harian debug."}, 500)
 
 
 def install_work_office_routes(app: FastAPI) -> None:

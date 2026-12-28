@@ -719,7 +719,7 @@ def _sanitize_employee(emp: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def _sanitize_shift(shift: Mapping[str, Any]) -> Dict[str, Any]:
-    return {
+    out: Dict[str, Any] = {
         "shift_id": shift["shift_id"],
         "worker_id": shift["worker_id"],
         "shift_date_wib": shift["shift_date_wib"],
@@ -732,6 +732,10 @@ def _sanitize_shift(shift: Mapping[str, Any]) -> Dict[str, Any]:
         "accuracy_score": shift.get("accuracy_score"),
         "payroll_estimate": copy.deepcopy(shift.get("payroll_estimate")),
     }
+    if shift.get("debug_reset_released") is True:
+        out["debug_reset_released"] = True
+        out["debug_reset_released_at_wib"] = shift.get("debug_reset_released_at_wib")
+    return out
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -1745,6 +1749,8 @@ def start_daily_shift(
         for sh in state["shifts"].values():
             if sh.get("worker_id") != wid or sh.get("shift_date_wib") != today_wib:
                 continue
+            if sh.get("debug_reset_released") is True:
+                continue
             if sh.get("status") == SHIFT_STATUS_COMPLETED:
                 raise WorkOfficeStateError(
                     f"Karyawan '{wid}' sudah menyelesaikan shift hari ini ({today_wib} WIB)."
@@ -2560,4 +2566,143 @@ def debug_set_employee_state(
             "employee": _sanitize_employee(emp),
             "promotion": promo_report,
             "debug_shifts_created": debug_shifts_created,
+        }
+
+
+def debug_reset_daily_shift(
+    worker_id: str,
+    actor: str,
+    *,
+    target_date_wib: Optional[str] = None,
+    mode: str = "today",
+    now: Optional[datetime] = None,
+    data_folder: Optional[os.PathLike | str] = None,
+) -> Dict[str, Any]:
+    """Reset/bebaskan slot shift harian khusus mode debug (non-destruktif finansial).
+
+    - `mode="today"`: bebaskan slot shift harian tanggal hari ini WIB (atau `target_date_wib`).
+      Shift `IN_PROGRESS` dan shift simulasi `DEBUG_SKIPPED` dihapus; shift `COMPLETED` asli
+      (`PAID` / `PENDING_PHASE2`) TIDAK dihapus dan TIDAK memutasi ledger/saldo, melainkan
+      ditandai `debug_reset_released = True` agar riwayat pembayaran tetap utuh untuk audit.
+    - `mode="debug_only"`: hapus seluruh shift simulasi `DEBUG_SKIPPED` milik worker serta
+      shift `IN_PROGRESS` pada `target_date_wib`, tanpa menghapus riwayat `PAID` / `PENDING_PHASE2`.
+    """
+    wid = _validate_text_identifier(worker_id, "worker_id", MAX_WORKER_ID_LEN)
+    act = _validate_text_identifier(actor, "actor", MAX_ACTOR_LEN)
+    if type(mode) is not str or mode not in ("today", "debug_only"):
+        raise WorkOfficeValidationError("mode reset shift harus 'today' atau 'debug_only'.")
+
+    now_dt = _now_wib(now)
+    now_iso = _format_wib_iso(now_dt)
+    if target_date_wib is None:
+        date_wib = _format_wib_date(now_dt)
+    else:
+        if type(target_date_wib) is not str:
+            raise WorkOfficeValidationError("target_date_wib harus berupa string YYYY-MM-DD.")
+        cleaned_date = target_date_wib.strip()
+        try:
+            datetime.strptime(cleaned_date, "%Y-%m-%d")
+        except ValueError as exc:
+            raise WorkOfficeValidationError("target_date_wib harus berformat YYYY-MM-DD yang valid.") from exc
+        date_wib = cleaned_date
+
+    path = _resolve_office_path(data_folder)
+    lock_path = _resolve_lock_path(data_folder)
+    with get_process_file_lock(lock_path):
+        state = _load_or_init_unlocked(path)
+        if state["config"].get("debug_mode_enabled") is not True:
+            raise WorkOfficeDebugDisabledError("Mode testing/debug sedang nonaktif.")
+
+        emp = state["employees"].get(wid)
+        if emp is None:
+            raise WorkOfficeStateError(f"Profil karyawan '{wid}' tidak ditemukan.")
+
+        released_shift_ids: List[str] = []
+        removed_shift_ids: List[str] = []
+        removed_debug_completed = 0
+
+        if mode == "today":
+            for sid, sh in list(state["shifts"].items()):
+                if not isinstance(sh, dict):
+                    continue
+                if sh.get("worker_id") != wid or sh.get("shift_date_wib") != date_wib:
+                    continue
+                if sh.get("debug_reset_released") is True:
+                    continue
+                sh_status = sh.get("status")
+                if sh_status == SHIFT_STATUS_IN_PROGRESS:
+                    state["shifts"].pop(sid, None)
+                    removed_shift_ids.append(sid)
+                elif sh_status == SHIFT_STATUS_COMPLETED:
+                    pe = sh.get("payroll_estimate")
+                    payout_status = pe.get("payout_status") if isinstance(pe, Mapping) else None
+                    if payout_status == PAYOUT_STATUS_DEBUG_SKIPPED:
+                        state["shifts"].pop(sid, None)
+                        removed_shift_ids.append(sid)
+                        removed_debug_completed += 1
+                    else:
+                        sh["debug_reset_released"] = True
+                        sh["debug_reset_released_at_wib"] = now_iso
+                        sh["debug_reset_released_by"] = act
+                        released_shift_ids.append(sid)
+        else:
+            for sid, sh in list(state["shifts"].items()):
+                if not isinstance(sh, dict) or sh.get("worker_id") != wid:
+                    continue
+                pe = sh.get("payroll_estimate")
+                payout_status = pe.get("payout_status") if isinstance(pe, Mapping) else None
+                if payout_status == PAYOUT_STATUS_DEBUG_SKIPPED:
+                    state["shifts"].pop(sid, None)
+                    removed_shift_ids.append(sid)
+                    if sh.get("status") == SHIFT_STATUS_COMPLETED:
+                        removed_debug_completed += 1
+                elif sh.get("shift_date_wib") == date_wib and sh.get("status") == SHIFT_STATUS_IN_PROGRESS:
+                    state["shifts"].pop(sid, None)
+                    removed_shift_ids.append(sid)
+
+        if removed_debug_completed > 0:
+            emp["total_shifts_completed"] = max(
+                0, int(emp.get("total_shifts_completed", 0)) - removed_debug_completed
+            )
+
+        if mode == "today" and emp.get("last_completed_shift_date_wib") == date_wib:
+            remaining_dates = [
+                str(sh.get("shift_date_wib"))
+                for sh in state["shifts"].values()
+                if isinstance(sh, Mapping)
+                and sh.get("worker_id") == wid
+                and sh.get("status") == SHIFT_STATUS_COMPLETED
+                and sh.get("debug_reset_released") is not True
+                and sh.get("shift_date_wib")
+            ]
+            emp["last_completed_shift_date_wib"] = max(remaining_dates) if remaining_dates else None
+
+        if mode == "debug_only":
+            import work_office_promotion as _wopromo
+
+            _wopromo.evaluate_promotion_eligibility_unlocked(state, wid, now_dt=now_dt)
+
+        _append_audit(
+            state,
+            event="DEBUG_RESET_DAILY_SHIFT",
+            actor=act,
+            worker_id=wid,
+            now_dt=now_dt,
+            details={
+                "mode": mode,
+                "target_date_wib": date_wib,
+                "released_shift_ids": released_shift_ids,
+                "removed_shift_ids": removed_shift_ids,
+            },
+        )
+        _save_unlocked(path, state)
+        return {
+            "worker_id": wid,
+            "mode": mode,
+            "target_date_wib": date_wib,
+            "released_shift_ids": released_shift_ids,
+            "removed_shift_ids": removed_shift_ids,
+            "released_count": len(released_shift_ids),
+            "removed_count": len(removed_shift_ids),
+            "employee": _sanitize_employee(emp),
         }
