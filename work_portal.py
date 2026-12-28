@@ -922,6 +922,7 @@ def _render_topbar_html(settings: dict) -> str:
                     <span class="ci-theme-icon"></span>
                     <span class="ci-theme-label">Mode Terang</span>
                 </button>
+                <a class="ci-nav-link ci-nav-link-outline" href="/work/office">Masuk Kantor</a>
                 <a class="ci-nav-link ci-nav-link-outline" href="/bank/">Celeste Bank</a>
                 <a class="ci-nav-link ci-nav-link-outline" href="/app/">AI Studio</a>
             </div>
@@ -3017,6 +3018,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         js="""(token) => {
             if (token === "") {
                 try { localStorage.removeItem("celeste_work_session_v1"); } catch (_) {}
+                document.cookie = "celeste_work_session=; Path=/work; Max-Age=0; SameSite=Strict";
+            } else if (typeof token === "string" && (token.startsWith("WRKS-") || token.startsWith("WADM-"))) {
+                const sec = window.location.protocol === "https:" ? "; Secure" : "";
+                document.cookie = "celeste_work_session=" + encodeURIComponent(token) + "; Path=/work; SameSite=Strict" + sec;
             }
         }""",
     )

@@ -24,6 +24,7 @@ try:
 except ImportError:
     Image = ImageDraw = ImageFont = None
 
+import bank_service as _bank_service
 from bank_service import (
     BANK_GATEWAY_UNAVAILABLE_MSG,
     WORK_JOBS,
@@ -31,6 +32,40 @@ from bank_service import (
     gateway_verify_debit_card,
     is_bank_gateway_available,
 )
+WORK_PORTAL_UNAVAILABLE_MSG = (
+    "Layanan Celeste Work Hub sedang tidak tersedia sementara. Silakan coba lagi nanti."
+)
+
+
+def get_control_plane_client():
+    """Ambil referensi klien IPC Control Plane yang terpasang pada bank_service."""
+    getter = getattr(_bank_service, "get_control_plane_client", None)
+    if not callable(getter):
+        raise RuntimeError("get_control_plane_client tidak tersedia.")
+    return getter()
+
+
+def is_work_portal_available() -> bool:
+    """Pemeriksaan ringan fail-closed status Freeze `/work`.
+
+    - Standalone (`client is None`): True.
+    - Paired: True hanya bila `client.portal_requests_allowed(scope="/work") is True`.
+    - Work Freeze, Global Freeze, IPC putus, atau error: False (fail-closed).
+    - Tidak mengambil lock file dan tidak memuat/memodifikasi disk.
+    """
+    try:
+        client = get_control_plane_client()
+    except Exception:
+        return False
+    if client is None:
+        return True
+    try:
+        checker = getattr(client, "portal_requests_allowed", None)
+        if not callable(checker):
+            return False
+        return checker(scope="/work") is True
+    except Exception:
+        return False
 from config import DATA_FOLDER
 from file_lock import DynamicCrossProcessRLock, write_bytes_atomic, write_json_atomic, write_text_atomic
 from numeric_input import parse_finite_number, parse_whole_number
