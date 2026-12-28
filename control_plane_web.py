@@ -64,6 +64,7 @@ from control_plane_status import (
     collect_work_worker_session_targets, resolve_data_folder,
     unresolved_trial_checkout, valid_app_override_target,
 )
+from dev_vault import AUTO_LOCK_SECONDS
 from numeric_input import parse_whole_number
 from work_economy_history import upsert_work_economy_snapshot
 from work_economy_policy import _POLICY_RANGES, validate_work_economy_policy
@@ -1291,72 +1292,108 @@ _VAULT_PURPOSE = (f'<p>Vault Otoritas Control Plane di port <code>7861</code> me
 
 _VAULT_PANEL_STYLE = """
   :root {
-    color-scheme: dark; font: 16px/1.5 system-ui, sans-serif;
-    --page: #0f172a; --card: #1e293b; --inset: #141f31; --line: #40516a;
-    --ink: #f1f5f9; --muted: #b9c8db; --accent: #a5cefc; --green: #86efac;
+    color-scheme: dark; font: 16px/1.45 system-ui, sans-serif;
+    --page: #0b101c; --card: #141d2d; --inset: #101827; --line: #2b394f;
+    --ink: #f1f5f9; --muted: #afbed3; --accent: #b3d3ff; --green: #86efac;
     --amber: #fde68a; --red: #fecaca;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--page); color: var(--ink); }
-  main { max-width: 88rem; margin: auto; padding: clamp(1rem, 3.5vw, 3rem); }
+  body { margin: 0; background: radial-gradient(ellipse at top, #182439, var(--page) 42rem); color: var(--ink); }
+  main { max-width: 84rem; margin: auto; padding: clamp(.65rem, 2vw, 1.6rem); }
   h1, h2, p, ul { margin: 0; }
-  h1 { font-size: clamp(1.85rem, 4vw, 2.8rem); line-height: 1.15; }
-  h2 { font-size: 1.15rem; line-height: 1.35; }
+  h1 { font-size: clamp(1.45rem, 2.5vw, 2.05rem); line-height: 1.15; letter-spacing: -.035em; }
+  h2 { font-size: 1.12rem; line-height: 1.35; letter-spacing: -.015em; }
+  h3 { margin: 0; font-size: .94rem; line-height: 1.35; }
   a { color: var(--accent); }
   code { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
   svg { width: 1.1em; height: 1.1em; flex: none; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-  .panel-header { display: grid; gap: .85rem; margin-bottom: 1.4rem; }
-  .header-row, nav, .actions, .row-heading, .ttl-controls, .stepper {
-    display: flex; flex-wrap: wrap; align-items: center; gap: .55rem;
+  .panel-header { margin-bottom: 1rem; padding-bottom: .85rem; border-bottom: 1px solid var(--line); }
+  .panel-header, .header-title, nav, .actions, .row-heading, .ttl-controls, .stepper,
+  .catalog-header, .filters, .panel-heading, .catalog-meta, .catalog-links {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .45rem;
   }
-  .header-row { justify-content: space-between; gap: 1rem; }
-  .header-title { display: grid; justify-items: start; gap: .65rem; }
-  .security-note { color: var(--muted); }
-  .badge, .countdown {
-    display: inline-flex; width: fit-content; padding: .15rem .6rem; border-radius: 99rem;
-    font-size: .83rem; font-weight: 650; color: var(--green); background: #15382d;
+  .panel-header, .catalog-header, .panel-heading { justify-content: space-between; gap: .55rem 1rem; }
+  .header-title { gap: .4rem .6rem; }
+  .security-note { color: var(--muted); font-size: .82rem; }
+  .badge, .countdown, .module-badge, .pending-badge, .catalog-state, .filter-count {
+    display: inline-flex; width: fit-content; padding: .12rem .48rem; border-radius: 99rem;
+    font-size: .77rem; font-weight: 650;
   }
+  .badge, .countdown { color: var(--green); background: #15382d; }
+  .module-badge { background: #293b55; color: var(--accent); white-space: nowrap; }
+  .module-badge[data-module="bank"] { background: #193735; color: #a7f3df; }
+  .module-badge[data-module="work"] { background: #32284c; color: #ddd6fe; }
+  .pending-badge, .catalog-state, .filter-count { background: #263449; color: var(--muted); }
+  .pending-badge.has-pending { color: var(--amber); background: #423318; }
   .badge-offline, .countdown-soon { color: var(--amber); background: #423318; }
   .countdown-critical { color: var(--red); background: #4a232b; }
   .countdown { font-variant-numeric: tabular-nums; }
-  .grid { display: grid; gap: 1rem; margin-bottom: 1rem; }
-  .overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .elevations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .card {
-    display: flex; flex-direction: column; gap: 1rem; min-width: 0;
-    background: var(--card); border: 1px solid var(--line); border-radius: .9rem;
-    padding: clamp(.95rem, 2vw, 1.4rem);
+  .grid { display: grid; gap: .9rem; }
+  .overview { grid-template-columns: minmax(0, 64fr) minmax(0, 36fr); align-items: start; margin-bottom: 1.35rem; }
+  .entry-list.is-scrollable {
+    overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable;
+    scrollbar-width: thin; scrollbar-color: #536784 var(--inset); padding: .2rem; overflow-anchor: none;
   }
-  .app-card { border-inline-start: 4px solid #60a5fa; }
-  .billing-card { border-inline-start: 4px solid #fbbf24; }
-  .override-card { border-inline-start: 4px solid #f87171; }
-  .bank-session-card { border-inline-start: 4px solid #2dd4bf; }
-  .bank-payment-card { border-inline-start: 4px solid #fb923c; }
-  .bank-balance-card { border-inline-start: 4px solid #f43f5e; }
-  .work-session-card { border-inline-start: 4px solid #a78bfa; }
-  .work-shop-card { border-inline-start: 4px solid #fbbf24; }
-  .work-coin-card { border-inline-start: 4px solid #fbbf24; }
+  #approval-queue.is-scrollable { max-height: min(66vh, 44rem); }
+  .sessions .entry-list.is-scrollable { max-height: 18rem; }
+  .active-elevation-panel { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: .75rem; }
+  .catalog-header { margin-bottom: .7rem; }
+  .elevations { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: .65rem; }
+  .card {
+    display: flex; flex-direction: column; gap: .6rem; min-width: 0;
+    background: var(--card); border: 1px solid var(--line); border-radius: .85rem;
+    padding: clamp(.75rem, 1.3vw, 1.1rem); box-shadow: 0 .65rem 1.5rem #0003;
+  }
+  .inbox { border-color: #455b7c; }
+  .catalog-item { gap: .38rem; box-shadow: none; }
+  .catalog-meta { gap: .35rem; }
+  .catalog-capability { font-size: .78rem; color: var(--muted); }
+  .impact-details summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: .82rem; }
+  .impact-details[open] .callout { margin-top: .5rem; }
+  .queue-link code { opacity: .84; }
+  .filters button[aria-pressed="true"] { background: #293e5b; border-color: var(--accent); color: var(--accent); }
+  .catalog-state[data-state="pending"] { color: var(--amber); background: #423318; }
+  .catalog-state[data-state="active"] { color: var(--green); background: #15382d; }
+  .inbox .entry { border-inline-start: 3px solid var(--risk, #536784); }
+  .inbox .entry > .catalog-state { display: none; }
+  .entry.is-processing { border-color: #61789d; }
+  .entry.is-highlighted, .entry:target { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .entry.is-highlighted { animation: queue-highlight 1.15s ease-out; }
+  @keyframes queue-highlight { from { background: #2e496f; } }
+  .entry.is-collapsing { overflow: hidden; pointer-events: none; }
+  .app-card { --risk: #60a5fa; }
+  .billing-card, .work-shop-card, .work-coin-card { --risk: #fbbf24; }
+  .override-card { --risk: #f87171; }
+  .bank-session-card { --risk: #2dd4bf; }
+  .bank-payment-card { --risk: #fb923c; }
+  .bank-balance-card { --risk: #f43f5e; }
+  .work-session-card { --risk: #a78bfa; }
   .empty {
     display: flex; align-items: center; gap: .65rem; color: var(--muted);
-    background: var(--inset); border: 1px dashed var(--line); border-radius: .65rem; padding: .9rem;
+    background: var(--inset); border: 1px dashed var(--line); border-radius: .55rem; padding: .65rem;
   }
   .empty svg { color: var(--green); }
-  .entry-list { list-style: none; padding: 0; display: grid; gap: .75rem; }
+  .entry-list { list-style: none; padding: 0; display: grid; gap: .65rem; align-content: start; }
   .entry {
-    display: grid; gap: .75rem; background: var(--inset);
-    border: 1px solid var(--line); border-radius: .65rem; padding: .8rem;
+    display: grid; gap: .45rem; background: var(--inset);
+    border: 1px solid var(--line); border-radius: .65rem; padding: .72rem;
+    scroll-margin: .45rem;
   }
-  .entry-row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
-  .entry-details { flex: 1 1 7.5rem; min-width: 0; display: grid; gap: .4rem; }
+  .entry-row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  .entry-details { flex: 1 1 10rem; min-width: 0; display: grid; gap: .25rem; }
   .entry-row form { margin-inline-start: auto; max-width: 100%; }
-  .row-heading, .reference { font-size: .92rem; }
-  .reference, .muted, .ttl-help, .expired { color: var(--muted); }
-  .capabilities { padding-inline-start: 1.2rem; }
-  .capabilities li + li { margin-top: .25rem; }
+  .row-heading { font-size: .96rem; }
+  .row-heading .reference { margin-inline-start: auto; }
+  .reference, .ttl-help, .expired { color: var(--muted); }
+  .reference, .capabilities { font-size: .82rem; }
+  .capabilities { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem .4rem; }
+  .capabilities li { background: #202e43; border-radius: .25rem; padding: .07rem .3rem; }
+  .bundle-capabilities summary { color: var(--accent); cursor: pointer; font-size: .85rem; }
+  .bundle-capabilities .capabilities { margin-top: .3rem; }
   .callout, .sovereign-warning {
-    display: grid; gap: .45rem; padding: .75rem; border-radius: .6rem;
-    background: #283750; border: 1px solid #506787; color: var(--ink); font-size: .9rem;
+    display: grid; gap: .22rem; padding: .5rem .6rem; border-radius: .45rem;
+    background: #23344d; border: 1px solid #506787; color: var(--ink); font-size: .87rem;
   }
   .callout-heading { display: flex; align-items: center; gap: .45rem; }
   .billing-card .callout, .work-shop-card .callout, .work-coin-card .callout, .sovereign-warning {
@@ -1368,106 +1405,376 @@ _VAULT_PANEL_STYLE = """
   .bank-balance-card .callout { background: #3f1d28; border-color: #be123c; color: #fecdd3; }
   .work-session-card .callout { background: #2b2144; border-color: #7c3aed; color: #ddd6fe; }
   .callout ul { padding-inline-start: 1.2rem; }
-  .callout li + li { margin-top: .45rem; }
+  .callout li + li { margin-top: .22rem; }
+  .pairing { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-size: .82rem; }
   .pairing img { display: block; max-width: 100%; height: auto; border-radius: .25rem; }
-  .pairing a { display: inline-block; margin-top: .3rem; }
-  .actions { border-top: 1px solid var(--line); padding-top: .75rem; }
-  .button, button {
+  .actions { padding-top: .1rem; }
+  .button, button, .queue-link {
     display: inline-flex; justify-content: center; align-items: center; gap: .45rem;
-    min-height: 2.6rem; padding: .45rem .75rem; background: transparent; color: var(--ink);
-    border: 1px solid #657895; border-radius: .5rem; font: inherit; font-size: .9rem;
+    min-height: 2.25rem; padding: .3rem .6rem; background: transparent; color: var(--ink);
+    border: 1px solid #657895; border-radius: .45rem; font: inherit; font-size: .82rem;
     font-weight: 650; text-align: center; text-decoration: none; cursor: pointer;
+    transition: background-color .16s, border-color .16s, color .16s;
   }
-  .button:hover, button:hover { background: #334560; }
-  .primary, .approve { background: var(--accent); border-color: var(--accent); color: #0c213b; }
-  .primary:hover, .approve:hover { background: #c5e0ff; }
+  .button:hover, button:not(:disabled):hover, .queue-link:hover { background: #334560; }
+  .button:active, button:not(:disabled):active, .queue-link:active { filter: brightness(.9); }
+  button:disabled { opacity: .55; cursor: default; }
+  .queue-link { color: var(--accent); border-color: #435875; min-height: 2rem; padding: .2rem .45rem; }
+  .primary { background: #253955; border-color: #6385b2; color: var(--ink); }
+  .approve { background: var(--accent); border-color: var(--accent); color: #0c213b; }
+  button.approve:not(:disabled):hover { background: #d5e6ff; }
   .revoke { border-color: #f87171; color: var(--red); }
-  .revoke:hover { background: #4a232b; }
-  .ttl-form { margin-top: auto; padding-top: 1rem; border-top: 1px solid var(--line); }
-  .ttl-form label { display: block; margin-bottom: .5rem; font-weight: 650; }
-  .ttl-help, .expired, .ttl-error { font-size: .875rem; }
-  .ttl-help { margin-top: .6rem; }
+  button.revoke:not(:disabled):hover { background: #4a232b; }
+  .ttl-form { padding-top: .6rem; border-top: 1px solid var(--line); }
+  .ttl-form label { display: block; margin-bottom: .35rem; font-size: .87rem; font-weight: 650; }
+  .ttl-help, .expired, .ttl-error { font-size: .82rem; }
+  .ttl-help { margin-top: .45rem; }
   .ttl-error { margin-top: .35rem; color: var(--red); }
-  .ttl-controls { column-gap: .85rem; }
-  .stepper { flex-wrap: nowrap; gap: .35rem; }
-  .stepper button { min-width: 2.6rem; }
+  .stepper { flex-wrap: nowrap; gap: .25rem; font-size: .82rem; }
+  .stepper button { min-width: 2.25rem; }
   .stepper button:disabled { opacity: .65; cursor: default; }
   .stepper input {
-    width: 3.3rem; min-height: 2.6rem; padding: .4rem; border-radius: .5rem; text-align: center;
+    width: 2.8rem; min-height: 2.25rem; padding: .3rem; border-radius: .45rem; text-align: center;
     font: inherit; background: var(--inset); color: var(--ink); border: 1px solid #657895;
   }
   .stepper input:invalid { border-color: #f87171; }
   .timer { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .35rem .55rem; }
   .expired { grid-column: 1 / -1; }
   .expired:empty { position: absolute; }
-  progress { width: 100%; height: .3rem; accent-color: var(--green); }
+  progress { width: 100%; height: .25rem; accent-color: var(--green); }
   .countdown-soon + progress { accent-color: var(--amber); }
   .countdown-critical + progress { accent-color: #f87171; }
+  .vault-toasts {
+    position: fixed; z-index: 2; inset-inline-end: 1rem; inset-block-end: 1rem;
+    display: grid; gap: .45rem; width: min(23rem, calc(100% - 2rem)); pointer-events: none;
+  }
+  .vault-toast {
+    display: flex; align-items: center; gap: .6rem; padding: .8rem 1rem; border-radius: .65rem;
+    color: var(--ink); background: #18263a; border: 1px solid #526c8e;
+    box-shadow: 0 .5rem 1.5rem #0007; font-size: .9rem; font-weight: 600;
+    animation: toast-in .22s ease-out;
+  }
+  .vault-toast::before { content: ''; width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--green); }
+  .vault-toast.is-error::before { background: var(--amber); }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(.4rem); } }
   [hidden] { display: none !important; }
-  @media (max-width: 48rem) {
-    .overview, .elevations { grid-template-columns: minmax(0, 1fr); }
-    .entry-row .entry-details { flex-basis: 100%; }
-    .entry-row form { margin-inline-start: 0; }
+  @media (max-width: 55rem) {
+    .overview { grid-template-columns: minmax(0, 1fr); }
+    .elevations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 36rem) {
+    .elevations { grid-template-columns: minmax(0, 1fr); }
+    .panel-header { margin-bottom: .55rem; }
+    .button, button, .stepper input, .queue-link { min-height: 2.65rem; }
+    .inbox .row-heading strong { flex: 1 1 70%; }
+    .inbox .row-heading .reference { margin-inline-start: 0; }
+    .inbox .entry { gap: .35rem; padding: .5rem; }
+    .inbox .callout { line-height: 1.35; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 """
 
 _VAULT_PANEL_SCRIPT = """
 (() => {
-  const timers = Array.from(document.querySelectorAll('[data-remaining]'), timer => ({
-    end: performance.now() + Number(timer.dataset.remaining) * 1000,
-    pill: timer.querySelector('.countdown'),
-    progress: timer.querySelector('progress'),
-    expired: timer.querySelector('.expired')
-  }));
+  const byId = id => document.getElementById(id);
+  const queue = byId('approval-queue');
+  const catalog = byId('elevation-catalog');
+  const filters = Array.from(document.querySelectorAll('[data-vault-filter]'));
+  const refreshLink = byId('vault-refresh');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const deadlines = new WeakMap();
+  let filter = 'all';
+  let loading;
+  let actions = 0;
+  let collapsing = 0;
+  let pointer;
+  let guardedPoint;
+  let highlight;
+  let highlightTimeout;
+
   function updateTimers() {
     const now = performance.now();
-    for (const { end, pill, progress, expired } of timers) {
-      const seconds = Math.max(0, Math.ceil((end - now) / 1000));
+    for (const timer of document.querySelectorAll('[data-remaining]')) {
+      if (!deadlines.has(timer)) deadlines.set(timer, now + Number(timer.dataset.remaining) * 1000);
+      const seconds = Math.max(0, Math.ceil((deadlines.get(timer) - now) / 1000));
+      const pill = timer.querySelector('.countdown');
+      const progress = timer.querySelector('progress');
+      const expired = timer.querySelector('.expired');
       const minutes = String(Math.floor(seconds / 60)).padStart(2, '0');
       const remainder = String(seconds % 60).padStart(2, '0');
-      pill.textContent = minutes + ':' + remainder;
+      const time = minutes + ':' + remainder;
+      if (pill.textContent !== time) pill.textContent = time;
       pill.classList.toggle('countdown-soon', seconds >= 10 && seconds < 30);
       pill.classList.toggle('countdown-critical', seconds < 10);
-      if (progress) progress.value = Math.min(seconds, progress.max);
-      if (!seconds && !expired.textContent) expired.textContent = 'Kedaluwarsa — klik Perbarui';
+      if (progress && progress.value !== Math.min(seconds, progress.max)) progress.value = Math.min(seconds, progress.max);
+      const message = seconds ? '' : 'Kedaluwarsa — klik Perbarui';
+      if (expired.textContent !== message) expired.textContent = message;
     }
-    if (timers.some(timer => timer.end > now)) window.setTimeout(updateTimers, 250);
   }
-  updateTimers();
 
-  const minutes = document.getElementById('ttl-minutes');
-  if (!minutes) return;
-  const error = document.getElementById('ttl-error');
-  const steppers = Array.from(minutes.form.querySelectorAll('[data-ttl-step]'));
-  const min = 15;
-  const max = 30;
-  function updateStepper() {
-    const value = Number(minutes.value);
-    const valid = minutes.validity.valid;
-    error.hidden = valid;
-    minutes.setAttribute('aria-invalid', String(!valid));
-    for (const button of steppers) {
-      const next = value + Number(button.dataset.ttlStep);
-      button.disabled = valid && (next < min || next > max);
-    }
+  function applyFilter() {
+    for (const button of filters) button.setAttribute('aria-pressed', String(button.dataset.vaultFilter === filter));
+    for (const card of catalog.children) card.hidden = filter !== 'all' && card.dataset.module !== filter;
   }
-  for (const button of steppers) {
-    button.hidden = false;
+
+  for (const button of filters) {
     button.addEventListener('click', () => {
-      const value = Number(minutes.value);
-      const next = Number.isInteger(value) && minutes.value !== ''
-        ? Math.min(max, Math.max(min, value + Number(button.dataset.ttlStep))) : min;
-      minutes.value = String(next);
-      updateStepper();
+      filter = button.dataset.vaultFilter;
+      applyFilter();
     });
   }
-  minutes.addEventListener('input', updateStepper);
-  minutes.addEventListener('invalid', updateStepper);
-  updateStepper();
+  byId('elevation-filters').hidden = false;
+
+  catalog.addEventListener('click', event => {
+    const link = event.target.closest('[data-queue-link]');
+    if (!link) return;
+    event.preventDefault();
+    const entry = byId(link.hash.slice(1));
+    if (entry?.parentElement !== queue || entry.classList.contains('is-collapsing')) return;
+    clearTimeout(highlightTimeout);
+    highlight?.classList.remove('is-highlighted');
+    highlight = entry;
+    entry.focus({preventScroll: true});
+    entry.scrollIntoView({behavior: reducedMotion.matches ? 'instant' : 'smooth', block: 'nearest'});
+    entry.classList.add('is-highlighted');
+    highlightTimeout = setTimeout(() => {
+      entry.classList.remove('is-highlighted');
+      highlight = null;
+    }, 1200);
+  });
+
+  function toast(message, error = false) {
+    const notice = document.createElement('p');
+    notice.className = error ? 'vault-toast is-error' : 'vault-toast';
+    notice.textContent = message;
+    byId('vault-toasts').append(notice);
+    setTimeout(() => notice.remove(), 5000);
+  }
+
+  function updateListState(list) {
+    list.hidden = !list.childElementCount;
+    list.classList.toggle('is-scrollable', list.childElementCount > 3);
+    list.nextElementSibling.hidden = !list.hidden;
+  }
+
+  function syncList(list, snapshot) {
+    const top = list.getBoundingClientRect().top;
+    const scroll = list.scrollTop;
+    const incomingIds = new Set(Array.from(snapshot.children, entry => entry.id));
+    const anchor = scroll && Array.from(list.children).find(entry =>
+      incomingIds.has(entry.id) && entry.getBoundingClientRect().bottom > top);
+    const offset = anchor && anchor.getBoundingClientRect().top - top;
+    const focused = list.contains(document.activeElement);
+    for (const entry of Array.from(list.children)) {
+      if (!incomingIds.has(entry.id)) entry.remove();
+    }
+    let position = list.firstElementChild;
+    for (const incoming of Array.from(snapshot.children)) {
+      const current = byId(incoming.id);
+      const entry = current?.parentElement === list ? current : incoming;
+      if (entry !== position) list.insertBefore(entry, position);
+      position = entry.nextElementSibling;
+      if (entry === incoming) continue;
+      const timer = entry.querySelector('[data-remaining]');
+      const nextTimer = incoming.querySelector('[data-remaining]');
+      deadlines.set(timer, Math.min(deadlines.get(timer) ?? Infinity,
+        performance.now() + Number(nextTimer.dataset.remaining) * 1000));
+      for (const input of entry.querySelectorAll('[name="csrf"]')) {
+        input.value = incoming.querySelector('[name="csrf"]').value;
+      }
+    }
+    updateListState(list);
+    if (anchor) {
+      list.scrollTop += anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - offset;
+    } else {
+      list.scrollTop = scroll;
+    }
+    if (focused && !list.contains(document.activeElement)) {
+      byId(list === queue ? 'pending-title' : 'active-title').focus({preventScroll: true});
+    }
+  }
+
+  async function refresh(manual = false) {
+    if (actions || loading) return;
+    const controller = new AbortController();
+    loading = controller;
+    try {
+      const response = await fetch(refreshLink.href, {cache: 'no-store', signal: controller.signal});
+      if (response.status === 403) {
+        if (!controller.signal.aborted) location.assign(refreshLink.href);
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const snapshot = new DOMParser().parseFromString(await response.text(), 'text/html');
+      if (controller.signal.aborted) return;
+      if (!snapshot.getElementById(queue.id)) throw new Error();
+      for (const id of [queue.id, 'active-sessions', 'active-elevations']) syncList(byId(id), snapshot.getElementById(id));
+      for (const id of ['authority-status', 'pending-count']) {
+        const current = byId(id);
+        const incoming = snapshot.getElementById(id);
+        if (!current.isEqualNode(incoming)) current.replaceWith(incoming);
+      }
+      for (const button of filters) {
+        const counter = button.querySelector('.filter-count');
+        const incoming = snapshot.querySelector('[data-vault-filter="' + button.dataset.vaultFilter + '"] .filter-count');
+        if (!counter.isEqualNode(incoming)) counter.replaceWith(incoming);
+      }
+      for (const incoming of Array.from(snapshot.getElementById(catalog.id).children)) {
+        const current = byId(incoming.getAttribute('aria-labelledby')).closest('.catalog-item');
+        const details = incoming.querySelector('details');
+        if (details) details.open = current.querySelector('details')?.open ?? false;
+        incoming.hidden = current.hidden;
+        if (current.isEqualNode(incoming)) continue;
+        const focusedLink = current.contains(document.activeElement) && document.activeElement.hash;
+        current.replaceWith(incoming);
+        if (focusedLink) {
+          const link = Array.from(incoming.querySelectorAll('[data-queue-link]')).find(link => link.hash === focusedLink);
+          (link || filters.find(button => button.dataset.vaultFilter === filter)).focus({preventScroll: true});
+        }
+      }
+      const minutes = byId('ttl-minutes');
+      const nextMinutes = snapshot.getElementById('ttl-minutes');
+      if (Boolean(minutes) !== Boolean(nextMinutes)) {
+        byId('vault-ttl').replaceChildren(...snapshot.getElementById('vault-ttl').childNodes);
+        setupTtl();
+      } else if (minutes) {
+        if (minutes.defaultValue !== nextMinutes.defaultValue) {
+          const edited = minutes === document.activeElement || minutes.value !== minutes.defaultValue;
+          const value = minutes.value;
+          minutes.defaultValue = nextMinutes.defaultValue;
+          if (edited) minutes.value = value;
+          minutes.dispatchEvent(new Event('input'));
+        }
+        minutes.form.elements.csrf.value = nextMinutes.form.elements.csrf.value;
+      }
+      updateTimers();
+    } catch {
+      if (manual && !controller.signal.aborted) toast('Panel gagal diperbarui. Coba lagi.', true);
+    } finally {
+      if (loading === controller) loading = null;
+    }
+  }
+
+  refreshLink.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    refresh(true);
+  });
+  setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+
+  function samePoint(event, point) {
+    return Math.hypot(event.clientX - point.clientX, event.clientY - point.clientY) < 8;
+  }
+
+  document.addEventListener('pointermove', event => {
+    if (guardedPoint && !samePoint(event, guardedPoint)) guardedPoint = null;
+  });
+  document.addEventListener('click', event => {
+    if (!event.detail || !event.target.closest('#approval-queue .actions button')) return;
+    if (collapsing || (guardedPoint && samePoint(event, guardedPoint)
+        && (guardedPoint.pointerType !== 'touch' || performance.now() < guardedPoint.until))) {
+      event.preventDefault();
+      return;
+    }
+    pointer = event;
+    setTimeout(() => { pointer = null; }, 0);
+  }, true);
+
+  document.addEventListener('submit', async event => {
+    const form = event.target;
+    const entry = form.closest('.entry');
+    const list = entry?.parentElement;
+    if (!list || ![queue.id, 'active-sessions', 'active-elevations'].includes(list.id)) return;
+    event.preventDefault();
+    if (entry.classList.contains('is-processing')) return;
+    const origin = pointer?.target.closest('button') === event.submitter ? pointer : null;
+    const body = new URLSearchParams(new FormData(form));
+    const reference = body.get('request_id').slice(0, 8);
+    const buttons = entry.querySelectorAll('button[type="submit"]');
+    if (form.contains(document.activeElement)) entry.focus({preventScroll: true});
+    entry.classList.add('is-processing');
+    entry.setAttribute('aria-busy', 'true');
+    for (const button of buttons) button.disabled = true;
+    actions++;
+    loading?.abort();
+    loading = null;
+    try {
+      // Successful native POSTs redirect back to the panel. Refresh once all decisions settle.
+      const response = await fetch(form.action, {method: 'POST', body, redirect: 'manual', cache: 'no-store'});
+      if (response.type !== 'opaqueredirect') throw new Error();
+      const label = form.action.endsWith('approve') ? 'Disetujui' : list === queue ? 'Ditolak' : 'Dicabut';
+      toast(label + ' · ' + reference);
+      if (list === queue) {
+        collapsing++;
+        entry.classList.add('is-collapsing');
+        if (!reducedMotion.matches && entry.animate) {
+          await entry.animate([
+            {height: entry.getBoundingClientRect().height + 'px', opacity: 1},
+            {height: 0, opacity: 0, paddingBlock: 0, borderBlockWidth: 0}
+          ], {duration: 250, easing: 'ease-in-out', fill: 'forwards'}).finished.catch(() => {});
+        }
+        collapsing--;
+        if (origin) guardedPoint = {
+          clientX: origin.clientX, clientY: origin.clientY, pointerType: origin.pointerType,
+          until: performance.now() + 400
+        };
+      }
+      const focused = entry.contains(document.activeElement);
+      entry.remove();
+      updateListState(list);
+      if (focused) byId(list === queue ? 'pending-title' : 'active-title').focus({preventScroll: true});
+    } catch {
+      toast('Aksi gagal · ' + reference + '. Status sedang diperbarui.', true);
+      entry.classList.remove('is-processing');
+      entry.removeAttribute('aria-busy');
+      for (const button of buttons) button.disabled = false;
+    } finally {
+      actions--;
+      if (!actions) refresh();
+    }
+  });
+
+  function setupTtl() {
+    const minutes = byId('ttl-minutes');
+    if (!minutes) return;
+    const error = byId('ttl-error');
+    const steppers = Array.from(minutes.form.querySelectorAll('[data-ttl-step]'));
+    const min = 15;
+    const max = 30;
+    function updateStepper() {
+      const value = Number(minutes.value);
+      const valid = minutes.validity.valid;
+      error.hidden = valid;
+      minutes.setAttribute('aria-invalid', String(!valid));
+      for (const button of steppers) {
+        const next = value + Number(button.dataset.ttlStep);
+        button.disabled = valid && (next < min || next > max);
+      }
+    }
+    for (const button of steppers) {
+      button.hidden = false;
+      button.addEventListener('click', () => {
+        const value = Number(minutes.value);
+        const next = Number.isInteger(value) && minutes.value !== ''
+          ? Math.min(max, Math.max(min, value + Number(button.dataset.ttlStep))) : min;
+        minutes.value = String(next);
+        updateStepper();
+      });
+    }
+    minutes.addEventListener('input', updateStepper);
+    minutes.addEventListener('invalid', updateStepper);
+    updateStepper();
+  }
+
+  setupTtl();
+  updateTimers();
+  setInterval(updateTimers, 250);
 })();
 """
 _VAULT_SCRIPT_HASH = b64encode(sha256(_VAULT_PANEL_SCRIPT.encode()).digest()).decode("ascii")
-_VAULT_PANEL_CSP = _HEADERS["Content-Security-Policy"] + f"; script-src 'sha256-{_VAULT_SCRIPT_HASH}'"
+_VAULT_PANEL_CSP = _HEADERS["Content-Security-Policy"] + f"; script-src 'sha256-{_VAULT_SCRIPT_HASH}'; connect-src 'self'"
 
 _VAULT_ICONS = {
     "check": '<path d="m4 12 5 5L20 6"/>',
@@ -4867,9 +5174,9 @@ def _vault_request_form(action, csrf, public_id, label, style=""):
             f'<button type="submit" class="{escape(style)}">{icon}{escape(label)}</button></form>')
 
 
-def _vault_decision(scope, csrf, public_id, subject=""):
-    approve = _vault_request_form(scope + "approve", csrf, public_id, f"Setujui {subject}".rstrip(), "approve")
-    reject = _vault_request_form(scope + "reject", csrf, public_id, f"Tolak {subject}".rstrip())
+def _vault_decision(scope, csrf, public_id):
+    approve = _vault_request_form(scope + "approve", csrf, public_id, "Setujui", "approve")
+    reject = _vault_request_form(scope + "reject", csrf, public_id, "Tolak")
     return f'<div class="actions">{approve}{reject}</div>'
 
 
@@ -4883,26 +5190,71 @@ def _vault_callout(title, body):
             f'{escape(title)}</strong>{body}</div>')
 
 
-def _vault_list(items, empty_message, *, checked=False):
-    if items:
-        return f'<ul class="entry-list">{"".join(items)}</ul>'
+def _vault_list(items, empty_message, *, list_id, checked=False):
+    scroll = " is-scrollable" if len(items) > 3 else ""
+    hidden = " hidden" if not items else ""
+    empty_hidden = " hidden" if items else ""
     icon = _vault_icon("check") if checked else ""
-    return f'<p class="empty">{icon}{escape(empty_message)}</p>'
+    return (f'<ul class="entry-list{scroll}" id="{escape(list_id)}"{hidden}>{"".join(items)}</ul>'
+            f'<p class="empty"{empty_hidden}>{icon}{escape(empty_message)}</p>')
 
 
-def _vault_elevation(entry, csrf, scope, label, active_ttl, pending_details=""):
+def _vault_elevation(entry, csrf, module, scope, title, label, active_ttl, capabilities, warning):
     public_id = entry["public_id"]
     active = entry["state"] == "active"
     status = "Aktif" if active else "Menunggu persetujuan"
-    capability = f'<code>{escape(entry["capability"])}</code>' if "capability" in entry else ""
-    reference = f'<div class="reference">Referensi <code>{escape(public_id)}</code></div>'
+    reference = (f'<span class="reference">Ref. <code title="{escape(public_id)}">'
+                 f'{escape(public_id[:8])}</code></span>')
     timer = _vault_timer(entry["remaining_seconds"], entry.get("max_ttl", active_ttl if active else REQUEST_SECONDS))
-    details = f'<div class="entry-details"><strong>{status}</strong>{capability}{reference}{timer}</div>'
+    heading = (f'<div class="row-heading"><span class="module-badge" data-module="{module}">/{module}</span>'
+               f'<strong>{escape(title)}</strong>{reference}</div>')
+    capability = entry.get("capability")
+    capability_list = _vault_capabilities((capability,) if capability else capabilities)
     if active:
         controls = _vault_request_form(scope + "-revoke", csrf, public_id, "Cabut " + label, "revoke")
-        return f'<li class="entry entry-row">{details}{controls}</li>'
-    controls = _vault_decision(scope + "-", csrf, public_id, label)
-    return f'<li class="entry">{details}{pending_details}{controls}</li>'
+        warning = _vault_impact_details(warning)
+    else:
+        controls = _vault_decision(scope + "-", csrf, public_id)
+    return (f'<li class="entry {scope}-card" data-elevation="{scope}" id="request-{escape(public_id)}" tabindex="-1">'
+            f'{heading}<span class="catalog-state" data-state="{entry["state"]}">{status}</span>'
+            f'{capability_list}{timer}{warning}{controls}</li>')
+
+
+def _vault_impact_details(warning):
+    return f'<details class="impact-details"><summary>Detail dampak</summary>{warning}</details>'
+
+
+def _vault_catalog_card(module, scope, title, short_name, warning, entries):
+    active = sum(entry["state"] == "active" for entry in entries)
+    waiting = len(entries) - active
+    states = "".join(
+        f'<span class="catalog-state" data-state="{state}">{count} {label}</span>'
+        for count, state, label in ((waiting, "pending", "menunggu"), (active, "active", "aktif")) if count
+    ) or '<span class="catalog-state">Tidak ada</span>'
+    links = "".join(
+        f'<a class="queue-link" href="#request-{escape(entry["public_id"])}" data-queue-link>'
+        f'Lihat di Antrean <code>{escape(entry["public_id"][:8])}</code></a>'
+        for entry in entries if entry["state"] == "pending"
+    )
+    links_group = f'<div class="catalog-links">{links}</div>' if links else ""
+    details = _vault_impact_details(warning) if not entries else ""
+    return (f'<section class="card {scope}-card catalog-item" data-module="{module}" '
+            f'aria-labelledby="{scope}-title"><div class="catalog-meta">'
+            f'<span class="module-badge" data-module="{module}">/{module}</span>{states}</div>'
+            f'<h3 id="{scope}-title">{escape(title)}</h3><code class="catalog-capability">{escape(short_name)}</code>'
+            f'{links_group}{details}</section>')
+
+
+def _vault_catalog_filters(counts):
+    buttons = []
+    for module, label in (("all", "Semua"), ("app", "/app"), ("bank", "/bank"), ("work", "/work")):
+        count = counts.get(module, 0)
+        counter = f'<span class="filter-count" aria-label="{count} elevasi aktif atau menunggu">{count}</span>'
+        pressed = "true" if module == "all" else "false"
+        buttons.append(f'<button type="button" data-vault-filter="{module}" aria-pressed="{pressed}" '
+                       f'aria-controls="elevation-catalog">{label}{counter}</button>')
+    return ('<div class="filters" id="elevation-filters" role="group" aria-label="Filter modul" hidden>'
+            + "".join(buttons) + "</div>")
 
 
 def _vault_ttl_form(csrf, minutes):
@@ -4977,14 +5329,20 @@ class VaultControlPanel:
             timer = _vault_timer(seconds, REQUEST_SECONDS)
             actions = _vault_decision("", csrf, public_id)
             capabilities = _vault_capabilities(BUNDLE_CAPABILITIES[bundle])
-            pending.append(f'<li class="entry"><div class="row-heading"><strong>{escape(bundle)}</strong>'
-                           f'</div><div class="reference">{reference}</div>{timer}'
-                           f'{warning}{capabilities}{actions}</li>')
+            if bundle == SOVEREIGN:
+                capabilities = ('<details class="bundle-capabilities"><summary>Capability Sovereign</summary>'
+                                f'{capabilities}</details>')
+            pending.append(
+                f'<li class="entry" id="request-{escape(public_id)}" tabindex="-1">'
+                f'<div class="row-heading"><span class="module-badge">Bundle</span><strong>{escape(bundle)}</strong>'
+                f'</div><div class="reference">{reference}</div>{timer}{warning}{capabilities}{actions}</li>'
+            )
         for public_id, label, seconds in data["active"]:
             bundle = escape(data["bundles"][public_id])
-            timer = _vault_timer(seconds, REDEMPTION_SECONDS if label == "Grant" else None)
+            timer = _vault_timer(seconds, REDEMPTION_SECONDS if label == "Grant" else AUTO_LOCK_SECONDS)
             action = _vault_request_form("revoke", csrf, public_id, "Cabut Sesi", "revoke")
-            active.append(f'<li class="entry entry-row"><div class="entry-details">'
+            active.append(f'<li class="entry entry-row" id="session-{escape(public_id)}-{label}" tabindex="-1">'
+                          '<div class="entry-details">'
                           f'<div class="row-heading"><strong>{escape(label)}</strong><span>{bundle}</span></div>'
                           f'<div class="reference">Referensi <code>{escape(public_id[:8])}</code></div>'
                           f'{timer}</div>{action}</li>')
@@ -5056,56 +5414,53 @@ class VaultControlPanel:
             'saldo <code>celeste_coin</code> pekerja. Kredit menambah suplai Coin dan debit menguranginya.</p>'
             f'<p>Elevasi berlaku maksimal {WORK_COIN_ELEVATION_SECONDS} detik.</p>',
         )
-        app_entries = [_vault_elevation(entry, csrf, "app", "Elevasi /app", APP_ELEVATION_SECONDS,
-                                        _vault_capabilities(APP_CAPABILITIES)) for entry in data["app_elevations"]]
-        billing_entries = [_vault_elevation(entry, csrf, "billing", "Elevasi Rekonsiliasi", BILLING_ELEVATION_SECONDS)
-                           for entry in data["billing_elevations"]]
-        override_entries = [_vault_elevation(entry, csrf, "override", "Elevasi Override", APP_OVERRIDE_ELEVATION_SECONDS)
-                            for entry in data["override_elevations"]]
-        bank_session_entries = [
-            _vault_elevation(entry, csrf, "bank-session", "Elevasi Sesi /bank", BANK_SESSION_ELEVATION_SECONDS,
-                             _vault_capabilities((BANK_SESSION_REVOKE,)))
-            for entry in data["bank_session_elevations"]
-        ]
-        bank_payment_entries = [
-            _vault_elevation(entry, csrf, "bank-payment", "Elevasi Rekonsiliasi Bank", BANK_PAYMENT_ELEVATION_SECONDS,
-                             _vault_capabilities((BANK_PAYMENT_RECONCILE,)))
-            for entry in data["bank_payment_elevations"]
-        ]
-        bank_balance_entries = [
-            _vault_elevation(entry, csrf, "bank-balance", "Elevasi Penyesuaian Saldo Bank",
-                             BANK_BALANCE_ADJUST_ELEVATION_SECONDS,
-                             _vault_capabilities((BANK_BALANCE_ADJUST,)))
-            for entry in data["bank_balance_elevations"]
-        ]
-        work_session_entries = [
-            _vault_elevation(entry, csrf, "work-session", "Elevasi Sesi Pekerja /work",
-                             WORK_SESSION_ELEVATION_SECONDS,
-                             _vault_capabilities((WORK_SESSION_REVOKE,)))
-            for entry in data["work_session_elevations"]
-        ]
-        work_shop_entries = [
-            _vault_elevation(entry, csrf, "work-shop", "Elevasi Pemulihan Jurnal Shop", WORK_SHOP_ELEVATION_SECONDS)
-            for entry in data["work_shop_elevations"]
-        ]
-        work_coin_entries = [
-            _vault_elevation(entry, csrf, "work-coin", "Elevasi Penyesuaian Celeste Coin", WORK_COIN_ELEVATION_SECONDS)
-            for entry in data["work_coin_elevations"]
-        ]
+        elevations = (
+            ("app", "app", "Elevasi Akses /app", "Suspend · Restore · Revoke",
+             "Elevasi /app", APP_ELEVATION_SECONDS, APP_CAPABILITIES, app_warning, data["app_elevations"]),
+            ("app", "billing", "Elevasi Rekonsiliasi Trial", APP_BILLING_RECONCILE,
+             "Elevasi Rekonsiliasi", BILLING_ELEVATION_SECONDS, (APP_BILLING_RECONCILE,),
+             billing_warning, data["billing_elevations"]),
+            ("app", "override", "Elevasi Override Kredit & Langganan", "app.credit.override · app.subscription.override",
+             "Elevasi Override", APP_OVERRIDE_ELEVATION_SECONDS, APP_OVERRIDE_CAPABILITIES,
+             override_warning, data["override_elevations"]),
+            ("bank", "bank-session", "Elevasi Pencabutan Sesi /bank", BANK_SESSION_REVOKE,
+             "Elevasi Sesi /bank", BANK_SESSION_ELEVATION_SECONDS, (BANK_SESSION_REVOKE,),
+             bank_session_warning, data["bank_session_elevations"]),
+            ("bank", "bank-payment", "Elevasi Rekonsiliasi Transaksi /bank", BANK_PAYMENT_RECONCILE,
+             "Elevasi Rekonsiliasi Bank", BANK_PAYMENT_ELEVATION_SECONDS, (BANK_PAYMENT_RECONCILE,),
+             bank_payment_warning, data["bank_payment_elevations"]),
+            ("bank", "bank-balance", "Elevasi Penyesuaian Saldo /bank", BANK_BALANCE_ADJUST,
+             "Elevasi Penyesuaian Saldo Bank", BANK_BALANCE_ADJUST_ELEVATION_SECONDS, (BANK_BALANCE_ADJUST,),
+             bank_balance_warning, data["bank_balance_elevations"]),
+            ("work", "work-session", "Elevasi Pencabutan Sesi Pekerja /work", WORK_SESSION_REVOKE,
+             "Elevasi Sesi Pekerja /work", WORK_SESSION_ELEVATION_SECONDS, (WORK_SESSION_REVOKE,),
+             work_session_warning, data["work_session_elevations"]),
+            ("work", "work-shop", "Elevasi Pemulihan Jurnal Shop /work", WORK_SHOP_RECOVER,
+             "Elevasi Pemulihan Jurnal Shop", WORK_SHOP_ELEVATION_SECONDS, (WORK_SHOP_RECOVER,),
+             work_shop_warning, data["work_shop_elevations"]),
+            ("work", "work-coin", "Elevasi Penyesuaian Celeste Coin /work", WORK_COIN_ADJUST,
+             "Elevasi Penyesuaian Celeste Coin", WORK_COIN_ELEVATION_SECONDS, (WORK_COIN_ADJUST,),
+             work_coin_warning, data["work_coin_elevations"]),
+        )
+        catalog, pending_elevations, active_elevations = [], [], []
+        counts = {"app": 0, "bank": 0, "work": 0}
+        for module, scope, title, short_name, label, max_ttl, capabilities, warning, entries in elevations:
+            catalog.append(_vault_catalog_card(module, scope, title, short_name, warning, entries))
+            counts[module] += len(entries)
+            for entry in entries:
+                queue = active_elevations if entry["state"] == "active" else pending_elevations
+                queue.append(_vault_elevation(entry, csrf, module, scope, title, label, max_ttl, capabilities, warning))
+
+        queue = pending_elevations + pending
+        pending_count = len(pending) + len(pending_elevations)
+        pending_tone = " has-pending" if pending_count else ""
         ttl = _vault_ttl_form(csrf, data["ttl"]) if data["live"] else ""
         badge = ('<span class="badge">Otoritas Aktif · Port 7861</span>' if data["live"] else
                  '<span class="badge badge-offline">Koneksi Control Plane Terputus · Port 7861</span>')
-        active_list = _vault_list(active, "Tidak ada grant atau sesi aktif.")
-        pending_list = _vault_list(pending, "Tidak ada permintaan tertunda.", checked=True)
-        app_list = _vault_list(app_entries, "Tidak ada elevasi akses /app.")
-        billing_list = _vault_list(billing_entries, "Tidak ada elevasi rekonsiliasi.")
-        override_list = _vault_list(override_entries, "Tidak ada elevasi override.")
-        bank_session_list = _vault_list(bank_session_entries, "Tidak ada elevasi pencabutan sesi /bank.")
-        bank_payment_list = _vault_list(bank_payment_entries, "Tidak ada elevasi rekonsiliasi transaksi /bank.")
-        bank_balance_list = _vault_list(bank_balance_entries, "Tidak ada elevasi penyesuaian saldo /bank.")
-        work_session_list = _vault_list(work_session_entries, "Tidak ada elevasi pencabutan sesi pekerja /work.")
-        work_shop_list = _vault_list(work_shop_entries, "Tidak ada elevasi pemulihan jurnal Shop /work.")
-        work_coin_list = _vault_list(work_coin_entries, "Tidak ada elevasi penyesuaian Celeste Coin /work.")
+        active_list = _vault_list(active, "Tidak ada grant atau sesi aktif.", list_id="active-sessions")
+        elevation_list = _vault_list(active_elevations, "Tidak ada elevasi aktif.", list_id="active-elevations")
+        queue_list = _vault_list(queue, "Tidak ada permintaan tertunda.",
+                                 checked=True, list_id="approval-queue")
         request.state.vault_panel_document = True
         return HTMLResponse(f"""<!doctype html>
 <html lang="id">
@@ -5118,55 +5473,41 @@ class VaultControlPanel:
 <body>
 <main>
   <header class="panel-header">
-    <div class="header-row">
-      <div class="header-title"><h1>Control Plane Access</h1>{badge}</div>
-      <nav aria-label="Navigasi Vault">
-        <a class="button" href="/">Vault</a>
-        <a class="button" href="{escape(PANEL_PATH)}">Perbarui</a>
-        <a class="button" href="{escape(_BACKUP_URL)}">Buka Backup &amp; Restore</a>
-      </nav>
+    <div class="header-title">
+      <h1>Control Plane Access</h1>
+      <span id="authority-status">{badge}</span>
     </div>
-    <p>Vault Otoritas Control Plane menangani persetujuan akses.</p>
-    <p class="security-note">Sesi Control Plane berakhir lebih awal saat Vault dikunci atau setelah 10 menit tanpa aktivitas Vault.</p>
+    <nav aria-label="Navigasi Vault Otoritas Control Plane">
+      <a class="button" href="/">Vault</a>
+      <a class="button primary" id="vault-refresh" href="{escape(PANEL_PATH)}">Perbarui</a>
+      <a class="button" href="{escape(_BACKUP_URL)}">Buka Backup &amp; Restore</a>
+    </nav>
   </header>
   <div class="grid overview">
-    <section class="card" aria-labelledby="active-title">
-      <h2 id="active-title">Sesi Aktif &amp; Kontrol TTL</h2>{active_list}{ttl}
+    <section class="card inbox" aria-labelledby="pending-title">
+      <div class="panel-heading">
+        <h2 id="pending-title" tabindex="-1">Permintaan Tertunda</h2>
+        <span id="pending-count" class="pending-badge{pending_tone}">{pending_count} tertunda</span>
+      </div>
+      {queue_list}
     </section>
-    <section class="card" aria-labelledby="pending-title">
-      <h2 id="pending-title">Permintaan Tertunda</h2>{pending_list}
-    </section>
-  </div>
-  <div class="grid elevations">
-    <section class="card app-card" aria-labelledby="app-title">
-      <h2 id="app-title">Elevasi Akses /app</h2>{app_warning}{app_list}
-    </section>
-    <section class="card billing-card" aria-labelledby="billing-title">
-      <h2 id="billing-title">Elevasi Rekonsiliasi Trial</h2>{billing_warning}{billing_list}
-    </section>
-    <section class="card override-card" aria-labelledby="override-title">
-      <h2 id="override-title">Elevasi Override Kredit &amp; Langganan</h2>{override_warning}{override_list}
-    </section>
-    <section class="card bank-session-card" aria-labelledby="bank-session-title">
-      <h2 id="bank-session-title">Elevasi Pencabutan Sesi /bank</h2>{bank_session_warning}{bank_session_list}
-    </section>
-    <section class="card bank-payment-card" aria-labelledby="bank-payment-title">
-      <h2 id="bank-payment-title">Elevasi Rekonsiliasi Transaksi /bank</h2>{bank_payment_warning}{bank_payment_list}
-    </section>
-    <section class="card bank-balance-card" aria-labelledby="bank-balance-title">
-      <h2 id="bank-balance-title">Elevasi Penyesuaian Saldo /bank</h2>{bank_balance_warning}{bank_balance_list}
-    </section>
-    <section class="card work-session-card" aria-labelledby="work-session-title">
-      <h2 id="work-session-title">Elevasi Pencabutan Sesi Pekerja /work</h2>{work_session_warning}{work_session_list}
-    </section>
-    <section class="card work-shop-card" aria-labelledby="work-shop-title">
-      <h2 id="work-shop-title">Elevasi Pemulihan Jurnal Shop /work</h2>{work_shop_warning}{work_shop_list}
-    </section>
-    <section class="card work-coin-card" aria-labelledby="work-coin-title">
-      <h2 id="work-coin-title">Elevasi Penyesuaian Celeste Coin /work</h2>{work_coin_warning}{work_coin_list}
+    <section class="card sessions" aria-labelledby="active-title">
+      <h2 id="active-title" tabindex="-1">Sesi Aktif &amp; Kontrol TTL</h2>{active_list}
+      <div id="vault-ttl">{ttl}</div>
+      <p class="security-note">Sesi Control Plane berakhir lebih awal saat Vault dikunci atau setelah 10 menit tanpa aktivitas Vault.</p>
+      <div class="active-elevation-panel">
+        <h3>Elevasi Aktif</h3>{elevation_list}
+      </div>
     </section>
   </div>
+  <section aria-labelledby="catalog-title">
+    <div class="catalog-header">
+      <h2 id="catalog-title">Katalog Elevasi</h2>{_vault_catalog_filters(counts)}
+    </div>
+    <div class="grid elevations" id="elevation-catalog">{"".join(catalog)}</div>
+  </section>
 </main>
+<div class="vault-toasts" id="vault-toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 <script>{_VAULT_PANEL_SCRIPT}</script>
 </body>
 </html>""")
