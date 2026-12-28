@@ -31,6 +31,7 @@
 23. [Audit & Sinkronisasi Dokumentasi (2026-12-27, WIB)](#audit--sinkronisasi-dokumentasi--catatan-perubahan-terlewat-2026-12-27-wib)
 24. [Audit Regresi Lintas Portal (Batch 1 dan 2)](#audit-regresi-lintas-portal-batch-1-dan-2)
 25. [Redesign Panel Control Plane Access](#redesign-panel-control-plane-access)
+26. [Lima Tema Panel Control Plane Access](#lima-tema-panel-control-plane-access)
 
 ---
 
@@ -793,3 +794,191 @@ Catatan penyelesaian kronologis fondasi portal, sistem tier, Personal Vault, har
 - Chrome headless pada fixture lokal `1440×900` dan `375×667` memverifikasi tata letak tanpa overflow horizontal, filter, scroll dan fokus dari katalog, posisi antrean saat refresh manual dan otomatis, penguncian tombol saat tindakan diproses, toast, transisi, serta blokir klik berulang pada koordinat yang sama. Tidak ada error JavaScript.
 - `unittest` dengan Python `3.10.6` menjalankan `test_control_plane_*.py` dan `test_vault_*.py` dengan data terisolasi di direktori sementara. **416/416 tes lulus** dalam 178,961 detik.
 - Suite audit lintas portal `test_system_edge_cases.py` lulus **24/24** pada Python `3.10.6` dalam 38,495 detik, termasuk pemeriksaan `AUTH_OUTPUT_COUNT == 71`.
+
+### Lima Tema Panel Control Plane Access
+
+Pemilih tema di kanan header `/control-access/` menerapkan pilihan ke `data-theme` pada elemen `<html>`. Skrip awal membaca `localStorage` dengan kunci `control_access_theme` sebelum CSS dimuat, sehingga tema pilihan dipakai kembali saat halaman dimuat ulang. Pada revisi Tahap 5, preferensi lama `fantasy` dialihkan dan disimpan sebagai `solarpunk`. Nilai lain yang tidak dikenal kembali ke Modern. Kelima tema memakai CSS Custom Properties dan font sistem offline.
+
+| Tahap | Tema | Tampilan |
+| :--- | :--- | :--- |
+| 1 | `modern` | Latar obsidian, panel slate, dan aksen biru. |
+| 2 | `old` | Arsip gelap bernuansa perkamen, dengan judul serif dan detail kuningan. |
+| 3 | `cyberpunk` | Panel biru gelap, aksen neon, bingkai bersudut, dan meter bersegmen. |
+| 4 | `steampunk` | Panel logam gelap, aksen tembaga dan kuningan, roda gigi, serta meter mekanis. |
+| 5 | `solarpunk` | Latar pinus dengan kisi sel surya, panel kaca konservatori, ornamen daun geometris, dan fokus emas. Tombol **Setujui** berwarna zamrud, sedangkan **Tolak** dan **Cabut Sesi** memakai terracotta. Meter hitung mundur bergradasi klorofil ke emas, dengan amber dan terracotta saat mendekati tenggat. Lencana domain dan filter memakai panel berwarna botani dengan teks terang. |
+
+Chrome headless pada fixture lokal dengan viewport 1440 dan 375 piksel memverifikasi pilihan lima tema, pemulihan Solarpunk setelah refresh, migrasi preferensi Fantasy, filter katalog, dan tata letak tanpa overflow horizontal. Pendar hangat dinonaktifkan saat preferensi pengurangan gerak aktif. Pemeriksaan 40 pasangan warna teks dan latar Solarpunk mencapai rasio minimum **5,25:1**, termasuk tombol keputusan, peringatan, toast, input TTL, lencana, dan filter.
+
+`unittest` pada Python `3.10.6` lulus **440/440 tes** dalam **185,541 detik** dengan direktori data sementara. Rinciannya mencakup 397 tes `test_control_plane_*.py`, 19 tes `test_vault_*.py`, dan 24 tes `test_system_edge_cases.py`. Suite mencakup persetujuan, penolakan, pencabutan, validasi Origin dan CSRF, serta pemeriksaan `AUTH_OUTPUT_COUNT == 71`.
+
+#### Penyempurnaan Visual Solarpunk (2026-12-28, WIB)
+
+- `control_plane_web.py` menambahkan tiga berkas cahaya diagonal, dua lapisan partikel melayang, serta pola heksagon surya dan lengkung kubah. Header, antrean, dan panel sesi memakai kaca zamrud berlapis dengan pantulan emas dan sulur Art Nouveau. Kartu Katalog Elevasi terangkat halus saat diarahkan dengan penunjuk.
+- Kode pairing PNG memakai pelat gelap dengan teks krem-emas pada tema Solarpunk. Judul mendapat gradasi krem-emas, tombol keputusan memakai gradasi zamrud atau terracotta, tab aktif memakai aksen emas, dan meter TTL mendapat kilau 3,5 detik dengan warna sesuai status tenggat.
+- Chrome headless pada fixture lokal memeriksa lebar 1440 dan 375 piksel, warna kode pairing, filter katalog, dan cakupan empat tema lain. Preferensi pengurangan gerak mematikan animasi sinar, partikel, dan meter.
+- `unittest` pada Python `3.10.6` lulus **440/440 tes** dalam **146,541 detik** dengan data terisolasi di direktori sementara. Hasilnya mencakup 397 tes Control Plane, 19 tes Vault, dan 24 tes audit lintas portal, termasuk pemeriksaan `AUTH_OUTPUT_COUNT == 71`.
+
+### Tahap 5B-1 — Core `work_coin_pool.py` & Unit Test (2026-12-28, WIB)
+
+**Status:** Tahap 5B-1 selesai, belum wired ke `spin_mini_slot()`.
+
+- **Modul baru `work_coin_pool.py`** (tanpa impor top-level `work_service` agar bebas circular import pada Tahap 5B-2, dan **tanpa** menyentuh `work_service.py` maupun file terlarang lain):
+  - Penyimpanan atomik (`file_lock.write_json_atomic`) & lock lintas proses terpisah (`work_coin_pool.json` + `work_coin_pool.json.lock`, mendukung override path untuk pengujian terisolasi).
+  - Aritmetika integer murni (menolak `bool` dan `float` secara eksplisit pada seluruh nominal, counter, dan validator) serta seluruh timestamp memakai WIB (`UTC+7`).
+  - Skema `schema_version = 1` *backward-compatible* saat file belum ada, dengan 3 store idempotensi **terpisah**: `slot_processed_idempotency_keys` (rotasi TTL 7 hari / maks 2.000 entri), `manual_adjust_processed_keys` (permanen), dan `cb_processed_tx_keys` (permanen / append-only untuk jurnal 2-fase Tahap 5C); `recent_spins` dibatasi 200 entri dan `audit_log` 500 entri.
+  - Invarian internal `pool_invariant_delta = balance_coin + manual_adjustment_contra_coin + cb_coin_issuance_contra + cb_coin_burn_sink + (total_payouts_out_coin - total_wagers_in_coin) == 0` diverifikasi pada setiap penyimpanan & pemuatan, ditambah rekonsiliasi `compute_coin_reconciliation(profiles_snapshot)` (`external_coin_delta_inferred`).
+  - API publik & internal: `work_coin_pool_lock()`, `ensure_pool_initialized_locked()`, `save_pool_state_locked()`, `compute_pool_invariant_delta()`, `compute_coin_reconciliation()`, `compute_max_slot_payout()`, `compute_max_allowed_bet()`, `get_pool_status()`, `admin_adjust_work_coin_pool()` (fail-closed Global/Work Freeze & IPC down sebelum lock, otorisasi `role == "work_admin"` menolak user biasa/`hrd`), helper CB Tahap 5C (`has_cb_processed_tx_key`, `apply_cb_coin_loan`, `apply_cb_coin_debit`), serta helper atomik Tahap 5B-2 (`get_slot_idempotency_receipt`, `apply_slot_round_to_pool_state`).
+- **Suite pengujian baru `tests/test_stage5b_work_coin_pool.py`**:
+  - Menjalankan 11 metode pengujian terisolasi dengan `TemporaryDirectory` & monkeypatch (migrasi `S_0` sekali seumur hidup, `pool_invariant_delta == 0` di seluruh alur mutasi, validasi *fail-closed* `bool`/`float`/`0`/alasan pendek/saldo negatif/otorisasi `work_admin`/Freeze gate sebelum lock, pemisahan & rotasi 3 store idempotensi kapasitas 2.000 & TTL 7 hari, helper matematika integer, dan rekonsiliasi `external_coin_delta_inferred`).
+  - Hasil: `& D:\Tools\pyenv-win\versions\3.10.6\python.exe -B -m unittest tests.test_stage5b_work_coin_pool -v` — **11/11 lulus (`OK`) dalam `6,704` detik**.
+  - `D:\CelesteImperia\data\work_coin_pool.json` dan `.lock` tidak dibuat.
+
+### Tahap 5B-2 — Integrasi `spin_mini_slot()` ke `work_coin_pool.py` (2026-12-28, WIB)
+
+**Status:** Tahap 5B-2 selesai: `spin_mini_slot()` sudah terhubung ke `work_coin_pool.py`.
+
+- **Integrasi backend (`work_service.py`)**:
+  - Menambahkan `import work_coin_pool`, konstanta ramah pengguna `SLOT_POOL_INSUFFICIENT_MSG`, pre-lock gate `_ensure_work_portal_available()` (Global/Work Freeze & IPC down *fail-closed*, dipanggil sebelum `_ensure_worker_bank_gateway()` untuk Bank Freeze `full`), serta helper `_normalize_slot_idempotency_key()`.
+  - Menambahkan context manager `_slot_pool_state_lock()` dengan urutan akuisisi lock anti-deadlock **`.bank.lock` → `work_coin_pool.json.lock` → `.work.lock`** (dilepas LIFO; `work_coin_pool_lock()` tidak pernah dipanggil di dalam `_profile_state_lock()`). Seluruh panggilan `work_coin_pool.*` meneruskan `data_folder=os.path.dirname(WORK_PROFILES_PATH)`.
+  - Memperketat `_slot_bets()` agar menolak eksplisit `0`, negatif, `bool`, `float` (termasuk `1.0` & `1.5`), string, serta nilai di luar rentang sah pada taruhan satuan.
+  - Memperbarui `spin_mini_slot(..., *, package_id=None, idempotency_key: Optional[str] = None)` (kompatibel mundur) dengan:
+    1. Pengecekan receipt idempotensi via `work_coin_pool.get_slot_idempotency_receipt()` sebelum saldo/cooldown/limit/RNG (validasi kepemilikan `worker`, `wager_coin`, dan `package_id`; replay mengembalikan hasil tersimpan dengan `idempotent_replay=True` tanpa mutasi ulang).
+    2. Guardrail likuiditas konservatif *fail-closed* `balance_coin < compute_max_slot_payout(total_bet, max_mult)` **sebelum** CSPRNG `secrets` diputar (tanpa membuat `work_coin_pool.json` bila ditolak saat pool belum ada).
+    3. Settlement atomik `Δ = 0` (`user = user - total_bet + total_payout`, `pool = pool + total_bet - total_payout`), verifikasi `user >= 0`, `pool >= 0`, dan `compute_pool_invariant_delta(pool_state) == 0`, lalu commit `work_coin_pool.json` dan `work_profiles.json` dengan `write_json_atomic` di dalam blok lock yang sama (dilengkapi rollback byte `work_coin_pool.json` bila penulisan `work_profiles.json` gagal).
+  - Mengekspos helper baca-saja `get_slot_pool_status(settings=None)` yang mengembalikan status `work_coin_pool` beserta `max_allowed_bet` sesuai `max_mult` aktif di `work_settings.json` (tanpa membuat file/lock saat `work_coin_pool.json` belum ada).
+- **Penyesuaian fixture tes lama**:
+  - `tests/test_work_v2.py`: menambahkan `get_control_plane_client=Mock(return_value=None)` pada stub `bank` di `setUp()` serta seed saldo pool awal (`1.000` Coin) khusus pada `test_package_identity_and_exact_integer_coin_settlement()`.
+  - `tests/test_work_portal_v2.py`: menambahkan seed saldo pool awal (`1.000` Coin) khusus pada `test_package_crud_and_worker_spin_after_reordering()`.
+- **Tes integrasi end-to-end (`tests/test_stage5b_work_coin_pool.py`)**:
+  - Memperluas `_FakeFreezeClient` dengan `bank_gateway_allowed` / `bank_requests_allowed()`.
+  - Menambahkan `Stage5B2SpinMiniSlotIntegrationTests` (6 metode): alur kalah/menang/multi-spin paket dengan `Δ = 0` & rekonsiliasi, guardrail likuiditas *fail-closed* sebelum RNG + batas tepat `balance_coin == max_payout`, replay idempotensi + konflik + validasi integer murni, verifikasi urutan lock aktual `.bank.lock` → `work_coin_pool.json.lock` → `.work.lock`, blokir Freeze Global/Work/Bank-`full`/IPC sebelum lock, serta `get_slot_pool_status()` baca-saja mengikuti `work_settings.json`.
+- **Hasil verifikasi (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`)**:
+  - `tests.test_stage5b_work_coin_pool -v`: **17/17 (`OK`)** dalam `6,978` detik.
+  - `tests.test_work_v2`, `tests.test_edge_cases`, `tests.test_control_plane_bank_freeze`, `tests.test_control_plane_work_freeze`: **99/99 (`OK`)** (`test_work_portal_v2` memerlukan `discover -s tests`).
+  - `unittest discover -s tests -p "test_work_portal_v2.py" -v`: **16/16 (`OK`)** dalam `11,845` detik.
+  - Regresi 12 modul (`test_bank_*`, `test_shop`, `test_control_plane_work_economy`, `test_vault_account_deletion_treasury`, `test_system_edge_cases`): **112/112 (`OK`)** dalam `43,136` detik.
+  - Total: **244/244 lulus, 0 gagal**; `AUTH_OUTPUT_COUNT = 71` & seluruh 13 file tes `deposit_wallet` utuh tanpa regresi; `D:\CelesteImperia\data\work_coin_pool.json` dan `.lock` tidak dibuat.
+
+### Tahap 5C-1 — Helper `ledger["treasury"]` Bank Sentral di `bank_service.py` (2026-12-28, WIB)
+
+**Status:** Tahap 5C-1 selesai, siap Tahap 5C-2 `central_bank_service.py`.
+
+- **Perubahan minimal di `bank_service.py`** (tanpa menyentuh `system_accounts`/`company_cash`, saldo deposit nasabah, fungsi legacy, `AUTH_OUTPUT_COUNT = 71`, `central_bank_service.py` maupun UI):
+  - Menambahkan `CENTRAL_BANK_LOAN_IN`, `CENTRAL_BANK_INTEREST`, dan `CENTRAL_BANK_REPAYMENT` ke `_TREASURY_NON_REVENUE_TYPES` (12 → 15 tipe) agar pinjaman/pelunasan Bank Sentral tidak memengaruhi `earned_today_rp`.
+  - Menambahkan receipt permanen *append-only* `ledger["treasury"]["cb_processed_tx_keys"]` (*backward-compatible* pada `_empty_ledger_store()` dan `_load_ledger_unlocked()` tanpa rotasi/kedaluwarsa).
+  - Memperluas `_append_treasury_mutation()` secara *backward-compatible* dengan keyword-only args opsional `timestamp_iso: Optional[str] = None` dan `extra: Optional[dict] = None`.
+  - Menambahkan 3 helper internal terkunci (mendukung `lock_held` bila `.bank.lock` sudah dipegang maupun mengambil `_bank_lock` / lock direktori `ledger_path` secara aman, dengan validasi *fail-closed* tanpa `bool`/`float`):
+    - `has_cb_treasury_tx_key(idempotency_key: str, *, ledger_path: Optional[str] = None, lock_held: bool = False) -> Optional[dict]` (murni baca-saja bila file/key belum ada).
+    - `apply_cb_treasury_loan(tx_id: str, idempotency_key: str, amount_rp: int, reason: str, actor: str, executed_at_wib: Optional[str] = None, *, ledger_path: Optional[str] = None, lock_held: bool = False) -> dict`.
+    - `apply_cb_treasury_debit(tx_id: str, idempotency_key: str, interest_paid_rp: int, principal_repaid_rp: int, reason: str, actor: str, executed_at_wib: Optional[str] = None, *, ledger_path: Optional[str] = None, lock_held: bool = False) -> dict` (validasi saldo *fail-closed*, pelunasan campuran dipecah menjadi 2 mutasi terpisah `CENTRAL_BANK_INTEREST` lalu `CENTRAL_BANK_REPAYMENT` dalam 1 atomic write).
+  - Memperbarui `get_bank_treasury_report()` untuk membaca `.get(..., 0)` atas ketiga tipe CB dan mengekspos `central_bank_loan_in_total_rp`, `central_bank_interest_total_rp`, dan `central_bank_repayment_total_rp` tanpa menambah `earned_today_rp` maupun pendapatan pajak/biaya.
+- **Suite pengujian baru `tests/test_stage5c1_bank_cb_helpers.py`** (`TemporaryDirectory` + `patch.multiple`, 5 metode): kredit pinjaman & non-organik + isolasi `system_accounts`/nasabah, idempotensi `cb_processed_tx_keys` & read-only `has_cb_treasury_tx_key`, debit bunga/pokok/campuran (2 mutasi, 1 atomic write) & saldo kurang *fail-closed*, validasi input *fail-closed*, serta kompatibilitas *backward* `get_bank_treasury_report()` pada ledger lama.
+- **Hasil verifikasi (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`)**:
+  - `tests.test_stage5c1_bank_cb_helpers -v`: **Ran 5 tests in 0.681s (`OK`)**.
+  - Regresi 13 suite (`test_bank_cashback_treasury`, `test_bank_deposit_simulation_analytics`, `test_bank_monthly_admin_fee`, `test_bank_term_deposits`, `test_bank_term_deposit_integration`, `test_bank_term_deposit_ui`, `test_bank_wave1_guardrails`, `test_bank_wave2_priority_treasury`, `test_shop`, `test_control_plane_bank_freeze`, `test_control_plane_work_economy`, `test_vault_account_deletion_treasury`, `test_system_edge_cases`): **Ran 135 tests in 52.378s (`OK`)**.
+  - Total: **140/140 lulus, 0 gagal**; `D:\CelesteImperia\data\bank_ledger.json` tidak berubah (492.846 byte, mtime `12/28/2026 10:00:54 AM` UTC, SHA-256 `15643D1726D524D509E56606E78BCB0529C9120676A0BF411E5CE154C8FD9EC5`).
+
+### Tahap 5C-2 — Core `central_bank_service.py`, Jurnal Dua-Fase, & Unit Test (2026-12-28, WIB)
+
+**Status:** Tahap 5C-2 selesai, siap Tahap 5D integrasi UI `/control/`, `/bank`, `/work`.
+
+- **Modul baru `central_bank_service.py`** (tanpa menyentuh UI maupun file terlarang; impor lazy `work_service` hanya di `_is_work_freeze_open()`):
+  - Penyimpanan atomik (`file_lock.write_json_atomic`) & lock lintas proses `central_bank.json` + `central_bank.json.lock` (mendukung override `cb_path`, `ledger_path`, `pool_path`, `data_folder`).
+  - Urutan lock baku bebas deadlock: **`central_bank.json.lock` → `.bank.lock` → `work_coin_pool.json.lock`** (dilepas LIFO via `ExitStack`), memanggil `bank_service.has_cb_treasury_tx_key` / `apply_cb_treasury_loan` / `apply_cb_treasury_debit` dengan `lock_held=True`.
+  - Aritmetika integer murni (menolak `bool`/`float`, floor division `//`) dan seluruh timestamp & periode `YYYY-MM` memakai WIB (`UTC+7`).
+  - Otorisasi *fail-closed* khusus Admin `/control` (`Sovereign`) lewat `verify_sovereign_authorization()` (dukungan `auth_verifier`, mapping `bundle=="Sovereign"`, atau token sesi IPC Control Plane; menolak `work_admin`, `bank_admin`, `hrd`, `worker`, `customer`, `Observer`, `Operator`, sesi belum login, dan string mentah).
+  - API publik: `get_celeste_fx_rate_rp`, `get_central_bank_status` (baca-saja tanpa membuat file/lock), `verify_sovereign_authorization`, `compute_central_bank_invariants`, `update_celeste_fx_rate`, `update_interest_rates`, `inject_bank_loan_rp`, `inject_work_coin_loan`, `repay_bank_obligation_rp`, `repay_work_coin_obligation`, `run_monthly_interest`, `reconcile_pending_txs`, dan `central_bank_lock`.
+  - Invarian akuntansi `Δ = 0` diverifikasi internal & lintas file (`rupiah_book_delta == 0`, `coin_book_delta == 0`, `cross_bank_delta_rp == 0`, `cross_work_delta_coin == 0`, `work_pool_invariant_delta == 0`).
+  - Jurnal dua-fase (`PENDING` → mutasi file tujuan → `COMMITTED`) menggunakan satu helper finalisasi deterministik `_apply_committed_tx_to_books()` untuk alur normal maupun rekonsiliasi crash safety (`reconcile_pending_txs`).
+- **Suite pengujian baru `tests/test_stage5c_central_bank.py`** (`TemporaryDirectory` + `patch.multiple`, 10 metode): kurs tunggal & batas `±25%`/`[100, 100_000]` + preservasi snapshot historis, pinjaman/pelunasan `/bank` (`Δ = 0`, 2 mutasi campuran, isolasi `system_accounts`/nasabah), pinjaman/pelunasan `/work` (`Δ = 0`, snapshot historis `total_interest_burned_equivalent_rp` tanpa dobel hitung), bunga bulanan WIB (pembulatan floor, `ALREADY_RUN`, batas UTC→WIB, tolak `< system_launch_ym`/masa depan, `ZERO_PRINCIPAL`/`ZERO_INTEREST`/`PAID`/`PARTIAL`/blokir arrears), crash safety 2-fase (putus sebelum mutasi → `ABORTED`; putus setelah mutasi → `COMMITTED` tanpa duplikasi untuk seluruh jenis tx), Freeze gates (Global, Bank, Work, IPC error), urutan lock baku, dan otorisasi *fail-closed*.
+- **Hasil verifikasi (Python `3.10.6`, `-B`)**:
+  - `tests.test_stage5c_central_bank` (10), `tests.test_stage5c1_bank_cb_helpers` (5), `tests.test_stage5b_work_coin_pool` (17): **Ran 32 tests in 9.534s (`OK`)**.
+  - `D:\CelesteImperia\data\central_bank.json`, `central_bank.json.lock`, `work_coin_pool.json`, dan `work_coin_pool.json.lock` tidak ada; `bank_ledger.json` tidak berubah (492.846 byte, mtime `12/28/2026 10:00:54 AM` UTC, SHA-256 `15643D1726D524D509E56606E78BCB0529C9120676A0BF411E5CE154C8FD9EC5`).
+
+### Tahap 5D-1 — Integrasi Label, Ringkasan, & Filter `CENTRAL_BANK_*` di UI `/bank` (2026-12-28, WIB)
+
+**Status:** Tahap 5D-1 selesai, lanjut Tahap 5D-2 UI `/work`.
+
+- **Perubahan minimal di `bank_portal.py`** (tanpa mengubah `AUTH_OUTPUT_COUNT = 71`, kontrak API `bank_service.py`, maupun alur `PAYROLL_SALARY` / `PAYROLL_TAX`):
+  - Menambahkan label manusiawi `CENTRAL_BANK_LOAN_IN · Pinjaman Bank Sentral`, `CENTRAL_BANK_INTEREST · Bunga Bank Sentral`, dan `CENTRAL_BANK_REPAYMENT · Pelunasan Pokok Bank Sentral` ke `_MUTATION_TYPE_LABELS`.
+  - Menampilkan ringkasan nominal non-pendapatan organik Bank Sentral (`central_bank_loan_in_total_rp`, `abs(central_bank_interest_total_rp)`, `abs(central_bank_repayment_total_rp)`) di `_render_treasury_summary_md()` tanpa memengaruhi `earned_today_rp` maupun `company_cash`.
+  - Memperbarui placeholder `auth_treasury_search` (filter mutasi Kas Bank admin) dengan `CENTRAL_BANK_LOAN_IN`, `CENTRAL_BANK_INTEREST`, dan `CENTRAL_BANK_REPAYMENT`.
+- **Perubahan minimal di `bank_admin_features.py`**:
+  - Menambahkan ketiga label ke `_ACTION_LABELS` (`Pinjaman Bank Sentral`, `Bunga Bank Sentral`, `Pelunasan Pokok Bank Sentral`).
+  - Menambahkan blok ringkasan **Arus Bank Sentral (Non-Pendapatan Organik)** (3 kartu statistik) di `render_admin_tier_overview_html()` dengan `html.escape(_rp(...))` ketat dan tanpa library eksternal.
+- **Verifikasi `bank_premium_features.py`**: tetap *read-only* dan tidak diubah (hanya membaca `account["mutations"]` nasabah, tidak menyentuh `treasury`).
+- **Suite pengujian baru `tests/test_stage5d1_bank_cb_ui.py`** (`TemporaryDirectory` + `patch.multiple`, 5 metode): label & `AUTH_OUTPUT_COUNT == 71`, ringkasan treasury & isolasi `earned_today_rp`/`company_cash`, filter kode & label manusiawi + `handle_treasury_filter()` + placeholder `auth_treasury_search`, HTML escaping ketat & `format_override_log_rows()`, serta *backward-compatibility* pada `bank_ledger.json` lama tanpa mutasi `CENTRAL_BANK_*`.
+- **Hasil verifikasi (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`)**:
+  - `tests.test_stage5d1_bank_cb_ui -v`: **Ran 5 tests in 1.348s (`OK`)**.
+  - Regresi 7 suite (`test_bank_cashback_treasury`, `test_bank_deposit_simulation_analytics`, `test_bank_monthly_admin_fee`, `test_bank_term_deposit_ui`, `test_bank_wave1_guardrails`, `test_bank_wave2_priority_treasury`, `test_system_edge_cases`): **Ran 54 tests in 26.542s (`OK`)**.
+  - Total: **59/59 lulus, 0 gagal**; `AUTH_OUTPUT_COUNT = 71` utuh dan `D:\CelesteImperia\data\bank_ledger.json` tidak berubah (492.846 byte, mtime `12/28/2026 10:00:54 AM` UTC, SHA-256 `15643D1726D524D509E56606E78BCB0529C9120676A0BF411E5CE154C8FD9EC5`).
+
+### Tahap 5D-2 — Integrasi UI `work_coin_pool` & Batas Taruhan Slot Mini di `/work` (2026-12-28, WIB)
+
+**Status:** Tahap 5D-2 selesai, lanjut Tahap 5D-3 UI & route Bank Sentral di `/control/`.
+
+- **Perubahan minimal di `work_portal.py`** (tanpa mengubah `work_coin_pool.py`, `central_bank_service.py`, `work_service.py`, `bank_*.py`, `control_plane*.py`, `AUTH_OUTPUT_COUNT = 71`, maupun seluruh file terlarang lain):
+  - Menambahkan helper read-only `_work_data_dir()`, `_load_work_coin_pool_audit_log_readonly()`, dan `_get_admin_work_coin_pool_snapshot()` yang meneruskan `data_folder=_work_data_dir()` agar terisolasi dan **tidak** membuat `work_coin_pool.json`, `central_bank.json`, maupun file `.lock` saat panel dibuka.
+  - Menambahkan kartu status **`Kas Bandar Slot Mini (work_coin_pool)`** (`_render_admin_work_coin_pool_card_html`) di Tab Admin `Monitoring Pekerja & Audit`: saldo `balance_coin`, valuasi ekuivalen Rupiah (*read-only* dari `central_bank_service.get_celeste_fx_rate_rp()` beserta label kurs), `manual_adjustment_net_coin`, `max_allowed_bet`, kewajiban Bank Sentral *read-only* (`outstanding_principal_coin` & `accrued_interest_due_coin` dari `get_central_bank_status()`), arus slot (`total_wagers_in_coin` / `total_payouts_out_coin`), dan status invarian `pool_invariant_delta`.
+  - Menambahkan form penyesuaian manual Tambah/Kurang (`adm_pool_action`, `adm_pool_amount`, `adm_pool_reason`, `adm_pool_submit_btn`, `adm_pool_status_md`) dengan handler *fail-closed* `handle_admin_adjust_work_coin_pool()`: memanggil `_require_admin(token)` di baris pertama (menolak guest, pekerja biasa, dan karyawan tier `hrd`), menolak nominal non-integer/`bool`/`float`/`<= 0` dan alasan `< 3` karakter non-spasi, meneruskan `idempotency_key` unik (`WADM-POOL-<uuid4>`) ke `work_coin_pool.admin_adjust_work_coin_pool()`, serta merender tabel riwayat `audit_log` (`_render_admin_work_coin_pool_audit_html`) dengan `html.escape` ketat tanpa library eksternal.
+  - Mempertahankan indeks `0..7` `monitoring_outputs` (komponen baru ditambahkan di akhir) dan menambahkan `adm_pool_status_md`, `adm_pool_amount`, `adm_pool_reason` di akhir `transition_outputs`.
+  - Menambahkan helper `_render_slot_note_html()` dan memperbarui `handle_slot_choice()` agar UI Slot Mini pekerja menampilkan `max_allowed_bet` / saldo kas bandar dari `get_slot_pool_status()`, serta pesan jelas **meja slot sementara menunggu pengisian kas bandar** bila `max_allowed_bet < min_bet_coin` atau `balance_coin < max_payout` untuk taruhan/paket terpilih tanpa memutus alur `spin_mini_slot()`.
+- **Suite pengujian baru `tests/test_stage5d2_work_pool_ui.py`** (`TemporaryDirectory`, 6 metode):
+  - Kartu `work_coin_pool` read-only saat file belum ada (tidak membuat `work_coin_pool.json`, `central_bank.json`, maupun `.lock`).
+  - Pembacaan kurs & kewajiban dari `central_bank.json` read-only (SHA-256 tidak berubah).
+  - Form Tambah/Kurang sukses, `pool_invariant_delta == 0`, `idempotency_key` unik, dan HTML escaping ketat pada `audit_log` (`&lt;script&gt;`, `&lt;b&gt;`).
+  - Validasi input (alasan kosong/`< 3` non-spasi, nominal non-integer/`bool`/`float`/`<= 0`, aksi invalid) dan penolakan pengurangan melebihi saldo.
+  - Otorisasi *fail-closed* menolak guest, pekerja biasa, dan karyawan tier `hrd` (`work_office.json`).
+  - UI Slot Mini menampilkan `max_allowed_bet` dan pesan menunggu pengisian kas bandar saat saldo `0` maupun saat taruhan terpilih melebihi kapasitas kas bandar, sambil mempertahankan penolakan *fail-closed* `spin_mini_slot()`.
+- **Hasil verifikasi (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`)**:
+  - `tests.test_stage5d2_work_pool_ui -v`: **Ran 6 tests in 4.304s (`OK`)**.
+  - `tests.test_stage5b_work_coin_pool -v`: **Ran 17 tests in 6.951s (`OK`)**.
+  - `discover -s tests -p "test_work_portal_v2.py" -v`: **Ran 16 tests in 12.829s (`OK`)**.
+  - `tests.test_work_v2 -v`: **Ran 28 tests in 4.458s (`OK`)**.
+  - Total: **67/67 lulus, 0 gagal**; `D:\CelesteImperia\data\work_coin_pool.json`, `work_coin_pool.json.lock`, `central_bank.json`, dan `central_bank.json.lock` tetap tidak ada, serta `bank_ledger.json` tidak berubah (492.846 byte, mtime `2026-12-28T10:00:54.2707353Z`, SHA-256 `15643D1726D524D509E56606E78BCB0529C9120676A0BF411E5CE154C8FD9EC5`).
+
+### Tahap 5D-3 — Integrasi UI & Route Bank Sentral di `/control/` (Khusus `Sovereign`) (2026-12-28, WIB)
+
+**Status:** Tahap 5D-3 selesai, siap Tahap 5E regresi penuh.
+
+- **Perubahan minimal di `control_plane_web.py`** (tanpa menyentuh `_VAULT_PANEL_STYLE`/`_VAULT_PANEL_SCRIPT` 5 tema `/control-access/`, `AUTH_OUTPUT_COUNT = 71`, `central_bank_service.py`, `main.py`, maupun seluruh file terlarang lain):
+  - Menambahkan `_collect_central_bank_snapshot()` baca-saja (tidak membuat `central_bank.json`, `work_coin_pool.json`, maupun file `.lock` saat belum ada; membaca `loan_history`, `fx_history`, dan `audit_log` terbaru saat file ada) dan memasukkannya ke `ControlBrowser._authorized_summary()` khusus `Sovereign` (dengan cek ulang sesi).
+  - Menambahkan panel **`#central-bank-panel`** (`_render_central_bank_panel()`) di dalam `panels["system"]` (tab `Kontrol Sistem`, tanpa menambah tab baru agar kontrak tab Sovereign `[summary, system]` tetap utuh):
+    - Ringkasan terpisah **Buku Rupiah (`/bank`)** & **Buku Celeste Coin (`/work`)** (`total_issued_*`, `total_principal_repaid_*`, `total_interest_burned_*`, `net_circulating_*`, `outstanding_principal_*`, `accrued_interest_due_*`, saldo `treasury`/`pool`, serta badge invarian `Δ = 0`).
+    - Pemisahan jelas **Valuasi Ekuivalen Rupiah Berjalan (`equivalent_rp`)** dari **Historis Bunga Coin Dibakar (`total_interest_burned_equivalent_rp`)**.
+    - Form vanilla HTML/CSS/JS responsif (tanpa library eksternal): ubah kurs `celeste_fx_rate_rp` (`[100, 100.000]`, langkah `±25%`), ubah suku bunga bulanan (`0..2000` bps), suntik pinjaman likuiditas `/bank` & `/work` (peringatan + tombol `disabled` bila ada tunggakan bunga atau Freeze terkait aktif, `idempotency_key` unik), pelunasan kewajiban `/bank` & `/work` (prioritas tunggakan bunga → pokok, `idempotency_key` unik), jalankan bunga bulanan WIB (`YYYY-MM`), dan rekonsiliasi `pending_txs`.
+    - Tabel riwayat pinjaman & pelunasan, bunga bulanan (`fx_rate_used` & `equivalent_rp`), perubahan kurs, dan log audit Bank Sentral dengan `html.escape(..., quote=True)` ketat.
+  - Memperluas `_form()` dengan parameter opsional `max_bytes=1024` (default tetap `1024` agar seluruh rute lama tidak berubah).
+  - Mendaftarkan 6 rute POST khusus **`Sovereign`** (validasi `Host`, `Origin`, CSRF terikat sesi & tujuan, cookie sesi Control Plane, `authorize_action(WORK_ECONOMY_POLICY)` + cek ulang `vault_epoch` sebelum & sesudah operasi; *fail-closed* `401`/`403` untuk belum login, `Observer`, `Operator`, `Origin`/CSRF invalid):
+    - `POST /control/api/central-bank/fx-rate` (`cb-fx-rate`)
+    - `POST /control/api/central-bank/interest-rates` (`cb-interest-rates`)
+    - `POST /control/api/central-bank/loan` (`cb-loan`)
+    - `POST /control/api/central-bank/repay` (`cb-repay`)
+    - `POST /control/api/central-bank/run-interest` (`cb-run-interest`)
+    - `POST /control/api/central-bank/reconcile` (`cb-reconcile`)
+  - Memperbarui `_DASHBOARD_SCRIPT` (CSP hash otomatis diperbarui via `_SCRIPT_HASH`) untuk mengirim form `[data-cb-form]` via `fetch`, menampilkan hasil per target bunga bulanan/rekonsiliasi secara aman lewat `textContent`, dan mempertahankan pesan hasil setelah refresh snapshot.
+- **Suite pengujian baru `tests/test_stage5d3_control_cb_ui.py`** (`TemporaryDirectory`, 6 metode): read-only saat file belum ada, otorisasi *fail-closed* (`None`/token rusak/`Observer`/`Operator`/`Host`/`Origin`/CSRF/field ekstra), alur end-to-end seluruh 6 rute (update kurs & tolak `> ±25%`, update bunga & tolak `> 2000`, pinjaman `/bank` & `/work`, bunga bulanan WIB `PAID`/`ALREADY_RUN`, pelunasan campuran & isolasi nilai historis vs berjalan, rekonsiliasi `pending_txs`), disable tombol pinjaman & warning saat Freeze `/bank` FULL & Freeze `/work` aktif, HTML escaping ketat pada `reason` berbahaya di tabel riwayat & audit + validasi CSP hash, serta keutuhan 5 tema `/control-access/`.
+- **Hasil verifikasi (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`)**:
+  - `tests.test_stage5d3_control_cb_ui`, `tests.test_stage5c_central_bank`, `tests.test_control_plane_work_economy`, `tests.test_control_plane_work_economy_history`, `tests.test_control_plane_bank_freeze`, `tests.test_control_plane_work_freeze`, `tests.test_control_plane_app_access`: **Ran 129 tests in 18.805s (`OK`)**.
+  - `D:\CelesteImperia\data\central_bank.json`, `central_bank.json.lock`, `work_coin_pool.json`, dan `work_coin_pool.json.lock` tetap tidak ada (`False`), serta `bank_ledger.json` tidak berubah (492.846 byte, mtime `12/28/2026 10:00:54 AM` UTC, SHA-256 `15643D1726D524D509E56606E78BCB0529C9120676A0BF411E5CE154C8FD9EC5`).
+
+### Tahap 5E — Regresi Penuh, Verifikasi Akhir, & Finalisasi Dokumentasi (2026-12-28, WIB)
+
+**Status:** **Tahap 5 Selesai (5A–5E).**
+
+- **Temuan & perbaikan regresi minimal (`control_plane_web.py`)**:
+  - Eksekusi awal full test suite menemukan **1 kegagalan dari 662 tes**: `test_main_entrypoint.MainEntrypointTests.test_cold_import_opens_no_socket_or_ipc_and_starts_no_process`.
+  - Penyebab: `import central_bank_service` di level modul (`control_plane_web.py:70`) memicu impor `bank_service` → `gradio` → `platform.machine()` → `subprocess.Popen` saat `main.py` di-import dingin.
+  - Perbaikan minimal: menghapus top-level `import central_bank_service` dari `control_plane_web.py` dan menggantinya dengan helper lazy `_central_bank()` yang dipanggil di `_collect_central_bank_snapshot()`, `_render_central_bank_panel()`, `ControlBrowser._run_cb_operation()`, serta 6 handler `execute_cb_*`.
+- **Hasil verifikasi penuh (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`)**:
+  - Uji terarah pasca perbaikan (`tests.test_main_entrypoint`, `tests.test_stage5d3_control_cb_ui`): **Ran 11 tests in 0.914s (`OK`)**.
+  - Full test suite (`unittest discover -s tests -p "test_*.py" -v`, seluruh **47 file tes**):
+    - **`Ran 662 tests in 200.699s` — `OK` (0 failure, 0 error)**.
+- **Audit invarian & non-regresi**:
+  - `bank_portal.AUTH_OUTPUT_COUNT = 71` utuh.
+  - Seluruh **13 file tes `deposit_wallet` awal** (plus 3 file tes baru Tahap 5C/5D-1 yang turut memverifikasi `deposit_wallet`) lulus di dalam full suite.
+  - Ketiga fungsi legacy bank di `bank_service.py` (`claim_work_job`, `gateway_credit_work_reward`, `gateway_execute_slot_wager`) tetap nonaktif *fail-closed* mengembalikan `LEGACY_WORK_ENDPOINT_DISABLED_MSG`.
+  - Seluruh modul `/work/office` Tahap 1–4 dan seluruh tes Tahap 5B–5D-3 lulus tanpa regresi.
+- **Integritas data runtime (`D:\CelesteImperia\data\`)**:
+  - `central_bank.json`, `central_bank.json.lock`, `work_coin_pool.json`, dan `work_coin_pool.json.lock`: `False` (tidak tercipta oleh tes).
+  - `bank_ledger.json`: `492846` byte, `LastWriteTimeUtc: 12/28/2026 10:00:54 AM`, SHA-256 `15643D1726D524D509E56606E78BCB0529C9120676A0BF411E5CE154C8FD9EC5` (tidak berubah).
