@@ -167,6 +167,7 @@ function restoreTabs() {
     tabs = [...tablist.querySelectorAll('[role="tab"]')];
     selectTab(tabs.find((tab) => tab.id === activeTabId) || tabs[0]);
     tablist.hidden = false;
+    dashboard.querySelector('#shortcut-help').hidden = false;
 }
 
 restoreTabs();
@@ -175,18 +176,84 @@ dashboard.addEventListener('click', (event) => {
     if (tab) selectTab(tab);
 });
 dashboard.addEventListener('keydown', (event) => {
-    let index = tabs.indexOf(event.target);
+    const cbTab = event.target.closest('[data-cb-history-tab], [data-cb-op-tab]');
+    const siblings = cbTab ? [...cbTab.closest('[role="tablist"]').querySelectorAll('[role="tab"]')] : tabs;
+    let index = siblings.indexOf(event.target);
     if (index < 0) return;
     switch (event.key) {
-        case 'ArrowRight': index = (index + 1) % tabs.length; break;
-        case 'ArrowLeft': index = (index + tabs.length - 1) % tabs.length; break;
+        case 'ArrowRight': index = (index + 1) % siblings.length; break;
+        case 'ArrowLeft': index = (index + siblings.length - 1) % siblings.length; break;
         case 'Home': index = 0; break;
-        case 'End': index = tabs.length - 1; break;
+        case 'End': index = siblings.length - 1; break;
         default: return;
     }
     event.preventDefault();
-    selectTab(tabs[index]);
-    tabs[index].focus();
+    if (cbTab) siblings[index].click();
+    else selectTab(siblings[index]);
+    siblings[index].focus();
+});
+
+function applyAuditFilter(panel) {
+    const query = panel.querySelector('#cb-audit-search').value.trim().toLowerCase();
+    const kind = panel.querySelector('#cb-audit-kind').value;
+    const rows = panel.querySelectorAll('[data-audit-event]');
+    let visible = 0;
+    for (const row of rows) {
+        const matchesQuery = row.textContent.toLowerCase().includes(query)
+            || row.dataset.auditEvent.toLowerCase().includes(query);
+        row.hidden = !matchesQuery || (kind !== '' && kind !== row.dataset.auditEvent);
+        if (!row.hidden) visible++;
+    }
+    panel.querySelector('#cb-audit-count').textContent = `Menampilkan ${visible} dari ${rows.length} entri`;
+}
+
+function resetAuditFilter(panel) {
+    panel.querySelector('#cb-audit-search').value = '';
+    panel.querySelector('#cb-audit-kind').value = '';
+    applyAuditFilter(panel);
+}
+
+dashboard.addEventListener('input', (event) => {
+    if (event.target.matches('#cb-audit-search, #cb-audit-kind')) {
+        applyAuditFilter(event.target.closest('#cb-history-audit'));
+    }
+});
+dashboard.addEventListener('click', (event) => {
+    if (event.target.closest('#cb-audit-reset')) {
+        resetAuditFilter(event.target.closest('#cb-history-audit'));
+    }
+});
+
+document.addEventListener('keydown', (event) => {
+    if (restricted || dialog.open || event.defaultPrevented || event.isComposing || event.repeat
+            || event.ctrlKey || event.metaKey) return;
+    const target = event.target;
+    const auditPanel = dashboard.querySelector('#cb-history-audit');
+    const search = auditPanel?.querySelector('#cb-audit-search');
+    if (event.key === 'Escape' && !event.altKey && search && target === search) {
+        event.preventDefault();
+        resetAuditFilter(auditPanel);
+        auditPanel.focus();
+        return;
+    }
+    if (target.closest('input, textarea, select, [contenteditable]')) return;
+
+    if (event.altKey && !event.shiftKey && /^[1-9]$/.test(event.key)) {
+        const tab = tabs[Number(event.key) - 1];
+        if (!tab) return;
+        event.preventDefault();
+        selectTab(tab);
+        tab.focus();
+    } else if (!event.altKey && event.key === '/' && search && !search.closest('[hidden]')) {
+        event.preventDefault();
+        search.focus();
+    } else if (!event.altKey && event.key === 'Escape') {
+        const help = dashboard.querySelector('#shortcut-help[open]');
+        if (!help) return;
+        event.preventDefault();
+        help.open = false;
+        help.querySelector('summary').focus();
+    }
 });
 
 function applyFilter(table) {
@@ -935,6 +1002,16 @@ function replaceSnapshot(html) {
     if (incoming.some((element) => !element)) throw new Error();
 
     const focused = document.activeElement;
+    for (const selector of ['#cb-audit-search', '#cb-audit-kind']) {
+        const previous = dashboard.querySelector(selector);
+        const replacement = incoming[1].querySelector(selector);
+        if (previous && replacement) {
+            replacement.value = previous.value;
+            if (replacement.value !== previous.value) replacement.value = '';
+        }
+    }
+    const nextHelp = incoming[1].querySelector('#shortcut-help');
+    nextHelp.open = dashboard.querySelector('#shortcut-help').open;
     for (const confirmation of dashboard.querySelectorAll('[data-freeze-confirmation]')) {
         const nextConfirmation = incoming[1].querySelector('#' + confirmation.id);
         if (nextConfirmation && confirmation.pattern === nextConfirmation.pattern) {
@@ -955,6 +1032,8 @@ function replaceSnapshot(html) {
     const economyForm = dashboard.querySelector('#work-economy-form');
     if (economyForm) updateWorkEconomyGuide(economyForm, 'idr_per_coin');
     applyCbUiState();
+    const auditPanel = dashboard.querySelector('#cb-history-audit');
+    if (auditPanel?.querySelector('#cb-audit-search')) applyAuditFilter(auditPanel);
     if (pendingCbMessage) {
         const cbResult = dashboard.querySelector('#cb-action-result');
         if (cbResult) {
@@ -1453,7 +1532,6 @@ setInterval(() => {
 }, 30000);
 """
 _SCRIPT_HASH = b64encode(sha256(_DASHBOARD_SCRIPT.encode()).digest()).decode("ascii")
-_DASHBOARD_CSP = _HEADERS["Content-Security-Policy"] + f"; script-src 'sha256-{_SCRIPT_HASH}'; connect-src 'self'"
 _ACCESS_GUIDE = f"""
 <section class="access-guide" aria-labelledby="access-steps">
   <h2 id="access-steps">Cara mendapatkan akses</h2>
@@ -3843,6 +3921,22 @@ _DASHBOARD_STYLE = """
     background: var(--page); color: var(--accent); border-bottom-color: var(--accent);
   }
   #control-tabs button:focus-visible { outline-offset: -3px; }
+  #shortcut-help { padding-block: .35rem; color: var(--muted); font-size: .8rem; }
+  #shortcut-help summary { width: fit-content; cursor: pointer; }
+  #shortcut-help p { margin: .35rem 0 0; }
+  .daily-stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .5rem;
+    margin: 0 0 1rem;
+  }
+  .daily-stats > div { padding: .55rem .75rem; background: var(--card); border: 1px solid var(--line);
+    border-radius: .5rem; }
+  .daily-stats dt { color: var(--muted); font-size: .8rem; }
+  .daily-stats dd { margin: .2rem 0 0; font-size: 1.15rem; font-weight: 700; }
+  .daily-stats dd, #cb-audit-count { font-variant-numeric: tabular-nums; }
+  .cb-audit-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem .75rem; }
+  .cb-audit-controls label { display: grid; gap: .25rem; flex: 1 1 11rem; min-width: 0; }
+  .cb-audit-controls :is(input, select) { box-sizing: border-box; width: 100%; min-width: 0; }
+  #cb-audit-count { margin: .3rem 0 .5rem; color: var(--muted); font-size: .85rem; }
   .dashboard-notices { display: flex; flex-wrap: wrap; gap: 0 1rem; color: var(--muted); font-size: .82rem; }
   .dashboard-notices p { margin: .6rem 0 0; }
   .dashboard-notices p:empty { margin: 0; }
@@ -4176,7 +4270,7 @@ _DASHBOARD_STYLE = """
   }
   #action-confirm::backdrop { background: #0a1528a6; }
   #action-confirm form { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }
-  .cb-panel { display: grid; gap: 1.05rem; margin-top: 1rem; }
+  .cb-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.05rem; margin-top: 1rem; font-variant-numeric: tabular-nums; }
   .cb-header {
     display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
     gap: .55rem .9rem; padding-bottom: .75rem; border-bottom: 1px solid var(--line);
@@ -4246,7 +4340,7 @@ _DASHBOARD_STYLE = """
   .cb-kv dt { font-size: .74rem; color: var(--muted); }
   .cb-kv dd {
     margin: .12rem 0 0; font-weight: 700; font-size: .9rem;
-    white-space: nowrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
   }
   .cb-kv .cb-due-alert { background: #fef3c7; border: 1px solid #f59e0b; }
   .cb-kv .cb-due-alert dd { color: #b45309; }
@@ -4265,8 +4359,8 @@ _DASHBOARD_STYLE = """
     background: transparent; color: var(--muted); font-size: .78rem; font-weight: 600;
     cursor: pointer; white-space: nowrap;
   }
-  .dashboard .cb-op-tab-bank[aria-selected="true"] { background: #0284c7; color: #fff; }
-  .dashboard .cb-op-tab-work[aria-selected="true"] { background: #b45309; color: #fff; }
+  .dashboard .cb-op-tab-bank[aria-selected="true"] { background: #0369a1; color: #fff; }
+  .dashboard .cb-op-tab-work[aria-selected="true"] { background: #f59e0b; color: #271a05; }
   .cb-op-panel { display: grid; gap: .5rem; }
   .cb-op-panel[hidden] { display: none; }
   .cb-policy-section { display: grid; gap: .65rem; padding-top: .25rem; }
@@ -4297,16 +4391,12 @@ _DASHBOARD_STYLE = """
     border: 1px solid transparent; cursor: pointer; transition: background-color .12s ease, border-color .12s ease;
   }
   .dashboard .cb-btn:disabled { opacity: .52; cursor: not-allowed; }
-  .dashboard .cb-btn-bank { background: #0284c7; color: #fff; border-color: #0369a1; }
-  .dashboard .cb-btn-bank:hover:not(:disabled) { background: #0369a1; }
-  .dashboard .cb-btn-work { background: #b45309; color: #fff; border-color: #92400e; }
-  .dashboard .cb-btn-work:hover:not(:disabled) { background: #92400e; }
+  .dashboard .cb-btn-bank { background: #0369a1; color: #fff; border-color: #0369a1; }
+  .dashboard .cb-btn-bank:hover:not(:disabled) { background: #075985; }
+  .dashboard .cb-btn-work { background: #f59e0b; color: #271a05; border-color: #d97706; }
+  .dashboard .cb-btn-work:hover:not(:disabled) { background: #fbbf24; }
   .dashboard .cb-btn-policy { background: #334155; color: #fff; border-color: #1e293b; }
   .dashboard .cb-btn-policy:hover:not(:disabled) { background: #1e293b; }
-  .dashboard .cb-btn-policy-outline { background: transparent; color: var(--ink); border-color: #64748b; }
-  .dashboard .cb-btn-policy-outline:hover:not(:disabled) { background: #e2e8f0; }
-  .dashboard .cb-btn-warn { background: #d97706; color: #fff; border-color: #b45309; }
-  .dashboard .cb-btn-warn:hover:not(:disabled) { background: #b45309; }
   .cb-history-panel { display: grid; gap: .65rem; padding-top: .25rem; }
   .cb-tabs {
     display: flex; gap: .25rem; overflow-x: auto; -webkit-overflow-scrolling: touch;
@@ -4349,6 +4439,7 @@ _DASHBOARD_STYLE = """
     .work-economy-split { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 56.25rem) {
+    .daily-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cb-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cb-workspaces, .cb-valuation-grid, .cb-policy-grid { grid-template-columns: minmax(0, 1fr); }
   }
@@ -4393,13 +4484,65 @@ _DASHBOARD_STYLE = """
     .cb-result[data-tone="err"] { background: #451a1a; border-color: #ef4444; color: #fecaca; }
     .dashboard .cb-btn-policy { background: #334155; color: #f8fafc; border-color: #475569; }
     .dashboard .cb-btn-policy:hover:not(:disabled) { background: #475569; }
-    .dashboard .cb-btn-policy-outline { background: transparent; color: #edf3fc; border-color: #64748b; }
-    .dashboard .cb-btn-policy-outline:hover:not(:disabled) { background: #233047; }
     .cb-tab-count { background: #233047; color: #cbd5e1; }
     .cb-tab[aria-selected="true"] .cb-tab-count { background: #b0caff; color: #122346; }
     .cb-table thead th { background: #152033; color: #cbd5e1; }
   }
 """
+
+
+_PAGE_STYLE = """
+  :root {
+    color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif;
+    --page: #f2f5fa; --card: #fff; --ink: #17243a; --muted: #45566e;
+    --line: #d5deea; --accent: #1746a2; --action: #1746a2; --action-ink: #fff;
+    --ok-bg: #def5e9; --ok-ink: #135237; --down-bg: #ffeadb; --down-ink: #843b12;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #101827; --card: #1a2538; --ink: #edf3fc; --muted: #b5c3d8;
+      --line: #3d4d65; --accent: #b0caff; --action: #b0caff; --action-ink: #122346;
+      --ok-bg: #214438; --ok-ink: #c6f6db; --down-bg: #563420; --down-ink: #ffe1c8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); }
+  main { max-width: 46rem; margin: clamp(1rem, 5vh, 3rem) auto; padding: 0 clamp(1rem, 4vw, 2rem) 2rem; }
+  a { color: var(--accent); overflow-wrap: anywhere; }
+  section { border-top: 1px solid var(--line); padding: 1rem 0; }
+  h1, h2, p { margin: 0 0 .75rem; }
+  h1 { font-size: clamp(1.8rem, 4vw, 2.5rem); line-height: 1.15; }
+  form { display: inline-block; margin: 0 .5rem .75rem 0; }
+  button, input, select { font: inherit; padding: .5rem .75rem; }
+  button {
+    background: var(--action); color: var(--action-ink); border: 1px solid var(--action);
+    border-radius: .5rem; font-weight: 650; cursor: pointer;
+  }
+  button:disabled { opacity: .7; cursor: wait; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  img { display: block; max-width: 100%; height: auto; margin-bottom: .4rem; border-radius: .25rem; }
+  li { padding-bottom: .75rem; }
+  .access-guide, .access-action {
+    padding: 1rem 1.25rem; margin: 0 0 1rem; background: var(--card);
+    border: 1px solid var(--line); border-radius: .75rem;
+  }
+  .access-guide h2 { font-size: 1.1rem; }
+  .access-guide ol { margin: 0; padding-inline-start: 1.4rem; }
+  .access-guide li:last-child, .access-action > :last-child { padding-bottom: 0; margin-bottom: 0; }
+  .sovereign-warning {
+    padding: .75rem; margin-top: .75rem; border: 1px solid currentColor; border-radius: .5rem;
+    background: var(--down-bg); color: var(--down-ink);
+  }
+"""
+
+
+_DASHBOARD_CSP = _HEADERS["Content-Security-Policy"].replace(
+    "style-src 'unsafe-inline'",
+    "style-src " + " ".join(
+        f"'sha256-{b64encode(sha256(style.encode()).digest()).decode('ascii')}'"
+        for style in (_PAGE_STYLE, _DASHBOARD_STYLE)
+    ),
+) + f"; script-src 'sha256-{_SCRIPT_HASH}'; connect-src 'self'"
 
 
 def _page(title, body, status=200, *, refresh=False, dashboard=False):
@@ -4410,49 +4553,7 @@ def _page(title, body, status=200, *, refresh=False, dashboard=False):
     script = f"<script>{_DASHBOARD_SCRIPT}</script>" if dashboard else ""
     return HTMLResponse(f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">{refresh_tag}<title>{title}</title>
-<style>
-  :root {{
-    color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif;
-    --page: #f2f5fa; --card: #fff; --ink: #17243a; --muted: #45566e;
-    --line: #d5deea; --accent: #1746a2; --action: #1746a2; --action-ink: #fff;
-    --ok-bg: #def5e9; --ok-ink: #135237; --down-bg: #ffeadb; --down-ink: #843b12;
-  }}
-  @media (prefers-color-scheme: dark) {{
-    :root {{
-      --page: #101827; --card: #1a2538; --ink: #edf3fc; --muted: #b5c3d8;
-      --line: #3d4d65; --accent: #b0caff; --action: #b0caff; --action-ink: #122346;
-      --ok-bg: #214438; --ok-ink: #c6f6db; --down-bg: #563420; --down-ink: #ffe1c8;
-    }}
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{ margin: 0; background: var(--page); color: var(--ink); }}
-  main {{ max-width: 46rem; margin: clamp(1rem, 5vh, 3rem) auto; padding: 0 clamp(1rem, 4vw, 2rem) 2rem; }}
-  a {{ color: var(--accent); overflow-wrap: anywhere; }}
-  section {{ border-top: 1px solid var(--line); padding: 1rem 0; }}
-  h1, h2, p {{ margin: 0 0 .75rem; }}
-  h1 {{ font-size: clamp(1.8rem, 4vw, 2.5rem); line-height: 1.15; }}
-  form {{ display: inline-block; margin: 0 .5rem .75rem 0; }}
-  button, input, select {{ font: inherit; padding: .5rem .75rem; }}
-  button {{
-    background: var(--action); color: var(--action-ink); border: 1px solid var(--action);
-    border-radius: .5rem; font-weight: 650; cursor: pointer;
-  }}
-  button:disabled {{ opacity: .7; cursor: wait; }}
-  :focus-visible {{ outline: 2px solid var(--accent); outline-offset: 3px; }}
-  img {{ display: block; max-width: 100%; height: auto; margin-bottom: .4rem; border-radius: .25rem; }}
-  li {{ padding-bottom: .75rem; }}
-  .access-guide, .access-action {{
-    padding: 1rem 1.25rem; margin: 0 0 1rem; background: var(--card);
-    border: 1px solid var(--line); border-radius: .75rem;
-  }}
-  .access-guide h2 {{ font-size: 1.1rem; }}
-  .access-guide ol {{ margin: 0; padding-inline-start: 1.4rem; }}
-  .access-guide li:last-child, .access-action > :last-child {{ padding-bottom: 0; margin-bottom: 0; }}
-  .sovereign-warning {{
-    padding: .75rem; margin-top: .75rem; border: 1px solid currentColor; border-radius: .5rem;
-    background: var(--down-bg); color: var(--down-ink);
-  }}
-</style>{dashboard_style}</head><body><main{layout}>{heading}{body}</main>{script}</body></html>""", status)
+<style>{_PAGE_STYLE}</style>{dashboard_style}</head><body><main{layout}>{heading}{body}</main>{script}</body></html>""", status)
 
 
 def _local_time(value, *, show_utc=True):
@@ -4478,13 +4579,39 @@ _STEP_UP_LABELS = {
 }
 
 
-def _dashboard_tabs(keys):
+def _dashboard_tabs(keys, *, audit_available=False):
     tabs = "".join(
-        f'<button type="button" role="tab" id="tab-{key}" aria-controls="panel-{key}">{_DASHBOARD_TABS[key]}</button>'
-        for key in keys
+        f'<button type="button" aria-keyshortcuts="Alt+{index}" role="tab" id="tab-{key}" '
+        f'aria-controls="panel-{key}">{_DASHBOARD_TABS[key]}</button>'
+        for index, key in enumerate(keys, 1)
     )
+    tab_keys = '<kbd>Alt+1</kbd>'
+    if len(keys) > 1:
+        tab_keys += f'–<kbd>Alt+{len(keys)}</kbd>'
+    audit_keys = ' · <kbd>/</kbd> Cari di Log Audit · <kbd>Esc</kbd> Reset filter saat mencari' if audit_available else ''
     return ('<nav class="dashboard-nav" aria-label="Navigasi Control Plane">'
-            f'<div class="dashboard-shell" id="control-tabs" role="tablist" hidden>{tabs}</div></nav>')
+            f'<div class="dashboard-shell" id="control-tabs" role="tablist" hidden>{tabs}</div>'
+            '<details class="dashboard-shell" id="shortcut-help" hidden><summary id="shortcut-help-toggle">Pintasan keyboard</summary>'
+            f'<p>{tab_keys} Pilih tab{audit_keys} · <kbd>Esc</kbd> Tutup bantuan</p></details></nav>')
+
+
+def _render_daily_stats(status, central_bank):
+    elevations = [entry for key, entry in status.items() if key.endswith("_elevation")]
+    elevations.extend(status.get("override_elevations", {}).values())
+    pending = sum(entry["state"] == "pending" for entry in elevations)
+    metrics = [("Persetujuan sesi menunggu", pending)]
+    if status["bundle"] == SOVEREIGN:
+        bank = central_bank or {}
+        metrics.extend((
+            ("Aksi Bank Sentral hari ini (WIB)", bank.get("daily_audit_count")),
+            ("Transaksi Bank Sentral tercatat", bank.get("transaction_count")),
+            ("Transaksi Bank Sentral tertunda", bank.get("pending_count")),
+        ))
+    cards = "".join(
+        f'<div><dt>{label}</dt><dd>{_fmt_cb_int(value) if value is not None else "—"}</dd></div>'
+        for label, value in metrics
+    )
+    return f'<dl class="daily-stats" aria-label="Ringkasan sesi harian (WIB)">{cards}</dl>'
 
 
 def _dashboard_panel(key, content, detail=""):
@@ -5888,21 +6015,54 @@ def _central_bank():
     return central_bank_service
 
 
+def _cb_wib_datetime(raw):
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    timestamp = datetime.fromisoformat(raw)
+    return timestamp.astimezone(_WIB) if timestamp.tzinfo is not None else timestamp
+
+
+def _count_cb_audit_today(entries, today):
+    count = 0
+    for entry in entries:
+        raw = entry.get("timestamp_wib") if isinstance(entry, dict) else None
+        if not isinstance(raw, str):
+            continue
+        try:
+            count += _cb_wib_datetime(raw).date() == today
+        except (ValueError, OverflowError):
+            continue
+    return count
+
+
 def _collect_central_bank_snapshot(data_folder=None):
     """Baca snapshot lengkap Bank Sentral secara baca-saja tanpa membuat file/lock baru."""
     cb_mod = _central_bank()
+    import work_coin_pool
+
     folder = data_folder or resolve_data_folder()
     try:
         status = cb_mod.get_central_bank_status(data_folder=folder)
+        try:
+            pool_path = work_coin_pool._resolve_pool_path(data_folder=folder)
+            pool_state = work_coin_pool._load_state_unlocked(pool_path)
+            manual_adjustment = pool_state["manual_adjustment_net_coin"]
+        except FileNotFoundError:
+            manual_adjustment = 0
         loan_history = []
         fx_history = []
         audit_log = []
+        daily_audit_count = transaction_count = 0
         if status.get("initialized"):
             cb_file = os.path.join(folder, cb_mod.CENTRAL_BANK_FILENAME)
             with open(cb_file, "r", encoding="utf-8") as fh:
                 raw = json.load(fh, parse_constant=cb_mod._reject_json_constant)
             if not isinstance(raw, dict):
                 raise cb_mod.CentralBankStorageError("Root central_bank.json tidak valid.")
+            audit_entries = raw.get("audit_log")
+            if isinstance(audit_entries, list):
+                daily_audit_count = _count_cb_audit_today(audit_entries, datetime.now(_WIB).date())
+            transaction_count = len(raw.get("pending_txs", {}))
             for key, target in (
                 ("loan_history", loan_history),
                 ("fx_history", fx_history),
@@ -5914,6 +6074,7 @@ def _collect_central_bank_snapshot(data_folder=None):
         rb = status["rupiah_book"]
         cb = status["coin_book"]
         snapshot = dict(status)
+        snapshot["manual_adjustment_net_coin"] = manual_adjustment
         snapshot["net_circulating_rp"] = (
             rb["total_issued_rp"] - rb["total_principal_repaid_rp"] - rb["total_interest_burned_rp"]
         )
@@ -5923,10 +6084,13 @@ def _collect_central_bank_snapshot(data_folder=None):
         snapshot["loan_history"] = loan_history
         snapshot["fx_history"] = fx_history
         snapshot["audit_log"] = audit_log
+        snapshot["daily_audit_count"] = daily_audit_count
+        snapshot["transaction_count"] = transaction_count
         return snapshot
     except (
         cb_mod.CentralBankStorageError,
         cb_mod.CentralBankInvariantError,
+        work_coin_pool.WorkCoinPoolStorageError,
         OSError,
         ValueError,
         TypeError,
@@ -5978,13 +6142,11 @@ def _fmt_cb_wib_time(raw_iso):
     raw_str = str(raw_iso)
     esc_raw = escape(raw_str, quote=True)
     try:
-        dt = datetime.fromisoformat(raw_str)
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(_WIB)
+        dt = _cb_wib_datetime(raw_str)
         month_name = _CB_MONTHS_ID[dt.month - 1]
         label = f"{dt.day} {month_name} {dt.year} · {dt.hour:02d}:{dt.minute:02d} WIB"
         return f'<time datetime="{esc_raw}" title="{esc_raw}">{escape(label, quote=True)}</time>'
-    except (ValueError, IndexError):
+    except (ValueError, OverflowError):
         return esc_raw
 
 
@@ -6000,8 +6162,6 @@ def _cb_target_pill(target):
 
 
 def _cb_tab_count(count):
-    if count <= 0:
-        return ""
     return f' <span class="cb-tab-count">{_fmt_cb_int(count)}</span>'
 
 
@@ -6017,6 +6177,9 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
     cfg = snapshot["config"]
     rb = snapshot["rupiah_book"]
     cb = snapshot["coin_book"]
+    manual_adjustment = snapshot["manual_adjustment_net_coin"]
+    manual_sign = "+" if manual_adjustment > 0 else ""
+    total_pool_capital = cb["total_issued_coin"] + manual_adjustment
     eq = snapshot["equivalent_rp"]
     inv = snapshot["invariants"]
     fx_rate = snapshot["celeste_fx_rate_rp"]
@@ -6045,22 +6208,23 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         else '<span class="cb-badge cb-badge-muted">Pending: 0</span>'
     )
 
-    # Alert banner mencolok hanya jika ada selisih invarian != 0
     invariant_alert_html = ""
     if not inv_ok:
         delta_items = []
-        for label, key in (
-            ("Buku Rupiah", "rupiah_book_delta"),
-            ("Lintas /bank", "cross_bank_delta_rp"),
-            ("Buku Coin", "coin_book_delta"),
-            ("Lintas /work", "cross_work_delta_coin"),
-            ("Pool /work", "work_pool_invariant_delta"),
+        for label, delta_key, ok_key, fmt in (
+            ("Buku Rupiah", "rupiah_book_delta", "rupiah_book_ok", _fmt_cb_rp),
+            ("Lintas /bank", "cross_bank_delta_rp", "cross_bank_ok", _fmt_cb_rp),
+            ("Buku Coin", "coin_book_delta", "coin_book_ok", _fmt_cb_coin),
+            ("Lintas /work", "cross_work_delta_coin", "cross_work_ok", _fmt_cb_coin),
+            ("Pool /work", "work_pool_invariant_delta", None, _fmt_cb_coin),
         ):
-            val = inv.get(key, 0)
-            if val != 0:
+            delta = inv[delta_key]
+            if delta != 0:
                 delta_items.append(
-                    f"<li>{escape(label, quote=True)}: selisih <strong>Δ = {escape(_fmt_cb_int(val), quote=True)}</strong></li>"
+                    f"<li>{label}: selisih <strong>Δ = {escape(fmt(delta), quote=True)}</strong></li>"
                 )
+            elif ok_key and not inv[ok_key]:
+                delta_items.append(f"<li>{label}: rincian pencatatan perlu diperiksa (Δ = 0).</li>")
         items_html = "".join(delta_items) or "<li>Terdeteksi ketidaksesuaian invarian kas.</li>"
         invariant_alert_html = (
             '<div class="cb-alert-danger" role="alert">'
@@ -6222,9 +6386,12 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
     # Log Audit Bank Sentral (escape ketat untuk seluruh teks bebas)
     audit_log = snapshot.get("audit_log") or []
     audit_rows = []
+    audit_kinds = {}
     for entry in audit_log:
         raw_event = str(entry.get("event") or "")
         event_label = _CB_AUDIT_EVENT_LABELS.get(raw_event, raw_event or "—")
+        if raw_event:
+            audit_kinds[raw_event] = event_label
         details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
         detail_parts = []
         if details.get("target"):
@@ -6244,14 +6411,25 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
             detail_parts.append(f"Alasan: {details['reason']}")
         detail_text = " · ".join(str(p) for p in detail_parts) or "—"
         audit_rows.append(
-            "<tr>"
+            f'<tr data-audit-event="{escape(raw_event, quote=True)}">'
             f'<td class="cb-time">{_fmt_cb_wib_time(entry.get("timestamp_wib"))}</td>'
             f'<td title="{escape(raw_event, quote=True)}"><strong>{escape(event_label, quote=True)}</strong></td>'
             f"<td>{escape(str(entry.get('actor') or '—'), quote=True)}</td>"
             f"<td>{escape(detail_text, quote=True)}</td>"
             "</tr>"
         )
-    audit_table_html = (
+    audit_options = "".join(
+        f'<option value="{escape(event, quote=True)}">{escape(label, quote=True)}</option>'
+        for event, label in sorted(audit_kinds.items(), key=lambda item: item[1].casefold())
+    )
+    audit_controls = (
+        '<div class="cb-audit-controls">'
+        '<label>Cari log audit<input type="search" id="cb-audit-search" autocomplete="off" aria-keyshortcuts="/"></label>'
+        '<label>Jenis aksi<select id="cb-audit-kind"><option value="">Semua jenis aksi</option>'
+        f'{audit_options}</select></label><button type="button" id="cb-audit-reset">Reset filter</button></div>'
+        f'<p id="cb-audit-count" role="status">Menampilkan {len(audit_rows)} dari {len(audit_rows)} entri</p>'
+    )
+    audit_table_html = audit_controls + (
         '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
         '<th>Waktu (WIB)</th><th>Aktivitas</th><th>Aktor</th><th>Detail</th>'
         f'</tr></thead><tbody>{"".join(audit_rows)}</tbody></table></div>'
@@ -6265,7 +6443,27 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         else '<p class="cb-hint">Tidak ada transaksi tertunda saat ini.</p>'
     )
     reconcile_card_cls = "cb-form-card cb-card-pending-active" if pending_count > 0 else "cb-form-card"
-    reconcile_btn_cls = "cb-btn cb-btn-warn" if pending_count > 0 else "cb-btn cb-btn-policy-outline"
+
+    history_tabs = []
+    history_panels = []
+    for key, label, count, table in (
+        ("loans", "Pinjaman & Pelunasan", len(loan_rows), loan_table_html),
+        ("interest", "Bunga Bulanan", len(interest_rows), interest_table_html),
+        ("fx", "Perubahan Kurs", len(fx_rows), fx_table_html),
+        ("audit", "Log Audit", len(audit_rows), audit_table_html),
+    ):
+        selected = key == "loans"
+        history_tabs.append(
+            f'<button type="button" role="tab" class="cb-tab" id="cb-tab-{key}" '
+            f'data-cb-history-tab="{key}" aria-controls="cb-history-{key}" '
+            f'aria-selected="{str(selected).lower()}" tabindex="{0 if selected else -1}">'
+            f'{escape(label, quote=True)}{_cb_tab_count(count)}</button>'
+        )
+        hidden = "" if selected else " hidden"
+        history_panels.append(
+            f'<div class="cb-history-pane" role="tabpanel" id="cb-history-{key}" '
+            f'aria-labelledby="cb-tab-{key}" tabindex="0" data-cb-history-panel="{key}"{hidden}>{table}</div>'
+        )
 
     fx_csrf = escape(csrf_tokens["fx_rate"], quote=True)
     rates_csrf = escape(csrf_tokens["interest_rates"], quote=True)
@@ -6294,12 +6492,12 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<div class="cb-kpi-card">'
         '<span class="cb-kpi-label">Total Kewajiban Gabungan</span>'
         f'<strong class="cb-kpi-value">{escape(_fmt_cb_rp(eq["total_combined_obligation_rp"]), quote=True)}</strong>'
-        '<span class="cb-kpi-sub">Dihitung dgn kurs aktif</span>'
+        '<span class="cb-kpi-sub">Pada kurs aktif</span>'
         '</div>'
         '<div class="cb-kpi-card cb-kpi-bank">'
         '<span class="cb-kpi-label">Utang Pokok /bank</span>'
         f'<strong class="cb-kpi-value">{escape(_fmt_cb_rp(rb["outstanding_principal_rp"]), quote=True)}</strong>'
-        f'<span class="cb-kpi-sub">Bunga {bank_bps} bps ({_fmt_cb_bps_pct(bank_bps)}%/bln)</span>'
+        f'<span class="cb-kpi-sub">Bunga {bank_bps} bps ({_fmt_cb_bps_pct(bank_bps)}%/bulan)</span>'
         '</div>'
         '<div class="cb-kpi-card cb-kpi-work">'
         '<span class="cb-kpi-label">Utang Pokok /work</span>'
@@ -6316,10 +6514,10 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<div class="cb-workspace-head">'
         '<h4 class="cb-workspace-title" id="cb-rupiah-book-title">'
         '<span class="cb-pill cb-pill-bank">/bank</span> Rupiah</h4>'
-        f'<span class="cb-hint">Bunga: <strong>{bank_bps} bps</strong> ({_fmt_cb_bps_pct(bank_bps)}%/bln)</span>'
+        f'<span class="cb-hint">Bunga: <strong>{bank_bps} bps</strong> ({_fmt_cb_bps_pct(bank_bps)}%/bulan)</span>'
         '</div>'
         '<dl class="cb-kv">'
-        f'<div><dt>Total Dicetak / Dipinjamkan</dt><dd>{escape(_fmt_cb_rp(rb["total_issued_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Pinjaman Bank Sentral</dt><dd>{escape(_fmt_cb_rp(rb["total_issued_rp"]), quote=True)}</dd></div>'
         f'<div><dt>Pokok Sudah Dilunasi</dt><dd>{escape(_fmt_cb_rp(rb["total_principal_repaid_rp"]), quote=True)}</dd></div>'
         f'<div><dt>Bunga Sudah Dibakar</dt><dd>{escape(_fmt_cb_rp(rb["total_interest_burned_rp"]), quote=True)}</dd></div>'
         f'<div><dt>Beredar Bersih</dt><dd>{escape(_fmt_cb_rp(snapshot["net_circulating_rp"]), quote=True)}</dd></div>'
@@ -6364,10 +6562,10 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<div class="cb-workspace-head">'
         '<h4 class="cb-workspace-title" id="cb-coin-book-title">'
         '<span class="cb-pill cb-pill-work">/work</span> Celeste Coin</h4>'
-        f'<span class="cb-hint">Bunga: <strong>{work_bps} bps</strong> ({_fmt_cb_bps_pct(work_bps)}%/bln)</span>'
+        f'<span class="cb-hint">Bunga: <strong>{work_bps} bps</strong> ({_fmt_cb_bps_pct(work_bps)}%/bulan)</span>'
         '</div>'
         '<dl class="cb-kv">'
-        f'<div><dt>Total Dicetak / Dipinjamkan</dt><dd>{escape(_fmt_cb_coin(cb["total_issued_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Pinjaman Bank Sentral</dt><dd>{escape(_fmt_cb_coin(cb["total_issued_coin"]), quote=True)}</dd></div>'
         f'<div><dt>Pokok Sudah Dilunasi</dt><dd>{escape(_fmt_cb_coin(cb["total_principal_repaid_coin"]), quote=True)}</dd></div>'
         f'<div><dt>Bunga Sudah Dibakar</dt><dd>{escape(_fmt_cb_coin(cb["total_interest_burned_coin"]), quote=True)}</dd></div>'
         f'<div><dt>Beredar Bersih</dt><dd>{escape(_fmt_cb_coin(snapshot["net_circulating_coin"]), quote=True)}</dd></div>'
@@ -6375,6 +6573,12 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         f'<div class="{work_due_cls}"><dt>Tunggakan Bunga</dt><dd>{escape(_fmt_cb_coin(cb["accrued_interest_due_coin"]), quote=True)}</dd></div>'
         f'<div><dt>Kas Bandar Slot /work</dt><dd>{escape(_fmt_cb_coin(inv["work_pool_balance_coin"]), quote=True)}</dd></div>'
         f'<div><dt>Total Kewajiban /work</dt><dd>{escape(_fmt_cb_coin(work_total_due), quote=True)}</dd></div>'
+        '<div><dt>Penyesuaian Manual /work</dt>'
+        f'<dd>{escape(manual_sign + _fmt_cb_coin(manual_adjustment), quote=True)}</dd>'
+        '<p class="cb-hint">Penyesuaian bersih di luar pinjaman Bank Sentral.</p></div>'
+        '<div><dt>Total Modal Masuk Pool</dt>'
+        f'<dd>{escape(_fmt_cb_coin(total_pool_capital), quote=True)}</dd>'
+        '<p class="cb-hint">Total pinjaman ditambah penyesuaian manual bersih.</p></div>'
         '</dl>'
         '<div class="cb-ops-box">'
         '<div class="cb-ops-head"><h5 class="cb-ops-title">Operasi Likuiditas /work</h5>'
@@ -6485,21 +6689,13 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         f'{pending_ids_html}'
         f'<form id="cb-reconcile-form" class="cb-form" method="post" action="{CENTRAL_BANK_RECONCILE_PATH}" data-cb-form>'
         f'<input type="hidden" name="csrf" value="{reconcile_csrf}">'
-        f'<button class="{reconcile_btn_cls}" type="submit">Rekonsiliasi Transaksi Tertunda</button></form></section>'
+        '<button class="cb-btn cb-btn-policy" type="submit">Rekonsiliasi Transaksi Tertunda</button></form></section>'
         '</div></section>'
 
         # Riwayat & Audit dengan 4 Tab Vanilla JS
         '<section class="cb-history-panel" aria-label="Riwayat dan Audit Bank Sentral">'
         '<div class="cb-tabs" role="tablist" aria-label="Kategori Riwayat Bank Sentral">'
-        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="loans" aria-selected="true">Pinjaman &amp; Pelunasan{_cb_tab_count(len(loan_history))}</button>'
-        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="interest" aria-selected="false">Bunga Bulanan{_cb_tab_count(len(interest_runs))}</button>'
-        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="fx" aria-selected="false">Perubahan Kurs{_cb_tab_count(len(fx_history))}</button>'
-        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="audit" aria-selected="false">Log Audit{_cb_tab_count(len(audit_log))}</button>'
-        '</div>'
-        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="loans">{loan_table_html}</div>'
-        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="interest" hidden>{interest_table_html}</div>'
-        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="fx" hidden>{fx_table_html}</div>'
-        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="audit" hidden>{audit_table_html}</div>'
+        f'{"".join(history_tabs)}</div>{"".join(history_panels)}'
         '</section>'
         '</article>'
     )
@@ -7180,6 +7376,7 @@ class ControlBrowser:
 
     def _dashboard_panels(self, summary, status, targets, token):
         bundle = status["bundle"]
+        cb_snapshot = (targets or {}).get("central_bank") if bundle == SOVEREIGN else None
         capabilities = status["capabilities"]
         global_status, app_status = status["freeze"], status["app_freeze"]
         bank_status, work_status = status["bank_freeze"], status["work_freeze"]
@@ -7265,7 +7462,7 @@ class ControlBrowser:
                 snapshot_csrf=_nonce(self.key, token, "work-economy-snapshot"),
             )
             central_bank_panel = _render_central_bank_panel(
-                targets.get("central_bank"),
+                cb_snapshot,
                 csrf_tokens={
                     "fx_rate": _nonce(self.key, token, "cb-fx-rate"),
                     "interest_rates": _nonce(self.key, token, "cb-interest-rates"),
@@ -7284,8 +7481,9 @@ class ControlBrowser:
                 f'{work_admin_panel}{work_economy_panel}{central_bank_panel}',
             )
         return (
-            f'<div id="dashboard-panels">{_dashboard_tabs(panels)}'
-            f'<div class="dashboard-shell dashboard-panel-content">{"".join(panels.values())}</div></div>'
+            f'<div id="dashboard-panels">{_dashboard_tabs(panels, audit_available=cb_snapshot is not None)}'
+            f'<div class="dashboard-shell dashboard-panel-content">{_render_daily_stats(status, cb_snapshot)}'
+            f'{"".join(panels.values())}</div></div>'
         )
 
     def _dashboard_fragment(self, summary, status, targets, token):

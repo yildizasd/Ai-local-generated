@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import re
 from secrets import token_bytes, token_hex
+from shutil import which
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -122,9 +124,14 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         csp = response.headers["content-security-policy"]
         self.assertIn("frame-ancestors 'none'", csp)
         if is_document:
-            script = re.search(r"<script>(.*?)</script>", response.text, re.S)[1]
-            script_hash = b64encode(sha256(script.encode()).digest()).decode("ascii")
-            self.assertIn(f"'sha256-{script_hash}'", csp)
+            for tag, expected_count in (("script", 1), ("style", 2)):
+                blocks = re.findall(fr"<{tag}>(.*?)</{tag}>", response.text, re.S)
+                self.assertEqual(len(blocks), expected_count)
+                allowed = re.search(fr"(?:^|; ){tag}-src ([^;]+)", csp)[1].split()
+                self.assertCountEqual(allowed, [
+                    f"'sha256-{b64encode(sha256(block.encode()).digest()).decode('ascii')}'"
+                    for block in blocks
+                ])
 
     def test_panel_is_read_only_when_central_bank_file_missing(self):
         page = self.browser.get(web.CONTROL_PATH)
@@ -138,7 +145,7 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
             "Total Kewajiban Gabungan",
             "Utang Pokok /bank",
             "Utang Pokok /work",
-            "Total Dicetak / Dipinjamkan",
+            "Total Pinjaman Bank Sentral",
             "Beredar Bersih",
             "Kas Cadangan /bank",
             "Kas Bandar Slot /work",
@@ -169,12 +176,96 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         self.assertEqual(summary_json.status_code, 200)
         self.assertEqual(summary_html.status_code, 200)
         self.assertIn('id="central-bank-panel"', summary_html.text)
+        for document in (page, summary_html):
+            for label in ("Aksi Bank Sentral hari ini (WIB)", "Transaksi Bank Sentral tercatat",
+                          "Transaksi Bank Sentral tertunda", "Persetujuan sesi menunggu"):
+                self.assertIn(f"<dt>{label}</dt><dd>0</dd>", document.text)
+            self.assertIn("Menampilkan 0 dari 0 entri", document.text)
 
         self.assertFalse(self.cb_file.exists())
         self.assertFalse(self.cb_lock.exists())
         self.assertFalse(self.pool_file.exists())
         self.assertFalse(self.pool_lock.exists())
         self.assertFalse(self.ledger_file.exists())
+
+    def test_daily_audit_counts_full_log_across_wib_midnight(self):
+        now = datetime(2026, 12, 28, 0, 30, tzinfo=WIB_TZ)
+        current = {"event": "FX_RATE_CHANGED", "timestamp_wib": "2026-12-27T17:00:00Z"}
+        state = cb._default_cb_state(now=now)
+        state["audit_log"] = [current] * 51 + [
+            {"event": "PREVIOUS_DAY", "timestamp_wib": "2026-12-27T16:59:59+00:00"},
+            {"event": "NEXT_DAY", "timestamp_wib": "2026-12-28T17:00:00+00:00"},
+            {"event": "INVALID_TIMESTAMP", "timestamp_wib": "invalid"},
+            {"event": "LOCAL_TIME", "timestamp_wib": "2026-12-28T00:00:00"},
+        ]
+        self.cb_file.write_text(json.dumps(state), encoding="utf-8")
+        original = self.cb_file.read_bytes()
+        with patch.object(web, "datetime", wraps=datetime) as clock:
+            clock.now.side_effect = lambda tz=None: now.astimezone(tz)
+            page = self.browser.get(web.CONTROL_PATH)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("<dt>Aksi Bank Sentral hari ini (WIB)</dt><dd>52</dd>", page.text)
+        self.assertIn("Menampilkan 50 dari 50 entri", page.text)
+        self.assertEqual(self.cb_file.read_bytes(), original)
+        self.assertFalse(self.pool_file.exists())
+        self.assertFalse(self.pool_lock.exists())
+
+    def test_session_stats_count_pending_elevation_in_operator_dashboard(self):
+        token = self.issue(control.OPERATOR)
+        self.set_session(token)
+        response = self.browser.post(web.APP_ACCESS_PATH, data={"csrf": self.csrf("request-app-access", token)},
+                                     headers={"Origin": self.origin}, follow_redirects=False)
+        self.assertEqual(response.status_code, 303)
+        fragment = self.browser.get(web.STATUS_SUMMARY_PATH, headers={"Accept": "text/html"})
+        self.assertEqual(fragment.status_code, 200)
+        self.assertIn("<dt>Persetujuan sesi menunggu</dt><dd>1</dd>", fragment.text)
+        self.assertNotIn("Aksi Bank Sentral hari ini", fragment.text)
+        self.assertFalse(self.cb_file.exists())
+        self.assertFalse(self.cb_lock.exists())
+
+    @unittest.skipUnless(which("node"), "Node.js is needed to run the dashboard script tests")
+    def test_audit_filter_and_navigation_shortcuts_in_javascript(self):
+        fixture = Path(__file__).with_name("control_dashboard_interactions.js")
+        result = subprocess.run(
+            ["node", str(fixture)], input=web._DASHBOARD_SCRIPT, encoding="utf-8",
+            capture_output=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+    def test_work_pool_capital_displays_signed_manual_adjustments_read_only(self):
+        def assert_pool_capital(adjustment, total):
+            page = self.browser.get(web.STATUS_SUMMARY_PATH, headers={"Accept": "text/html"})
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(f"<dt>Penyesuaian Manual /work</dt><dd>{adjustment}\u00a0Coin</dd>", page.text)
+            self.assertIn(f"<dt>Total Modal Masuk Pool</dt><dd>{total}\u00a0Coin</dd>", page.text)
+
+        assert_pool_capital("0", "0")
+        for path in (self.cb_file, self.cb_lock, self.pool_file, self.pool_lock):
+            self.assertFalse(path.exists())
+
+        actor = {"role": "work_admin", "username": "admin_tes"}
+        work_coin_pool.admin_adjust_work_coin_pool(
+            actor, 250, "Modal manual awal", "ui-pool-add", data_folder=self.root,
+        )
+        pool_before = self.pool_file.read_bytes()
+        self.pool_lock.unlink(missing_ok=True)
+        assert_pool_capital("+250", "250")
+        self.assertEqual(self.pool_file.read_bytes(), pool_before)
+        for path in (self.cb_file, self.cb_lock, self.pool_lock):
+            self.assertFalse(path.exists())
+
+        loan = self.post_cb(web.CENTRAL_BANK_LOAN_PATH, {
+            "csrf": self.csrf("cb-loan"),
+            "target": "work",
+            "amount": "1000",
+            "reason": "Modal dari Bank Sentral",
+            "idempotency_key": "ui-pool-loan",
+        })
+        self.assertEqual(loan.status_code, 200)
+        assert_pool_capital("+250", "1.250")
+        work_coin_pool.admin_adjust_work_coin_pool(
+            actor, -400, "Tarik sebagian modal", "ui-pool-remove", data_folder=self.root,
+        )
+        assert_pool_capital("-150", "850")
 
     def test_fail_closed_authorization_host_origin_and_csrf(self):
         endpoints = [
@@ -375,6 +466,8 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         pending_page = self.browser.get(web.CONTROL_PATH)
         self.assertIn("Pending: 1", pending_page.text)
         self.assertIn("CB-BL-DEAD0001", pending_page.text)
+        self.assertIn("<dt>Transaksi Bank Sentral tercatat</dt><dd>7</dd>", pending_page.text)
+        self.assertIn("<dt>Transaksi Bank Sentral tertunda</dt><dd>1</dd>", pending_page.text)
 
         reconcile = self.post_cb(web.CENTRAL_BANK_RECONCILE_PATH, {
             "csrf": self.csrf("cb-reconcile"),
@@ -389,6 +482,7 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         self.assertIn("Rp\u00a01.200", final_page.text)
         self.assertIn("Rp\u00a036.000", final_page.text)
         self.assertIn("Pending: 0", final_page.text)
+        self.assertIn("<dt>Transaksi Bank Sentral tertunda</dt><dd>0</dd>", final_page.text)
         self.assertIn("Kas Seimbang", final_page.text)
 
     def test_freeze_disables_loan_buttons_and_shows_warning(self):
@@ -450,12 +544,18 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         })
         self.assertEqual(loan_res.status_code, 200)
 
+        state = json.loads(self.cb_file.read_text(encoding="utf-8"))
+        state["audit_log"][-1]["event"] = xss_reason
+        self.cb_file.write_text(json.dumps(state), encoding="utf-8")
         page = self.browser.get(web.CONTROL_PATH)
         self.assertEqual(page.status_code, 200)
         self.assert_csp_and_headers(page, is_document=True)
         self.assertNotIn('<script>alert("xss")</script>', page.text)
         self.assertNotIn("<b>bold</b>", page.text)
         self.assertIn("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;&#x27;&amp;&lt;b&gt;bold&lt;/b&gt;", page.text)
+        escaped = "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;&#x27;&amp;&lt;b&gt;bold&lt;/b&gt;"
+        self.assertIn(f'data-audit-event="{escaped}"', page.text)
+        self.assertIn(f'<option value="{escaped}">{escaped}</option>', page.text)
 
     def test_control_access_five_themes_remain_intact(self):
         for theme in ("modern", "old", "cyberpunk", "steampunk", "solarpunk"):
