@@ -621,6 +621,9 @@ def _render_otp_inbox_html(inbox: List[dict]) -> str:
 _MUTATION_TYPE_LABELS = {
     "PAYROLL_SALARY": "PAYROLL_SALARY · Gaji Kantor",
     "PAYROLL_TAX": "PAYROLL_TAX · Pajak Payroll",
+    "CENTRAL_BANK_LOAN_IN": "CENTRAL_BANK_LOAN_IN · Pinjaman Bank Sentral",
+    "CENTRAL_BANK_INTEREST": "CENTRAL_BANK_INTEREST · Bunga Bank Sentral",
+    "CENTRAL_BANK_REPAYMENT": "CENTRAL_BANK_REPAYMENT · Pelunasan Pokok Bank Sentral",
 }
 
 
@@ -681,6 +684,9 @@ def _render_treasury_summary_md(treasury: dict) -> str:
     cb_net = int(treasury.get("treasury_cashback_net_rp", 0))
     cb_out = abs(int(treasury.get("treasury_cashback_total_rp", 0)))
     cb_rev = int(treasury.get("treasury_cashback_reversal_total_rp", 0))
+    cb_loan_in = int(treasury.get("central_bank_loan_in_total_rp", 0) or 0)
+    cb_interest_out = abs(int(treasury.get("central_bank_interest_total_rp", 0) or 0))
+    cb_repayment_out = abs(int(treasury.get("central_bank_repayment_total_rp", 0) or 0))
     return (
         f"**Saldo Kas Bank (Treasury):** **{format_rupiah(treasury.get('balance_rp', 0))}**\n\n"
         f"- Total Pajak Langganan (Ditanggung Pembeli): **{format_rupiah(treasury.get('subscription_tax_total_rp', 0))}**\n"
@@ -696,6 +702,10 @@ def _render_treasury_summary_md(treasury: dict) -> str:
         f"*(keluar {format_rupiah(cb_out)} − reversal {format_rupiah(cb_rev)})*\n"
         f"- Akumulasi Promo Cashback Historis (`promo_cashback_total_rp`): **{format_rupiah(treasury.get('promo_cashback_total_rp', 0))}** "
         "*(dapat memuat promo sebelum integrasi Kas Bank)*"
+        f"\n- Arus Bank Sentral *(non-pendapatan organik)*: "
+        f"Pinjaman Masuk **{format_rupiah(cb_loan_in)}** · "
+        f"Bunga Dibayar **{format_rupiah(cb_interest_out)}** · "
+        f"Pelunasan Pokok **{format_rupiah(cb_repayment_out)}**"
     )
 
 
@@ -3889,7 +3899,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                             auth_treasury_md = gr.Markdown("")
                             auth_treasury_search = gr.Textbox(
                                 label="Filter Keterangan, Tipe, atau Tanggal Mutasi Kas",
-                                placeholder="Contoh: PAJAK_LANGGANAN, PAYROLL_TAX, MONTHLY_ADMIN_FEE, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE, TERM_DEPOSIT_OPEN, TERM_DEPOSIT_MATURE_PRINCIPAL, TERM_DEPOSIT_INTEREST, TERM_DEPOSIT_BREAK_EARLY, TERM_DEPOSIT_PENALTY...",
+                                placeholder="Contoh: PAJAK_LANGGANAN, PAYROLL_TAX, CENTRAL_BANK_LOAN_IN, CENTRAL_BANK_INTEREST, CENTRAL_BANK_REPAYMENT, MONTHLY_ADMIN_FEE, CASHBACK, CASHBACK_REVERSAL, BIAYA_TRANSFER, PAJAK_TRANSFER, REFUND_PAJAK, SHOP_TOPUP, SHOP_TOPUP_SPREAD, SHOP_CASHOUT, SHOP_CASHOUT_FEE, FX_CONVERT_OUT, FX_CONVERT_IN, FX_SPREAD, INVEST_BUY, INVEST_SELL, INVEST_FEE, TERM_DEPOSIT_OPEN, TERM_DEPOSIT_MATURE_PRINCIPAL, TERM_DEPOSIT_INTEREST, TERM_DEPOSIT_BREAK_EARLY, TERM_DEPOSIT_PENALTY...",
                             )
                             treasury_empty_html = gr.HTML("")
                             auth_treasury_table = gr.Dataframe(

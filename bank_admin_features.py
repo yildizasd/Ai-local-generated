@@ -62,6 +62,9 @@ _ACTION_LABELS = {
     "TERM_DEPOSIT_CLOSED_ON_ACCOUNT_DELETE": "Penutupan Deposito (Hapus Akun)",
     "PAYROLL_SALARY": "Gaji Kantor (/work/office)",
     "PAYROLL_TAX": "Pajak Payroll (/work/office)",
+    "CENTRAL_BANK_LOAN_IN": "Pinjaman Bank Sentral",
+    "CENTRAL_BANK_INTEREST": "Bunga Bank Sentral",
+    "CENTRAL_BANK_REPAYMENT": "Pelunasan Pokok Bank Sentral",
 }
 
 
@@ -113,6 +116,9 @@ def render_admin_tier_overview_html(treasury: dict) -> str:
     treasury_cb_net = int(treasury.get("treasury_cashback_net_rp", 0))
     treasury_cb_out = abs(int(treasury.get("treasury_cashback_total_rp", 0)))
     treasury_cb_rev = int(treasury.get("treasury_cashback_reversal_total_rp", 0))
+    cb_loan_in = int(treasury.get("central_bank_loan_in_total_rp", 0) or 0)
+    cb_interest_out = abs(int(treasury.get("central_bank_interest_total_rp", 0) or 0))
+    cb_repayment_out = abs(int(treasury.get("central_bank_repayment_total_rp", 0) or 0))
     net = int(treasury.get("net_after_cashback_rp", income - cashback))
     ratio_pct = (cashback / income * 100.0) if income > 0 else 0.0
     bar_pct = max(0.0, min(100.0, ratio_pct))
@@ -159,6 +165,24 @@ def render_admin_tier_overview_html(treasury: dict) -> str:
     <div class="cb-adm-compare">
         <div class="cb-tier-progress-meta"><span>Rasio cashback terhadap pendapatan Kas Admin</span><span>{html.escape(ratio_txt)}</span></div>
         <div class="cb-tier-progress-track"><div class="cb-tier-progress-fill {bar_cls}" style="width:{bar_pct:.1f}%"></div></div>
+    </div>
+    <div class="cb-adm-sec-title">Arus Bank Sentral (Non-Pendapatan Organik)</div>
+    <div class="cb-stats-grid">
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Pinjaman Masuk Bank Sentral</div>
+            <div class="cb-stat-value">{html.escape(_rp(cb_loan_in))}</div>
+            <div class="cb-adm-sub">CENTRAL_BANK_LOAN_IN &middot; tidak dihitung sebagai laba harian</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Bunga Bank Sentral Dibayar</div>
+            <div class="cb-stat-value">{html.escape(_rp(cb_interest_out))}</div>
+            <div class="cb-adm-sub">CENTRAL_BANK_INTEREST &middot; dibayar dari Kas Bank</div>
+        </div>
+        <div class="cb-stat-card">
+            <div class="cb-stat-label">Pelunasan Pokok Bank Sentral</div>
+            <div class="cb-stat-value">{html.escape(_rp(cb_repayment_out))}</div>
+            <div class="cb-adm-sub">CENTRAL_BANK_REPAYMENT &middot; terpisah dari kas payroll</div>
+        </div>
     </div>
     """
 

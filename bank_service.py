@@ -12,6 +12,7 @@ Catatan isolasi:
   - .billing_card_key
 """
 import calendar
+from contextlib import nullcontext
 import copy
 import hashlib
 import hmac
@@ -20,7 +21,7 @@ import os
 import re
 import secrets
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 import gradio as gr
@@ -145,6 +146,13 @@ MAX_SYSTEM_ACCOUNT_MUTATIONS = 1000
 SYSTEM_ACCOUNT_COMPANY_CASH = "company_cash"
 SYSTEM_ACCOUNT_ISSUANCE = "issuance_account"
 _SYSTEM_ACCOUNT_KEYS = (SYSTEM_ACCOUNT_COMPANY_CASH, SYSTEM_ACCOUNT_ISSUANCE)
+CENTRAL_BANK_LOAN_IN_TX_TYPE = "CENTRAL_BANK_LOAN_IN"
+CENTRAL_BANK_INTEREST_TX_TYPE = "CENTRAL_BANK_INTEREST"
+CENTRAL_BANK_REPAYMENT_TX_TYPE = "CENTRAL_BANK_REPAYMENT"
+_CB_WIB_TZ = timezone(timedelta(hours=7))
+_CB_MAX_KEY_LENGTH = 128
+_CB_MAX_REASON_LENGTH = 300
+_CB_MAX_ACTOR_LENGTH = 64
 MAX_OTP_MESSAGES = 20
 MAX_PAYMENTS = 2000
 MAX_TRANSFER_IDEMPOTENCY = 2000
@@ -551,7 +559,12 @@ def _empty_ledger_store() -> dict:
         "settings": dict(DEFAULT_BANK_SETTINGS),
         "tier_config": sanitize_tier_config(None),
         "term_deposit_config": sanitize_term_deposit_config(None),
-        "treasury": {"balance_rp": 0, "mutations": [], "totals_by_type": {}},
+        "treasury": {
+            "balance_rp": 0,
+            "mutations": [],
+            "totals_by_type": {},
+            "cb_processed_tx_keys": {},
+        },
         "system_accounts": _default_system_accounts(),
         "payroll_idempotency": {},
         "promo_cashback_total_rp": 0,
@@ -649,6 +662,12 @@ def _load_ledger_unlocked(*, strict: bool = False, ledger_path: Optional[str] = 
                 t = str(m.get("type", ""))
                 baseline[t] = baseline.get(t, 0) + int(m.get("amount_rp", 0))
         data["treasury"]["totals_by_type"] = baseline
+    if "cb_processed_tx_keys" not in data["treasury"]:
+        data["treasury"]["cb_processed_tx_keys"] = {}
+    elif not isinstance(data["treasury"].get("cb_processed_tx_keys"), dict):
+        if strict:
+            raise ValueError("Invalid Bank treasury.cb_processed_tx_keys container")
+        data["treasury"]["cb_processed_tx_keys"] = {}
     _ensure_system_accounts_unlocked(data, strict=strict)
     if "payroll_idempotency" not in data:
         data["payroll_idempotency"] = {}
@@ -779,17 +798,29 @@ def _append_mutation(account: dict, tx_type: str, description: str, amount_rp: i
     return entry
 
 
-def _append_treasury_mutation(ledger: dict, tx_type: str, description: str, amount_rp: int) -> dict:
+def _append_treasury_mutation(
+    ledger: dict,
+    tx_type: str,
+    description: str,
+    amount_rp: int,
+    *,
+    timestamp_iso: Optional[str] = None,
+    extra: Optional[dict] = None,
+) -> dict:
     treasury = ledger["treasury"]
     treasury["balance_rp"] = int(treasury.get("balance_rp", 0)) + int(amount_rp)
     entry = {
         "id": f"TR-{datetime.now().strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}",
-        "time": datetime.now().isoformat(timespec="seconds"),
+        "time": timestamp_iso or datetime.now().isoformat(timespec="seconds"),
         "type": tx_type,
         "description": description,
         "amount_rp": int(amount_rp),
         "balance_after_rp": int(treasury["balance_rp"]),
     }
+    if extra:
+        for k, v in extra.items():
+            if k not in entry:
+                entry[k] = v
     treasury["mutations"].insert(0, entry)
     treasury["mutations"] = treasury["mutations"][:MAX_TREASURY_MUTATIONS]
     totals = treasury.setdefault("totals_by_type", {})
@@ -810,6 +841,9 @@ _TREASURY_NON_REVENUE_TYPES = frozenset({
     "TERM_DEPOSIT_MATURE_PRINCIPAL",
     "TERM_DEPOSIT_INTEREST",
     "TERM_DEPOSIT_BREAK_EARLY",
+    CENTRAL_BANK_LOAN_IN_TX_TYPE,
+    CENTRAL_BANK_INTEREST_TX_TYPE,
+    CENTRAL_BANK_REPAYMENT_TX_TYPE,
 })
 
 
@@ -821,6 +855,251 @@ def _compute_treasury_earned_today_rp(mutations: List[dict], today_prefix: str) 
         and str(m.get("type", "")) not in _TREASURY_NON_REVENUE_TYPES
         and str(m.get("time", "")).startswith(today_prefix)
     )
+
+
+def _resolve_cb_bank_lock_cm(*, ledger_path: Optional[str] = None, lock_held: bool = False):
+    if lock_held:
+        return nullcontext()
+    if ledger_path is None:
+        return _bank_lock
+    from file_lock import get_process_file_lock
+
+    lock_dir = os.path.dirname(os.path.abspath(ledger_path)) or "."
+    return get_process_file_lock(os.path.join(lock_dir, ".bank.lock"))
+
+
+def _require_cb_strict_int(value, field_name: str, *, min_val: int = 0) -> int:
+    if isinstance(value, bool) or type(value) is not int:
+        raise ValueError(f"{field_name} harus berupa integer murni (tanpa bool atau float).")
+    if value < min_val:
+        raise ValueError(f"{field_name} minimal {min_val}.")
+    return value
+
+
+def _require_cb_non_empty_text(
+    value, field_name: str, *, max_len: int = _CB_MAX_KEY_LENGTH
+) -> str:
+    if type(value) is not str:
+        raise ValueError(f"{field_name} harus berupa string.")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"{field_name} tidak boleh kosong.")
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field_name} maksimal {max_len} karakter.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError(f"{field_name} tidak boleh mengandung karakter kontrol.")
+    return cleaned
+
+
+def _normalize_cb_executed_at_wib(value) -> str:
+    if value is None:
+        return datetime.now(_CB_WIB_TZ).isoformat(timespec="seconds")
+    if isinstance(value, datetime):
+        dt = value.replace(tzinfo=_CB_WIB_TZ) if value.tzinfo is None else value.astimezone(_CB_WIB_TZ)
+        return dt.isoformat(timespec="seconds")
+    if type(value) is str:
+        raw = value.strip()
+        if not raw:
+            raise ValueError("executed_at_wib tidak boleh kosong.")
+        normalized = f"{raw[:-1]}+00:00" if raw.endswith("Z") else raw
+        try:
+            parsed = datetime.fromisoformat(normalized)
+        except ValueError as exc:
+            raise ValueError("executed_at_wib tidak memiliki format waktu ISO valid.") from exc
+        dt = parsed.replace(tzinfo=_CB_WIB_TZ) if parsed.tzinfo is None else parsed.astimezone(_CB_WIB_TZ)
+        return dt.isoformat(timespec="seconds")
+    raise ValueError("executed_at_wib harus berupa string ISO, datetime, atau None.")
+
+
+def has_cb_treasury_tx_key(
+    idempotency_key: str,
+    *,
+    ledger_path: Optional[str] = None,
+    lock_held: bool = False,
+) -> Optional[dict]:
+    """Kembalikan receipt permanen transaksi Bank Sentral di `treasury.cb_processed_tx_keys` atau None."""
+    idem_key = _require_cb_non_empty_text(idempotency_key, "idempotency_key")
+    target_path = os.path.abspath(ledger_path) if ledger_path is not None else BANK_LEDGER_PATH
+    if not os.path.exists(target_path):
+        return None
+    with _resolve_cb_bank_lock_cm(ledger_path=ledger_path, lock_held=lock_held):
+        ledger = _load_ledger_unlocked(strict=True, ledger_path=target_path)
+        cb_keys = ledger.get("treasury", {}).get("cb_processed_tx_keys")
+        if isinstance(cb_keys, dict) and isinstance(cb_keys.get(idem_key), dict):
+            return copy.deepcopy(cb_keys[idem_key])
+        return None
+
+
+def apply_cb_treasury_loan(
+    tx_id: str,
+    idempotency_key: str,
+    amount_rp: int,
+    reason: str,
+    actor: str,
+    executed_at_wib: Optional[str] = None,
+    *,
+    ledger_path: Optional[str] = None,
+    lock_held: bool = False,
+) -> dict:
+    """Kredit `ledger['treasury']` dari pinjaman Bank Sentral secara idempoten (tanpa sentuh company_cash/nasabah)."""
+    clean_tx_id = _require_cb_non_empty_text(tx_id, "tx_id")
+    idem_key = _require_cb_non_empty_text(idempotency_key, "idempotency_key")
+    amt = _require_cb_strict_int(amount_rp, "amount_rp", min_val=1)
+    clean_reason = _require_cb_non_empty_text(reason, "reason", max_len=_CB_MAX_REASON_LENGTH)
+    clean_actor = _require_cb_non_empty_text(actor, "actor", max_len=_CB_MAX_ACTOR_LENGTH)
+    ts_wib = _normalize_cb_executed_at_wib(executed_at_wib)
+    target_path = os.path.abspath(ledger_path) if ledger_path is not None else BANK_LEDGER_PATH
+
+    with _resolve_cb_bank_lock_cm(ledger_path=ledger_path, lock_held=lock_held):
+        if os.path.exists(target_path):
+            ledger = _load_ledger_unlocked(strict=True, ledger_path=target_path)
+        else:
+            ledger = _empty_ledger_store()
+        treasury = ledger["treasury"]
+        cb_keys = treasury.setdefault("cb_processed_tx_keys", {})
+        if idem_key in cb_keys:
+            existing = cb_keys[idem_key]
+            if (
+                not isinstance(existing, dict)
+                or existing.get("op") != "cb_treasury_loan"
+                or existing.get("amount_rp") != amt
+            ):
+                raise ValueError("idempotency_key Bank Sentral sudah digunakan dengan payload berbeda.")
+            return {**copy.deepcopy(existing), "idempotent_replay": True}
+
+        balance_before = int(treasury.get("balance_rp", 0))
+        mut = _append_treasury_mutation(
+            ledger,
+            CENTRAL_BANK_LOAN_IN_TX_TYPE,
+            f"Pinjaman Bank Sentral ({clean_tx_id}): {clean_reason}",
+            amt,
+            timestamp_iso=ts_wib,
+            extra={
+                "tx_id": clean_tx_id,
+                "idempotency_key": idem_key,
+                "actor": clean_actor,
+                "reason": clean_reason,
+                "executed_at_wib": ts_wib,
+            },
+        )
+        balance_after = int(treasury["balance_rp"])
+        receipt = {
+            "op": "cb_treasury_loan",
+            "tx_id": clean_tx_id,
+            "idempotency_key": idem_key,
+            "tx_type": CENTRAL_BANK_LOAN_IN_TX_TYPE,
+            "amount_rp": amt,
+            "reason": clean_reason,
+            "actor": clean_actor,
+            "executed_at_wib": ts_wib,
+            "balance_before_rp": balance_before,
+            "balance_after_rp": balance_after,
+            "mutation_ids": [mut["id"]],
+        }
+        cb_keys[idem_key] = copy.deepcopy(receipt)
+        _save_ledger_unlocked(ledger, ledger_path=target_path)
+        return {**copy.deepcopy(receipt), "idempotent_replay": False}
+
+
+def apply_cb_treasury_debit(
+    tx_id: str,
+    idempotency_key: str,
+    interest_paid_rp: int,
+    principal_repaid_rp: int,
+    reason: str,
+    actor: str,
+    executed_at_wib: Optional[str] = None,
+    *,
+    ledger_path: Optional[str] = None,
+    lock_held: bool = False,
+) -> dict:
+    """Debit `ledger['treasury']` untuk bunga dan/atau pelunasan pokok Bank Sentral (fail-closed & idempoten)."""
+    clean_tx_id = _require_cb_non_empty_text(tx_id, "tx_id")
+    idem_key = _require_cb_non_empty_text(idempotency_key, "idempotency_key")
+    interest = _require_cb_strict_int(interest_paid_rp, "interest_paid_rp", min_val=0)
+    principal = _require_cb_strict_int(principal_repaid_rp, "principal_repaid_rp", min_val=0)
+    total_debit = interest + principal
+    if total_debit <= 0:
+        raise ValueError("Total interest_paid_rp + principal_repaid_rp harus > 0.")
+    clean_reason = _require_cb_non_empty_text(reason, "reason", max_len=_CB_MAX_REASON_LENGTH)
+    clean_actor = _require_cb_non_empty_text(actor, "actor", max_len=_CB_MAX_ACTOR_LENGTH)
+    ts_wib = _normalize_cb_executed_at_wib(executed_at_wib)
+    target_path = os.path.abspath(ledger_path) if ledger_path is not None else BANK_LEDGER_PATH
+
+    with _resolve_cb_bank_lock_cm(ledger_path=ledger_path, lock_held=lock_held):
+        if os.path.exists(target_path):
+            ledger = _load_ledger_unlocked(strict=True, ledger_path=target_path)
+        else:
+            ledger = _empty_ledger_store()
+        treasury = ledger["treasury"]
+        cb_keys = treasury.setdefault("cb_processed_tx_keys", {})
+        if idem_key in cb_keys:
+            existing = cb_keys[idem_key]
+            if (
+                not isinstance(existing, dict)
+                or existing.get("op") != "cb_treasury_debit"
+                or existing.get("interest_paid_rp") != interest
+                or existing.get("principal_repaid_rp") != principal
+            ):
+                raise ValueError("idempotency_key Bank Sentral sudah digunakan dengan payload berbeda.")
+            return {**copy.deepcopy(existing), "idempotent_replay": True}
+
+        balance_before = int(treasury.get("balance_rp", 0))
+        if balance_before < total_debit:
+            raise ValueError(
+                f"Saldo treasury tidak mencukupi ({format_rupiah(balance_before)} / "
+                f"butuh {format_rupiah(total_debit)})."
+            )
+
+        created_mutations: List[dict] = []
+        meta = {
+            "tx_id": clean_tx_id,
+            "idempotency_key": idem_key,
+            "actor": clean_actor,
+            "reason": clean_reason,
+            "executed_at_wib": ts_wib,
+        }
+        if interest > 0:
+            created_mutations.append(
+                _append_treasury_mutation(
+                    ledger,
+                    CENTRAL_BANK_INTEREST_TX_TYPE,
+                    f"Pembayaran Bunga Bank Sentral ({clean_tx_id}): {clean_reason}",
+                    -interest,
+                    timestamp_iso=ts_wib,
+                    extra=meta,
+                )
+            )
+        if principal > 0:
+            created_mutations.append(
+                _append_treasury_mutation(
+                    ledger,
+                    CENTRAL_BANK_REPAYMENT_TX_TYPE,
+                    f"Pelunasan Pokok Pinjaman Bank Sentral ({clean_tx_id}): {clean_reason}",
+                    -principal,
+                    timestamp_iso=ts_wib,
+                    extra=meta,
+                )
+            )
+        balance_after = int(treasury["balance_rp"])
+        receipt = {
+            "op": "cb_treasury_debit",
+            "tx_id": clean_tx_id,
+            "idempotency_key": idem_key,
+            "interest_paid_rp": interest,
+            "principal_repaid_rp": principal,
+            "total_debit_rp": total_debit,
+            "tx_types": [m["type"] for m in created_mutations],
+            "reason": clean_reason,
+            "actor": clean_actor,
+            "executed_at_wib": ts_wib,
+            "balance_before_rp": balance_before,
+            "balance_after_rp": balance_after,
+            "mutation_ids": [m["id"] for m in created_mutations],
+        }
+        cb_keys[idem_key] = copy.deepcopy(receipt)
+        _save_ledger_unlocked(ledger, ledger_path=target_path)
+        return {**copy.deepcopy(receipt), "idempotent_replay": False}
 
 
 def _generate_account_number_unlocked(users_data: dict) -> str:
@@ -2281,6 +2560,9 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
         term_deposit_interest_total = int(totals.get("TERM_DEPOSIT_INTEREST", 0))
         term_deposit_break_early_total = int(totals.get("TERM_DEPOSIT_BREAK_EARLY", 0))
         term_deposit_penalty_total = int(totals.get("TERM_DEPOSIT_PENALTY", 0))
+        cb_loan_in_total = int(totals.get(CENTRAL_BANK_LOAN_IN_TX_TYPE, 0))
+        cb_interest_total = int(totals.get(CENTRAL_BANK_INTEREST_TX_TYPE, 0))
+        cb_repayment_total = int(totals.get(CENTRAL_BANK_REPAYMENT_TX_TYPE, 0))
         priority_fee_total = fx_spread_total + invest_fee_total
         treasury_cashback_total = int(totals.get("CASHBACK", 0))
         treasury_cashback_reversal_total = int(totals.get("CASHBACK_REVERSAL", 0))
@@ -2349,6 +2631,9 @@ def get_bank_treasury_report(session_token: Optional[str]) -> dict:
             "term_deposit_interest_total_rp": term_deposit_interest_total,
             "term_deposit_break_early_total_rp": term_deposit_break_early_total,
             "term_deposit_penalty_total_rp": term_deposit_penalty_total,
+            "central_bank_loan_in_total_rp": cb_loan_in_total,
+            "central_bank_interest_total_rp": cb_interest_total,
+            "central_bank_repayment_total_rp": cb_repayment_total,
             "total_customer_arrears_rp": total_customer_arrears_rp,
             "customers_with_arrears_count": customers_with_arrears_count,
             "priority_fee_income_total_rp": priority_fee_total,
