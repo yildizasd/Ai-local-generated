@@ -133,14 +133,18 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         for marker in (
             'id="central-bank-panel"',
             "Belum diinisialisasi (baca-saja)",
-            "Buku Rupiah (/bank)",
-            "Buku Celeste Coin (/work)",
-            "total_issued_rp",
-            "total_issued_coin",
-            "net_circulating_rp",
-            "net_circulating_coin",
-            "equivalent_rp",
-            "total_interest_burned_equivalent_rp",
+            "Kas Seimbang",
+            "Kurs Aktif",
+            "Total Kewajiban Gabungan",
+            "Utang Pokok /bank",
+            "Utang Pokok /work",
+            "Total Dicetak / Dipinjamkan",
+            "Beredar Bersih",
+            "Kas Cadangan /bank",
+            "Kas Bandar Slot /work",
+            "Nilai Setara Rupiah (Kurs Aktif)",
+            "Total Bunga Coin Terbakar (Historis)",
+            "Kebijakan &amp; Pemeliharaan",
             'id="cb-fx-rate-form"',
             'id="cb-interest-rates-form"',
             'id="cb-loan-bank-form"',
@@ -151,6 +155,14 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
             'id="cb-reconcile-form"',
         ):
             self.assertIn(marker, page.text)
+        for removed_badge in (
+            "Buku Rp: Δ = 0",
+            "Lintas /bank: Δ = 0",
+            "Buku Coin: Δ = 0",
+            "Lintas /work: Δ = 0",
+            "Pool: Δ = 0",
+        ):
+            self.assertNotIn(removed_badge, page.text)
 
         summary_json = self.browser.get(web.STATUS_SUMMARY_PATH)
         summary_html = self.browser.get(web.STATUS_SUMMARY_PATH, headers={"Accept": "text/html"})
@@ -377,7 +389,7 @@ class Stage5D3ControlCentralBankUITests(unittest.TestCase):
         self.assertIn("Rp\u00a01.200", final_page.text)
         self.assertIn("Rp\u00a036.000", final_page.text)
         self.assertIn("Pending: 0", final_page.text)
-        self.assertIn("Invarian Δ = 0", final_page.text)
+        self.assertIn("Kas Seimbang", final_page.text)
 
     def test_freeze_disables_loan_buttons_and_shows_warning(self):
         from time import monotonic

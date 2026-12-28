@@ -954,6 +954,7 @@ function replaceSnapshot(html) {
     restoreTabs();
     const economyForm = dashboard.querySelector('#work-economy-form');
     if (economyForm) updateWorkEconomyGuide(economyForm, 'idr_per_coin');
+    applyCbUiState();
     if (pendingCbMessage) {
         const cbResult = dashboard.querySelector('#cb-action-result');
         if (cbResult) {
@@ -1213,6 +1214,76 @@ dashboard.addEventListener('click', (event) => {
 });
 
 let pendingCbMessage;
+let activeCbHistoryTab = 'loans';
+const activeCbOpTabs = {bank: 'loan', work: 'loan'};
+
+function formatCbBpsPct(raw) {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || raw === '' || num < 0) return '';
+    return `= ${(num / 100).toFixed(2).replace('.', ',')}%/bulan`;
+}
+
+function applyCbUiState() {
+    const panel = dashboard.querySelector('#central-bank-panel');
+    if (!panel) return;
+    const historyTabs = panel.querySelectorAll('[data-cb-history-tab]');
+    const historyPanels = panel.querySelectorAll('[data-cb-history-panel]');
+    for (const tab of historyTabs) {
+        const selected = tab.dataset.cbHistoryTab === activeCbHistoryTab;
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+    }
+    for (const sec of historyPanels) {
+        sec.hidden = sec.dataset.cbHistoryPanel !== activeCbHistoryTab;
+    }
+    for (const group of ['bank', 'work']) {
+        const activeOp = activeCbOpTabs[group] || 'loan';
+        const opTabs = panel.querySelectorAll(`[data-cb-op-group="${group}"][data-cb-op-tab]`);
+        const opPanels = panel.querySelectorAll(`[data-cb-op-group="${group}"][data-cb-op-panel]`);
+        for (const tab of opTabs) {
+            const selected = tab.dataset.cbOpTab === activeOp;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+        }
+        for (const sec of opPanels) {
+            sec.hidden = sec.dataset.cbOpPanel !== activeOp;
+        }
+    }
+    const ratesForm = panel.querySelector('#cb-interest-rates-form');
+    if (ratesForm) {
+        for (const fieldName of ['bank_bps', 'work_bps']) {
+            const input = ratesForm.querySelector(`input[name="${fieldName}"]`);
+            const note = ratesForm.querySelector(`[data-cb-bps-for="${fieldName}"]`);
+            if (input && note) note.textContent = formatCbBpsPct(input.value);
+        }
+    }
+}
+
+dashboard.addEventListener('click', (event) => {
+    const historyTab = event.target.closest('[data-cb-history-tab]');
+    if (historyTab && dashboard.contains(historyTab)) {
+        activeCbHistoryTab = historyTab.dataset.cbHistoryTab;
+        applyCbUiState();
+        return;
+    }
+    const opTab = event.target.closest('[data-cb-op-tab]');
+    if (opTab && dashboard.contains(opTab)) {
+        const group = opTab.dataset.cbOpGroup;
+        if (group === 'bank' || group === 'work') {
+            activeCbOpTabs[group] = opTab.dataset.cbOpTab;
+            applyCbUiState();
+        }
+    }
+});
+
+dashboard.addEventListener('input', (event) => {
+    const input = event.target;
+    if (!input.matches || !input.matches('#cb-interest-rates-form input[name="bank_bps"], #cb-interest-rates-form input[name="work_bps"]')) {
+        return;
+    }
+    const note = input.form && input.form.querySelector(`[data-cb-bps-for="${input.name}"]`);
+    if (note) note.textContent = formatCbBpsPct(input.value);
+});
 
 function setCbResult(text, tone = 'info') {
     const cbResult = dashboard.querySelector('#cb-action-result');
@@ -1371,6 +1442,7 @@ async function submitAction(form, action, fields = []) {
 resetElevation();
 const initialEconomyForm = dashboard.querySelector('#work-economy-form');
 if (initialEconomyForm) updateWorkEconomyGuide(initialEconomyForm, 'idr_per_coin');
+applyCbUiState();
 setInterval(updateElevation, 1000);
 setInterval(() => {
     if (!document.hidden && !restricted && !button.disabled && !dialog.open && !pendingAction
@@ -4104,62 +4176,181 @@ _DASHBOARD_STYLE = """
   }
   #action-confirm::backdrop { background: #0a1528a6; }
   #action-confirm form { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }
-  .cb-panel { display: grid; gap: .95rem; margin-top: 1rem; }
-  .cb-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem .8rem; }
-  .cb-header-badges { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
-  .cb-subtext { margin: .2rem 0 0; font-size: .84rem; color: var(--muted); }
+  .cb-panel { display: grid; gap: 1.05rem; margin-top: 1rem; }
+  .cb-header {
+    display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+    gap: .55rem .9rem; padding-bottom: .75rem; border-bottom: 1px solid var(--line);
+  }
+  .cb-header h3 { margin: 0; font-size: 1.1rem; letter-spacing: -.01em; }
+  .cb-header-badges { display: flex; flex-wrap: wrap; gap: .42rem; align-items: center; }
+  .cb-subtext { margin: .22rem 0 0; font-size: .82rem; color: var(--muted); }
   .cb-badge {
-    display: inline-flex; align-items: center; padding: .18rem .55rem; border-radius: 1rem;
-    font-size: .75rem; font-weight: 700; border: 1px solid var(--line); white-space: nowrap;
+    display: inline-flex; align-items: center; gap: .25rem; padding: .2rem .6rem; border-radius: 999px;
+    font-size: .74rem; font-weight: 700; border: 1px solid var(--line); white-space: nowrap;
   }
   .cb-badge-ok { background: #def5e9; color: #135237; border-color: #96d2b2; }
   .cb-badge-err { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
-  .cb-badge-warn { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
-  .cb-badge-muted { background: #edf2f7; color: #334155; border-color: #cbd5e1; }
-  .cb-books-grid, .cb-valuation-grid, .cb-forms-grid {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem;
+  .cb-badge-warn { background: #fef3c7; color: #92400e; border-color: #f59e0b; }
+  .cb-badge-muted { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+  .cb-alert-danger {
+    padding: .75rem .9rem; border-radius: .65rem; border: 1px solid #ef4444;
+    background: #fee2e2; color: #7f1d1d; font-size: .84rem; display: grid; gap: .3rem;
   }
+  .cb-alert-danger strong { font-size: .88rem; }
+  .cb-alert-danger ul { margin: 0; padding-left: 1.2rem; }
+  .cb-pill {
+    display: inline-flex; align-items: center; padding: .14rem .5rem; border-radius: 999px;
+    font-size: .73rem; font-weight: 700; border: 1px solid transparent; white-space: nowrap;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .cb-pill-bank { background: #e0f2fe; color: #0369a1; border-color: #7dd3fc; }
+  .cb-pill-work { background: #fef3c7; color: #b45309; border-color: #fcd34d; }
+  .cb-pill-neutral { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+  .cb-kpi-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .7rem; }
+  .cb-kpi-card {
+    padding: .78rem .9rem; border-radius: .65rem; border: 1px solid var(--line);
+    border-top: 3px solid #64748b; background: var(--card, #fff);
+    display: grid; gap: .2rem; min-width: 0;
+  }
+  .cb-kpi-bank { border-top-color: #38bdf8; }
+  .cb-kpi-work { border-top-color: #f59e0b; }
+  .cb-kpi-label { font-size: .75rem; font-weight: 600; color: var(--muted); }
+  .cb-kpi-value {
+    font-size: 1.08rem; font-weight: 800; color: var(--ink);
+    font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  }
+  .cb-kpi-sub { font-size: .74rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cb-workspaces, .cb-valuation-grid, .cb-policy-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem;
+  }
+  .cb-workspace {
+    padding: .95rem 1rem; border-radius: .7rem; border: 1px solid var(--line);
+    background: var(--card, #fff); display: grid; gap: .85rem; min-width: 0;
+    align-content: start;
+  }
+  .cb-workspace-bank { border-top: 3px solid #38bdf8; }
+  .cb-workspace-work { border-top: 3px solid #f59e0b; }
+  .cb-workspace-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: .4rem; padding-bottom: .5rem; border-bottom: 1px solid var(--line);
+  }
+  .cb-workspace-title { display: inline-flex; align-items: center; gap: .48rem; margin: 0; font-size: .97rem; }
   .cb-book-card, .cb-form-card {
     padding: .85rem .95rem; border-radius: .65rem; border: 1px solid var(--line);
-    background: var(--card, #fff); display: grid; gap: .55rem; min-width: 0;
+    background: var(--card, #fff); display: grid; gap: .55rem; min-width: 0; align-content: start;
   }
-  .cb-book-card h4, .cb-form-card h4 { margin: 0; font-size: .95rem; }
-  .cb-book-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; }
-  .cb-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .65rem; margin: 0; }
-  .cb-kv div { min-width: 0; }
-  .cb-kv dt { font-size: .76rem; color: var(--muted); }
-  .cb-kv dd { margin: .1rem 0 0; font-weight: 700; font-size: .9rem; white-space: nowrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .cb-form { display: grid; gap: .5rem; }
-  .cb-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
-  .cb-form label { display: grid; gap: .2rem; font-size: .82rem; color: var(--muted); min-width: 0; }
-  .cb-form input, .cb-form select { width: 100%; min-width: 0; }
-  .cb-hint { margin: 0; font-size: .78rem; color: var(--muted); }
+  .cb-book-card h4, .cb-form-card h4 { margin: 0; font-size: .93rem; }
+  .cb-card-pending-active { border-color: #f59e0b; background: #fffbeb; }
+  .cb-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem .7rem; margin: 0; }
+  .cb-kv div { min-width: 0; padding: .35rem .5rem; border-radius: .45rem; background: var(--page); }
+  .cb-kv dt { font-size: .74rem; color: var(--muted); }
+  .cb-kv dd {
+    margin: .12rem 0 0; font-weight: 700; font-size: .9rem;
+    white-space: nowrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+  }
+  .cb-kv .cb-due-alert { background: #fef3c7; border: 1px solid #f59e0b; }
+  .cb-kv .cb-due-alert dd { color: #b45309; }
+  .cb-kv .cb-due-zero dd { color: var(--muted); font-weight: 600; }
+  .cb-ops-box {
+    display: grid; gap: .6rem; padding-top: .65rem; border-top: 1px dashed var(--line);
+  }
+  .cb-ops-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; }
+  .cb-ops-title { margin: 0; font-size: .84rem; font-weight: 700; color: var(--muted); }
+  .cb-op-tabs {
+    display: inline-flex; gap: .2rem; padding: .18rem; border-radius: .5rem;
+    background: var(--page); border: 1px solid var(--line);
+  }
+  .dashboard .cb-op-tab {
+    min-height: 0; padding: .28rem .62rem; border: 0; border-radius: .38rem;
+    background: transparent; color: var(--muted); font-size: .78rem; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .dashboard .cb-op-tab-bank[aria-selected="true"] { background: #0284c7; color: #fff; }
+  .dashboard .cb-op-tab-work[aria-selected="true"] { background: #b45309; color: #fff; }
+  .cb-op-panel { display: grid; gap: .5rem; }
+  .cb-op-panel[hidden] { display: none; }
+  .cb-policy-section { display: grid; gap: .65rem; padding-top: .25rem; }
+  .cb-section-heading {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: .3rem .6rem; border-bottom: 1px solid var(--line); padding-bottom: .38rem;
+  }
+  .cb-section-heading h4 { margin: 0; font-size: .96rem; letter-spacing: -.01em; }
+  .cb-form { display: grid; gap: .55rem; }
+  .cb-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+  .cb-form label { display: grid; gap: .22rem; font-size: .8rem; color: var(--muted); min-width: 0; }
+  .cb-form input, .cb-form select { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+  .cb-bps-note { font-size: .73rem; font-weight: 600; color: var(--muted); margin-left: .25rem; }
+  .cb-hint { margin: 0; font-size: .77rem; color: var(--muted); }
   .cb-warning {
     margin: 0; padding: .48rem .65rem; border-radius: .48rem; font-size: .8rem; font-weight: 600;
     background: #fef3c7; border: 1px solid #f59e0b; color: #78350f;
   }
   .cb-result {
-    margin: 0; padding: .48rem .7rem; border-radius: .48rem; font-size: .84rem;
+    margin: 0; padding: .5rem .72rem; border-radius: .5rem; font-size: .84rem;
     border: 1px solid var(--line); background: #f8fafc; color: var(--ink); min-height: 1.2rem;
   }
   .cb-result:empty { display: none; }
   .cb-result[data-tone="ok"] { background: #def5e9; border-color: #96d2b2; color: #135237; }
   .cb-result[data-tone="err"] { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
-  .cb-history-section { display: grid; gap: .4rem; }
-  .cb-history-section h4 { margin: 0; font-size: .92rem; }
-  .cb-table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: .55rem; }
+  .dashboard .cb-btn {
+    border-radius: .48rem; padding: .46rem .85rem; font-size: .84rem; font-weight: 700;
+    border: 1px solid transparent; cursor: pointer; transition: background-color .12s ease, border-color .12s ease;
+  }
+  .dashboard .cb-btn:disabled { opacity: .52; cursor: not-allowed; }
+  .dashboard .cb-btn-bank { background: #0284c7; color: #fff; border-color: #0369a1; }
+  .dashboard .cb-btn-bank:hover:not(:disabled) { background: #0369a1; }
+  .dashboard .cb-btn-work { background: #b45309; color: #fff; border-color: #92400e; }
+  .dashboard .cb-btn-work:hover:not(:disabled) { background: #92400e; }
+  .dashboard .cb-btn-policy { background: #334155; color: #fff; border-color: #1e293b; }
+  .dashboard .cb-btn-policy:hover:not(:disabled) { background: #1e293b; }
+  .dashboard .cb-btn-policy-outline { background: transparent; color: var(--ink); border-color: #64748b; }
+  .dashboard .cb-btn-policy-outline:hover:not(:disabled) { background: #e2e8f0; }
+  .dashboard .cb-btn-warn { background: #d97706; color: #fff; border-color: #b45309; }
+  .dashboard .cb-btn-warn:hover:not(:disabled) { background: #b45309; }
+  .cb-history-panel { display: grid; gap: .65rem; padding-top: .25rem; }
+  .cb-tabs {
+    display: flex; gap: .25rem; overflow-x: auto; -webkit-overflow-scrolling: touch;
+    border-bottom: 1px solid var(--line); padding-bottom: 0;
+  }
+  .dashboard .cb-tab {
+    display: inline-flex; align-items: center; gap: .4rem; min-height: 0;
+    padding: .5rem .8rem; border: 0; border-bottom: 2px solid transparent; border-radius: .45rem .45rem 0 0;
+    background: transparent; color: var(--muted); font-size: .83rem; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  .dashboard .cb-tab:hover { color: var(--ink); background: var(--page); }
+  .dashboard .cb-tab[aria-selected="true"] {
+    color: var(--accent); border-bottom-color: var(--accent); background: var(--page);
+  }
+  .cb-tab-count {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 1.25rem; height: 1.2rem; padding: 0 .35rem; border-radius: 999px;
+    background: #e2e8f0; color: #334155; font-size: .71rem; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .cb-tab[aria-selected="true"] .cb-tab-count { background: var(--accent); color: #fff; }
+  .cb-history-pane[hidden] { display: none; }
+  .cb-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: .55rem; }
   .cb-table { width: 100%; border-collapse: collapse; font-size: .79rem; font-variant-numeric: tabular-nums; }
   .cb-table th, .cb-table td {
-    padding: .42rem .55rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top;
+    padding: .46rem .6rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle;
   }
   .cb-table thead th { background: #f1f5f9; color: #334155; font-weight: 700; white-space: nowrap; }
   .cb-table tbody tr:last-child td { border-bottom: 0; }
-  .cb-num { white-space: nowrap; font-weight: 600; }
-  .cb-empty { margin: 0; font-size: .82rem; color: var(--muted); }
+  .cb-table tbody tr:hover { background: var(--page); }
+  .cb-num { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+  .cb-time { white-space: nowrap; color: var(--muted); font-size: .76rem; }
+  .cb-empty {
+    margin: 0; padding: .9rem; text-align: center; font-size: .82rem; color: var(--muted);
+    border: 1px dashed var(--line); border-radius: .55rem;
+  }
   @media (max-width: 66rem) {
     .portal-grid, .freeze-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .work-economy-split { grid-template-columns: minmax(0, 1fr); }
-    .cb-books-grid, .cb-valuation-grid, .cb-forms-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 56.25rem) {
+    .cb-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cb-workspaces, .cb-valuation-grid, .cb-policy-grid { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 44rem) {
     .dashboard-header .dashboard-shell { grid-template-columns: minmax(0, 1fr); }
@@ -4174,6 +4365,9 @@ _DASHBOARD_STYLE = """
     .account-table th, .account-table td { padding: .53rem .45rem; }
     .account-table th[scope="row"] { width: auto; }
   }
+  @media (max-width: 36rem) {
+    .cb-kpi-strip { grid-template-columns: minmax(0, 1fr); }
+  }
   @media (prefers-color-scheme: dark) {
     body:has(.dashboard) { --page: #101827; --ink: #edf3fc; --muted: #b5c3d8; --line: #3d4d65; }
     .dashboard { --danger-bg: #563420; --danger-ink: #ffe1c8; --danger-line: #94634a; --restore-line: #477b66; }
@@ -4181,15 +4375,28 @@ _DASHBOARD_STYLE = """
     .impact-warning { background: #3f3112; border-color: #eab308; color: #fef08a; }
     .impact-danger { background: #451a1a; border-color: #ef4444; color: #fecaca; }
     .availability-danger { background: #451a1a; color: #fecaca; }
-    .cb-book-card, .cb-form-card { background: #1a2538; }
+    .cb-kpi-card, .cb-workspace, .cb-book-card, .cb-form-card { background: #1a2538; }
+    .cb-card-pending-active { background: #312510; border-color: #eab308; }
     .cb-badge-ok { background: #214438; color: #c6f6db; border-color: #477b66; }
     .cb-badge-err { background: #451a1a; color: #fecaca; border-color: #ef4444; }
     .cb-badge-warn { background: #3f3112; color: #fef08a; border-color: #eab308; }
     .cb-badge-muted { background: #233047; color: #cbd5e1; border-color: #475569; }
+    .cb-alert-danger { background: #451a1a; border-color: #ef4444; color: #fecaca; }
+    .cb-pill-bank { background: #0c2e45; color: #7dd3fc; border-color: #0284c7; }
+    .cb-pill-work { background: #3b2a0d; color: #fcd34d; border-color: #d97706; }
+    .cb-pill-neutral { background: #233047; color: #cbd5e1; border-color: #475569; }
+    .cb-kv .cb-due-alert { background: #3f3112; border-color: #eab308; }
+    .cb-kv .cb-due-alert dd { color: #fde68a; }
     .cb-warning { background: #3f3112; border-color: #eab308; color: #fef08a; }
     .cb-result { background: #152033; color: #edf3fc; }
     .cb-result[data-tone="ok"] { background: #214438; border-color: #477b66; color: #c6f6db; }
     .cb-result[data-tone="err"] { background: #451a1a; border-color: #ef4444; color: #fecaca; }
+    .dashboard .cb-btn-policy { background: #334155; color: #f8fafc; border-color: #475569; }
+    .dashboard .cb-btn-policy:hover:not(:disabled) { background: #475569; }
+    .dashboard .cb-btn-policy-outline { background: transparent; color: #edf3fc; border-color: #64748b; }
+    .dashboard .cb-btn-policy-outline:hover:not(:disabled) { background: #233047; }
+    .cb-tab-count { background: #233047; color: #cbd5e1; }
+    .cb-tab[aria-selected="true"] .cb-tab-count { background: #b0caff; color: #122346; }
     .cb-table thead th { background: #152033; color: #cbd5e1; }
   }
 """
@@ -5728,11 +5935,74 @@ def _collect_central_bank_snapshot(data_folder=None):
         return None
 
 
-def _cb_delta_badge(label, delta):
-    ok = delta == 0
-    cls = "cb-badge-ok" if ok else "cb-badge-err"
-    text = f"{label}: Δ = {_fmt_cb_int(delta)}"
-    return f'<span class="cb-badge {cls}">{escape(text, quote=True)}</span>'
+_CB_MONTHS_ID = (
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
+)
+
+_CB_LOAN_KIND_LABELS = {
+    "loan": "Pinjaman",
+    "repay": "Pelunasan",
+}
+
+_CB_INTEREST_STATUS_LABELS = {
+    "PAID": "Lunas",
+    "PARTIAL": "Sebagian",
+    "ALREADY_RUN": "Sudah Dijalankan",
+    "ZERO_PRINCIPAL": "Pokok Nol",
+    "ZERO_INTEREST": "Bunga Nol",
+    "BLOCKED_BY_FREEZE": "Terblokir Freeze",
+}
+
+_CB_AUDIT_EVENT_LABELS = {
+    "CENTRAL_BANK_INITIALIZED": "Inisialisasi Bank Sentral",
+    "BANK_LOAN_INJECTED": "Suntik Pinjaman /bank",
+    "WORK_COIN_LOAN_INJECTED": "Suntik Pinjaman /work",
+    "BANK_OBLIGATION_REPAID": "Pelunasan Kewajiban /bank",
+    "WORK_OBLIGATION_REPAID": "Pelunasan Kewajiban /work",
+    "MONTHLY_INTEREST_RUN": "Eksekusi Bunga Bulanan",
+    "CELESTE_FX_RATE_UPDATED": "Pembaruan Kurs",
+    "INTEREST_RATES_UPDATED": "Pembaruan Suku Bunga",
+    "PENDING_TX_RECONCILED_COMMITTED": "Rekonsiliasi Pending (Selesai)",
+    "PENDING_TX_RECONCILED_ABORTED": "Rekonsiliasi Pending (Dibatalkan)",
+}
+
+
+def _fmt_cb_bps_pct(bps):
+    return f"{int(bps) / 100:.2f}".replace(".", ",")
+
+
+def _fmt_cb_wib_time(raw_iso):
+    if not raw_iso:
+        return "—"
+    raw_str = str(raw_iso)
+    esc_raw = escape(raw_str, quote=True)
+    try:
+        dt = datetime.fromisoformat(raw_str)
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(_WIB)
+        month_name = _CB_MONTHS_ID[dt.month - 1]
+        label = f"{dt.day} {month_name} {dt.year} · {dt.hour:02d}:{dt.minute:02d} WIB"
+        return f'<time datetime="{esc_raw}" title="{esc_raw}">{escape(label, quote=True)}</time>'
+    except (ValueError, IndexError):
+        return esc_raw
+
+
+def _cb_target_pill(target):
+    key = str(target or "")
+    if key == "bank":
+        return '<span class="cb-pill cb-pill-bank">/bank</span>'
+    if key == "work":
+        return '<span class="cb-pill cb-pill-work">/work</span>'
+    if key == "all":
+        return '<span class="cb-pill cb-pill-neutral">Semua</span>'
+    return f'<span class="cb-pill cb-pill-neutral">{escape(key or "—", quote=True)}</span>'
+
+
+def _cb_tab_count(count):
+    if count <= 0:
+        return ""
+    return f' <span class="cb-tab-count">{_fmt_cb_int(count)}</span>'
 
 
 def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_freeze_state, work_frozen):
@@ -5750,6 +6020,8 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
     eq = snapshot["equivalent_rp"]
     inv = snapshot["invariants"]
     fx_rate = snapshot["celeste_fx_rate_rp"]
+    bank_bps = int(cfg["bank_monthly_interest_bps"])
+    work_bps = int(cfg["work_monthly_interest_bps"])
     max_pct = cfg["fx_max_change_pct_per_update"]
     initialized = bool(snapshot.get("initialized"))
     inv_ok = bool(snapshot.get("invariant_ok"))
@@ -5762,16 +6034,39 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         if initialized
         else '<span class="cb-badge cb-badge-muted">Belum diinisialisasi (baca-saja)</span>'
     )
-    inv_badge = (
-        '<span class="cb-badge cb-badge-ok">Invarian Δ = 0</span>'
+    balance_badge = (
+        '<span class="cb-badge cb-badge-ok" title="Seluruh invarian buku &amp; lintas sistem bernilai Δ = 0">Kas Seimbang</span>'
         if inv_ok
-        else '<span class="cb-badge cb-badge-err">Invarian Perlu Pemeriksaan</span>'
+        else '<span class="cb-badge cb-badge-err">Kas Tidak Seimbang</span>'
     )
     pending_badge = (
         f'<span class="cb-badge cb-badge-warn">Pending: {_fmt_cb_int(pending_count)}</span>'
         if pending_count > 0
-        else '<span class="cb-badge cb-badge-ok">Pending: 0</span>'
+        else '<span class="cb-badge cb-badge-muted">Pending: 0</span>'
     )
+
+    # Alert banner mencolok hanya jika ada selisih invarian != 0
+    invariant_alert_html = ""
+    if not inv_ok:
+        delta_items = []
+        for label, key in (
+            ("Buku Rupiah", "rupiah_book_delta"),
+            ("Lintas /bank", "cross_bank_delta_rp"),
+            ("Buku Coin", "coin_book_delta"),
+            ("Lintas /work", "cross_work_delta_coin"),
+            ("Pool /work", "work_pool_invariant_delta"),
+        ):
+            val = inv.get(key, 0)
+            if val != 0:
+                delta_items.append(
+                    f"<li>{escape(label, quote=True)}: selisih <strong>Δ = {escape(_fmt_cb_int(val), quote=True)}</strong></li>"
+                )
+        items_html = "".join(delta_items) or "<li>Terdeteksi ketidaksesuaian invarian kas.</li>"
+        invariant_alert_html = (
+            '<div class="cb-alert-danger" role="alert">'
+            '<strong>Peringatan: Selisih Invarian Kas Terdeteksi</strong>'
+            f'<ul>{items_html}</ul></div>'
+        )
 
     # Peringatan & disable tombol pinjaman bila ada tunggakan bunga atau Freeze aktif
     bank_loan_reasons = []
@@ -5808,12 +6103,16 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
 
     bank_total_due = rb["accrued_interest_due_rp"] + rb["outstanding_principal_rp"]
     work_total_due = cb["accrued_interest_due_coin"] + cb["outstanding_principal_coin"]
+    bank_due_cls = "cb-due-alert" if rb["accrued_interest_due_rp"] > 0 else "cb-due-zero"
+    work_due_cls = "cb-due-alert" if cb["accrued_interest_due_coin"] > 0 else "cb-due-zero"
 
-    # Baris tabel riwayat pinjaman & pelunasan
+    # Riwayat Pinjaman & Pelunasan
+    loan_history = snapshot.get("loan_history") or []
     loan_rows = []
-    for entry in snapshot.get("loan_history") or []:
+    for entry in loan_history:
         tgt = str(entry.get("target") or "")
-        kind = str(entry.get("kind") or "")
+        kind_raw = str(entry.get("kind") or "")
+        kind_label = _CB_LOAN_KIND_LABELS.get(kind_raw, kind_raw or "—")
         if tgt == "bank":
             amt_text = _fmt_cb_rp(entry.get("amount_rp", 0))
             fx_text = "—"
@@ -5825,104 +6124,136 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
             eq_text = _fmt_cb_rp(entry.get("equivalent_rp", 0))
         loan_rows.append(
             "<tr>"
-            f"<td>{escape(str(entry.get('executed_at_wib') or '—'), quote=True)}</td>"
+            f'<td class="cb-time">{_fmt_cb_wib_time(entry.get("executed_at_wib"))}</td>'
             f"<td><code>{escape(str(entry.get('tx_id') or '—'), quote=True)}</code></td>"
-            f"<td>{escape(kind, quote=True)}</td>"
-            f"<td>{escape(tgt, quote=True)}</td>"
+            f'<td title="{escape(kind_raw, quote=True)}">{escape(kind_label, quote=True)}</td>'
+            f"<td>{_cb_target_pill(tgt)}</td>"
             f'<td class="cb-num">{escape(amt_text, quote=True)}</td>'
             f'<td class="cb-num">{escape(fx_text, quote=True)}</td>'
             f'<td class="cb-num">{escape(eq_text, quote=True)}</td>'
-            f"<td>{escape(str(entry.get('reason') or ''), quote=True)}</td>"
+            f"<td>{escape(str(entry.get('reason') or '—'), quote=True)}</td>"
             f"<td>{escape(str(entry.get('actor') or '—'), quote=True)}</td>"
             "</tr>"
         )
     loan_table_html = (
         '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
         '<th>Waktu (WIB)</th><th>TX ID</th><th>Jenis</th><th>Target</th>'
-        '<th>Nominal</th><th>Kurs</th><th>Ekuivalen Rp</th><th>Alasan</th><th>Aktor</th>'
+        '<th class="cb-num">Nominal</th><th class="cb-num">Kurs</th>'
+        '<th class="cb-num">Nilai Setara Rp</th><th>Alasan</th><th>Aktor</th>'
         f'</tr></thead><tbody>{"".join(loan_rows)}</tbody></table></div>'
         if loan_rows
         else '<p class="cb-empty">Belum ada riwayat pinjaman atau pelunasan.</p>'
     )
 
-    # Baris tabel riwayat bunga bulanan
-    interest_rows = []
+    # Riwayat Bunga Bulanan
     interest_runs = snapshot.get("interest_runs") or {}
+    interest_rows = []
     for run_key in sorted(interest_runs.keys(), reverse=True):
         run = interest_runs[run_key]
-        is_work = str(run_key).startswith("work:")
+        raw_key = str(run_key)
+        if ":" in raw_key:
+            tgt_key, period_label = raw_key.split(":", 1)
+        else:
+            tgt_key, period_label = ("work" if raw_key.startswith("work:") else "bank"), raw_key
+        is_work = tgt_key == "work"
         fmt_val = _fmt_cb_coin if is_work else _fmt_cb_rp
+        status_raw = str(run.get("status") or "")
+        status_label = _CB_INTEREST_STATUS_LABELS.get(status_raw, status_raw or "—")
+        status_cls = (
+            "cb-badge-ok" if status_raw == "PAID"
+            else "cb-badge-warn" if status_raw in ("PARTIAL", "BLOCKED_BY_FREEZE")
+            else "cb-badge-muted"
+        )
+        rate_bps = int(run.get("rate_bps_used", 0))
         fx_used = run.get("fx_rate_used")
         eq_rp = run.get("equivalent_rp")
         fx_text = _fmt_cb_rp(fx_used) if fx_used is not None else "—"
         eq_text = _fmt_cb_rp(eq_rp) if eq_rp is not None else "—"
         interest_rows.append(
             "<tr>"
-            f"<td><code>{escape(str(run_key), quote=True)}</code></td>"
-            f"<td><span class=\"cb-badge cb-badge-muted\">{escape(str(run.get('status') or '—'), quote=True)}</span></td>"
+            f"<td><code>{escape(period_label, quote=True)}</code></td>"
+            f"<td>{_cb_target_pill(tgt_key)}</td>"
+            f'<td><span class="cb-badge {status_cls}" title="{escape(status_raw, quote=True)}">'
+            f"{escape(status_label, quote=True)}</span></td>"
             f'<td class="cb-num">{escape(fmt_val(run.get("principal_snapshot", 0)), quote=True)}</td>'
-            f'<td class="cb-num">{escape(str(run.get("rate_bps_used", 0)), quote=True)}</td>'
+            f'<td class="cb-num">{escape(f"{rate_bps} bps", quote=True)}</td>'
             f'<td class="cb-num">{escape(fmt_val(run.get("interest_charged", 0)), quote=True)}</td>'
             f'<td class="cb-num">{escape(fmt_val(run.get("paid_now", 0)), quote=True)}</td>'
             f'<td class="cb-num">{escape(fmt_val(run.get("added_to_arrears", 0)), quote=True)}</td>'
             f'<td class="cb-num">{escape(fx_text, quote=True)}</td>'
             f'<td class="cb-num">{escape(eq_text, quote=True)}</td>'
-            f"<td>{escape(str(run.get('executed_at_wib') or '—'), quote=True)}</td>"
+            f'<td class="cb-time">{_fmt_cb_wib_time(run.get("executed_at_wib"))}</td>'
             f"<td>{escape(str(run.get('actor') or '—'), quote=True)}</td>"
             "</tr>"
         )
     interest_table_html = (
         '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
-        '<th>Periode / Target</th><th>Status</th><th>Pokok Snapshot</th><th>Bps</th>'
-        '<th>Bunga Dibebankan</th><th>Dibayar</th><th>Tunggakan</th>'
-        '<th>fx_rate_used</th><th>equivalent_rp</th><th>Waktu (WIB)</th><th>Aktor</th>'
+        '<th>Periode</th><th>Target</th><th>Status</th><th class="cb-num">Pokok Snapshot</th>'
+        '<th class="cb-num">Suku Bunga</th><th class="cb-num">Bunga Dibebankan</th>'
+        '<th class="cb-num">Dibayar</th><th class="cb-num">Tunggakan</th>'
+        '<th class="cb-num">Kurs Dipakai</th><th class="cb-num">Nilai Setara Rp</th>'
+        '<th>Waktu (WIB)</th><th>Aktor</th>'
         f'</tr></thead><tbody>{"".join(interest_rows)}</tbody></table></div>'
         if interest_rows
         else '<p class="cb-empty">Belum ada eksekusi bunga bulanan.</p>'
     )
 
-    # Baris tabel riwayat perubahan kurs
+    # Riwayat Perubahan Kurs
+    fx_history = snapshot.get("fx_history") or []
     fx_rows = []
-    for entry in snapshot.get("fx_history") or []:
+    for entry in fx_history:
         fx_rows.append(
             "<tr>"
-            f"<td>{escape(str(entry.get('executed_at_wib') or '—'), quote=True)}</td>"
+            f'<td class="cb-time">{_fmt_cb_wib_time(entry.get("executed_at_wib"))}</td>'
             f'<td class="cb-num">{escape(_fmt_cb_rp(entry.get("old_rate_rp", 0)), quote=True)} → '
             f'{escape(_fmt_cb_rp(entry.get("new_rate_rp", 0)), quote=True)}</td>'
-            f"<td>{escape(str(entry.get('reason') or ''), quote=True)}</td>"
+            f"<td>{escape(str(entry.get('reason') or '—'), quote=True)}</td>"
             f"<td>{escape(str(entry.get('actor') or '—'), quote=True)}</td>"
             "</tr>"
         )
     fx_table_html = (
         '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
-        '<th>Waktu (WIB)</th><th>Perubahan Kurs</th><th>Alasan</th><th>Aktor</th>'
+        '<th>Waktu (WIB)</th><th class="cb-num">Perubahan Kurs</th><th>Alasan</th><th>Aktor</th>'
         f'</tr></thead><tbody>{"".join(fx_rows)}</tbody></table></div>'
         if fx_rows
         else '<p class="cb-empty">Belum ada riwayat perubahan kurs.</p>'
     )
 
-    # Baris tabel log audit Bank Sentral (escape ketat untuk seluruh teks bebas)
+    # Log Audit Bank Sentral (escape ketat untuk seluruh teks bebas)
+    audit_log = snapshot.get("audit_log") or []
     audit_rows = []
-    for entry in snapshot.get("audit_log") or []:
+    for entry in audit_log:
+        raw_event = str(entry.get("event") or "")
+        event_label = _CB_AUDIT_EVENT_LABELS.get(raw_event, raw_event or "—")
         details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
         detail_parts = []
+        if details.get("target"):
+            detail_parts.append(f"Target: /{details['target']}")
+        if details.get("tx_id"):
+            detail_parts.append(f"TX: {details['tx_id']}")
+        if details.get("run_key"):
+            detail_parts.append(f"Periode: {details['run_key']}")
+        if details.get("status"):
+            st_raw = str(details["status"])
+            detail_parts.append(f"Status: {_CB_INTEREST_STATUS_LABELS.get(st_raw, st_raw)}")
+        if details.get("old_rate_rp") is not None and details.get("new_rate_rp") is not None:
+            detail_parts.append(
+                f"Kurs: {_fmt_cb_rp(details['old_rate_rp'])} → {_fmt_cb_rp(details['new_rate_rp'])}"
+            )
         if details.get("reason"):
-            detail_parts.append(f"alasan={details['reason']}")
-        for dkey in ("tx_id", "target", "status", "run_key", "old_rate_rp", "new_rate_rp"):
-            if dkey in details and details[dkey] is not None:
-                detail_parts.append(f"{dkey}={details[dkey]}")
+            detail_parts.append(f"Alasan: {details['reason']}")
         detail_text = " · ".join(str(p) for p in detail_parts) or "—"
         audit_rows.append(
             "<tr>"
-            f"<td>{escape(str(entry.get('timestamp_wib') or '—'), quote=True)}</td>"
-            f"<td><code>{escape(str(entry.get('event') or '—'), quote=True)}</code></td>"
+            f'<td class="cb-time">{_fmt_cb_wib_time(entry.get("timestamp_wib"))}</td>'
+            f'<td title="{escape(raw_event, quote=True)}"><strong>{escape(event_label, quote=True)}</strong></td>'
             f"<td>{escape(str(entry.get('actor') or '—'), quote=True)}</td>"
             f"<td>{escape(detail_text, quote=True)}</td>"
             "</tr>"
         )
     audit_table_html = (
         '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
-        '<th>Waktu (WIB)</th><th>Event</th><th>Aktor</th><th>Ringkasan Detail</th>'
+        '<th>Waktu (WIB)</th><th>Aktivitas</th><th>Aktor</th><th>Detail</th>'
         f'</tr></thead><tbody>{"".join(audit_rows)}</tbody></table></div>'
         if audit_rows
         else '<p class="cb-empty">Belum ada log audit Bank Sentral.</p>'
@@ -5931,8 +6262,10 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
     pending_ids_html = (
         f'<p class="cb-hint">ID Pending: {", ".join(escape(str(tid), quote=True) for tid in pending_ids)}</p>'
         if pending_ids
-        else '<p class="cb-hint">Tidak ada transaksi jurnal dua-fase berstatus PENDING.</p>'
+        else '<p class="cb-hint">Tidak ada transaksi tertunda saat ini.</p>'
     )
+    reconcile_card_cls = "cb-form-card cb-card-pending-active" if pending_count > 0 else "cb-form-card"
+    reconcile_btn_cls = "cb-btn cb-btn-warn" if pending_count > 0 else "cb-btn cb-btn-policy-outline"
 
     fx_csrf = escape(csrf_tokens["fx_rate"], quote=True)
     rates_csrf = escape(csrf_tokens["interest_rates"], quote=True)
@@ -5945,96 +6278,63 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<article class="portal-card cb-panel" id="central-bank-panel">'
         '<div class="cb-header">'
         '<div><h3>Bank Sentral (Khusus Sovereign)</h3>'
-        f'<p class="cb-subtext">Periode awal sistem: <code>{escape(str(snapshot["system_launch_ym"]), quote=True)}</code>'
-        f' · Kurs aktif: <strong>{escape(_fmt_cb_rp(fx_rate), quote=True)}/Coin</strong></p></div>'
-        f'<div class="cb-header-badges">{init_badge}{inv_badge}{pending_badge}</div>'
+        f'<p class="cb-subtext">Periode awal sistem: <code>{escape(str(snapshot["system_launch_ym"]), quote=True)}</code></p></div>'
+        f'<div class="cb-header-badges">{init_badge}{balance_badge}{pending_badge}</div>'
         '</div>'
+        f'{invariant_alert_html}'
         '<p id="cb-action-result" class="cb-result" role="status" aria-live="polite"></p>'
 
-        # Ringkasan 2 Buku Terpisah
-        '<div class="cb-books-grid">'
-        '<section class="cb-book-card" aria-labelledby="cb-rupiah-book-title">'
-        '<div class="cb-book-head"><h4 id="cb-rupiah-book-title">Buku Rupiah (/bank)</h4>'
-        f'<div class="cb-header-badges">{_cb_delta_badge("Buku Rp", inv["rupiah_book_delta"])}'
-        f'{_cb_delta_badge("Lintas /bank", inv["cross_bank_delta_rp"])}</div></div>'
-        '<dl class="cb-kv">'
-        f'<div><dt>total_issued_rp</dt><dd>{escape(_fmt_cb_rp(rb["total_issued_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>total_principal_repaid_rp</dt><dd>{escape(_fmt_cb_rp(rb["total_principal_repaid_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>total_interest_burned_rp</dt><dd>{escape(_fmt_cb_rp(rb["total_interest_burned_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>net_circulating_rp</dt><dd>{escape(_fmt_cb_rp(snapshot["net_circulating_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>outstanding_principal_rp</dt><dd>{escape(_fmt_cb_rp(rb["outstanding_principal_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>accrued_interest_due_rp</dt><dd>{escape(_fmt_cb_rp(rb["accrued_interest_due_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>Saldo treasury /bank</dt><dd>{escape(_fmt_cb_rp(inv["bank_treasury_balance_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>Suku Bunga Bulanan</dt><dd>{escape(str(cfg["bank_monthly_interest_bps"]), quote=True)} bps</dd></div>'
-        '</dl></section>'
-
-        '<section class="cb-book-card" aria-labelledby="cb-coin-book-title">'
-        '<div class="cb-book-head"><h4 id="cb-coin-book-title">Buku Celeste Coin (/work)</h4>'
-        f'<div class="cb-header-badges">{_cb_delta_badge("Buku Coin", inv["coin_book_delta"])}'
-        f'{_cb_delta_badge("Lintas /work", inv["cross_work_delta_coin"])}'
-        f'{_cb_delta_badge("Pool", inv["work_pool_invariant_delta"])}</div></div>'
-        '<dl class="cb-kv">'
-        f'<div><dt>total_issued_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_issued_coin"]), quote=True)}</dd></div>'
-        f'<div><dt>total_principal_repaid_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_principal_repaid_coin"]), quote=True)}</dd></div>'
-        f'<div><dt>total_interest_burned_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_interest_burned_coin"]), quote=True)}</dd></div>'
-        f'<div><dt>net_circulating_coin</dt><dd>{escape(_fmt_cb_coin(snapshot["net_circulating_coin"]), quote=True)}</dd></div>'
-        f'<div><dt>outstanding_principal_coin</dt><dd>{escape(_fmt_cb_coin(cb["outstanding_principal_coin"]), quote=True)}</dd></div>'
-        f'<div><dt>accrued_interest_due_coin</dt><dd>{escape(_fmt_cb_coin(cb["accrued_interest_due_coin"]), quote=True)}</dd></div>'
-        f'<div><dt>Saldo pool /work</dt><dd>{escape(_fmt_cb_coin(inv["work_pool_balance_coin"]), quote=True)}</dd></div>'
-        f'<div><dt>Suku Bunga Bulanan</dt><dd>{escape(str(cfg["work_monthly_interest_bps"]), quote=True)} bps</dd></div>'
-        '</dl></section>'
+        # Baris Ringkasan KPI Eksekutif (4 Kartu Ringkas)
+        '<div class="cb-kpi-strip" aria-label="Ringkasan Eksekutif Bank Sentral">'
+        '<div class="cb-kpi-card">'
+        '<span class="cb-kpi-label">Kurs Aktif</span>'
+        f'<strong class="cb-kpi-value">{escape(_fmt_cb_rp(fx_rate), quote=True)} / Coin</strong>'
+        f'<span class="cb-kpi-sub">Batas {_fmt_cb_int(cb_mod.MIN_FX_RATE_RP)} – {_fmt_cb_int(cb_mod.MAX_FX_RATE_RP)} · ±{max_pct}%/ubah</span>'
+        '</div>'
+        '<div class="cb-kpi-card">'
+        '<span class="cb-kpi-label">Total Kewajiban Gabungan</span>'
+        f'<strong class="cb-kpi-value">{escape(_fmt_cb_rp(eq["total_combined_obligation_rp"]), quote=True)}</strong>'
+        '<span class="cb-kpi-sub">Dihitung dgn kurs aktif</span>'
+        '</div>'
+        '<div class="cb-kpi-card cb-kpi-bank">'
+        '<span class="cb-kpi-label">Utang Pokok /bank</span>'
+        f'<strong class="cb-kpi-value">{escape(_fmt_cb_rp(rb["outstanding_principal_rp"]), quote=True)}</strong>'
+        f'<span class="cb-kpi-sub">Bunga {bank_bps} bps ({_fmt_cb_bps_pct(bank_bps)}%/bln)</span>'
+        '</div>'
+        '<div class="cb-kpi-card cb-kpi-work">'
+        '<span class="cb-kpi-label">Utang Pokok /work</span>'
+        f'<strong class="cb-kpi-value">{escape(_fmt_cb_coin(cb["outstanding_principal_coin"]), quote=True)}</strong>'
+        f'<span class="cb-kpi-sub">≈ {escape(_fmt_cb_rp(eq["outstanding_principal_coin_rp"]), quote=True)}</span>'
+        '</div>'
         '</div>'
 
-        # Valuasi Berjalan vs Historis (Terpisah Jelas)
-        '<div class="cb-valuation-grid">'
-        '<section class="cb-book-card">'
-        '<h4>Valuasi Ekuivalen Rupiah Berjalan (<code>equivalent_rp</code>)</h4>'
-        f'<p class="cb-hint">Dihitung memakai kurs aktif {_fmt_cb_rp(eq["fx_rate_rp"])}/Coin (ikut berubah bila kurs diperbarui).</p>'
-        '<dl class="cb-kv">'
-        f'<div><dt>Pokok Coin Berjalan</dt><dd>{escape(_fmt_cb_rp(eq["outstanding_principal_coin_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>Tunggakan Bunga Coin</dt><dd>{escape(_fmt_cb_rp(eq["accrued_interest_due_coin_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>Total Kewajiban Coin</dt><dd>{escape(_fmt_cb_rp(eq["total_obligation_coin_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>Total Kewajiban Gabungan</dt><dd>{escape(_fmt_cb_rp(eq["total_combined_obligation_rp"]), quote=True)}</dd></div>'
-        '</dl></section>'
-        '<section class="cb-book-card">'
-        '<h4>Historis Bunga Coin Dibakar (<code>total_interest_burned_equivalent_rp</code>)</h4>'
-        '<p class="cb-hint">Snapshot historis terkunci pada kurs saat setiap bunga Coin dibakar. Tidak berubah saat kurs diubah.</p>'
-        '<dl class="cb-kv">'
-        f'<div><dt>total_interest_burned_equivalent_rp</dt><dd>{escape(_fmt_cb_rp(snapshot["historical_interest_burned_equivalent_rp"]), quote=True)}</dd></div>'
-        f'<div><dt>total_interest_burned_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_interest_burned_coin"]), quote=True)}</dd></div>'
-        '</dl></section>'
+        # Workspace 2 Kolom Side-by-Side: /bank vs /work
+        '<div class="cb-workspaces">'
+
+        # Kolom Kiri — /bank · Rupiah
+        '<section class="cb-workspace cb-workspace-bank" aria-labelledby="cb-rupiah-book-title">'
+        '<div class="cb-workspace-head">'
+        '<h4 class="cb-workspace-title" id="cb-rupiah-book-title">'
+        '<span class="cb-pill cb-pill-bank">/bank</span> Rupiah</h4>'
+        f'<span class="cb-hint">Bunga: <strong>{bank_bps} bps</strong> ({_fmt_cb_bps_pct(bank_bps)}%/bln)</span>'
         '</div>'
-
-        # Form Operasi
-        '<div class="cb-forms-grid">'
-        # Form Ubah Kurs
-        '<section class="cb-form-card"><h4>Ubah Kurs <code>celeste_fx_rate_rp</code></h4>'
-        f'<p class="cb-hint">Rentang: [{_fmt_cb_int(cb_mod.MIN_FX_RATE_RP)}, '
-        f'{_fmt_cb_int(cb_mod.MAX_FX_RATE_RP)}] Rp/Coin · Batas langkah: ±{max_pct}% per update.</p>'
-        f'<form id="cb-fx-rate-form" class="cb-form" method="post" action="{CENTRAL_BANK_FX_PATH}" data-cb-form>'
-        f'<input type="hidden" name="csrf" value="{fx_csrf}">'
-        '<div class="cb-form-row">'
-        f'<label>Kurs Baru (Rp/Coin)<input name="new_rate_rp" type="number" min="{cb_mod.MIN_FX_RATE_RP}" '
-        f'max="{cb_mod.MAX_FX_RATE_RP}" step="1" value="{fx_rate}" required></label>'
-        '<label>Alasan (min 3 karakter non-spasi)<input name="reason" type="text" maxlength="300" required></label>'
-        '</div><button class="action-danger" type="submit">Perbarui Kurs</button></form></section>'
-
-        # Form Ubah Suku Bunga Bulanan
-        '<section class="cb-form-card"><h4>Ubah Suku Bunga Bulanan (bps)</h4>'
-        f'<p class="cb-hint">Rentang: {cb_mod.MIN_INTEREST_BPS}..{cb_mod.MAX_INTEREST_BPS} bps (100 bps = 1%/bulan).</p>'
-        f'<form id="cb-interest-rates-form" class="cb-form" method="post" action="{CENTRAL_BANK_RATES_PATH}" data-cb-form>'
-        f'<input type="hidden" name="csrf" value="{rates_csrf}">'
-        '<div class="cb-form-row">'
-        f'<label>bank_monthly_interest_bps<input name="bank_bps" type="number" min="{cb_mod.MIN_INTEREST_BPS}" '
-        f'max="{cb_mod.MAX_INTEREST_BPS}" step="1" value="{cfg["bank_monthly_interest_bps"]}"></label>'
-        f'<label>work_monthly_interest_bps<input name="work_bps" type="number" min="{cb_mod.MIN_INTEREST_BPS}" '
-        f'max="{cb_mod.MAX_INTEREST_BPS}" step="1" value="{cfg["work_monthly_interest_bps"]}"></label>'
-        '</div>'
-        '<label>Alasan (opsional)<input name="reason" type="text" maxlength="300"></label>'
-        '<button type="submit">Perbarui Suku Bunga</button></form></section>'
-
-        # Form Suntik Pinjaman /bank
-        '<section class="cb-form-card"><h4>Suntik Pinjaman Likuiditas /bank (Rp)</h4>'
+        '<dl class="cb-kv">'
+        f'<div><dt>Total Dicetak / Dipinjamkan</dt><dd>{escape(_fmt_cb_rp(rb["total_issued_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Pokok Sudah Dilunasi</dt><dd>{escape(_fmt_cb_rp(rb["total_principal_repaid_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Bunga Sudah Dibakar</dt><dd>{escape(_fmt_cb_rp(rb["total_interest_burned_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Beredar Bersih</dt><dd>{escape(_fmt_cb_rp(snapshot["net_circulating_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Sisa Pokok Utang</dt><dd>{escape(_fmt_cb_rp(rb["outstanding_principal_rp"]), quote=True)}</dd></div>'
+        f'<div class="{bank_due_cls}"><dt>Tunggakan Bunga</dt><dd>{escape(_fmt_cb_rp(rb["accrued_interest_due_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Kas Cadangan /bank</dt><dd>{escape(_fmt_cb_rp(inv["bank_treasury_balance_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Kewajiban /bank</dt><dd>{escape(_fmt_cb_rp(bank_total_due), quote=True)}</dd></div>'
+        '</dl>'
+        '<div class="cb-ops-box">'
+        '<div class="cb-ops-head"><h5 class="cb-ops-title">Operasi Likuiditas /bank</h5>'
+        '<div class="cb-op-tabs" role="tablist" aria-label="Operasi likuiditas /bank">'
+        '<button type="button" role="tab" class="cb-op-tab cb-op-tab-bank" data-cb-op-group="bank" data-cb-op-tab="loan" aria-selected="true">Suntik Pinjaman</button>'
+        '<button type="button" role="tab" class="cb-op-tab cb-op-tab-bank" data-cb-op-group="bank" data-cb-op-tab="repay" aria-selected="false">Lunasi Kewajiban</button>'
+        '</div></div>'
+        '<div class="cb-op-panel" data-cb-op-group="bank" data-cb-op-panel="loan">'
         f'<p class="cb-hint">Maks per pinjaman: {_fmt_cb_rp(cfg["bank_max_single_loan_rp"])}.</p>'
         f'{bank_loan_warn}'
         f'<form id="cb-loan-bank-form" class="cb-form" method="post" action="{CENTRAL_BANK_LOAN_PATH}" data-cb-form>'
@@ -6044,10 +6344,45 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<div class="cb-form-row">'
         f'<label>Nominal (Rp)<input name="amount" type="number" min="1" max="{cfg["bank_max_single_loan_rp"]}" step="1" required></label>'
         '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
-        f'</div><button type="submit"{bank_loan_disabled}>Suntik Pinjaman /bank</button></form></section>'
+        f'</div><button class="cb-btn cb-btn-bank" type="submit"{bank_loan_disabled}>Suntik Pinjaman /bank</button></form>'
+        '</div>'
+        '<div class="cb-op-panel" data-cb-op-group="bank" data-cb-op-panel="repay" hidden>'
+        f'<p class="cb-hint">Prioritas: tunggakan bunga → pokok. Total kewajiban: {_fmt_cb_rp(bank_total_due)}.</p>'
+        f'<form id="cb-repay-bank-form" class="cb-form" method="post" action="{CENTRAL_BANK_REPAY_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{repay_csrf}">'
+        '<input type="hidden" name="target" value="bank">'
+        f'<input type="hidden" name="idempotency_key" value="cb-repay-bank-{uuid4().hex}">'
+        '<div class="cb-form-row">'
+        '<label>Nominal (Rp)<input name="amount" type="number" min="1" step="1" required></label>'
+        '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
+        '</div><button class="cb-btn cb-btn-bank" type="submit">Lunasi Kewajiban /bank</button></form>'
+        '</div>'
+        '</div></section>'
 
-        # Form Suntik Pinjaman /work
-        '<section class="cb-form-card"><h4>Suntik Pinjaman Likuiditas /work (Coin)</h4>'
+        # Kolom Kanan — /work · Celeste Coin
+        '<section class="cb-workspace cb-workspace-work" aria-labelledby="cb-coin-book-title">'
+        '<div class="cb-workspace-head">'
+        '<h4 class="cb-workspace-title" id="cb-coin-book-title">'
+        '<span class="cb-pill cb-pill-work">/work</span> Celeste Coin</h4>'
+        f'<span class="cb-hint">Bunga: <strong>{work_bps} bps</strong> ({_fmt_cb_bps_pct(work_bps)}%/bln)</span>'
+        '</div>'
+        '<dl class="cb-kv">'
+        f'<div><dt>Total Dicetak / Dipinjamkan</dt><dd>{escape(_fmt_cb_coin(cb["total_issued_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Pokok Sudah Dilunasi</dt><dd>{escape(_fmt_cb_coin(cb["total_principal_repaid_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Bunga Sudah Dibakar</dt><dd>{escape(_fmt_cb_coin(cb["total_interest_burned_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Beredar Bersih</dt><dd>{escape(_fmt_cb_coin(snapshot["net_circulating_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Sisa Pokok Utang</dt><dd>{escape(_fmt_cb_coin(cb["outstanding_principal_coin"]), quote=True)}</dd></div>'
+        f'<div class="{work_due_cls}"><dt>Tunggakan Bunga</dt><dd>{escape(_fmt_cb_coin(cb["accrued_interest_due_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Kas Bandar Slot /work</dt><dd>{escape(_fmt_cb_coin(inv["work_pool_balance_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Kewajiban /work</dt><dd>{escape(_fmt_cb_coin(work_total_due), quote=True)}</dd></div>'
+        '</dl>'
+        '<div class="cb-ops-box">'
+        '<div class="cb-ops-head"><h5 class="cb-ops-title">Operasi Likuiditas /work</h5>'
+        '<div class="cb-op-tabs" role="tablist" aria-label="Operasi likuiditas /work">'
+        '<button type="button" role="tab" class="cb-op-tab cb-op-tab-work" data-cb-op-group="work" data-cb-op-tab="loan" aria-selected="true">Suntik Pinjaman</button>'
+        '<button type="button" role="tab" class="cb-op-tab cb-op-tab-work" data-cb-op-group="work" data-cb-op-tab="repay" aria-selected="false">Lunasi Kewajiban</button>'
+        '</div></div>'
+        '<div class="cb-op-panel" data-cb-op-group="work" data-cb-op-panel="loan">'
         f'<p class="cb-hint">Maks per pinjaman: {_fmt_cb_coin(cfg["work_max_single_loan_coin"])}.</p>'
         f'{work_loan_warn}'
         f'<form id="cb-loan-work-form" class="cb-form" method="post" action="{CENTRAL_BANK_LOAN_PATH}" data-cb-form>'
@@ -6057,22 +6392,9 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<div class="cb-form-row">'
         f'<label>Nominal (Coin)<input name="amount" type="number" min="1" max="{cfg["work_max_single_loan_coin"]}" step="1" required></label>'
         '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
-        f'</div><button type="submit"{work_loan_disabled}>Suntik Pinjaman /work</button></form></section>'
-
-        # Form Pelunasan /bank
-        '<section class="cb-form-card"><h4>Pelunasan Kewajiban /bank (Rp)</h4>'
-        f'<p class="cb-hint">Prioritas: tunggakan bunga → pokok. Total kewajiban: {_fmt_cb_rp(bank_total_due)}.</p>'
-        f'<form id="cb-repay-bank-form" class="cb-form" method="post" action="{CENTRAL_BANK_REPAY_PATH}" data-cb-form>'
-        f'<input type="hidden" name="csrf" value="{repay_csrf}">'
-        '<input type="hidden" name="target" value="bank">'
-        f'<input type="hidden" name="idempotency_key" value="cb-repay-bank-{uuid4().hex}">'
-        '<div class="cb-form-row">'
-        '<label>Nominal (Rp)<input name="amount" type="number" min="1" step="1" required></label>'
-        '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
-        '</div><button type="submit">Lunasi Kewajiban /bank</button></form></section>'
-
-        # Form Pelunasan /work
-        '<section class="cb-form-card"><h4>Pelunasan Kewajiban /work (Coin)</h4>'
+        f'</div><button class="cb-btn cb-btn-work" type="submit"{work_loan_disabled}>Suntik Pinjaman /work</button></form>'
+        '</div>'
+        '<div class="cb-op-panel" data-cb-op-group="work" data-cb-op-panel="repay" hidden>'
         f'<p class="cb-hint">Prioritas: tunggakan bunga → pokok. Total kewajiban: {_fmt_cb_coin(work_total_due)}.</p>'
         f'<form id="cb-repay-work-form" class="cb-form" method="post" action="{CENTRAL_BANK_REPAY_PATH}" data-cb-form>'
         f'<input type="hidden" name="csrf" value="{repay_csrf}">'
@@ -6081,13 +6403,70 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<div class="cb-form-row">'
         '<label>Nominal (Coin)<input name="amount" type="number" min="1" step="1" required></label>'
         '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
-        '</div><button type="submit">Lunasi Kewajiban /work</button></form></section>'
+        '</div><button class="cb-btn cb-btn-work" type="submit">Lunasi Kewajiban /work</button></form>'
+        '</div>'
+        '</div></section>'
+        '</div>'
 
-        # Form Jalankan Bunga Bulanan
+        # Valuasi Berjalan vs Historis (Terpisah Jelas)
+        '<div class="cb-valuation-grid">'
+        '<section class="cb-book-card">'
+        '<h4>Nilai Setara Rupiah (Kurs Aktif)</h4>'
+        f'<p class="cb-hint">Menggunakan kurs berjalan {_fmt_cb_rp(eq["fx_rate_rp"])}/Coin (ikut berubah bila kurs diperbarui).</p>'
+        '<dl class="cb-kv">'
+        f'<div><dt>Pokok Coin Berjalan</dt><dd>{escape(_fmt_cb_rp(eq["outstanding_principal_coin_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Tunggakan Bunga Coin</dt><dd>{escape(_fmt_cb_rp(eq["accrued_interest_due_coin_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Kewajiban Coin</dt><dd>{escape(_fmt_cb_rp(eq["total_obligation_coin_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Kewajiban Gabungan</dt><dd>{escape(_fmt_cb_rp(eq["total_combined_obligation_rp"]), quote=True)}</dd></div>'
+        '</dl></section>'
+        '<section class="cb-book-card">'
+        '<h4>Total Bunga Coin Terbakar (Historis)</h4>'
+        '<p class="cb-hint">Nilai terkunci pada kurs saat masing-masing bunga Coin dibakar; tidak berubah saat kurs diperbarui.</p>'
+        '<dl class="cb-kv">'
+        f'<div><dt>Nilai Historis Terkunci</dt><dd>{escape(_fmt_cb_rp(snapshot["historical_interest_burned_equivalent_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Bunga Coin Dibakar</dt><dd>{escape(_fmt_cb_coin(cb["total_interest_burned_coin"]), quote=True)}</dd></div>'
+        '</dl></section>'
+        '</div>'
+
+        # Sekat Khusus: Kebijakan & Pemeliharaan
+        '<section class="cb-policy-section" aria-labelledby="cb-policy-heading">'
+        '<div class="cb-section-heading">'
+        '<h4 id="cb-policy-heading">Kebijakan &amp; Pemeliharaan</h4>'
+        '<span class="cb-hint">Pengaturan kurs, suku bunga bulanan, dan rekonsiliasi</span>'
+        '</div>'
+        '<div class="cb-policy-grid">'
+
+        # Ubah Kurs
+        '<section class="cb-form-card"><h4>Ubah Kurs Rp / Coin</h4>'
+        f'<p class="cb-hint">Rentang: {_fmt_cb_int(cb_mod.MIN_FX_RATE_RP)} – '
+        f'{_fmt_cb_int(cb_mod.MAX_FX_RATE_RP)} Rp/Coin · Batas langkah: ±{max_pct}% per ubah.</p>'
+        f'<form id="cb-fx-rate-form" class="cb-form" method="post" action="{CENTRAL_BANK_FX_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{fx_csrf}">'
+        '<div class="cb-form-row">'
+        f'<label>Kurs Baru (Rp/Coin)<input name="new_rate_rp" type="number" min="{cb_mod.MIN_FX_RATE_RP}" '
+        f'max="{cb_mod.MAX_FX_RATE_RP}" step="1" value="{fx_rate}" required></label>'
+        '<label>Alasan (min 3 karakter)<input name="reason" type="text" maxlength="300" required></label>'
+        '</div><button class="cb-btn cb-btn-policy" type="submit">Perbarui Kurs</button></form></section>'
+
+        # Ubah Suku Bunga Bulanan
+        '<section class="cb-form-card"><h4>Ubah Suku Bunga Bulanan</h4>'
+        f'<p class="cb-hint">Rentang: {cb_mod.MIN_INTEREST_BPS} – {cb_mod.MAX_INTEREST_BPS} bps (100 bps = 1,00%/bulan).</p>'
+        f'<form id="cb-interest-rates-form" class="cb-form" method="post" action="{CENTRAL_BANK_RATES_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{rates_csrf}">'
+        '<div class="cb-form-row">'
+        f'<label><span>Bunga /bank (bps) <span class="cb-bps-note" data-cb-bps-for="bank_bps">= {_fmt_cb_bps_pct(bank_bps)}%/bulan</span></span>'
+        f'<input name="bank_bps" type="number" min="{cb_mod.MIN_INTEREST_BPS}" '
+        f'max="{cb_mod.MAX_INTEREST_BPS}" step="1" value="{bank_bps}"></label>'
+        f'<label><span>Bunga /work (bps) <span class="cb-bps-note" data-cb-bps-for="work_bps">= {_fmt_cb_bps_pct(work_bps)}%/bulan</span></span>'
+        f'<input name="work_bps" type="number" min="{cb_mod.MIN_INTEREST_BPS}" '
+        f'max="{cb_mod.MAX_INTEREST_BPS}" step="1" value="{work_bps}"></label>'
+        '</div>'
+        '<label>Alasan (opsional)<input name="reason" type="text" maxlength="300"></label>'
+        '<button class="cb-btn cb-btn-policy" type="submit">Perbarui Suku Bunga</button></form></section>'
+
+        # Jalankan Bunga Bulanan (WIB)
         '<section class="cb-form-card"><h4>Jalankan Bunga Bulanan (WIB)</h4>'
-        '<p class="cb-hint">Status per target: <code>PAID</code>, <code>PARTIAL</code>, '
-        '<code>ALREADY_RUN</code>, <code>ZERO_PRINCIPAL</code>, <code>ZERO_INTEREST</code>, '
-        '<code>BLOCKED_BY_FREEZE</code>.</p>'
+        '<p class="cb-hint">Menagih bunga pokok per periode bulan WIB pada target yang dipilih.</p>'
         f'<form id="cb-run-interest-form" class="cb-form" method="post" action="{CENTRAL_BANK_INTEREST_RUN_PATH}" data-cb-form>'
         f'<input type="hidden" name="csrf" value="{run_csrf}">'
         '<div class="cb-form-row">'
@@ -6098,26 +6477,30 @@ def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_fre
         '<option value="bank">/bank saja</option>'
         '<option value="work">/work saja</option>'
         '</select></label>'
-        '</div><button type="submit">Jalankan Bunga Bulanan</button></form></section>'
+        '</div><button class="cb-btn cb-btn-policy" type="submit">Jalankan Bunga Bulanan</button></form></section>'
 
-        # Form Rekonsiliasi pending_txs
-        '<section class="cb-form-card"><h4>Rekonsiliasi <code>pending_txs</code></h4>'
-        f'<p class="cb-hint">Jumlah pending saat ini: <strong>{_fmt_cb_int(pending_count)}</strong>.</p>'
+        # Rekonsiliasi Transaksi Tertunda
+        f'<section class="{reconcile_card_cls}"><h4>Rekonsiliasi Transaksi Tertunda</h4>'
+        f'<p class="cb-hint">Jumlah transaksi tertunda: <strong>{_fmt_cb_int(pending_count)}</strong>.</p>'
         f'{pending_ids_html}'
         f'<form id="cb-reconcile-form" class="cb-form" method="post" action="{CENTRAL_BANK_RECONCILE_PATH}" data-cb-form>'
         f'<input type="hidden" name="csrf" value="{reconcile_csrf}">'
-        '<button type="submit">Rekonsiliasi pending_txs</button></form></section>'
-        '</div>'
+        f'<button class="{reconcile_btn_cls}" type="submit">Rekonsiliasi Transaksi Tertunda</button></form></section>'
+        '</div></section>'
 
-        # Tabel Riwayat & Audit
-        '<section class="cb-history-section"><h4>Riwayat Pinjaman &amp; Pelunasan</h4>'
-        f'{loan_table_html}</section>'
-        '<section class="cb-history-section"><h4>Riwayat Bunga Bulanan (<code>interest_runs</code>)</h4>'
-        f'{interest_table_html}</section>'
-        '<section class="cb-history-section"><h4>Riwayat Perubahan Kurs (<code>fx_history</code>)</h4>'
-        f'{fx_table_html}</section>'
-        '<section class="cb-history-section"><h4>Log Audit Bank Sentral (<code>audit_log</code>)</h4>'
-        f'{audit_table_html}</section>'
+        # Riwayat & Audit dengan 4 Tab Vanilla JS
+        '<section class="cb-history-panel" aria-label="Riwayat dan Audit Bank Sentral">'
+        '<div class="cb-tabs" role="tablist" aria-label="Kategori Riwayat Bank Sentral">'
+        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="loans" aria-selected="true">Pinjaman &amp; Pelunasan{_cb_tab_count(len(loan_history))}</button>'
+        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="interest" aria-selected="false">Bunga Bulanan{_cb_tab_count(len(interest_runs))}</button>'
+        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="fx" aria-selected="false">Perubahan Kurs{_cb_tab_count(len(fx_history))}</button>'
+        f'<button type="button" role="tab" class="cb-tab" data-cb-history-tab="audit" aria-selected="false">Log Audit{_cb_tab_count(len(audit_log))}</button>'
+        '</div>'
+        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="loans">{loan_table_html}</div>'
+        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="interest" hidden>{interest_table_html}</div>'
+        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="fx" hidden>{fx_table_html}</div>'
+        f'<div class="cb-history-pane" role="tabpanel" data-cb-history-panel="audit" hidden>{audit_table_html}</div>'
+        '</section>'
         '</article>'
     )
 
