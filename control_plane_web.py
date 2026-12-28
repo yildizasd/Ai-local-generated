@@ -7,8 +7,10 @@ from hashlib import sha256
 from hmac import compare_digest, digest
 from html import escape
 from io import BytesIO
+import json
 import logging
 from math import ceil
+import os
 import re
 from secrets import token_bytes, token_urlsafe
 from threading import Lock
@@ -87,6 +89,12 @@ APP_FREEZE_PATH = CONTROL_PATH + "api/freeze-app"
 WORK_FREEZE_PATH = CONTROL_PATH + "api/freeze-work"
 WORK_ECONOMY_PATH = CONTROL_PATH + "api/work-economy"
 WORK_ECONOMY_SNAPSHOT_PATH = CONTROL_PATH + "api/work-economy-snapshot"
+CENTRAL_BANK_FX_PATH = CONTROL_PATH + "api/central-bank/fx-rate"
+CENTRAL_BANK_RATES_PATH = CONTROL_PATH + "api/central-bank/interest-rates"
+CENTRAL_BANK_LOAN_PATH = CONTROL_PATH + "api/central-bank/loan"
+CENTRAL_BANK_REPAY_PATH = CONTROL_PATH + "api/central-bank/repay"
+CENTRAL_BANK_INTEREST_RUN_PATH = CONTROL_PATH + "api/central-bank/run-interest"
+CENTRAL_BANK_RECONCILE_PATH = CONTROL_PATH + "api/central-bank/reconcile"
 PANEL_PATH = "/control-access/"
 PENDING_COOKIE = "__Host-ci-control-pending"
 SESSION_COOKIE = "__Host-ci-control-session"
@@ -946,6 +954,14 @@ function replaceSnapshot(html) {
     restoreTabs();
     const economyForm = dashboard.querySelector('#work-economy-form');
     if (economyForm) updateWorkEconomyGuide(economyForm, 'idr_per_coin');
+    if (pendingCbMessage) {
+        const cbResult = dashboard.querySelector('#cb-action-result');
+        if (cbResult) {
+            cbResult.textContent = pendingCbMessage.text;
+            cbResult.dataset.tone = pendingCbMessage.tone;
+        }
+        pendingCbMessage = undefined;
+    }
     if (focused.id && !focused.isConnected) {
         const replacement = document.getElementById(focused.id);
         if (replacement) replacement.focus({preventScroll: true});
@@ -1196,8 +1212,100 @@ dashboard.addEventListener('click', (event) => {
     if (action) confirmAction(action);
 });
 
+let pendingCbMessage;
+
+function setCbResult(text, tone = 'info') {
+    const cbResult = dashboard.querySelector('#cb-action-result');
+    if (cbResult) {
+        cbResult.textContent = text;
+        cbResult.dataset.tone = tone;
+    }
+    result.textContent = text;
+}
+
+function formatCbOutcome(actionUrl, payload) {
+    const data = payload && typeof payload === 'object' ? payload.result : null;
+    if (actionUrl.endsWith('/api/central-bank/run-interest') && data && data.results && typeof data.results === 'object') {
+        const parts = Object.entries(data.results).map(([tgt, info]) => {
+            const st = info && typeof info === 'object' ? (info.status || 'UNKNOWN') : 'UNKNOWN';
+            return `${tgt}: ${st}`;
+        });
+        return `Bunga bulanan ${data.period_ym || ''} selesai (${parts.join(', ')}).`;
+    }
+    if (actionUrl.endsWith('/api/central-bank/reconcile') && data && typeof data === 'object') {
+        const c = Array.isArray(data.reconciled_committed) ? data.reconciled_committed.length : 0;
+        const a = Array.isArray(data.reconciled_aborted) ? data.reconciled_aborted.length : 0;
+        const p = typeof data.pending_remaining === 'number' ? data.pending_remaining : 0;
+        const chk = typeof data.checked === 'number' ? data.checked : 0;
+        return `Rekonsiliasi selesai: diperiksa ${chk}, committed ${c}, aborted ${a}, sisa pending ${p}.`;
+    }
+    if (actionUrl.endsWith('/api/central-bank/fx-rate') && data && typeof data === 'object') {
+        return `Kurs diperbarui: Rp ${data.old_rate_rp} → Rp ${data.new_rate_rp}.`;
+    }
+    if (actionUrl.endsWith('/api/central-bank/interest-rates') && data && typeof data === 'object') {
+        return `Suku bunga diperbarui (bank: ${data.bank_monthly_interest_bps} bps, work: ${data.work_monthly_interest_bps} bps).`;
+    }
+    if (data && typeof data === 'object' && data.tx_id) {
+        return `Operasi Bank Sentral berhasil (TX ${data.tx_id}, status ${data.status || 'COMMITTED'}).`;
+    }
+    return 'Operasi Bank Sentral berhasil.';
+}
+
+async function submitCentralBankForm(form, action) {
+    if (!action || action.disabled || button.disabled || restricted) return;
+    button.disabled = true;
+    action.disabled = true;
+    setCbResult('Sedang memproses permintaan Bank Sentral…', 'info');
+    let completed = false;
+    try {
+        const body = new URLSearchParams(new FormData(form));
+        const response = await fetch(form.action, {
+            method: 'POST',
+            body,
+            cache: 'no-store',
+        });
+        let payload = null;
+        try { payload = await response.json(); } catch { payload = null; }
+        if (response.status === 403) {
+            if (payload && payload.detail === 'Akses ditolak.') {
+                endAccess();
+            } else {
+                setCbResult((payload && payload.detail) || 'Akses ditolak.', 'err');
+            }
+            return;
+        }
+        if (!response.ok) {
+            const detail = (payload && typeof payload.detail === 'string' && payload.detail)
+                ? payload.detail
+                : 'Operasi Bank Sentral gagal.';
+            setCbResult(detail, 'err');
+            return;
+        }
+        const message = formatCbOutcome(form.action, payload);
+        pendingCbMessage = {text: message, tone: 'ok'};
+        setCbResult(message, 'ok');
+        completed = true;
+    } catch {
+        setCbResult('Operasi Bank Sentral gagal. Muat ulang ringkasan untuk memeriksa status.', 'err');
+    } finally {
+        if (!restricted) {
+            action.disabled = false;
+            button.disabled = false;
+            updateElevation();
+            if (completed) refresh.requestSubmit();
+        }
+    }
+}
+
 dashboard.addEventListener('submit', (event) => {
     const form = event.target;
+    if (form.matches('[data-cb-form]')) {
+        event.preventDefault();
+        if (!restricted && !button.disabled && !dialog.open) {
+            submitCentralBankForm(form, event.submitter || form.querySelector('button[type="submit"]'));
+        }
+        return;
+    }
     if (form.matches('#work-economy-snapshot-form')) {
         event.preventDefault();
         if (!restricted && !button.disabled && !dialog.open) {
@@ -1290,188 +1398,1831 @@ _ACCESS_GUIDE = f"""
 _VAULT_PURPOSE = (f'<p>Vault Otoritas Control Plane di port <code>7861</code> menangani persetujuan akses. '
                   f'Backup &amp; Restore tersedia di <a href="{_BACKUP_URL}">{_BACKUP_URL}</a>.</p>')
 
+_VAULT_THEME_INIT_SCRIPT = """
+(() => {
+  const valid = ['modern', 'old', 'cyberpunk', 'steampunk', 'solarpunk'];
+  const key = 'control_access_theme';
+  let theme = 'modern';
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved === 'fantasy') {
+      theme = 'solarpunk';
+      localStorage.setItem(key, theme);
+    } else if (valid.includes(saved)) {
+      theme = saved;
+    }
+  } catch {}
+  document.documentElement.dataset.theme = theme;
+})();
+"""
+
 _VAULT_PANEL_STYLE = """
-  :root {
-    color-scheme: dark; font: 16px/1.45 system-ui, sans-serif;
-    --page: #0b101c; --card: #141d2d; --inset: #101827; --line: #2b394f;
-    --ink: #f1f5f9; --muted: #afbed3; --accent: #b3d3ff; --green: #86efac;
-    --amber: #fde68a; --red: #fecaca;
+  :root, :root[data-theme="modern"] {
+    color-scheme: dark;
+    /* Typography (system font stack only — no external CDNs) */
+    --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+    --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+    --font-mono: ui-monospace, 'Cascadia Code', 'SFMono-Regular', Menlo, Consolas, monospace;
+
+    /* Page & Surfaces (Obsidian Clean / Executive Dark) */
+    --bg-page: #090e1a;
+    --bg-page-end: #0b1120;
+    --bg-radial: radial-gradient(ellipse 80% 44rem at 50% -10%, rgba(96, 165, 250, 0.11), rgba(11, 17, 32, 0) 70%);
+    --bg-surface: #101828;
+    --bg-surface-elevated: #131d31;
+    --bg-inset: #0c1322;
+    --bg-hover: #1b2840;
+    --bg-chip: #1a263b;
+
+    /* Borders, Shadows & Highlights */
+    --border-subtle: #1e2a40;
+    --border-default: #26344d;
+    --border-strong: #3d5173;
+    --border-inbox: #355078;
+    --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.28);
+    --shadow-toast: 0 12px 32px rgba(0, 0, 0, 0.52), 0 2px 6px rgba(0, 0, 0, 0.32);
+    --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    --focus-ring: #60a5fa;
+    --focus-ring-offset: 2px;
+
+    /* Text */
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+
+    /* Semantic Accents */
+    --accent: #60a5fa;
+    --accent-hover: #93c5fd;
+    --accent-ink: #061325;
+    --accent-soft: #172a47;
+    --accent-border: #3b6ea5;
+    --success: #34d399;
+    --success-ink: #a7f3d0;
+    --success-soft: #0f2f28;
+    --success-border: #1e6b56;
+    --warning: #f59e0b;
+    --warning-ink: #fde68a;
+    --warning-soft: #332510;
+    --warning-border: #8a5d19;
+    --danger: #f43f5e;
+    --danger-ink: #fecdd3;
+    --danger-soft: #371622;
+    --danger-border: #9f2944;
+    --info: #38bdf8;
+    --info-ink: #bae6fd;
+    --info-soft: #102a3d;
+    --info-border: #256389;
+
+    /* Module Badges */
+    --module-app-bg: #172a47;
+    --module-app-ink: #93c5fd;
+    --module-app-border: #284b7a;
+    --module-bank-bg: #113030;
+    --module-bank-ink: #99f6e4;
+    --module-bank-border: #225e5c;
+    --module-work-bg: #261e40;
+    --module-work-ink: #ddd6fe;
+    --module-work-border: #4c3b7d;
+
+    /* Risk Accent Bars */
+    --risk-default: #4b6182;
+    --risk-app: #60a5fa;
+    --risk-billing: #f59e0b;
+    --risk-override: #f43f5e;
+    --risk-bank-session: #2dd4bf;
+    --risk-bank-payment: #fb923c;
+    --risk-bank-balance: #f43f5e;
+    --risk-work-session: #a78bfa;
+
+    /* Callouts */
+    --callout-info-bg: #12243c;
+    --callout-info-border: #2f5482;
+    --callout-info-ink: #e2e8f0;
+    --callout-warn-bg: #2d2111;
+    --callout-warn-border: #8a5d19;
+    --callout-warn-ink: #fde68a;
+    --callout-danger-bg: #351724;
+    --callout-danger-border: #9f2944;
+    --callout-danger-ink: #fecdd3;
+    --callout-teal-bg: #102b30;
+    --callout-teal-border: #24686b;
+    --callout-teal-ink: #99f6e4;
+    --callout-orange-bg: #332013;
+    --callout-orange-border: #a8551f;
+    --callout-orange-ink: #fed7aa;
+    --callout-violet-bg: #231a3a;
+    --callout-violet-border: #6344a6;
+    --callout-violet-ink: #ddd6fe;
+
+    /* Radii */
+    --radius-panel: 12px;
+    --radius-entry: 10px;
+    --radius-control: 8px;
+    --radius-badge: 8px;
+    --radius-callout: 8px;
+    --radius-toast: 10px;
+
+    /* Progress Bar, Toast, Scrollbar & Motion */
+    --progress-track: #1b2840;
+    --progress-fill: #34d399;
+    --progress-fill-soon: #f59e0b;
+    --progress-fill-critical: #f43f5e;
+    --toast-bg: #131d31;
+    --toast-border: #3d5173;
+    --toast-ink: #f1f5f9;
+    --toast-dot-ok: #34d399;
+    --toast-dot-error: #f59e0b;
+    --scrollbar-thumb: #3c4f6e;
+    --scrollbar-track: #0c1322;
+    --highlight-flash: #243b5e;
+    --transition-fast: 160ms ease;
+
+    font: 15.5px/1.5 var(--font-body);
+  }
+  :root[data-theme="old"] {
+    color-scheme: dark;
+    /* Vintage Book Serif & Typewriter Monospace (offline system font stacks only) */
+    --font-display: "Palatino Linotype", "Book Antiqua", Palatino, "Times New Roman", Georgia, serif;
+    --font-body: "Palatino Linotype", "Book Antiqua", Palatino, "Times New Roman", Georgia, serif;
+    --font-mono: "Courier New", Courier, "Lucida Console", monospace;
+
+    /* Warm Dark Archival Parchment, Laid-Paper Fibers & Vignette */
+    --bg-page: #15110d;
+    --bg-page-end: #1b1611;
+    --bg-radial:
+      radial-gradient(ellipse 85% 44rem at 50% -6%, rgba(206, 152, 66, 0.11), rgba(20, 16, 12, 0) 68%),
+      radial-gradient(ellipse 115% 100% at 50% 48%, rgba(0, 0, 0, 0) 52%, rgba(7, 5, 3, 0.62) 100%),
+      repeating-linear-gradient(0deg, rgba(239, 231, 218, 0.018) 0 1px, transparent 1px 4px),
+      repeating-linear-gradient(90deg, rgba(200, 146, 59, 0.013) 0 1px, transparent 1px 18px),
+      repeating-linear-gradient(45deg, rgba(0, 0, 0, 0.05) 0 1px, transparent 1px 7px);
+    --bg-surface: #211b15;
+    --bg-surface-elevated: #282018;
+    --bg-inset: #19140f;
+    --bg-hover: #332a20;
+    --bg-chip: #2b231a;
+
+    /* Borders, Shadows & Highlights */
+    --border-subtle: #3d3226;
+    --border-default: #5c4934;
+    --border-strong: #8f6e3f;
+    --border-inbox: #b68d4c;
+    --shadow-card: 0 10px 26px rgba(0, 0, 0, 0.52), 0 2px 4px rgba(0, 0, 0, 0.44);
+    --shadow-toast: 0 12px 30px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.45);
+    --inner-highlight: inset 0 1px 0 rgba(255, 236, 198, 0.1);
+    --focus-ring: #dfa84f;
+    --focus-ring-offset: 2px;
+
+    /* Warm Cream & Parchment Text */
+    --text-primary: #efe7da;
+    --text-secondary: #c4b59f;
+    --text-muted: #b09f89;
+
+    /* Semantic Accents (Antique Brass, Olive-Sage, Copper Amber, Maroon Wax-Seal) */
+    --accent: #c8923b;
+    --accent-hover: #e0ad58;
+    --accent-ink: #16110b;
+    --accent-soft: #312415;
+    --accent-border: #8f6e3f;
+    --success: #7da87b;
+    --success-ink: #dcebd9;
+    --success-soft: #1b281c;
+    --success-border: #4f704e;
+    --warning: #d98a2b;
+    --warning-ink: #f6dcaf;
+    --warning-soft: #332312;
+    --warning-border: #966220;
+    --danger: #8f2f29;
+    --danger-ink: #fbe6dc;
+    --danger-soft: #361816;
+    --danger-border: #9e3d36;
+    --info: #89a7b8;
+    --info-ink: #e0ebf1;
+    --info-soft: #1c252b;
+    --info-border: #516b7a;
+
+    /* Archival Module Badges */
+    --module-app-bg: #1e252c;
+    --module-app-ink: #d1dfec;
+    --module-app-border: #566e85;
+    --module-bank-bg: #1a2822;
+    --module-bank-ink: #cbe5d8;
+    --module-bank-border: #4e7865;
+    --module-work-bg: #2a1e28;
+    --module-work-ink: #e8d3e6;
+    --module-work-border: #7d5977;
+
+    /* Archival Risk Accent Bars */
+    --risk-default: #857056;
+    --risk-app: #7c97b0;
+    --risk-billing: #d98a2b;
+    --risk-override: #a83c35;
+    --risk-bank-session: #6c9a8b;
+    --risk-bank-payment: #c97336;
+    --risk-bank-balance: #a83c35;
+    --risk-work-session: #9a79ab;
+
+    /* Archival Impact Callouts */
+    --callout-info-bg: #1e2326;
+    --callout-info-border: #5f747d;
+    --callout-info-ink: #ece5d9;
+    --callout-warn-bg: #2e2112;
+    --callout-warn-border: #9f6722;
+    --callout-warn-ink: #f6dfb8;
+    --callout-danger-bg: #331817;
+    --callout-danger-border: #983a34;
+    --callout-danger-ink: #f9d4ce;
+    --callout-teal-bg: #182520;
+    --callout-teal-border: #4d786b;
+    --callout-teal-ink: #d4ebe3;
+    --callout-orange-bg: #322013;
+    --callout-orange-border: #a86129;
+    --callout-orange-ink: #f7dac1;
+    --callout-violet-bg: #251c2a;
+    --callout-violet-border: #725480;
+    --callout-violet-ink: #e8dbf0;
+
+    /* Sharp Archival Radii (1px-2px) */
+    --radius-panel: 2px;
+    --radius-entry: 2px;
+    --radius-control: 2px;
+    --radius-badge: 1px;
+    --radius-callout: 2px;
+    --radius-toast: 2px;
+
+    /* Brass Ink Gauge Progress Bar, Toast & Scrollbar */
+    --progress-track: #17120d;
+    --progress-fill: #c8923b;
+    --progress-fill-soon: #d98a2b;
+    --progress-fill-critical: #a83c35;
+    --toast-bg: #261f17;
+    --toast-border: #b68d4c;
+    --toast-ink: #efe7da;
+    --toast-dot-ok: #7da87b;
+    --toast-dot-error: #d98a2b;
+    --scrollbar-thumb: #6b563e;
+    --scrollbar-track: #16110c;
+    --highlight-flash: #47351d;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: radial-gradient(ellipse at top, #182439, var(--page) 42rem); color: var(--ink); }
-  main { max-width: 84rem; margin: auto; padding: clamp(.65rem, 2vw, 1.6rem); }
+  html { background-color: var(--bg-page); }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg-radial), linear-gradient(180deg, var(--bg-page) 0%, var(--bg-page-end) 100%);
+    color: var(--text-primary);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  main { max-width: 84rem; margin: auto; padding: clamp(.75rem, 2vw, 1.65rem); }
   h1, h2, p, ul { margin: 0; }
-  h1 { font-size: clamp(1.45rem, 2.5vw, 2.05rem); line-height: 1.15; letter-spacing: -.035em; }
-  h2 { font-size: 1.12rem; line-height: 1.35; letter-spacing: -.015em; }
-  h3 { margin: 0; font-size: .94rem; line-height: 1.35; }
-  a { color: var(--accent); }
-  code { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  h1, h2, h3 { font-family: var(--font-display); }
+  h1 { font-size: clamp(1.45rem, 2.4vw, 2rem); line-height: 1.15; letter-spacing: -.03em; font-weight: 700; }
+  h2 { font-size: 1.08rem; line-height: 1.35; letter-spacing: -.015em; font-weight: 650; }
+  h3 { margin: 0; font-size: .94rem; line-height: 1.35; font-weight: 650; }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  a:hover { color: var(--accent-hover); }
+  code { font-family: var(--font-mono); font-size: .9em; overflow-wrap: anywhere; }
   svg { width: 1.1em; height: 1.1em; flex: none; }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-  .panel-header { margin-bottom: 1rem; padding-bottom: .85rem; border-bottom: 1px solid var(--line); }
+  :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
+  .panel-header { margin-bottom: 1.1rem; padding-bottom: .9rem; border-bottom: 1px solid var(--border-subtle); }
   .panel-header, .header-title, nav, .actions, .row-heading, .ttl-controls, .stepper,
-  .catalog-header, .filters, .panel-heading, .catalog-meta, .catalog-links {
-    display: flex; flex-wrap: wrap; align-items: center; gap: .45rem;
+  .catalog-header, .filters, .panel-heading, .catalog-meta, .catalog-links, .theme-switcher {
+    display: flex; flex-wrap: wrap; align-items: center; gap: .48rem;
   }
-  .panel-header, .catalog-header, .panel-heading { justify-content: space-between; gap: .55rem 1rem; }
-  .header-title { gap: .4rem .6rem; }
-  .security-note { color: var(--muted); font-size: .82rem; }
+  .panel-header, .catalog-header, .panel-heading { justify-content: space-between; gap: .6rem 1rem; }
+  .header-title { gap: .45rem .7rem; }
+  .security-note { color: var(--text-muted); font-size: .82rem; line-height: 1.45; }
+  .theme-switcher {
+    flex-wrap: nowrap; gap: .4rem; padding: .16rem .22rem .16rem .58rem;
+    min-height: 2.25rem; background: var(--bg-surface); border: 1px solid var(--border-default);
+    border-radius: var(--radius-control); box-shadow: var(--inner-highlight);
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
+  }
+  .theme-switcher:hover { border-color: var(--border-strong); }
+  .theme-switcher-label {
+    display: inline-flex; align-items: center; gap: .32rem;
+    color: var(--text-muted); font-size: .78rem; font-weight: 600; white-space: nowrap;
+  }
+  .theme-switcher-label svg { color: var(--accent); width: .98rem; height: .98rem; }
+  .theme-select {
+    appearance: auto; min-height: 1.78rem; padding: .16rem .45rem;
+    background: var(--bg-inset); color: var(--text-primary);
+    border: 1px solid var(--border-subtle); border-radius: calc(var(--radius-control) - 2px);
+    font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer;
+    transition: border-color var(--transition-fast), background-color var(--transition-fast), color var(--transition-fast);
+  }
+  .theme-select:hover { border-color: var(--border-strong); background: var(--bg-hover); }
   .badge, .countdown, .module-badge, .pending-badge, .catalog-state, .filter-count {
-    display: inline-flex; width: fit-content; padding: .12rem .48rem; border-radius: 99rem;
-    font-size: .77rem; font-weight: 650;
+    display: inline-flex; align-items: center; width: fit-content;
+    padding: .16rem .52rem; border-radius: var(--radius-badge);
+    font-size: .76rem; font-weight: 650; border: 1px solid transparent;
   }
-  .badge, .countdown { color: var(--green); background: #15382d; }
-  .module-badge { background: #293b55; color: var(--accent); white-space: nowrap; }
-  .module-badge[data-module="bank"] { background: #193735; color: #a7f3df; }
-  .module-badge[data-module="work"] { background: #32284c; color: #ddd6fe; }
-  .pending-badge, .catalog-state, .filter-count { background: #263449; color: var(--muted); }
-  .pending-badge.has-pending { color: var(--amber); background: #423318; }
-  .badge-offline, .countdown-soon { color: var(--amber); background: #423318; }
-  .countdown-critical { color: var(--red); background: #4a232b; }
-  .countdown { font-variant-numeric: tabular-nums; }
-  .grid { display: grid; gap: .9rem; }
-  .overview { grid-template-columns: minmax(0, 64fr) minmax(0, 36fr); align-items: start; margin-bottom: 1.35rem; }
+  .badge, .countdown {
+    color: var(--success-ink); background: var(--success-soft); border-color: var(--success-border);
+  }
+  .module-badge {
+    background: var(--module-app-bg); color: var(--module-app-ink);
+    border-color: var(--module-app-border); white-space: nowrap;
+  }
+  .module-badge[data-module="bank"] {
+    background: var(--module-bank-bg); color: var(--module-bank-ink); border-color: var(--module-bank-border);
+  }
+  .module-badge[data-module="work"] {
+    background: var(--module-work-bg); color: var(--module-work-ink); border-color: var(--module-work-border);
+  }
+  .pending-badge, .catalog-state, .filter-count {
+    background: var(--bg-chip); color: var(--text-muted); border-color: var(--border-subtle);
+  }
+  .pending-badge.has-pending {
+    color: var(--warning-ink); background: var(--warning-soft); border-color: var(--warning-border);
+  }
+  .badge-offline, .countdown-soon {
+    color: var(--warning-ink); background: var(--warning-soft); border-color: var(--warning-border);
+  }
+  .countdown-critical {
+    color: var(--danger-ink); background: var(--danger-soft); border-color: var(--danger-border);
+  }
+  .countdown { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+  .grid { display: grid; gap: .95rem; }
+  .overview { grid-template-columns: minmax(0, 64fr) minmax(0, 36fr); align-items: start; margin-bottom: 1.4rem; }
   .entry-list.is-scrollable {
     overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable;
-    scrollbar-width: thin; scrollbar-color: #536784 var(--inset); padding: .2rem; overflow-anchor: none;
+    scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    padding: .2rem; overflow-anchor: none;
   }
   #approval-queue.is-scrollable { max-height: min(66vh, 44rem); }
   .sessions .entry-list.is-scrollable { max-height: 18rem; }
-  .active-elevation-panel { display: grid; gap: .6rem; border-top: 1px solid var(--line); padding-top: .75rem; }
-  .catalog-header { margin-bottom: .7rem; }
-  .elevations { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: .65rem; }
+  .active-elevation-panel { display: grid; gap: .6rem; border-top: 1px solid var(--border-subtle); padding-top: .8rem; }
+  .catalog-header { margin-bottom: .75rem; }
+  .elevations { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: .72rem; }
   .card {
-    display: flex; flex-direction: column; gap: .6rem; min-width: 0;
-    background: var(--card); border: 1px solid var(--line); border-radius: .85rem;
-    padding: clamp(.75rem, 1.3vw, 1.1rem); box-shadow: 0 .65rem 1.5rem #0003;
+    display: flex; flex-direction: column; gap: .65rem; min-width: 0;
+    background: var(--bg-surface); border: 1px solid var(--border-default);
+    border-radius: var(--radius-panel); padding: clamp(.85rem, 1.35vw, 1.15rem);
+    box-shadow: var(--inner-highlight), var(--shadow-card);
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
   }
-  .inbox { border-color: #455b7c; }
-  .catalog-item { gap: .38rem; box-shadow: none; }
-  .catalog-meta { gap: .35rem; }
-  .catalog-capability { font-size: .78rem; color: var(--muted); }
-  .impact-details summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: .82rem; }
+  .inbox { background: var(--bg-surface-elevated); border-color: var(--border-inbox); }
+  .catalog-item { gap: .42rem; box-shadow: var(--inner-highlight); }
+  .catalog-item:hover { border-color: var(--border-strong); background: var(--bg-surface-elevated); }
+  .catalog-meta { gap: .38rem; }
+  .catalog-capability { font-size: .78rem; color: var(--text-muted); }
+  .impact-details summary { width: fit-content; color: var(--accent); cursor: pointer; font-size: .82rem; font-weight: 550; }
+  .impact-details summary:hover { color: var(--accent-hover); }
   .impact-details[open] .callout { margin-top: .5rem; }
-  .queue-link code { opacity: .84; }
-  .filters button[aria-pressed="true"] { background: #293e5b; border-color: var(--accent); color: var(--accent); }
-  .catalog-state[data-state="pending"] { color: var(--amber); background: #423318; }
-  .catalog-state[data-state="active"] { color: var(--green); background: #15382d; }
-  .inbox .entry { border-inline-start: 3px solid var(--risk, #536784); }
+  .queue-link code { opacity: .88; }
+  .filters button[aria-pressed="true"] {
+    background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-hover);
+  }
+  .catalog-state[data-state="pending"] {
+    color: var(--warning-ink); background: var(--warning-soft); border-color: var(--warning-border);
+  }
+  .catalog-state[data-state="active"] {
+    color: var(--success-ink); background: var(--success-soft); border-color: var(--success-border);
+  }
+  .inbox .entry { border-inline-start: 3px solid var(--risk, var(--risk-default)); }
   .inbox .entry > .catalog-state { display: none; }
-  .entry.is-processing { border-color: #61789d; }
-  .entry.is-highlighted, .entry:target { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .entry.is-processing { border-color: var(--border-strong); opacity: .92; }
+  .entry.is-highlighted, .entry:target { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .entry.is-highlighted { animation: queue-highlight 1.15s ease-out; }
-  @keyframes queue-highlight { from { background: #2e496f; } }
+  @keyframes queue-highlight { from { background: var(--highlight-flash); } }
   .entry.is-collapsing { overflow: hidden; pointer-events: none; }
-  .app-card { --risk: #60a5fa; }
-  .billing-card, .work-shop-card, .work-coin-card { --risk: #fbbf24; }
-  .override-card { --risk: #f87171; }
-  .bank-session-card { --risk: #2dd4bf; }
-  .bank-payment-card { --risk: #fb923c; }
-  .bank-balance-card { --risk: #f43f5e; }
-  .work-session-card { --risk: #a78bfa; }
+  .app-card { --risk: var(--risk-app); }
+  .billing-card, .work-shop-card, .work-coin-card { --risk: var(--risk-billing); }
+  .override-card { --risk: var(--risk-override); }
+  .bank-session-card { --risk: var(--risk-bank-session); }
+  .bank-payment-card { --risk: var(--risk-bank-payment); }
+  .bank-balance-card { --risk: var(--risk-bank-balance); }
+  .work-session-card { --risk: var(--risk-work-session); }
   .empty {
-    display: flex; align-items: center; gap: .65rem; color: var(--muted);
-    background: var(--inset); border: 1px dashed var(--line); border-radius: .55rem; padding: .65rem;
+    display: flex; align-items: center; gap: .65rem; color: var(--text-muted);
+    background: var(--bg-inset); border: 1px dashed var(--border-default);
+    border-radius: var(--radius-control); padding: .72rem .8rem; font-size: .9rem;
   }
-  .empty svg { color: var(--green); }
-  .entry-list { list-style: none; padding: 0; display: grid; gap: .65rem; align-content: start; }
+  .empty svg { color: var(--success); }
+  .entry-list { list-style: none; padding: 0; display: grid; gap: .68rem; align-content: start; }
   .entry {
-    display: grid; gap: .45rem; background: var(--inset);
-    border: 1px solid var(--line); border-radius: .65rem; padding: .72rem;
-    scroll-margin: .45rem;
+    display: grid; gap: .5rem; background: var(--bg-inset);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-entry);
+    padding: .82rem; scroll-margin: .45rem;
+    box-shadow: var(--inner-highlight);
+    transition: border-color var(--transition-fast), background-color var(--transition-fast);
   }
+  .entry:hover { border-color: var(--border-default); }
   .entry-row { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
-  .entry-details { flex: 1 1 10rem; min-width: 0; display: grid; gap: .25rem; }
+  .entry-details { flex: 1 1 10rem; min-width: 0; display: grid; gap: .28rem; }
   .entry-row form { margin-inline-start: auto; max-width: 100%; }
   .row-heading { font-size: .96rem; }
   .row-heading .reference { margin-inline-start: auto; }
-  .reference, .ttl-help, .expired { color: var(--muted); }
-  .reference, .capabilities { font-size: .82rem; }
-  .capabilities { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem .4rem; }
-  .capabilities li { background: #202e43; border-radius: .25rem; padding: .07rem .3rem; }
-  .bundle-capabilities summary { color: var(--accent); cursor: pointer; font-size: .85rem; }
-  .bundle-capabilities .capabilities { margin-top: .3rem; }
+  .reference, .ttl-help, .expired { color: var(--text-muted); }
+  .reference { font-family: var(--font-mono); font-size: .8rem; }
+  .capabilities { font-size: .8rem; list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: .28rem .42rem; }
+  .capabilities li {
+    background: var(--bg-chip); color: var(--text-secondary);
+    border: 1px solid var(--border-subtle); border-radius: 6px; padding: .1rem .38rem;
+  }
+  .bundle-capabilities summary { color: var(--accent); cursor: pointer; font-size: .84rem; font-weight: 550; }
+  .bundle-capabilities summary:hover { color: var(--accent-hover); }
+  .bundle-capabilities .capabilities { margin-top: .32rem; }
   .callout, .sovereign-warning {
-    display: grid; gap: .22rem; padding: .5rem .6rem; border-radius: .45rem;
-    background: #23344d; border: 1px solid #506787; color: var(--ink); font-size: .87rem;
+    display: grid; gap: .26rem; padding: .62rem .75rem; border-radius: var(--radius-callout);
+    background: var(--callout-info-bg); border: 1px solid var(--callout-info-border);
+    color: var(--callout-info-ink); font-size: .86rem; line-height: 1.48;
   }
-  .callout-heading { display: flex; align-items: center; gap: .45rem; }
+  .callout-heading { display: flex; align-items: center; gap: .45rem; font-weight: 650; }
   .billing-card .callout, .work-shop-card .callout, .work-coin-card .callout, .sovereign-warning {
-    background: #3a2d1b; border-color: #9b702b; color: var(--amber);
+    background: var(--callout-warn-bg); border-color: var(--callout-warn-border); color: var(--callout-warn-ink);
   }
-  .override-card .callout { background: #422731; border-color: #a4505d; color: var(--red); }
-  .bank-session-card .callout { background: #17343a; border-color: #2c7a7b; color: #99f6e4; }
-  .bank-payment-card .callout { background: #3f2818; border-color: #c26a2b; color: #fed7aa; }
-  .bank-balance-card .callout { background: #3f1d28; border-color: #be123c; color: #fecdd3; }
-  .work-session-card .callout { background: #2b2144; border-color: #7c3aed; color: #ddd6fe; }
+  .override-card .callout {
+    background: var(--callout-danger-bg); border-color: var(--callout-danger-border); color: var(--callout-danger-ink);
+  }
+  .bank-session-card .callout {
+    background: var(--callout-teal-bg); border-color: var(--callout-teal-border); color: var(--callout-teal-ink);
+  }
+  .bank-payment-card .callout {
+    background: var(--callout-orange-bg); border-color: var(--callout-orange-border); color: var(--callout-orange-ink);
+  }
+  .bank-balance-card .callout {
+    background: var(--callout-danger-bg); border-color: var(--callout-danger-border); color: var(--callout-danger-ink);
+  }
+  .work-session-card .callout {
+    background: var(--callout-violet-bg); border-color: var(--callout-violet-border); color: var(--callout-violet-ink);
+  }
   .callout ul { padding-inline-start: 1.2rem; }
   .callout li + li { margin-top: .22rem; }
-  .pairing { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .6rem; font-size: .82rem; }
-  .pairing img { display: block; max-width: 100%; height: auto; border-radius: .25rem; }
-  .actions { padding-top: .1rem; }
+  .pairing { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .65rem; font-size: .82rem; color: var(--text-secondary); }
+  .pairing img { display: block; max-width: 100%; height: auto; border-radius: 6px; border: 1px solid var(--border-subtle); }
+  .actions { padding-top: .2rem; gap: .55rem; }
   .button, button, .queue-link {
     display: inline-flex; justify-content: center; align-items: center; gap: .45rem;
-    min-height: 2.25rem; padding: .3rem .6rem; background: transparent; color: var(--ink);
-    border: 1px solid #657895; border-radius: .45rem; font: inherit; font-size: .82rem;
-    font-weight: 650; text-align: center; text-decoration: none; cursor: pointer;
-    transition: background-color .16s, border-color .16s, color .16s;
+    min-height: 2.25rem; padding: .34rem .72rem; background: var(--bg-surface); color: var(--text-primary);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-control); font: inherit;
+    font-size: .82rem; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer;
+    box-shadow: var(--inner-highlight);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
   }
-  .button:hover, button:not(:disabled):hover, .queue-link:hover { background: #334560; }
-  .button:active, button:not(:disabled):active, .queue-link:active { filter: brightness(.9); }
-  button:disabled { opacity: .55; cursor: default; }
-  .queue-link { color: var(--accent); border-color: #435875; min-height: 2rem; padding: .2rem .45rem; }
-  .primary { background: #253955; border-color: #6385b2; color: var(--ink); }
-  .approve { background: var(--accent); border-color: var(--accent); color: #0c213b; }
-  button.approve:not(:disabled):hover { background: #d5e6ff; }
-  .revoke { border-color: #f87171; color: var(--red); }
-  button.revoke:not(:disabled):hover { background: #4a232b; }
-  .ttl-form { padding-top: .6rem; border-top: 1px solid var(--line); }
-  .ttl-form label { display: block; margin-bottom: .35rem; font-size: .87rem; font-weight: 650; }
-  .ttl-help, .expired, .ttl-error { font-size: .82rem; }
-  .ttl-help { margin-top: .45rem; }
-  .ttl-error { margin-top: .35rem; color: var(--red); }
-  .stepper { flex-wrap: nowrap; gap: .25rem; font-size: .82rem; }
-  .stepper button { min-width: 2.25rem; }
-  .stepper button:disabled { opacity: .65; cursor: default; }
+  .button:hover, button:not(:disabled):hover, .queue-link:hover {
+    background: var(--bg-hover); border-color: var(--accent-border); color: var(--text-primary);
+  }
+  .button:active, button:not(:disabled):active, .queue-link:active { filter: brightness(.92); }
+  button:disabled { opacity: .5; cursor: default; }
+  .queue-link {
+    background: transparent; color: var(--accent); border-color: var(--border-default);
+    min-height: 2rem; padding: .22rem .5rem; box-shadow: none;
+  }
+  .primary {
+    background: var(--accent-soft); border-color: var(--accent-border); color: var(--text-primary);
+  }
+  .primary:hover, button.primary:not(:disabled):hover {
+    background: var(--bg-hover); border-color: var(--accent);
+  }
+  .approve {
+    background: var(--accent); border-color: var(--accent); color: var(--accent-ink);
+    font-weight: 700; box-shadow: none;
+  }
+  button.approve:not(:disabled):hover {
+    background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-ink);
+  }
+  .revoke {
+    background: transparent; border-color: var(--danger); color: var(--danger-ink); box-shadow: none;
+  }
+  button.revoke:not(:disabled):hover {
+    background: var(--danger-soft); border-color: var(--danger); color: var(--danger-ink);
+  }
+  .ttl-form { padding-top: .7rem; border-top: 1px solid var(--border-subtle); }
+  .ttl-form label { display: block; margin-bottom: .38rem; font-size: .87rem; font-weight: 650; color: var(--text-secondary); }
+  .ttl-help, .expired, .ttl-error { font-size: .8rem; }
+  .ttl-help { margin-top: .48rem; }
+  .ttl-error { margin-top: .35rem; color: var(--danger-ink); }
+  .stepper { flex-wrap: nowrap; gap: .28rem; font-size: .82rem; color: var(--text-secondary); }
+  .stepper button { min-width: 2.25rem; padding-inline: .45rem; }
+  .stepper button:disabled { opacity: .55; cursor: default; }
   .stepper input {
-    width: 2.8rem; min-height: 2.25rem; padding: .3rem; border-radius: .45rem; text-align: center;
-    font: inherit; background: var(--inset); color: var(--ink); border: 1px solid #657895;
+    width: 2.9rem; min-height: 2.25rem; padding: .3rem; border-radius: var(--radius-control); text-align: center;
+    font-family: var(--font-mono); font-size: .88rem; font-weight: 600;
+    background: var(--bg-inset); color: var(--text-primary); border: 1px solid var(--border-strong);
+    transition: border-color var(--transition-fast);
   }
-  .stepper input:invalid { border-color: #f87171; }
-  .timer { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .35rem .55rem; }
+  .stepper input:invalid { border-color: var(--danger); }
+  .timer { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .35rem .6rem; }
   .expired { grid-column: 1 / -1; }
   .expired:empty { position: absolute; }
-  progress { width: 100%; height: .25rem; accent-color: var(--green); }
-  .countdown-soon + progress { accent-color: var(--amber); }
-  .countdown-critical + progress { accent-color: #f87171; }
+  progress {
+    width: 100%; height: .32rem; appearance: none; border: none;
+    border-radius: 99rem; overflow: hidden; background: var(--progress-track);
+    accent-color: var(--progress-fill);
+  }
+  progress::-webkit-progress-bar { background: var(--progress-track); border-radius: 99rem; }
+  progress::-webkit-progress-value { background: var(--progress-fill); border-radius: 99rem; transition: width var(--transition-fast), background-color var(--transition-fast); }
+  progress::-moz-progress-bar { background: var(--progress-fill); border-radius: 99rem; }
+  .countdown-soon + progress { accent-color: var(--progress-fill-soon); }
+  .countdown-soon + progress::-webkit-progress-value { background: var(--progress-fill-soon); }
+  .countdown-soon + progress::-moz-progress-bar { background: var(--progress-fill-soon); }
+  .countdown-critical + progress { accent-color: var(--progress-fill-critical); }
+  .countdown-critical + progress::-webkit-progress-value { background: var(--progress-fill-critical); }
+  .countdown-critical + progress::-moz-progress-bar { background: var(--progress-fill-critical); }
   .vault-toasts {
     position: fixed; z-index: 2; inset-inline-end: 1rem; inset-block-end: 1rem;
-    display: grid; gap: .45rem; width: min(23rem, calc(100% - 2rem)); pointer-events: none;
+    display: grid; gap: .5rem; width: min(23.5rem, calc(100% - 2rem)); pointer-events: none;
   }
   .vault-toast {
-    display: flex; align-items: center; gap: .6rem; padding: .8rem 1rem; border-radius: .65rem;
-    color: var(--ink); background: #18263a; border: 1px solid #526c8e;
-    box-shadow: 0 .5rem 1.5rem #0007; font-size: .9rem; font-weight: 600;
-    animation: toast-in .22s ease-out;
+    display: flex; align-items: center; gap: .65rem; padding: .8rem 1rem;
+    border-radius: var(--radius-toast); color: var(--toast-ink);
+    background: var(--toast-bg); border: 1px solid var(--toast-border);
+    box-shadow: var(--inner-highlight), var(--shadow-toast);
+    font-size: .88rem; font-weight: 600; animation: toast-in .22s ease-out;
   }
-  .vault-toast::before { content: ''; width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--green); }
-  .vault-toast.is-error::before { background: var(--amber); }
+  .vault-toast::before {
+    content: ''; width: .52rem; height: .52rem; flex: none;
+    border-radius: 50%; background: var(--toast-dot-ok);
+  }
+  .vault-toast.is-error::before { background: var(--toast-dot-error); }
   @keyframes toast-in { from { opacity: 0; transform: translateY(.4rem); } }
   [hidden] { display: none !important; }
+  html.theme-transitioning,
+  html.theme-transitioning body,
+  html.theme-transitioning .card,
+  html.theme-transitioning .entry,
+  html.theme-transitioning .callout,
+  html.theme-transitioning .sovereign-warning,
+  html.theme-transitioning .panel-header,
+  html.theme-transitioning .theme-switcher,
+  html.theme-transitioning .theme-select,
+  html.theme-transitioning .button,
+  html.theme-transitioning button,
+  html.theme-transitioning .badge,
+  html.theme-transitioning .module-badge,
+  html.theme-transitioning .pending-badge,
+  html.theme-transitioning .catalog-state,
+  html.theme-transitioning .countdown {
+    transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+  }
+  :root[data-theme="old"] body {
+    background-attachment: fixed;
+    letter-spacing: .008em;
+  }
+  :root[data-theme="old"] h1 {
+    font-variant: small-caps;
+    letter-spacing: .06em;
+    font-weight: 700;
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
+  }
+  :root[data-theme="old"] h2,
+  :root[data-theme="old"] h3 {
+    font-variant: small-caps;
+    letter-spacing: .08em;
+    font-weight: 700;
+  }
+  :root[data-theme="old"] .panel-header {
+    padding-bottom: 1.05rem;
+    margin-bottom: 1.25rem;
+    border-bottom: 4px double #8f6e3f;
+    box-shadow: 0 5px 0 -4px rgba(182, 141, 76, 0.35);
+  }
+  :root[data-theme="old"] .card {
+    position: relative;
+    background-image: linear-gradient(180deg, rgba(255, 236, 200, 0.03) 0%, rgba(0, 0, 0, 0.08) 100%);
+    border: 3px double var(--border-default);
+    box-shadow: inset 0 0 0 1px rgba(182, 141, 76, 0.14), inset 0 1px 0 rgba(255, 236, 198, 0.08), var(--shadow-card);
+  }
+  :root[data-theme="old"] .card::before {
+    content: '';
+    position: absolute;
+    inset: 5px;
+    pointer-events: none;
+    background:
+      linear-gradient(#b68d4c, #b68d4c) top left / 11px 1px no-repeat,
+      linear-gradient(#b68d4c, #b68d4c) top left / 1px 11px no-repeat,
+      linear-gradient(#b68d4c, #b68d4c) top right / 11px 1px no-repeat,
+      linear-gradient(#b68d4c, #b68d4c) top right / 1px 11px no-repeat,
+      linear-gradient(#b68d4c, #b68d4c) bottom left / 11px 1px no-repeat,
+      linear-gradient(#b68d4c, #b68d4c) bottom left / 1px 11px no-repeat,
+      linear-gradient(#b68d4c, #b68d4c) bottom right / 11px 1px no-repeat,
+      linear-gradient(#b68d4c, #b68d4c) bottom right / 1px 11px no-repeat;
+    opacity: .52;
+  }
+  :root[data-theme="old"] .inbox {
+    border: 3px double var(--border-inbox);
+    box-shadow: inset 0 0 0 1px rgba(200, 146, 59, 0.2), inset 0 1px 0 rgba(255, 236, 198, 0.1), var(--shadow-card);
+  }
+  :root[data-theme="old"] .inbox::before { opacity: .82; }
+  :root[data-theme="old"] .catalog-item {
+    border: 1px solid var(--border-default);
+    box-shadow: inset 0 0 0 2px var(--bg-surface), inset 0 0 0 3px rgba(143, 110, 63, 0.34), 0 3px 10px rgba(0, 0, 0, 0.36);
+  }
+  :root[data-theme="old"] .catalog-item::before { inset: 4px; opacity: .42; }
+  :root[data-theme="old"] .catalog-item:hover {
+    border-color: var(--border-strong);
+    box-shadow: inset 0 0 0 2px var(--bg-surface-elevated), inset 0 0 0 3px rgba(182, 141, 76, 0.45), 0 4px 12px rgba(0, 0, 0, 0.44);
+  }
+  :root[data-theme="old"] .entry {
+    background-image: linear-gradient(180deg, rgba(255, 238, 208, 0.02) 0%, rgba(0, 0, 0, 0.07) 100%);
+    border: 1px solid var(--border-default);
+    box-shadow: inset 0 0 0 2px var(--bg-inset), inset 0 0 0 3px rgba(143, 110, 63, 0.26);
+  }
+  :root[data-theme="old"] .inbox .entry {
+    border-inline-start: 4px solid var(--risk, var(--risk-default));
+  }
+  :root[data-theme="old"] .entry:hover {
+    border-color: var(--border-strong);
+  }
+  :root[data-theme="old"] .row-heading strong {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    letter-spacing: .02em;
+  }
+  :root[data-theme="old"] .callout-heading,
+  :root[data-theme="old"] .sovereign-warning strong,
+  :root[data-theme="old"] .ttl-form label,
+  :root[data-theme="old"] .theme-switcher-label {
+    font-family: var(--font-display);
+    text-transform: uppercase;
+    letter-spacing: .09em;
+    font-size: .78rem;
+  }
+  :root[data-theme="old"] .reference,
+  :root[data-theme="old"] .reference code,
+  :root[data-theme="old"] .countdown,
+  :root[data-theme="old"] .capabilities code,
+  :root[data-theme="old"] .catalog-capability,
+  :root[data-theme="old"] .filter-count,
+  :root[data-theme="old"] .stepper input {
+    font-family: var(--font-mono);
+  }
+  :root[data-theme="old"] .badge,
+  :root[data-theme="old"] .module-badge,
+  :root[data-theme="old"] .pending-badge,
+  :root[data-theme="old"] .catalog-state,
+  :root[data-theme="old"] .countdown,
+  :root[data-theme="old"] .filter-count {
+    border-radius: 1px;
+    padding: .15rem .48rem;
+    box-shadow: inset 0 0 0 1px rgba(255, 236, 198, 0.06);
+  }
+  :root[data-theme="old"] .badge,
+  :root[data-theme="old"] .module-badge,
+  :root[data-theme="old"] .pending-badge,
+  :root[data-theme="old"] .catalog-state {
+    text-transform: uppercase;
+    letter-spacing: .09em;
+    font-size: .7rem;
+    font-weight: 700;
+  }
+  :root[data-theme="old"] .capabilities li,
+  :root[data-theme="old"] .pairing img {
+    border-radius: 1px;
+  }
+  :root[data-theme="old"] .callout,
+  :root[data-theme="old"] .sovereign-warning {
+    border-radius: 2px;
+    box-shadow: inset 0 0 0 2px rgba(21, 17, 13, 0.45), inset 0 0 0 3px rgba(239, 231, 218, 0.06);
+    line-height: 1.56;
+    font-size: .88rem;
+  }
+  :root[data-theme="old"] .empty {
+    border-radius: 2px;
+    border-style: double;
+    border-width: 3px;
+    border-color: var(--border-subtle);
+    font-style: italic;
+  }
+  :root[data-theme="old"] .theme-switcher {
+    background: linear-gradient(180deg, #2a2219 0%, #1f1913 100%);
+    border: 1px solid #8f6e3f;
+    border-radius: 2px;
+    box-shadow: inset 0 1px 0 rgba(255, 236, 198, 0.14), 0 2px 0 rgba(0, 0, 0, 0.65);
+  }
+  :root[data-theme="old"] .theme-select {
+    border-radius: 1px;
+    border-color: #6b5438;
+    font-family: var(--font-display);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    font-size: .74rem;
+  }
+  :root[data-theme="old"] .theme-select option {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+  }
+  :root[data-theme="old"] .button,
+  :root[data-theme="old"] button,
+  :root[data-theme="old"] .queue-link {
+    border-radius: 2px;
+    font-family: var(--font-display);
+    font-size: .75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .09em;
+    background: linear-gradient(180deg, #352b20 0%, #241d15 100%);
+    border: 1px solid #8f6e3f;
+    color: var(--text-primary);
+    box-shadow: inset 0 1px 0 rgba(255, 236, 198, 0.18), inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 2px 0 rgba(0, 0, 0, 0.65);
+  }
+  :root[data-theme="old"] .button:hover,
+  :root[data-theme="old"] button:not(:disabled):hover,
+  :root[data-theme="old"] .queue-link:hover {
+    background: linear-gradient(180deg, #433627 0%, #2e241a 100%);
+    border-color: #b68d4c;
+    color: #f9f2e6;
+  }
+  :root[data-theme="old"] .button:active,
+  :root[data-theme="old"] button:not(:disabled):active,
+  :root[data-theme="old"] .queue-link:active {
+    background: linear-gradient(180deg, #211a13 0%, #2b2218 100%);
+    box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(0, 0, 0, 0.65);
+    filter: none;
+  }
+  :root[data-theme="old"] .queue-link {
+    background: linear-gradient(180deg, #2c2319 0%, #1f1912 100%);
+    color: #e4ba70;
+    border-color: #7a5e39;
+    padding: .24rem .56rem;
+  }
+  :root[data-theme="old"] .primary {
+    background: linear-gradient(180deg, #4d391e 0%, #332512 100%);
+    border-color: #b68d4c;
+    color: #f6e7cc;
+  }
+  :root[data-theme="old"] .primary:hover,
+  :root[data-theme="old"] button.primary:not(:disabled):hover {
+    background: linear-gradient(180deg, #5e4624 0%, #3f2e17 100%);
+    border-color: #d6a95f;
+    color: #fff3de;
+  }
+  :root[data-theme="old"] .approve {
+    padding-inline: .96rem;
+    background: linear-gradient(180deg, #d7a34d 0%, #b37d2b 100%);
+    border-color: #e7bf72;
+    color: #17110a;
+    box-shadow: inset 0 1px 0 rgba(255, 244, 214, 0.45), inset 0 0 0 2px rgba(179, 125, 43, 0.65), inset 0 0 0 3px rgba(23, 17, 10, 0.34), 0 2px 0 rgba(0, 0, 0, 0.72);
+  }
+  :root[data-theme="old"] button.approve:not(:disabled):hover {
+    background: linear-gradient(180deg, #e3b25f 0%, #c28c36 100%);
+    border-color: #f2cf8b;
+    color: #140f09;
+    box-shadow: inset 0 1px 0 rgba(255, 247, 222, 0.55), inset 0 0 0 2px rgba(194, 140, 54, 0.65), inset 0 0 0 3px rgba(20, 15, 9, 0.38), 0 2px 0 rgba(0, 0, 0, 0.72);
+  }
+  :root[data-theme="old"] button.approve:not(:disabled):active {
+    background: linear-gradient(180deg, #a37024 0%, #bd8631 100%);
+    border-color: #d29c45;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(0, 0, 0, 0.72);
+    filter: none;
+  }
+  :root[data-theme="old"] .actions form[action$="reject"] button,
+  :root[data-theme="old"] .revoke {
+    padding-inline: .92rem;
+    background: linear-gradient(180deg, #862c27 0%, #651f1c 100%);
+    border-color: #b5544d;
+    color: #fbf0e4;
+    box-shadow: inset 0 1px 0 rgba(255, 220, 210, 0.22), inset 0 0 0 2px rgba(90, 26, 23, 0.6), inset 0 0 0 3px rgba(215, 118, 108, 0.28), 0 2px 0 rgba(0, 0, 0, 0.72);
+  }
+  :root[data-theme="old"] .actions form[action$="reject"] button:not(:disabled):hover,
+  :root[data-theme="old"] button.revoke:not(:disabled):hover {
+    background: linear-gradient(180deg, #9a342e 0%, #762521 100%);
+    border-color: #cf6b63;
+    color: #fff7ef;
+    box-shadow: inset 0 1px 0 rgba(255, 228, 220, 0.28), inset 0 0 0 2px rgba(105, 30, 26, 0.6), inset 0 0 0 3px rgba(226, 134, 124, 0.36), 0 2px 0 rgba(0, 0, 0, 0.72);
+  }
+  :root[data-theme="old"] .actions form[action$="reject"] button:not(:disabled):active,
+  :root[data-theme="old"] button.revoke:not(:disabled):active {
+    background: linear-gradient(180deg, #5c1c19 0%, #71231f 100%);
+    border-color: #9e433d;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(0, 0, 0, 0.72);
+    filter: none;
+  }
+  :root[data-theme="old"] .stepper button {
+    font-family: var(--font-mono);
+    font-size: 1rem;
+    font-weight: 700;
+    letter-spacing: 0;
+    text-transform: none;
+    background: linear-gradient(180deg, #3c3227 0%, #231c15 100%);
+    border-color: #8f6e3f;
+    box-shadow: inset 0 1px 0 rgba(255, 236, 198, 0.22), inset 0 -1px 0 rgba(0, 0, 0, 0.45), 0 2px 0 rgba(0, 0, 0, 0.75);
+  }
+  :root[data-theme="old"] .stepper input {
+    border-radius: 2px;
+    background: #14100c;
+    border: 1px solid #8f6e3f;
+    color: #f3e4c8;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.72), 0 1px 0 rgba(255, 236, 198, 0.08);
+  }
+  :root[data-theme="old"] .filters {
+    gap: .28rem;
+    align-items: flex-end;
+    border-bottom: 1px solid #6b5539;
+    padding-bottom: 0;
+  }
+  :root[data-theme="old"] .filters button {
+    min-height: 2.05rem;
+    padding: .28rem .68rem;
+    margin-bottom: -1px;
+    border-radius: 3px 3px 0 0;
+    border: 1px solid #594630;
+    border-bottom: 1px solid #6b5539;
+    background: linear-gradient(180deg, #272018 0%, #1d1712 100%);
+    color: var(--text-secondary);
+    box-shadow: inset 0 1px 0 rgba(255, 236, 198, 0.08);
+  }
+  :root[data-theme="old"] .filters button:not(:disabled):hover {
+    background: linear-gradient(180deg, #33291e 0%, #241d15 100%);
+    border-color: #8f6e3f;
+    border-bottom-color: #6b5539;
+    color: var(--text-primary);
+  }
+  :root[data-theme="old"] .filters button[aria-pressed="true"] {
+    background: linear-gradient(180deg, #3c2f1d 0%, #241d15 100%);
+    border-color: #b68d4c;
+    border-bottom-color: #241d15;
+    color: #f3d79e;
+    box-shadow: inset 0 2px 0 #c8923b;
+  }
+  :root[data-theme="old"] .filters button:not(:disabled):active {
+    transform: none;
+    box-shadow: inset 0 2px 0 #b68d4c;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-theme="old"] .button:active,
+    :root[data-theme="old"] button:not(:disabled):not([data-vault-filter]):active,
+    :root[data-theme="old"] .queue-link:active {
+      transform: translateY(1px);
+    }
+  }
+  :root[data-theme="old"] progress {
+    height: .46rem;
+    border-radius: 1px;
+    border: 1px solid #6b5438;
+    background: var(--progress-track);
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.72);
+  }
+  :root[data-theme="old"] progress::-webkit-progress-bar {
+    background:
+      repeating-linear-gradient(90deg, transparent 0 11px, rgba(200, 146, 59, 0.16) 11px 12px),
+      var(--progress-track);
+    border-radius: 1px;
+  }
+  :root[data-theme="old"] progress::-webkit-progress-value {
+    background:
+      repeating-linear-gradient(90deg, rgba(22, 16, 10, 0.24) 0 1px, transparent 1px 12px),
+      linear-gradient(180deg, #ddb062 0%, #b68332 55%, #8f6220 100%);
+    border-radius: 0;
+  }
+  :root[data-theme="old"] progress::-moz-progress-bar {
+    background:
+      repeating-linear-gradient(90deg, rgba(22, 16, 10, 0.24) 0 1px, transparent 1px 12px),
+      linear-gradient(180deg, #ddb062 0%, #b68332 55%, #8f6220 100%);
+    border-radius: 0;
+  }
+  :root[data-theme="old"] .countdown-soon + progress::-webkit-progress-value {
+    background:
+      repeating-linear-gradient(90deg, rgba(22, 16, 10, 0.24) 0 1px, transparent 1px 12px),
+      linear-gradient(180deg, #e59b3e 0%, var(--progress-fill-soon) 100%);
+  }
+  :root[data-theme="old"] .countdown-soon + progress::-moz-progress-bar {
+    background:
+      repeating-linear-gradient(90deg, rgba(22, 16, 10, 0.24) 0 1px, transparent 1px 12px),
+      linear-gradient(180deg, #e59b3e 0%, var(--progress-fill-soon) 100%);
+  }
+  :root[data-theme="old"] .countdown-critical + progress::-webkit-progress-value {
+    background:
+      repeating-linear-gradient(90deg, rgba(22, 16, 10, 0.24) 0 1px, transparent 1px 12px),
+      linear-gradient(180deg, #c24b43 0%, var(--progress-fill-critical) 100%);
+  }
+  :root[data-theme="old"] .countdown-critical + progress::-moz-progress-bar {
+    background:
+      repeating-linear-gradient(90deg, rgba(22, 16, 10, 0.24) 0 1px, transparent 1px 12px),
+      linear-gradient(180deg, #c24b43 0%, var(--progress-fill-critical) 100%);
+  }
+  :root[data-theme="old"] .vault-toast {
+    border: 3px double var(--toast-border);
+    box-shadow: inset 0 0 0 1px rgba(255, 236, 198, 0.1), var(--shadow-toast);
+  }
+  :root[data-theme="old"] .vault-toast::before {
+    border-radius: 1px;
+    transform: rotate(45deg);
+  }
+  :root[data-theme="cyberpunk"] {
+    --font-display: "Segoe UI", "Bahnschrift", system-ui, sans-serif;
+    --font-body: var(--font-display);
+    --font-mono: "Cascadia Mono", "Consolas", "Lucida Console", monospace;
+
+    --bg-page: #04070d;
+    --bg-page-end: #080d16;
+    --bg-radial:
+      repeating-linear-gradient(0deg, #00000022 0 1px, transparent 1px 5px),
+      repeating-linear-gradient(0deg, #7795b515 0 1px, transparent 1px 32px),
+      repeating-linear-gradient(90deg, #7795b515 0 1px, transparent 1px 32px);
+    --bg-surface: #0b111d;
+    --bg-surface-elevated: #101828;
+    --bg-inset: #080d16;
+    --bg-hover: #142131;
+    --bg-chip: #101c2b;
+    --border-subtle: #1e2e44;
+    --border-default: #1e2e44;
+    --border-strong: #435b72;
+    --border-inbox: #31475d;
+    --inner-highlight: none;
+    --shadow-card: 0 6px 18px #0006;
+    --focus-ring: #22d3ee;
+    --text-primary: #e6eff8;
+    --text-secondary: #c1d1e2;
+    --text-muted: #9cabc1;
+
+    --accent: #00d4e6;
+    --accent-hover: #81ecf5;
+    --accent-ink: #041317;
+    --accent-soft: #0a242d;
+    --accent-border: #26717f;
+    --success: #00d98b;
+    --success-ink: #7ff5c1;
+    --success-soft: #071f1b;
+    --success-border: #1e755f;
+    --warning: #e5c100;
+    --warning-ink: #ffe78d;
+    --warning-soft: #251e0b;
+    --warning-border: #816617;
+    --danger: #ff3b5c;
+    --danger-ink: #ffd1da;
+    --danger-soft: #2c101a;
+    --danger-border: #9e3148;
+
+    --module-app-bg: #0b2331;
+    --module-app-ink: #a2e6ff;
+    --module-app-border: #2c627b;
+    --module-bank-bg: #0a251f;
+    --module-bank-ink: #a1eed9;
+    --module-bank-border: #286755;
+    --module-work-bg: #1a1b32;
+    --module-work-ink: #d7dcff;
+    --module-work-border: #515c91;
+
+    --risk-default: #435b72;
+    --risk-app: #3b8599;
+    --risk-billing: var(--warning);
+    --risk-override: var(--danger);
+    --risk-bank-session: #3b8a7b;
+    --risk-bank-payment: #f59e0b;
+    --risk-bank-balance: var(--danger);
+    --risk-work-session: #7989c2;
+
+    --callout-info-bg: #0c1e2c;
+    --callout-info-border: #31566d;
+    --callout-info-ink: #d3e8f7;
+    --callout-warn-bg: var(--warning-soft);
+    --callout-warn-border: var(--warning-border);
+    --callout-warn-ink: var(--warning-ink);
+    --callout-danger-bg: var(--danger-soft);
+    --callout-danger-border: var(--danger-border);
+    --callout-danger-ink: var(--danger-ink);
+    --callout-teal-bg: #0b211f;
+    --callout-teal-border: #286755;
+    --callout-teal-ink: #b6f5e5;
+    --callout-orange-bg: #281b0d;
+    --callout-orange-border: #8b5d24;
+    --callout-orange-ink: #ffdfa7;
+    --callout-violet-bg: #1a1b32;
+    --callout-violet-border: #515c91;
+    --callout-violet-ink: #e1e6ff;
+
+    --radius-panel: 0px;
+    --radius-entry: 0px;
+    --radius-control: 2px;
+    --radius-badge: 0px;
+    --radius-callout: 0px;
+    --radius-toast: 0px;
+    --progress-track: #101d2c;
+    --progress-fill: var(--success);
+    --progress-fill-soon: var(--warning);
+    --progress-fill-critical: var(--danger);
+    --toast-bg: var(--bg-surface-elevated);
+    --toast-border: var(--border-strong);
+    --toast-ink: var(--text-primary);
+    --toast-dot-ok: var(--success);
+    --toast-dot-error: var(--danger);
+    --scrollbar-thumb: var(--border-strong);
+    --scrollbar-track: var(--bg-inset);
+    --transition-fast: 130ms ease;
+  }
+
+  :root[data-theme="cyberpunk"] .panel-header {
+    border-image: linear-gradient(90deg, var(--accent) 2.5rem, var(--accent-border) 32%, var(--border-subtle) 75%) 1;
+  }
+  :root[data-theme="cyberpunk"] #authority-status {
+    border-inline-start: 1px solid var(--border-strong);
+    padding-inline-start: .7rem;
+  }
+  :root[data-theme="cyberpunk"] :is(h2, .theme-switcher-label, .callout-heading, .sovereign-warning strong, .ttl-form label) {
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+  :root[data-theme="cyberpunk"] h2 { font-size: .96rem; }
+  :root[data-theme="cyberpunk"] :is(.badge, .countdown, .module-badge, .pending-badge, .catalog-state, .filter-count) {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    padding-inline: .48rem;
+    clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 4px 100%, 0 calc(100% - 4px));
+  }
+  :root[data-theme="cyberpunk"] :is(.capabilities li, .pairing img) { border-radius: 2px; }
+  :root[data-theme="cyberpunk"] :is(.callout, .sovereign-warning) { border-inline-start-width: 2px; }
+
+  :root[data-theme="cyberpunk"] .card {
+    position: relative;
+    --corner-ink: var(--border-strong);
+  }
+  :root[data-theme="cyberpunk"] .card::before {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    pointer-events: none;
+    background:
+      linear-gradient(var(--corner-ink), var(--corner-ink)) left top / 12px 1px,
+      linear-gradient(var(--corner-ink), var(--corner-ink)) left top / 1px 6px,
+      linear-gradient(var(--corner-ink), var(--corner-ink)) right bottom / 9px 1px,
+      linear-gradient(var(--corner-ink), var(--corner-ink)) right bottom / 1px 5px;
+    background-repeat: no-repeat;
+  }
+  /* Chamfer the decorative corner so keyboard outlines and panel contents stay intact. */
+  :root[data-theme="cyberpunk"] .card::after {
+    content: '';
+    position: absolute;
+    inset: -1px -1px auto auto;
+    width: 10px;
+    height: 10px;
+    background: linear-gradient(45deg, var(--corner-ink) 48%, var(--bg-page) 55%);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 82% 100%, 0 18%);
+    pointer-events: none;
+  }
+  :root[data-theme="cyberpunk"] .inbox { --corner-ink: var(--accent-border); }
+  :root[data-theme="cyberpunk"] .catalog-item:has(.catalog-state[data-state="pending"]) {
+    --corner-ink: var(--warning-border);
+    border-inline-start-color: var(--warning);
+  }
+  :root[data-theme="cyberpunk"] .inbox .entry:has(.actions .approve) {
+    border-inline-start: 2px solid var(--warning);
+  }
+  :root[data-theme="cyberpunk"] .inbox .entry:is(.is-highlighted, :target) {
+    outline-color: var(--accent);
+    box-shadow: inset 0 0 12px #00d4e61c;
+  }
+  :root[data-theme="cyberpunk"] .inbox .entry.is-highlighted { animation-name: vault-cyberpunk-highlight; }
+  @keyframes vault-cyberpunk-highlight {
+    0%, 55% { background-color: var(--accent-soft); }
+    28%, 100% { background-color: var(--bg-inset); }
+  }
+
+  :root[data-theme="cyberpunk"] :is(.button, button, .queue-link) {
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+  :root[data-theme="cyberpunk"] .queue-link code { text-transform: none; }
+  :root[data-theme="cyberpunk"] :is(.primary, .approve, .revoke, .actions :where(form[action$="reject"] button)) {
+    position: relative;
+    isolation: isolate;
+    background: transparent;
+    border-color: transparent;
+    border-radius: 0;
+    --action-face: var(--accent-soft);
+    --action-edge: var(--accent-border);
+    --action-glow: #00d4e633;
+  }
+  :root[data-theme="cyberpunk"] .approve {
+    --action-face: var(--accent);
+    --action-edge: var(--accent);
+  }
+  :root[data-theme="cyberpunk"] :is(.revoke, .actions :where(form[action$="reject"] button)) {
+    --action-face: #6f1b30;
+    --action-edge: var(--danger);
+    --action-glow: #ff3b5c36;
+    color: #fff0f3;
+  }
+  :root[data-theme="cyberpunk"] :is(.primary, .approve, .revoke, .actions :where(form[action$="reject"] button))::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    pointer-events: none;
+    border: 1px solid var(--action-edge);
+    background: linear-gradient(45deg, var(--action-face) calc(100% - 5px), var(--action-edge) calc(100% - 5px));
+    clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 0 100%);
+  }
+  :root[data-theme="cyberpunk"] :is(.primary, .approve, .revoke, .actions :where(form[action$="reject"] button)):not(:disabled):hover {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: 0 0 8px var(--action-glow);
+  }
+  :root[data-theme="cyberpunk"] .primary:not(:disabled):hover { --action-edge: var(--accent); }
+  :root[data-theme="cyberpunk"] .approve:not(:disabled):hover {
+    --action-face: var(--success);
+    --action-edge: var(--success-ink);
+    --action-glow: #00d98b32;
+  }
+  :root[data-theme="cyberpunk"] :is(.revoke, .actions :where(form[action$="reject"] button)):not(:disabled):hover {
+    --action-face: #8a203a;
+    --action-edge: #ff6580;
+    color: #fff0f3;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-theme="cyberpunk"] :is(.primary, .approve, .revoke, .actions :where(form[action$="reject"] button)):not(:disabled):active {
+      transform: translateY(1px);
+    }
+  }
+  :root[data-theme="cyberpunk"] .stepper button { font: 700 1rem var(--font-mono); }
+  :root[data-theme="cyberpunk"] .filters {
+    gap: .25rem;
+    padding: .23rem;
+    border: 1px solid var(--border-default);
+    background: var(--bg-inset);
+  }
+  :root[data-theme="cyberpunk"] .filters button[aria-pressed="true"] {
+    border-color: var(--accent-border);
+    box-shadow: inset 0 -2px var(--accent), 0 0 7px #00d4e622;
+  }
+
+  :root[data-theme="cyberpunk"] progress {
+    --meter-fill: var(--progress-fill);
+    --meter-segments: repeating-linear-gradient(90deg, transparent 0 7px, #04070dcc 7px 9px);
+    height: .5rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 0;
+    box-shadow: 0 0 5px #00d4e620;
+  }
+  :root[data-theme="cyberpunk"] .entry:has(.actions .approve) progress,
+  :root[data-theme="cyberpunk"] .countdown-soon + progress { --meter-fill: var(--progress-fill-soon); }
+  :root[data-theme="cyberpunk"] .timer .countdown-critical + progress { --meter-fill: var(--progress-fill-critical); }
+  :root[data-theme="cyberpunk"] progress::-webkit-progress-bar {
+    background: var(--meter-segments), var(--progress-track);
+    border-radius: 0;
+  }
+  :root[data-theme="cyberpunk"] progress::-webkit-progress-value {
+    background: var(--meter-segments), var(--meter-fill);
+    border-radius: 0;
+  }
+  :root[data-theme="cyberpunk"] progress::-moz-progress-bar {
+    background: var(--meter-segments), var(--meter-fill);
+    border-radius: 0;
+  }
+  :root[data-theme="cyberpunk"] .vault-toast { border-inline-start: 2px solid var(--success); }
+  :root[data-theme="cyberpunk"] .vault-toast.is-error { border-inline-start-color: var(--danger); }
+  :root[data-theme="cyberpunk"] .vault-toast::before { border-radius: 0; }
+
+  :root[data-theme="steampunk"] {
+    --font-display: "Bahnschrift", "Franklin Gothic Medium", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Segoe UI", system-ui, sans-serif;
+    --font-mono: "Cascadia Mono", "Consolas", monospace;
+
+    --bg-page: #0e1012;
+    --bg-page-end: #171514;
+    --bg-radial:
+      radial-gradient(ellipse at 50% 100%, #d96f3226, transparent 59%),
+      radial-gradient(ellipse at 50% 20%, #4d616c1f, transparent 72%),
+      repeating-linear-gradient(0deg, #c0d0d70a 0 1px, transparent 1px 4px),
+      repeating-linear-gradient(0deg, #08090bbf 0 1px, transparent 1px 76px),
+      repeating-linear-gradient(90deg, #08090bbf 0 1px, transparent 1px 152px);
+    --bg-surface: #1b1c1d;
+    --bg-surface-elevated: #23201d;
+    --bg-inset: #141719;
+    --bg-hover: #25292b;
+    --bg-chip: #25292b;
+    --border-subtle: #44494a;
+    --border-default: #626160;
+    --border-strong: #997555;
+    --border-inbox: #a95d37;
+    --inner-highlight: inset 0 1px 0 #dce4e525;
+    --shadow-card: 0 3px 0 #0a0b0c, 0 9px 22px #08090ba6;
+    --focus-ring: #82d7c2;
+    --text-primary: #f0eeea;
+    --text-secondary: #d4d6d5;
+    --text-muted: #b5bdbc;
+
+    --accent: #d8a43e;
+    --accent-hover: #ffd078;
+    --accent-ink: #211408;
+    --accent-soft: #382c20;
+    --accent-border: var(--border-strong);
+    --copper: #d96f32;
+    --brass-light: #f5ca6e;
+    --success: #3fa38d;
+    --success-ink: #baf0e1;
+    --success-soft: #142d29;
+    --success-border: #3b8778;
+    --warning: #e09132;
+    --warning-ink: #ffdc9e;
+    --warning-soft: #392512;
+    --warning-border: #aa692c;
+    --danger: #c24438;
+    --danger-ink: #ffe1d7;
+    --danger-soft: #371a16;
+    --danger-border: #ab5547;
+
+    --module-app-bg: #2f2b22;
+    --module-app-ink: #ffdd97;
+    --module-app-border: var(--border-strong);
+    --module-bank-bg: var(--success-soft);
+    --module-bank-ink: var(--success-ink);
+    --module-bank-border: var(--success-border);
+    --module-work-bg: #382219;
+    --module-work-ink: #f6c8ad;
+    --module-work-border: #a36245;
+
+    --risk-default: var(--border-strong);
+    --risk-app: var(--copper);
+    --risk-billing: var(--warning);
+    --risk-override: var(--danger);
+    --risk-bank-session: var(--success);
+    --risk-bank-payment: var(--warning);
+    --risk-bank-balance: var(--danger);
+    --risk-work-session: var(--accent);
+    --callout-info-bg: #26292a;
+    --callout-info-border: var(--border-strong);
+    --callout-info-ink: var(--text-primary);
+    --callout-warn-bg: var(--warning-soft);
+    --callout-warn-border: var(--warning-border);
+    --callout-warn-ink: var(--warning-ink);
+    --callout-danger-bg: var(--danger-soft);
+    --callout-danger-border: var(--danger-border);
+    --callout-danger-ink: var(--danger-ink);
+    --callout-teal-bg: var(--success-soft);
+    --callout-teal-border: var(--success-border);
+    --callout-teal-ink: var(--success-ink);
+    --callout-orange-bg: var(--warning-soft);
+    --callout-orange-border: var(--warning-border);
+    --callout-orange-ink: var(--warning-ink);
+    --callout-violet-bg: var(--module-work-bg);
+    --callout-violet-border: var(--module-work-border);
+    --callout-violet-ink: var(--module-work-ink);
+
+    --radius-panel: 4px;
+    --radius-entry: 5px;
+    --radius-control: 5px;
+    --radius-badge: 3px;
+    --radius-callout: 4px;
+    --radius-toast: 6px;
+    --progress-track: linear-gradient(#090a0c 10%, #292d2f 85%, #484b4b);
+    --progress-fill: linear-gradient(90deg, var(--copper), var(--brass-light));
+    --progress-fill-soon: linear-gradient(90deg, #b54424, #ffc15d);
+    --progress-fill-critical: linear-gradient(90deg, #8a2b24, #f48263);
+    --gauge-ticks: repeating-linear-gradient(90deg, transparent 0 8px, #0e1012c0 8px 10px);
+    --gauge-gloss: linear-gradient(#fff4d561, transparent 42%, #0e10123f);
+    --toast-bg: var(--bg-surface-elevated);
+    --toast-border: var(--border-strong);
+    --toast-ink: var(--text-primary);
+    --toast-dot-ok: var(--success);
+    --toast-dot-error: var(--danger);
+    --scrollbar-thumb: var(--border-strong);
+    --scrollbar-track: var(--bg-inset);
+    --highlight-flash: #42352c;
+  }
+
+  :root[data-theme="steampunk"] body { isolation: isolate; }
+  :root[data-theme="steampunk"] body::before,
+  :root[data-theme="steampunk"] body::after,
+  :root[data-theme="steampunk"] main::before {
+    content: "";
+    position: fixed;
+    /* Keep the plumes below the opaque panels and limit them to the lower viewport. */
+    z-index: -1;
+    inset: auto auto -4rem -3rem;
+    width: clamp(13rem, 40vw, 31rem);
+    height: clamp(13rem, 37vh, 26rem);
+    pointer-events: none;
+    opacity: 0;
+    background:
+      radial-gradient(ellipse at 30% 58%, rgba(225, 212, 192, .95) 8%, transparent 61%),
+      radial-gradient(ellipse at 62% 71%, rgba(195, 200, 205, .88) 12%, transparent 62%),
+      radial-gradient(ellipse at 37% 24%, rgba(225, 212, 192, .74) 6%, transparent 56%);
+    filter: blur(32px);
+    --steam-peak: .32;
+    --steam-drift: 1.5rem;
+    animation: vault-steam-rise 10s linear -3s infinite;
+  }
+  :root[data-theme="steampunk"] body::after {
+    inset: auto -3rem -4rem auto;
+    filter: blur(38px);
+    --steam-peak: .29;
+    --steam-drift: -2.5rem;
+    animation-duration: 15s;
+    animation-delay: -9s;
+  }
+  :root[data-theme="steampunk"] main::before {
+    inset: auto 0 -5rem;
+    width: clamp(12rem, 34vw, 25rem);
+    margin-inline: auto;
+    filter: blur(44px);
+    --steam-peak: .22;
+    --steam-drift: 2rem;
+    animation-duration: 20s;
+    animation-delay: -13s;
+  }
+  @keyframes vault-steam-rise {
+    0% { opacity: 0; transform: translateY(3rem) scale(.78); }
+    33% { opacity: var(--steam-peak); }
+    100% { opacity: 0; transform: translate(var(--steam-drift), -30vh) scale(1.32); }
+  }
+  :root[data-theme="steampunk"] main::after {
+    content: "";
+    position: fixed;
+    inset: -3rem -2.5rem auto auto;
+    z-index: -1;
+    width: clamp(8rem, 14vw, 13rem);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: .26;
+    background:
+      radial-gradient(circle closest-side, #609486 0 9%, #161a1c 10% 20%,
+        #88a5a0 21% 24%, #161a1c 25% 57%, #be8555 58% 63%,
+        #57463b 64% 79%, #bf744c 80% 84%, transparent 85%),
+      repeating-conic-gradient(from -6deg, #bf744c 0 12deg, transparent 12deg 30deg);
+    animation: vault-steampunk-gear 100s linear infinite;
+  }
+  @keyframes vault-steampunk-gear { to { transform: rotate(1turn); } }
+
+  :root[data-theme="steampunk"] .panel-header {
+    border-bottom: 3px solid var(--copper);
+    box-shadow: 0 1px 0 #ffd18570, 0 4px 0 #0a0b0d, inset 0 -2px 0 #0a0b0d;
+  }
+  :root[data-theme="steampunk"] :is(h1, h2, h3, .row-heading strong, .callout-heading, .sovereign-warning strong, .ttl-form label, .theme-switcher-label, .theme-select, .button, button, .queue-link) {
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: .035em;
+    text-transform: uppercase;
+  }
+  :root[data-theme="steampunk"] .queue-link code { text-transform: none; }
+  :root[data-theme="steampunk"] :is(.reference, .countdown, .pending-badge, .filter-count, .module-badge, .stepper button, .stepper input, .catalog-capability) {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  :root[data-theme="steampunk"] .card {
+    position: relative;
+    border-width: 2px;
+    background-image:
+      linear-gradient(180deg, #b2bcc312, transparent 3.5rem),
+      repeating-linear-gradient(0deg, #e0e8ea04 0 1px, transparent 1px 5px);
+    padding-inline: clamp(1.05rem, 1.5vw, 1.25rem);
+    box-shadow: inset 0 0 0 1px #0d1011, inset 0 2px 0 #d5dfdf24, var(--shadow-card);
+  }
+  :root[data-theme="steampunk"] .card::before {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    pointer-events: none;
+    --rivet: radial-gradient(circle closest-side at 50% 50%,
+      #d1a374 0 24%, #946541 40%, #64442f 61%, #1c1512 76%, #ad7251 91%, transparent 100%);
+    background: var(--rivet) top left, var(--rivet) top right,
+      var(--rivet) bottom left, var(--rivet) bottom right;
+    background-size: 10px 10px;
+    background-repeat: no-repeat;
+  }
+  :root[data-theme="steampunk"] :is(.badge, .module-badge, .pending-badge, .catalog-state, .filter-count) {
+    box-shadow: var(--inner-highlight), inset 0 -1px 0 #0c0806a6;
+    text-shadow: 0 1px #100b08;
+  }
+  :root[data-theme="steampunk"] :is(.button, button, .queue-link) {
+    background: linear-gradient(var(--metal-top, #3d4244), var(--metal-base, #22272a));
+    border: 2px solid var(--metal-edge, var(--border-strong));
+    color: var(--metal-ink, var(--text-primary));
+    box-shadow: inset 0 2px 0 #fff2d850, inset 0 -2px 0 #07090b66, 0 3px 0 #090a0b;
+  }
+  :root[data-theme="steampunk"] :is(.primary, .filters button[aria-pressed="true"]) {
+    --metal-top: #33534c;
+    --metal-base: #1a302e;
+    --metal-edge: var(--success);
+    --metal-ink: var(--success-ink);
+  }
+  :root[data-theme="steampunk"] .approve {
+    --metal-top: var(--brass-light);
+    --metal-base: #d78745;
+    --metal-edge: var(--accent);
+    --metal-ink: var(--accent-ink);
+  }
+  :root[data-theme="steampunk"] :is(.revoke, .actions form[action$="reject"] button) {
+    --metal-top: #713b31;
+    --metal-base: #461f1b;
+    --metal-edge: var(--copper);
+    --metal-ink: var(--danger-ink);
+  }
+  :root[data-theme="steampunk"] :is(.button, button, .queue-link):not(:disabled):hover {
+    background: linear-gradient(var(--metal-top, #43494b), var(--metal-base, #282e31));
+    border-color: var(--accent-hover);
+    color: var(--metal-ink, var(--text-primary));
+    box-shadow: inset 0 2px 0 #fff2d880, inset 0 -2px 0 #07090b66, 0 3px 0 #090a0b;
+  }
+  :root[data-theme="steampunk"] :is(.button, button, .queue-link):not(:disabled):active {
+    box-shadow: inset 0 1px 3px #100b0899, 0 1px 0 #100b08;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-theme="steampunk"] :is(.button, button, .queue-link):not(:disabled):active {
+      transform: translateY(1px);
+    }
+  }
+  :root[data-theme="steampunk"] .stepper input {
+    box-shadow: inset 0 2px 3px #100b08;
+  }
+  :root[data-theme="steampunk"] .filters button[aria-pressed="true"] {
+    border-color: var(--success);
+    box-shadow: inset 0 0 0 1px #111a19, inset 0 2px 4px #111a1980;
+  }
+  :root[data-theme="steampunk"] progress {
+    height: .72rem;
+    border: 2px solid var(--border-strong);
+    accent-color: var(--accent);
+    background: var(--gauge-ticks), var(--progress-track);
+    box-shadow: inset 0 2px 3px #000d;
+    --gauge-fill: var(--progress-fill);
+  }
+  :root[data-theme="steampunk"] .countdown-soon + progress { --gauge-fill: var(--progress-fill-soon); }
+  :root[data-theme="steampunk"] .countdown-critical + progress { --gauge-fill: var(--progress-fill-critical); }
+  :root[data-theme="steampunk"] progress::-webkit-progress-bar {
+    background: var(--gauge-ticks), var(--progress-track);
+    box-shadow: inset 0 2px 3px #000c;
+  }
+  :root[data-theme="steampunk"] progress::-webkit-progress-value {
+    background: var(--gauge-ticks), var(--gauge-gloss), var(--gauge-fill);
+  }
+  :root[data-theme="steampunk"] progress::-moz-progress-bar {
+    background: var(--gauge-ticks), var(--gauge-gloss), var(--gauge-fill);
+  }
+  :root[data-theme="steampunk"] .vault-toast { border-inline-start: 3px solid var(--success); }
+  :root[data-theme="steampunk"] .vault-toast.is-error { border-inline-start-color: var(--danger); }
+
+  :root[data-theme="solarpunk"] {
+    color-scheme: dark;
+    --font-display: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+    --font-body: "Segoe UI", system-ui, sans-serif;
+    --font-mono: "Cascadia Mono", Consolas, monospace;
+
+    --bg-page: #071713;
+    --bg-page-end: #122e25;
+    --bg-radial: radial-gradient(ellipse 52rem 28rem at 88% 0%, rgba(232, 184, 75, .14), transparent 80%);
+    --solar-glass: linear-gradient(152deg, rgba(20, 52, 42, .78), rgba(10, 28, 23, .88));
+    --solar-rim: rgba(224, 180, 76, .42);
+    --solar-specular: inset 0 1px 0 rgba(255, 238, 178, .35);
+    --solar-control: linear-gradient(155deg, rgba(255, 222, 143, .13), rgba(255, 222, 143, .02) 65%);
+    --bg-surface: #162e26;
+    --bg-surface-elevated: #1c382e;
+    --bg-inset: #10231d;
+    --bg-hover: #28463a;
+    --bg-chip: #203a30;
+
+    --border-subtle: #2c5949;
+    --border-default: rgba(198, 162, 74, .32);
+    --border-strong: #907840;
+    --border-inbox: #927845;
+    --shadow-card: inset 0 0 18px rgba(108, 190, 146, .07), 0 12px 28px rgba(3, 14, 10, .46);
+    --shadow-toast: 0 12px 30px rgba(4, 13, 9, .48);
+    --inner-highlight: inset 0 0 0 1px #2c5949, inset 0 1px 6px rgba(3, 14, 10, .24);
+    --focus-ring: #e0b34a;
+
+    --text-primary: #edf3ea;
+    --text-secondary: #c7d8ce;
+    --text-muted: #a4bcae;
+    --accent: #e0b34a;
+    --accent-hover: #f8d67e;
+    --accent-soft: #3d3521;
+    --accent-border: #aa8845;
+    --success: #34c78a;
+    --success-ink: #a4ebc6;
+    --success-soft: #17392c;
+    --success-border: #458469;
+    --warning: #e39a32;
+    --warning-ink: #ffdaa2;
+    --warning-soft: #3c2d1b;
+    --warning-border: #98673b;
+    --danger: #c95140;
+    --danger-ink: #ffbfb2;
+    --danger-soft: #3a2421;
+    --danger-border: #a35d50;
+
+    --module-app-bg: #1c3739;
+    --module-app-ink: #b3e4df;
+    --module-app-border: #4a7f7d;
+    --module-bank-bg: var(--success-soft);
+    --module-bank-ink: var(--success-ink);
+    --module-bank-border: var(--success-border);
+    --module-work-bg: #333726;
+    --module-work-ink: #dce6b7;
+    --module-work-border: #777f4d;
+    --risk-default: var(--accent);
+    --risk-app: #66baa9;
+    --risk-billing: var(--warning);
+    --risk-override: var(--danger);
+    --risk-bank-session: var(--success);
+    --risk-bank-payment: #d78144;
+    --risk-bank-balance: var(--danger);
+    --risk-work-session: #9db36f;
+
+    --callout-info-bg: var(--module-app-bg);
+    --callout-info-border: var(--module-app-border);
+    --callout-info-ink: var(--module-app-ink);
+    --callout-warn-bg: var(--warning-soft);
+    --callout-warn-border: var(--warning-border);
+    --callout-warn-ink: var(--warning-ink);
+    --callout-danger-bg: var(--danger-soft);
+    --callout-danger-border: var(--danger-border);
+    --callout-danger-ink: var(--danger-ink);
+    --callout-teal-bg: var(--module-bank-bg);
+    --callout-teal-border: var(--module-bank-border);
+    --callout-teal-ink: var(--module-bank-ink);
+    --callout-orange-bg: #422d21;
+    --callout-orange-border: #a26b48;
+    --callout-orange-ink: #ffd3ae;
+    --callout-violet-bg: var(--module-work-bg);
+    --callout-violet-border: var(--module-work-border);
+    --callout-violet-ink: var(--module-work-ink);
+
+    --radius-panel: 14px;
+    --progress-track: #0a1914;
+    --progress-fill: linear-gradient(90deg, #219769, #42d9bc 52%, #f1c35e);
+    --progress-fill-soon: linear-gradient(90deg, #b27029, var(--warning), #f1bf58);
+    --progress-fill-critical: linear-gradient(90deg, #a53e32, var(--danger), #e98569);
+    --toast-bg: var(--bg-surface);
+    --toast-border: var(--border-strong);
+    --toast-ink: var(--text-primary);
+    --toast-dot-ok: var(--success);
+    --toast-dot-error: var(--danger);
+    --scrollbar-thumb: #627c64;
+    --scrollbar-track: var(--bg-inset);
+    --highlight-flash: #485638;
+  }
+  :root[data-theme="solarpunk"] body {
+    isolation: isolate;
+    background: var(--bg-radial), linear-gradient(152deg, var(--bg-page), #0d2922 54%, var(--bg-page-end));
+  }
+  :root[data-theme="solarpunk"] .solar-atmosphere[hidden] {
+    display: block !important;
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  :root[data-theme="solarpunk"] .solar-atmosphere svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  :root[data-theme="solarpunk"] .solar-atmosphere::before {
+    content: '';
+    position: absolute;
+    inset: -8%;
+    background:
+      linear-gradient(123deg, transparent 8%, #ffe9a5 14%, transparent 23%),
+      linear-gradient(119deg, transparent 19%, #ffdf87 24%, transparent 29%),
+      linear-gradient(55deg, transparent 57%, #ffdf98 66%, transparent 74%);
+    filter: blur(18px);
+    opacity: .14;
+  }
+  :root[data-theme="solarpunk"] .solar-atmosphere::after,
+  :root[data-theme="solarpunk"] .solar-motes {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(circle at 12% 74%, #ffe3a2 0 1px, transparent 2.6px),
+      radial-gradient(circle at 44% 16%, #8fe2b9 0 1px, transparent 2.4px),
+      radial-gradient(circle at 76% 57%, #f4c86e 0 1.3px, transparent 3px),
+      radial-gradient(circle at 93% 30%, #c1f0bd 0 .8px, transparent 2px);
+    background-size: 230px 270px;
+    opacity: .25;
+  }
+  :root[data-theme="solarpunk"] .solar-motes {
+    background-position: 54px 90px;
+    background-size: 310px 220px;
+    opacity: .18;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-theme="solarpunk"] .solar-atmosphere::before {
+      animation: vault-solar-sunbeams 20s ease-in-out infinite alternate;
+      will-change: transform, opacity;
+    }
+    :root[data-theme="solarpunk"] .solar-atmosphere::after {
+      animation: vault-solar-motes 24s linear infinite;
+    }
+    :root[data-theme="solarpunk"] .solar-motes {
+      animation: vault-solar-motes 35s linear -12s infinite;
+    }
+  }
+  @keyframes vault-solar-sunbeams {
+    from { opacity: .12; transform: translateX(-2%); }
+    to { opacity: .20; transform: translateX(2%); }
+  }
+  @keyframes vault-solar-motes {
+    from { opacity: 0; transform: translate(0, 12vh); }
+    16%, 80% { opacity: .32; }
+    to { opacity: 0; transform: translate(3vw, -22vh); }
+  }
+  :root[data-theme="solarpunk"] :is(h1, h2, h3, .row-heading strong) {
+    font-family: var(--font-display);
+    letter-spacing: .01em;
+  }
+  :root[data-theme="solarpunk"] .panel-header h1 { color: #ffedbd; }
+  @supports (background-clip: text) {
+    :root[data-theme="solarpunk"] .panel-header h1 {
+      background: linear-gradient(170deg, #fff5d9 20%, #f4ce78 82%);
+      background-clip: text;
+      color: transparent;
+    }
+  }
+  :root[data-theme="solarpunk"] :is(.card, .panel-header) {
+    position: relative;
+    background: var(--solar-glass);
+    border: 1px solid var(--solar-rim);
+    box-shadow: var(--solar-specular), var(--shadow-card);
+  }
+  :root[data-theme="solarpunk"] :is(.overview > .card, .panel-header) {
+    backdrop-filter: blur(12px);
+  }
+  :root[data-theme="solarpunk"] .panel-header {
+    padding: clamp(.75rem, 1.4vw, 1.1rem);
+    border-radius: var(--radius-panel);
+  }
+  :root[data-theme="solarpunk"] :is(.inbox, .sessions, .panel-header)::before,
+  :root[data-theme="solarpunk"] :is(.inbox, .sessions, .panel-header)::after {
+    content: '';
+    position: absolute;
+    inset: 3px 3px auto auto;
+    width: 72px;
+    height: 38px;
+    /* A curling stem with two leaves, cut from the gold gradient. */
+    clip-path: path("M 0 12 C 19 0 40 2 53 13 C 66 24 58 34 50 30 C 43 27 47 19 53 22 C 49 21 46 26 51 28 C 57 31 64 24 52 14 C 39 4 20 2 0 13 Z M 23 6 Q 38 1 47 7 Q 35 11 23 6 Z M 40 9 Q 43 21 54 22 Q 51 12 40 9 Z M 36 1 H 57 Q 71 1 71 15 V 33 H 70 V 15 Q 70 2 57 2 H 36 Z");
+    background: linear-gradient(120deg, #588f69, #f4cd76 78%);
+    opacity: .52;
+    pointer-events: none;
+  }
+  :root[data-theme="solarpunk"] :is(.inbox, .sessions, .panel-header)::after {
+    inset: auto auto 3px 3px;
+    transform: rotate(180deg);
+    opacity: .36;
+  }
+  :root[data-theme="solarpunk"] .catalog-item {
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+  }
+  :root[data-theme="solarpunk"] .catalog-item:hover {
+    border-color: var(--accent-border);
+    box-shadow: var(--solar-specular), var(--shadow-card), 0 0 18px rgba(170, 199, 107, .18);
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    :root[data-theme="solarpunk"] .catalog-item:hover { transform: translateY(-2px); }
+  }
+  :root[data-theme="solarpunk"] :is(.callout, .sovereign-warning, .vault-toast) { border-inline-start-width: 3px; }
+  :root[data-theme="solarpunk"] .vault-toast { border-inline-start-color: var(--success); }
+  :root[data-theme="solarpunk"] .vault-toast.is-error { border-inline-start-color: var(--danger); }
+  :root[data-theme="solarpunk"] .reference code {
+    color: #ffebba;
+    font-weight: 650;
+    letter-spacing: .045em;
+  }
+  :root[data-theme="solarpunk"] .pairing img {
+    /* The filter recolors the issued PNG, including its antialiased glyphs. */
+    filter: url(#vault-solar-pairing-ink) drop-shadow(0 2px 4px rgba(2, 11, 7, .65));
+    background: #edf3fa;
+    border-color: #6482b0;
+    padding: 2px;
+    border-radius: var(--radius-control);
+    box-shadow: inset 0 0 0 1px #c3c8d3;
+  }
+  :root[data-theme="solarpunk"] :is(.panel-header .button, .theme-switcher, .theme-select, .filters button) {
+    background-image: var(--solar-control);
+    border-color: var(--solar-rim);
+    box-shadow: var(--solar-specular), 0 2px 5px rgba(4, 15, 10, .38);
+  }
+  :root[data-theme="solarpunk"] .theme-select option { background: var(--bg-surface); color: var(--text-primary); }
+  :root[data-theme="solarpunk"] .filters button[aria-pressed="false"] {
+    background-color: var(--filter-bg, var(--bg-surface));
+    color: var(--filter-ink, var(--text-primary));
+  }
+  :root[data-theme="solarpunk"] :is(.panel-header .button, .theme-switcher, .theme-select, .filters button):hover {
+    background-image: linear-gradient(155deg, rgba(255, 222, 143, .22), transparent 75%);
+    border-color: var(--accent-border);
+  }
+  :root[data-theme="solarpunk"] .filters button[aria-pressed="true"] {
+    background: linear-gradient(160deg, #ffe6a3, #dba743);
+    border-color: #f4cd76;
+    color: #261b0c;
+  }
+  :root[data-theme="solarpunk"] [data-vault-filter="app"] {
+    --filter-bg: var(--module-app-bg);
+    --filter-ink: var(--module-app-ink);
+  }
+  :root[data-theme="solarpunk"] [data-vault-filter="bank"] {
+    --filter-bg: var(--module-bank-bg);
+    --filter-ink: var(--module-bank-ink);
+  }
+  :root[data-theme="solarpunk"] [data-vault-filter="work"] {
+    --filter-bg: var(--module-work-bg);
+    --filter-ink: var(--module-work-ink);
+  }
+  :root[data-theme="solarpunk"] .filter-count {
+    font-family: var(--font-mono);
+    background: var(--bg-inset);
+    color: var(--text-secondary);
+  }
+  :root[data-theme="solarpunk"] .filters button[aria-pressed="true"] .filter-count {
+    border-color: var(--accent-border);
+    color: var(--accent-hover);
+  }
+  :root[data-theme="solarpunk"] :is(.button, button, .queue-link):where(:not(.panel-header *, .filters *)) {
+    box-shadow: var(--inner-highlight), 0 2px 4px rgba(3, 12, 8, .42);
+  }
+  :root[data-theme="solarpunk"] .approve {
+    --action-top: #61dba7;
+    --action-bottom: #26966b;
+    --action-edge: #76dfae;
+    --action-hover: #8ae8b8;
+    --action-ink: #071e15;
+    --action-glow: rgba(133, 224, 161, .28);
+  }
+  :root[data-theme="solarpunk"] :is(.revoke, .actions :where(form[action$="reject"] button)) {
+    --action-top: #a74838;
+    --action-bottom: #6d232e;
+    --action-edge: #cf7b62;
+    --action-hover: #b64b3a;
+    --action-ink: #fff9ef;
+    --action-glow: rgba(222, 109, 82, .26);
+  }
+  :root[data-theme="solarpunk"] :is(.approve, .revoke, .actions :where(form[action$="reject"] button)),
+  :root[data-theme="solarpunk"] :is(.approve, .revoke, .actions :where(form[action$="reject"] button)):not(:disabled):hover {
+    background: linear-gradient(180deg, var(--action-top), var(--action-bottom));
+    border-color: var(--action-edge);
+    color: var(--action-ink);
+    font-weight: 700;
+    box-shadow: var(--solar-specular), inset 0 -1px 0 rgba(0, 0, 0, .24), 0 2px 4px rgba(3, 12, 8, .5);
+  }
+  :root[data-theme="solarpunk"] :is(.approve, .revoke, .actions :where(form[action$="reject"] button)):not(:disabled):hover {
+    --action-top: var(--action-hover);
+    box-shadow: var(--solar-specular), 0 0 12px var(--action-glow);
+  }
+  :root[data-theme="solarpunk"] progress {
+    --solar-charge: var(--progress-fill);
+    --solar-charge-tip: #ffe4a0;
+    height: .48rem;
+    accent-color: var(--success);
+    box-shadow: inset 0 0 0 1px #2c5949, inset 0 2px 4px rgba(0, 0, 0, .5);
+  }
+  :root[data-theme="solarpunk"] progress::-webkit-progress-bar {
+    box-shadow: inset 0 0 0 1px #2c5949, inset 0 2px 4px rgba(0, 0, 0, .5);
+  }
+  :root[data-theme="solarpunk"] .countdown-soon + progress {
+    --solar-charge: var(--progress-fill-soon);
+    --solar-charge-tip: #ffd688;
+    accent-color: var(--warning);
+  }
+  :root[data-theme="solarpunk"] .countdown-critical + progress {
+    --solar-charge: var(--progress-fill-critical);
+    --solar-charge-tip: #ffb794;
+    accent-color: var(--danger);
+  }
+  :root[data-theme="solarpunk"] .timer .countdown + progress {
+    --solar-meter-background:
+      linear-gradient(112deg, transparent 45%, rgba(255, 250, 214, .55) 50%, transparent 55%)
+        var(--vault-solar-sheen, 100%) center / 250% 100% no-repeat,
+      var(--solar-charge);
+    --solar-meter-glow: inset -3px 0 5px var(--solar-charge-tip);
+  }
+  :root[data-theme="solarpunk"] .timer .countdown + progress::-webkit-progress-value {
+    background: var(--solar-meter-background);
+    box-shadow: var(--solar-meter-glow);
+  }
+  :root[data-theme="solarpunk"] .timer .countdown + progress::-moz-progress-bar {
+    background: var(--solar-meter-background);
+    box-shadow: var(--solar-meter-glow);
+  }
+  @property --vault-solar-sheen {
+    syntax: "<percentage>";
+    inherits: true;
+    initial-value: 100%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :root[data-theme="solarpunk"] .timer progress { animation: vault-solar-charge 3.5s ease-in-out infinite; }
+  }
+  @keyframes vault-solar-charge {
+    0%, 22% { --vault-solar-sheen: 100%; }
+    80%, 100% { --vault-solar-sheen: 0%; }
+  }
+
   @media (max-width: 55rem) {
     .overview { grid-template-columns: minmax(0, 1fr); }
     .elevations { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 36rem) {
     .elevations { grid-template-columns: minmax(0, 1fr); }
-    .panel-header { margin-bottom: .55rem; }
-    .button, button, .stepper input, .queue-link { min-height: 2.65rem; }
+    .panel-header { margin-bottom: .65rem; }
+    .button, button, .stepper input, .queue-link, .theme-switcher { min-height: 2.6rem; }
     .inbox .row-heading strong { flex: 1 1 70%; }
     .inbox .row-heading .reference { margin-inline-start: 0; }
-    .inbox .entry { gap: .35rem; padding: .5rem; }
-    .inbox .callout { line-height: 1.35; }
+    .inbox .entry { gap: .38rem; padding: .58rem; }
+    .inbox .callout { line-height: 1.4; }
   }
   @media (prefers-reduced-motion: reduce) {
+    :root[data-theme="cyberpunk"] { --transition-fast: 0ms; }
+    :root[data-theme="steampunk"] { --transition-fast: 0ms; }
+    :root[data-theme="steampunk"] body::before,
+    :root[data-theme="steampunk"] body::after,
+    :root[data-theme="steampunk"] main::before { display: none; }
+    :root[data-theme="steampunk"] main::after { animation: none; }
     *, *::before, *::after { animation: none !important; transition: none !important; }
   }
 """
@@ -1768,18 +3519,54 @@ _VAULT_PANEL_SCRIPT = """
     updateStepper();
   }
 
+  function setupTheme() {
+    const select = byId('vault-theme-select');
+    if (!select) return;
+    const THEME_KEY = 'control_access_theme';
+    const VALID_THEMES = ['modern', 'old', 'cyberpunk', 'steampunk', 'solarpunk'];
+    let transitionTimer;
+    const apply = (value, animate = false) => {
+      const next = value === 'fantasy' ? 'solarpunk' : (VALID_THEMES.includes(value) ? value : 'modern');
+      const changed = document.documentElement.dataset.theme !== next;
+      if (animate && changed && !reducedMotion.matches) {
+        clearTimeout(transitionTimer);
+        document.documentElement.classList.add('theme-transitioning');
+        transitionTimer = setTimeout(() => {
+          document.documentElement.classList.remove('theme-transitioning');
+        }, 220);
+      }
+      document.documentElement.dataset.theme = next;
+      if (select.value !== next) select.value = next;
+      return next;
+    };
+    apply(document.documentElement.dataset.theme, false);
+    select.addEventListener('change', () => {
+      const next = apply(select.value, true);
+      try { localStorage.setItem(THEME_KEY, next); } catch {}
+    });
+    window.addEventListener('storage', event => {
+      if (event.key === THEME_KEY) apply(event.newValue, true);
+    });
+  }
+
+  setupTheme();
   setupTtl();
   updateTimers();
   setInterval(updateTimers, 250);
 })();
 """
 _VAULT_SCRIPT_HASH = b64encode(sha256(_VAULT_PANEL_SCRIPT.encode()).digest()).decode("ascii")
-_VAULT_PANEL_CSP = _HEADERS["Content-Security-Policy"] + f"; script-src 'sha256-{_VAULT_SCRIPT_HASH}'; connect-src 'self'"
+_VAULT_THEME_INIT_HASH = b64encode(sha256(_VAULT_THEME_INIT_SCRIPT.encode()).digest()).decode("ascii")
+_VAULT_PANEL_CSP = (
+    _HEADERS["Content-Security-Policy"]
+    + f"; script-src 'sha256-{_VAULT_SCRIPT_HASH}' 'sha256-{_VAULT_THEME_INIT_HASH}'; connect-src 'self'"
+)
 
 _VAULT_ICONS = {
     "check": '<path d="m4 12 5 5L20 6"/>',
     "stop": '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx=".5"/>',
     "warning": '<path d="M12 3 2 21h20L12 3Zm0 6v5m0 3h.01"/>',
+    "palette": '<path d="M12 3a9 9 0 1 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.2 0-1.1.9-2 2-2h2.4a3.6 3.6 0 0 0 3.6-3.6C21 6.4 17 3 12 3Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="14.5" cy="7.5" r="1"/>',
 }
 
 _SUMMARY_LABELS = {
@@ -1902,14 +3689,14 @@ class BrowserAccessMiddleware:
         return await self.app(scope, receive, send)
 
 
-async def _form(request, *, max_fields=3, app_overrides=False):
+async def _form(request, *, max_fields=3, app_overrides=False, max_bytes=1024):
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         return {}
     raw = bytearray()
-    max_bytes = 3072 if app_overrides else 1024
+    effective_max_bytes = 3072 if app_overrides else max_bytes
     try:
         async for chunk in request.stream():
-            if len(raw) + len(chunk) > max_bytes:
+            if len(raw) + len(chunk) > effective_max_bytes:
                 return {}
             raw.extend(chunk)
         pairs = parse_qsl(raw.decode("ascii"), keep_blank_values=True, strict_parsing=True,
@@ -1921,7 +3708,7 @@ async def _form(request, *, max_fields=3, app_overrides=False):
         return {}
     if app_overrides and form.get("capability") in (*APP_OVERRIDE_CAPABILITIES, BANK_BALANCE_ADJUST, WORK_COIN_ADJUST):
         return form
-    return form if len(raw) <= 1024 and len(pairs) <= max_fields else {}
+    return form if len(raw) <= effective_max_bytes and len(pairs) <= max_fields else {}
 
 
 def _nonce(key, browser, purpose):
@@ -2317,13 +4104,67 @@ _DASHBOARD_STYLE = """
   }
   #action-confirm::backdrop { background: #0a1528a6; }
   #action-confirm form { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }
+  .cb-panel { display: grid; gap: .95rem; margin-top: 1rem; }
+  .cb-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem .8rem; }
+  .cb-header-badges { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+  .cb-subtext { margin: .2rem 0 0; font-size: .84rem; color: var(--muted); }
+  .cb-badge {
+    display: inline-flex; align-items: center; padding: .18rem .55rem; border-radius: 1rem;
+    font-size: .75rem; font-weight: 700; border: 1px solid var(--line); white-space: nowrap;
+  }
+  .cb-badge-ok { background: #def5e9; color: #135237; border-color: #96d2b2; }
+  .cb-badge-err { background: #fee2e2; color: #991b1b; border-color: #fca5a5; }
+  .cb-badge-warn { background: #fef3c7; color: #92400e; border-color: #fcd34d; }
+  .cb-badge-muted { background: #edf2f7; color: #334155; border-color: #cbd5e1; }
+  .cb-books-grid, .cb-valuation-grid, .cb-forms-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem;
+  }
+  .cb-book-card, .cb-form-card {
+    padding: .85rem .95rem; border-radius: .65rem; border: 1px solid var(--line);
+    background: var(--card, #fff); display: grid; gap: .55rem; min-width: 0;
+  }
+  .cb-book-card h4, .cb-form-card h4 { margin: 0; font-size: .95rem; }
+  .cb-book-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; }
+  .cb-kv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .65rem; margin: 0; }
+  .cb-kv div { min-width: 0; }
+  .cb-kv dt { font-size: .76rem; color: var(--muted); }
+  .cb-kv dd { margin: .1rem 0 0; font-weight: 700; font-size: .9rem; white-space: nowrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .cb-form { display: grid; gap: .5rem; }
+  .cb-form-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .cb-form label { display: grid; gap: .2rem; font-size: .82rem; color: var(--muted); min-width: 0; }
+  .cb-form input, .cb-form select { width: 100%; min-width: 0; }
+  .cb-hint { margin: 0; font-size: .78rem; color: var(--muted); }
+  .cb-warning {
+    margin: 0; padding: .48rem .65rem; border-radius: .48rem; font-size: .8rem; font-weight: 600;
+    background: #fef3c7; border: 1px solid #f59e0b; color: #78350f;
+  }
+  .cb-result {
+    margin: 0; padding: .48rem .7rem; border-radius: .48rem; font-size: .84rem;
+    border: 1px solid var(--line); background: #f8fafc; color: var(--ink); min-height: 1.2rem;
+  }
+  .cb-result:empty { display: none; }
+  .cb-result[data-tone="ok"] { background: #def5e9; border-color: #96d2b2; color: #135237; }
+  .cb-result[data-tone="err"] { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
+  .cb-history-section { display: grid; gap: .4rem; }
+  .cb-history-section h4 { margin: 0; font-size: .92rem; }
+  .cb-table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: .55rem; }
+  .cb-table { width: 100%; border-collapse: collapse; font-size: .79rem; font-variant-numeric: tabular-nums; }
+  .cb-table th, .cb-table td {
+    padding: .42rem .55rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top;
+  }
+  .cb-table thead th { background: #f1f5f9; color: #334155; font-weight: 700; white-space: nowrap; }
+  .cb-table tbody tr:last-child td { border-bottom: 0; }
+  .cb-num { white-space: nowrap; font-weight: 600; }
+  .cb-empty { margin: 0; font-size: .82rem; color: var(--muted); }
   @media (max-width: 66rem) {
     .portal-grid, .freeze-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .work-economy-split { grid-template-columns: minmax(0, 1fr); }
+    .cb-books-grid, .cb-valuation-grid, .cb-forms-grid { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 44rem) {
     .dashboard-header .dashboard-shell { grid-template-columns: minmax(0, 1fr); }
     .portal-grid, .freeze-grid { grid-template-columns: minmax(0, 1fr); }
+    .cb-kv, .cb-form-row { grid-template-columns: minmax(0, 1fr); }
     .guide-kpi-row, .guide-flow-row { grid-template-columns: minmax(0, 1fr); }
     .guide-matrix { font-size: .72rem; }
     .guide-matrix th, .guide-matrix td { padding: .3rem .2rem; }
@@ -2340,6 +4181,16 @@ _DASHBOARD_STYLE = """
     .impact-warning { background: #3f3112; border-color: #eab308; color: #fef08a; }
     .impact-danger { background: #451a1a; border-color: #ef4444; color: #fecaca; }
     .availability-danger { background: #451a1a; color: #fecaca; }
+    .cb-book-card, .cb-form-card { background: #1a2538; }
+    .cb-badge-ok { background: #214438; color: #c6f6db; border-color: #477b66; }
+    .cb-badge-err { background: #451a1a; color: #fecaca; border-color: #ef4444; }
+    .cb-badge-warn { background: #3f3112; color: #fef08a; border-color: #eab308; }
+    .cb-badge-muted { background: #233047; color: #cbd5e1; border-color: #475569; }
+    .cb-warning { background: #3f3112; border-color: #eab308; color: #fef08a; }
+    .cb-result { background: #152033; color: #edf3fc; }
+    .cb-result[data-tone="ok"] { background: #214438; border-color: #477b66; color: #c6f6db; }
+    .cb-result[data-tone="err"] { background: #451a1a; border-color: #ef4444; color: #fecaca; }
+    .cb-table thead th { background: #152033; color: #cbd5e1; }
   }
 """
 
@@ -3812,6 +5663,465 @@ def _render_work_economy_fields():
     )
 
 
+def _fmt_cb_int(value):
+    return format(int(value), ",").replace(",", ".")
+
+
+def _fmt_cb_rp(value):
+    return f"Rp\u00a0{_fmt_cb_int(value)}"
+
+
+def _fmt_cb_coin(value):
+    return f"{_fmt_cb_int(value)}\u00a0Coin"
+
+
+def _central_bank():
+    """Lazy import `central_bank_service` agar cold import `main.py` bebas impor Gradio."""
+    import central_bank_service
+    return central_bank_service
+
+
+def _collect_central_bank_snapshot(data_folder=None):
+    """Baca snapshot lengkap Bank Sentral secara baca-saja tanpa membuat file/lock baru."""
+    cb_mod = _central_bank()
+    folder = data_folder or resolve_data_folder()
+    try:
+        status = cb_mod.get_central_bank_status(data_folder=folder)
+        loan_history = []
+        fx_history = []
+        audit_log = []
+        if status.get("initialized"):
+            cb_file = os.path.join(folder, cb_mod.CENTRAL_BANK_FILENAME)
+            with open(cb_file, "r", encoding="utf-8") as fh:
+                raw = json.load(fh, parse_constant=cb_mod._reject_json_constant)
+            if not isinstance(raw, dict):
+                raise cb_mod.CentralBankStorageError("Root central_bank.json tidak valid.")
+            for key, target in (
+                ("loan_history", loan_history),
+                ("fx_history", fx_history),
+                ("audit_log", audit_log),
+            ):
+                entries = raw.get(key)
+                if isinstance(entries, list):
+                    target.extend(reversed(entries[-50:]))
+        rb = status["rupiah_book"]
+        cb = status["coin_book"]
+        snapshot = dict(status)
+        snapshot["net_circulating_rp"] = (
+            rb["total_issued_rp"] - rb["total_principal_repaid_rp"] - rb["total_interest_burned_rp"]
+        )
+        snapshot["net_circulating_coin"] = (
+            cb["total_issued_coin"] - cb["total_principal_repaid_coin"] - cb["total_interest_burned_coin"]
+        )
+        snapshot["loan_history"] = loan_history
+        snapshot["fx_history"] = fx_history
+        snapshot["audit_log"] = audit_log
+        return snapshot
+    except (
+        cb_mod.CentralBankStorageError,
+        cb_mod.CentralBankInvariantError,
+        OSError,
+        ValueError,
+        TypeError,
+    ) as exc:
+        _LOGGER.error("Gagal membaca snapshot Bank Sentral (%s)", type(exc).__name__)
+        return None
+
+
+def _cb_delta_badge(label, delta):
+    ok = delta == 0
+    cls = "cb-badge-ok" if ok else "cb-badge-err"
+    text = f"{label}: Δ = {_fmt_cb_int(delta)}"
+    return f'<span class="cb-badge {cls}">{escape(text, quote=True)}</span>'
+
+
+def _render_central_bank_panel(snapshot, *, csrf_tokens, global_frozen, bank_freeze_state, work_frozen):
+    if snapshot is None:
+        return (
+            '<article class="portal-card cb-panel" id="central-bank-panel">'
+            '<h3>Bank Sentral (Khusus Sovereign)</h3>'
+            '<p class="source-note">Tidak tersedia.</p></article>'
+        )
+
+    cb_mod = _central_bank()
+    cfg = snapshot["config"]
+    rb = snapshot["rupiah_book"]
+    cb = snapshot["coin_book"]
+    eq = snapshot["equivalent_rp"]
+    inv = snapshot["invariants"]
+    fx_rate = snapshot["celeste_fx_rate_rp"]
+    max_pct = cfg["fx_max_change_pct_per_update"]
+    initialized = bool(snapshot.get("initialized"))
+    inv_ok = bool(snapshot.get("invariant_ok"))
+    pending_count = int(snapshot.get("pending_count", 0))
+    pending_ids = snapshot.get("pending_tx_ids") or []
+    current_ym_wib = datetime.now(_WIB).strftime("%Y-%m")
+
+    init_badge = (
+        '<span class="cb-badge cb-badge-ok">Aktif</span>'
+        if initialized
+        else '<span class="cb-badge cb-badge-muted">Belum diinisialisasi (baca-saja)</span>'
+    )
+    inv_badge = (
+        '<span class="cb-badge cb-badge-ok">Invarian Δ = 0</span>'
+        if inv_ok
+        else '<span class="cb-badge cb-badge-err">Invarian Perlu Pemeriksaan</span>'
+    )
+    pending_badge = (
+        f'<span class="cb-badge cb-badge-warn">Pending: {_fmt_cb_int(pending_count)}</span>'
+        if pending_count > 0
+        else '<span class="cb-badge cb-badge-ok">Pending: 0</span>'
+    )
+
+    # Peringatan & disable tombol pinjaman bila ada tunggakan bunga atau Freeze aktif
+    bank_loan_reasons = []
+    if rb["accrued_interest_due_rp"] > 0:
+        bank_loan_reasons.append(
+            f"Masih terdapat tunggakan bunga Rupiah ({_fmt_cb_rp(rb['accrued_interest_due_rp'])})."
+        )
+    if global_frozen:
+        bank_loan_reasons.append("Freeze Global sedang aktif.")
+    elif bank_freeze_state == BANK_FREEZE_STATE_FULL:
+        bank_loan_reasons.append("Freeze /bank mode FULL sedang aktif.")
+    bank_loan_disabled = " disabled" if bank_loan_reasons else ""
+    bank_loan_warn = (
+        f'<p class="cb-warning" role="alert">{escape(" ".join(bank_loan_reasons), quote=True)}</p>'
+        if bank_loan_reasons
+        else ""
+    )
+
+    work_loan_reasons = []
+    if cb["accrued_interest_due_coin"] > 0:
+        work_loan_reasons.append(
+            f"Masih terdapat tunggakan bunga Coin ({_fmt_cb_coin(cb['accrued_interest_due_coin'])})."
+        )
+    if global_frozen:
+        work_loan_reasons.append("Freeze Global sedang aktif.")
+    elif work_frozen:
+        work_loan_reasons.append("Freeze /work sedang aktif.")
+    work_loan_disabled = " disabled" if work_loan_reasons else ""
+    work_loan_warn = (
+        f'<p class="cb-warning" role="alert">{escape(" ".join(work_loan_reasons), quote=True)}</p>'
+        if work_loan_reasons
+        else ""
+    )
+
+    bank_total_due = rb["accrued_interest_due_rp"] + rb["outstanding_principal_rp"]
+    work_total_due = cb["accrued_interest_due_coin"] + cb["outstanding_principal_coin"]
+
+    # Baris tabel riwayat pinjaman & pelunasan
+    loan_rows = []
+    for entry in snapshot.get("loan_history") or []:
+        tgt = str(entry.get("target") or "")
+        kind = str(entry.get("kind") or "")
+        if tgt == "bank":
+            amt_text = _fmt_cb_rp(entry.get("amount_rp", 0))
+            fx_text = "—"
+            eq_text = _fmt_cb_rp(entry.get("equivalent_rp", entry.get("amount_rp", 0)))
+        else:
+            amt_text = _fmt_cb_coin(entry.get("amount_coin", 0))
+            fx_used = entry.get("fx_rate_used")
+            fx_text = _fmt_cb_rp(fx_used) if fx_used is not None else "—"
+            eq_text = _fmt_cb_rp(entry.get("equivalent_rp", 0))
+        loan_rows.append(
+            "<tr>"
+            f"<td>{escape(str(entry.get('executed_at_wib') or '—'), quote=True)}</td>"
+            f"<td><code>{escape(str(entry.get('tx_id') or '—'), quote=True)}</code></td>"
+            f"<td>{escape(kind, quote=True)}</td>"
+            f"<td>{escape(tgt, quote=True)}</td>"
+            f'<td class="cb-num">{escape(amt_text, quote=True)}</td>'
+            f'<td class="cb-num">{escape(fx_text, quote=True)}</td>'
+            f'<td class="cb-num">{escape(eq_text, quote=True)}</td>'
+            f"<td>{escape(str(entry.get('reason') or ''), quote=True)}</td>"
+            f"<td>{escape(str(entry.get('actor') or '—'), quote=True)}</td>"
+            "</tr>"
+        )
+    loan_table_html = (
+        '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
+        '<th>Waktu (WIB)</th><th>TX ID</th><th>Jenis</th><th>Target</th>'
+        '<th>Nominal</th><th>Kurs</th><th>Ekuivalen Rp</th><th>Alasan</th><th>Aktor</th>'
+        f'</tr></thead><tbody>{"".join(loan_rows)}</tbody></table></div>'
+        if loan_rows
+        else '<p class="cb-empty">Belum ada riwayat pinjaman atau pelunasan.</p>'
+    )
+
+    # Baris tabel riwayat bunga bulanan
+    interest_rows = []
+    interest_runs = snapshot.get("interest_runs") or {}
+    for run_key in sorted(interest_runs.keys(), reverse=True):
+        run = interest_runs[run_key]
+        is_work = str(run_key).startswith("work:")
+        fmt_val = _fmt_cb_coin if is_work else _fmt_cb_rp
+        fx_used = run.get("fx_rate_used")
+        eq_rp = run.get("equivalent_rp")
+        fx_text = _fmt_cb_rp(fx_used) if fx_used is not None else "—"
+        eq_text = _fmt_cb_rp(eq_rp) if eq_rp is not None else "—"
+        interest_rows.append(
+            "<tr>"
+            f"<td><code>{escape(str(run_key), quote=True)}</code></td>"
+            f"<td><span class=\"cb-badge cb-badge-muted\">{escape(str(run.get('status') or '—'), quote=True)}</span></td>"
+            f'<td class="cb-num">{escape(fmt_val(run.get("principal_snapshot", 0)), quote=True)}</td>'
+            f'<td class="cb-num">{escape(str(run.get("rate_bps_used", 0)), quote=True)}</td>'
+            f'<td class="cb-num">{escape(fmt_val(run.get("interest_charged", 0)), quote=True)}</td>'
+            f'<td class="cb-num">{escape(fmt_val(run.get("paid_now", 0)), quote=True)}</td>'
+            f'<td class="cb-num">{escape(fmt_val(run.get("added_to_arrears", 0)), quote=True)}</td>'
+            f'<td class="cb-num">{escape(fx_text, quote=True)}</td>'
+            f'<td class="cb-num">{escape(eq_text, quote=True)}</td>'
+            f"<td>{escape(str(run.get('executed_at_wib') or '—'), quote=True)}</td>"
+            f"<td>{escape(str(run.get('actor') or '—'), quote=True)}</td>"
+            "</tr>"
+        )
+    interest_table_html = (
+        '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
+        '<th>Periode / Target</th><th>Status</th><th>Pokok Snapshot</th><th>Bps</th>'
+        '<th>Bunga Dibebankan</th><th>Dibayar</th><th>Tunggakan</th>'
+        '<th>fx_rate_used</th><th>equivalent_rp</th><th>Waktu (WIB)</th><th>Aktor</th>'
+        f'</tr></thead><tbody>{"".join(interest_rows)}</tbody></table></div>'
+        if interest_rows
+        else '<p class="cb-empty">Belum ada eksekusi bunga bulanan.</p>'
+    )
+
+    # Baris tabel riwayat perubahan kurs
+    fx_rows = []
+    for entry in snapshot.get("fx_history") or []:
+        fx_rows.append(
+            "<tr>"
+            f"<td>{escape(str(entry.get('executed_at_wib') or '—'), quote=True)}</td>"
+            f'<td class="cb-num">{escape(_fmt_cb_rp(entry.get("old_rate_rp", 0)), quote=True)} → '
+            f'{escape(_fmt_cb_rp(entry.get("new_rate_rp", 0)), quote=True)}</td>'
+            f"<td>{escape(str(entry.get('reason') or ''), quote=True)}</td>"
+            f"<td>{escape(str(entry.get('actor') or '—'), quote=True)}</td>"
+            "</tr>"
+        )
+    fx_table_html = (
+        '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
+        '<th>Waktu (WIB)</th><th>Perubahan Kurs</th><th>Alasan</th><th>Aktor</th>'
+        f'</tr></thead><tbody>{"".join(fx_rows)}</tbody></table></div>'
+        if fx_rows
+        else '<p class="cb-empty">Belum ada riwayat perubahan kurs.</p>'
+    )
+
+    # Baris tabel log audit Bank Sentral (escape ketat untuk seluruh teks bebas)
+    audit_rows = []
+    for entry in snapshot.get("audit_log") or []:
+        details = entry.get("details") if isinstance(entry.get("details"), dict) else {}
+        detail_parts = []
+        if details.get("reason"):
+            detail_parts.append(f"alasan={details['reason']}")
+        for dkey in ("tx_id", "target", "status", "run_key", "old_rate_rp", "new_rate_rp"):
+            if dkey in details and details[dkey] is not None:
+                detail_parts.append(f"{dkey}={details[dkey]}")
+        detail_text = " · ".join(str(p) for p in detail_parts) or "—"
+        audit_rows.append(
+            "<tr>"
+            f"<td>{escape(str(entry.get('timestamp_wib') or '—'), quote=True)}</td>"
+            f"<td><code>{escape(str(entry.get('event') or '—'), quote=True)}</code></td>"
+            f"<td>{escape(str(entry.get('actor') or '—'), quote=True)}</td>"
+            f"<td>{escape(detail_text, quote=True)}</td>"
+            "</tr>"
+        )
+    audit_table_html = (
+        '<div class="cb-table-wrap"><table class="cb-table"><thead><tr>'
+        '<th>Waktu (WIB)</th><th>Event</th><th>Aktor</th><th>Ringkasan Detail</th>'
+        f'</tr></thead><tbody>{"".join(audit_rows)}</tbody></table></div>'
+        if audit_rows
+        else '<p class="cb-empty">Belum ada log audit Bank Sentral.</p>'
+    )
+
+    pending_ids_html = (
+        f'<p class="cb-hint">ID Pending: {", ".join(escape(str(tid), quote=True) for tid in pending_ids)}</p>'
+        if pending_ids
+        else '<p class="cb-hint">Tidak ada transaksi jurnal dua-fase berstatus PENDING.</p>'
+    )
+
+    fx_csrf = escape(csrf_tokens["fx_rate"], quote=True)
+    rates_csrf = escape(csrf_tokens["interest_rates"], quote=True)
+    loan_csrf = escape(csrf_tokens["loan"], quote=True)
+    repay_csrf = escape(csrf_tokens["repay"], quote=True)
+    run_csrf = escape(csrf_tokens["run_interest"], quote=True)
+    reconcile_csrf = escape(csrf_tokens["reconcile"], quote=True)
+
+    return (
+        '<article class="portal-card cb-panel" id="central-bank-panel">'
+        '<div class="cb-header">'
+        '<div><h3>Bank Sentral (Khusus Sovereign)</h3>'
+        f'<p class="cb-subtext">Periode awal sistem: <code>{escape(str(snapshot["system_launch_ym"]), quote=True)}</code>'
+        f' · Kurs aktif: <strong>{escape(_fmt_cb_rp(fx_rate), quote=True)}/Coin</strong></p></div>'
+        f'<div class="cb-header-badges">{init_badge}{inv_badge}{pending_badge}</div>'
+        '</div>'
+        '<p id="cb-action-result" class="cb-result" role="status" aria-live="polite"></p>'
+
+        # Ringkasan 2 Buku Terpisah
+        '<div class="cb-books-grid">'
+        '<section class="cb-book-card" aria-labelledby="cb-rupiah-book-title">'
+        '<div class="cb-book-head"><h4 id="cb-rupiah-book-title">Buku Rupiah (/bank)</h4>'
+        f'<div class="cb-header-badges">{_cb_delta_badge("Buku Rp", inv["rupiah_book_delta"])}'
+        f'{_cb_delta_badge("Lintas /bank", inv["cross_bank_delta_rp"])}</div></div>'
+        '<dl class="cb-kv">'
+        f'<div><dt>total_issued_rp</dt><dd>{escape(_fmt_cb_rp(rb["total_issued_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>total_principal_repaid_rp</dt><dd>{escape(_fmt_cb_rp(rb["total_principal_repaid_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>total_interest_burned_rp</dt><dd>{escape(_fmt_cb_rp(rb["total_interest_burned_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>net_circulating_rp</dt><dd>{escape(_fmt_cb_rp(snapshot["net_circulating_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>outstanding_principal_rp</dt><dd>{escape(_fmt_cb_rp(rb["outstanding_principal_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>accrued_interest_due_rp</dt><dd>{escape(_fmt_cb_rp(rb["accrued_interest_due_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Saldo treasury /bank</dt><dd>{escape(_fmt_cb_rp(inv["bank_treasury_balance_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Suku Bunga Bulanan</dt><dd>{escape(str(cfg["bank_monthly_interest_bps"]), quote=True)} bps</dd></div>'
+        '</dl></section>'
+
+        '<section class="cb-book-card" aria-labelledby="cb-coin-book-title">'
+        '<div class="cb-book-head"><h4 id="cb-coin-book-title">Buku Celeste Coin (/work)</h4>'
+        f'<div class="cb-header-badges">{_cb_delta_badge("Buku Coin", inv["coin_book_delta"])}'
+        f'{_cb_delta_badge("Lintas /work", inv["cross_work_delta_coin"])}'
+        f'{_cb_delta_badge("Pool", inv["work_pool_invariant_delta"])}</div></div>'
+        '<dl class="cb-kv">'
+        f'<div><dt>total_issued_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_issued_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>total_principal_repaid_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_principal_repaid_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>total_interest_burned_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_interest_burned_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>net_circulating_coin</dt><dd>{escape(_fmt_cb_coin(snapshot["net_circulating_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>outstanding_principal_coin</dt><dd>{escape(_fmt_cb_coin(cb["outstanding_principal_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>accrued_interest_due_coin</dt><dd>{escape(_fmt_cb_coin(cb["accrued_interest_due_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Saldo pool /work</dt><dd>{escape(_fmt_cb_coin(inv["work_pool_balance_coin"]), quote=True)}</dd></div>'
+        f'<div><dt>Suku Bunga Bulanan</dt><dd>{escape(str(cfg["work_monthly_interest_bps"]), quote=True)} bps</dd></div>'
+        '</dl></section>'
+        '</div>'
+
+        # Valuasi Berjalan vs Historis (Terpisah Jelas)
+        '<div class="cb-valuation-grid">'
+        '<section class="cb-book-card">'
+        '<h4>Valuasi Ekuivalen Rupiah Berjalan (<code>equivalent_rp</code>)</h4>'
+        f'<p class="cb-hint">Dihitung memakai kurs aktif {_fmt_cb_rp(eq["fx_rate_rp"])}/Coin (ikut berubah bila kurs diperbarui).</p>'
+        '<dl class="cb-kv">'
+        f'<div><dt>Pokok Coin Berjalan</dt><dd>{escape(_fmt_cb_rp(eq["outstanding_principal_coin_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Tunggakan Bunga Coin</dt><dd>{escape(_fmt_cb_rp(eq["accrued_interest_due_coin_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Kewajiban Coin</dt><dd>{escape(_fmt_cb_rp(eq["total_obligation_coin_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>Total Kewajiban Gabungan</dt><dd>{escape(_fmt_cb_rp(eq["total_combined_obligation_rp"]), quote=True)}</dd></div>'
+        '</dl></section>'
+        '<section class="cb-book-card">'
+        '<h4>Historis Bunga Coin Dibakar (<code>total_interest_burned_equivalent_rp</code>)</h4>'
+        '<p class="cb-hint">Snapshot historis terkunci pada kurs saat setiap bunga Coin dibakar. Tidak berubah saat kurs diubah.</p>'
+        '<dl class="cb-kv">'
+        f'<div><dt>total_interest_burned_equivalent_rp</dt><dd>{escape(_fmt_cb_rp(snapshot["historical_interest_burned_equivalent_rp"]), quote=True)}</dd></div>'
+        f'<div><dt>total_interest_burned_coin</dt><dd>{escape(_fmt_cb_coin(cb["total_interest_burned_coin"]), quote=True)}</dd></div>'
+        '</dl></section>'
+        '</div>'
+
+        # Form Operasi
+        '<div class="cb-forms-grid">'
+        # Form Ubah Kurs
+        '<section class="cb-form-card"><h4>Ubah Kurs <code>celeste_fx_rate_rp</code></h4>'
+        f'<p class="cb-hint">Rentang: [{_fmt_cb_int(cb_mod.MIN_FX_RATE_RP)}, '
+        f'{_fmt_cb_int(cb_mod.MAX_FX_RATE_RP)}] Rp/Coin · Batas langkah: ±{max_pct}% per update.</p>'
+        f'<form id="cb-fx-rate-form" class="cb-form" method="post" action="{CENTRAL_BANK_FX_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{fx_csrf}">'
+        '<div class="cb-form-row">'
+        f'<label>Kurs Baru (Rp/Coin)<input name="new_rate_rp" type="number" min="{cb_mod.MIN_FX_RATE_RP}" '
+        f'max="{cb_mod.MAX_FX_RATE_RP}" step="1" value="{fx_rate}" required></label>'
+        '<label>Alasan (min 3 karakter non-spasi)<input name="reason" type="text" maxlength="300" required></label>'
+        '</div><button class="action-danger" type="submit">Perbarui Kurs</button></form></section>'
+
+        # Form Ubah Suku Bunga Bulanan
+        '<section class="cb-form-card"><h4>Ubah Suku Bunga Bulanan (bps)</h4>'
+        f'<p class="cb-hint">Rentang: {cb_mod.MIN_INTEREST_BPS}..{cb_mod.MAX_INTEREST_BPS} bps (100 bps = 1%/bulan).</p>'
+        f'<form id="cb-interest-rates-form" class="cb-form" method="post" action="{CENTRAL_BANK_RATES_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{rates_csrf}">'
+        '<div class="cb-form-row">'
+        f'<label>bank_monthly_interest_bps<input name="bank_bps" type="number" min="{cb_mod.MIN_INTEREST_BPS}" '
+        f'max="{cb_mod.MAX_INTEREST_BPS}" step="1" value="{cfg["bank_monthly_interest_bps"]}"></label>'
+        f'<label>work_monthly_interest_bps<input name="work_bps" type="number" min="{cb_mod.MIN_INTEREST_BPS}" '
+        f'max="{cb_mod.MAX_INTEREST_BPS}" step="1" value="{cfg["work_monthly_interest_bps"]}"></label>'
+        '</div>'
+        '<label>Alasan (opsional)<input name="reason" type="text" maxlength="300"></label>'
+        '<button type="submit">Perbarui Suku Bunga</button></form></section>'
+
+        # Form Suntik Pinjaman /bank
+        '<section class="cb-form-card"><h4>Suntik Pinjaman Likuiditas /bank (Rp)</h4>'
+        f'<p class="cb-hint">Maks per pinjaman: {_fmt_cb_rp(cfg["bank_max_single_loan_rp"])}.</p>'
+        f'{bank_loan_warn}'
+        f'<form id="cb-loan-bank-form" class="cb-form" method="post" action="{CENTRAL_BANK_LOAN_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{loan_csrf}">'
+        '<input type="hidden" name="target" value="bank">'
+        f'<input type="hidden" name="idempotency_key" value="cb-loan-bank-{uuid4().hex}">'
+        '<div class="cb-form-row">'
+        f'<label>Nominal (Rp)<input name="amount" type="number" min="1" max="{cfg["bank_max_single_loan_rp"]}" step="1" required></label>'
+        '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
+        f'</div><button type="submit"{bank_loan_disabled}>Suntik Pinjaman /bank</button></form></section>'
+
+        # Form Suntik Pinjaman /work
+        '<section class="cb-form-card"><h4>Suntik Pinjaman Likuiditas /work (Coin)</h4>'
+        f'<p class="cb-hint">Maks per pinjaman: {_fmt_cb_coin(cfg["work_max_single_loan_coin"])}.</p>'
+        f'{work_loan_warn}'
+        f'<form id="cb-loan-work-form" class="cb-form" method="post" action="{CENTRAL_BANK_LOAN_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{loan_csrf}">'
+        '<input type="hidden" name="target" value="work">'
+        f'<input type="hidden" name="idempotency_key" value="cb-loan-work-{uuid4().hex}">'
+        '<div class="cb-form-row">'
+        f'<label>Nominal (Coin)<input name="amount" type="number" min="1" max="{cfg["work_max_single_loan_coin"]}" step="1" required></label>'
+        '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
+        f'</div><button type="submit"{work_loan_disabled}>Suntik Pinjaman /work</button></form></section>'
+
+        # Form Pelunasan /bank
+        '<section class="cb-form-card"><h4>Pelunasan Kewajiban /bank (Rp)</h4>'
+        f'<p class="cb-hint">Prioritas: tunggakan bunga → pokok. Total kewajiban: {_fmt_cb_rp(bank_total_due)}.</p>'
+        f'<form id="cb-repay-bank-form" class="cb-form" method="post" action="{CENTRAL_BANK_REPAY_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{repay_csrf}">'
+        '<input type="hidden" name="target" value="bank">'
+        f'<input type="hidden" name="idempotency_key" value="cb-repay-bank-{uuid4().hex}">'
+        '<div class="cb-form-row">'
+        '<label>Nominal (Rp)<input name="amount" type="number" min="1" step="1" required></label>'
+        '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
+        '</div><button type="submit">Lunasi Kewajiban /bank</button></form></section>'
+
+        # Form Pelunasan /work
+        '<section class="cb-form-card"><h4>Pelunasan Kewajiban /work (Coin)</h4>'
+        f'<p class="cb-hint">Prioritas: tunggakan bunga → pokok. Total kewajiban: {_fmt_cb_coin(work_total_due)}.</p>'
+        f'<form id="cb-repay-work-form" class="cb-form" method="post" action="{CENTRAL_BANK_REPAY_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{repay_csrf}">'
+        '<input type="hidden" name="target" value="work">'
+        f'<input type="hidden" name="idempotency_key" value="cb-repay-work-{uuid4().hex}">'
+        '<div class="cb-form-row">'
+        '<label>Nominal (Coin)<input name="amount" type="number" min="1" step="1" required></label>'
+        '<label>Alasan<input name="reason" type="text" maxlength="300" required></label>'
+        '</div><button type="submit">Lunasi Kewajiban /work</button></form></section>'
+
+        # Form Jalankan Bunga Bulanan
+        '<section class="cb-form-card"><h4>Jalankan Bunga Bulanan (WIB)</h4>'
+        '<p class="cb-hint">Status per target: <code>PAID</code>, <code>PARTIAL</code>, '
+        '<code>ALREADY_RUN</code>, <code>ZERO_PRINCIPAL</code>, <code>ZERO_INTEREST</code>, '
+        '<code>BLOCKED_BY_FREEZE</code>.</p>'
+        f'<form id="cb-run-interest-form" class="cb-form" method="post" action="{CENTRAL_BANK_INTEREST_RUN_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{run_csrf}">'
+        '<div class="cb-form-row">'
+        f'<label>Periode (YYYY-MM WIB)<input name="target_period_ym" type="text" pattern="\\d{{4}}-(0[1-9]|1[0-2])" '
+        f'value="{escape(current_ym_wib, quote=True)}" maxlength="7" required></label>'
+        '<label>Target<select name="target">'
+        '<option value="all" selected>Semua (/bank &amp; /work)</option>'
+        '<option value="bank">/bank saja</option>'
+        '<option value="work">/work saja</option>'
+        '</select></label>'
+        '</div><button type="submit">Jalankan Bunga Bulanan</button></form></section>'
+
+        # Form Rekonsiliasi pending_txs
+        '<section class="cb-form-card"><h4>Rekonsiliasi <code>pending_txs</code></h4>'
+        f'<p class="cb-hint">Jumlah pending saat ini: <strong>{_fmt_cb_int(pending_count)}</strong>.</p>'
+        f'{pending_ids_html}'
+        f'<form id="cb-reconcile-form" class="cb-form" method="post" action="{CENTRAL_BANK_RECONCILE_PATH}" data-cb-form>'
+        f'<input type="hidden" name="csrf" value="{reconcile_csrf}">'
+        '<button type="submit">Rekonsiliasi pending_txs</button></form></section>'
+        '</div>'
+
+        # Tabel Riwayat & Audit
+        '<section class="cb-history-section"><h4>Riwayat Pinjaman &amp; Pelunasan</h4>'
+        f'{loan_table_html}</section>'
+        '<section class="cb-history-section"><h4>Riwayat Bunga Bulanan (<code>interest_runs</code>)</h4>'
+        f'{interest_table_html}</section>'
+        '<section class="cb-history-section"><h4>Riwayat Perubahan Kurs (<code>fx_history</code>)</h4>'
+        f'{fx_table_html}</section>'
+        '<section class="cb-history-section"><h4>Log Audit Bank Sentral (<code>audit_log</code>)</h4>'
+        f'{audit_table_html}</section>'
+        '</article>'
+    )
+
+
 def _render_trial_table(rows, csrf):
     if rows is None:
         return '<p class="panel-note">Data tidak tersedia.</p>'
@@ -4301,10 +6611,14 @@ class ControlBrowser:
                     history = collect_work_economy_history()
                     if not (status := self._session_details(request, token)) or status["bundle"] != SOVEREIGN:
                         return None
+                    cb_snapshot = _collect_central_bank_snapshot()
+                    if not (status := self._session_details(request, token)) or status["bundle"] != SOVEREIGN:
+                        return None
                     targets = {
                         "work_admin_sessions": rows,
                         "work_economy": economy,
                         "work_economy_history": history,
+                        "central_bank": cb_snapshot,
                     }
                 if freeze is not None:
                     status["freeze"] = {key: freeze[key] for key in ("frozen", "changed_at")}
@@ -4567,10 +6881,24 @@ class ControlBrowser:
                 history=targets.get("work_economy_history"),
                 snapshot_csrf=_nonce(self.key, token, "work-economy-snapshot"),
             )
+            central_bank_panel = _render_central_bank_panel(
+                targets.get("central_bank"),
+                csrf_tokens={
+                    "fx_rate": _nonce(self.key, token, "cb-fx-rate"),
+                    "interest_rates": _nonce(self.key, token, "cb-interest-rates"),
+                    "loan": _nonce(self.key, token, "cb-loan"),
+                    "repay": _nonce(self.key, token, "cb-repay"),
+                    "run_interest": _nonce(self.key, token, "cb-run-interest"),
+                    "reconcile": _nonce(self.key, token, "cb-reconcile"),
+                },
+                global_frozen=bool(global_status["frozen"]),
+                bank_freeze_state=bank_status["state"],
+                work_frozen=bool(work_status["frozen"]),
+            )
             panels["system"] = _dashboard_panel(
                 "system",
                 f'<div class="freeze-grid">{global_card}{app_card}{bank_card}{work_card}</div>'
-                f'{work_admin_panel}{work_economy_panel}',
+                f'{work_admin_panel}{work_economy_panel}{central_bank_panel}',
             )
         return (
             f'<div id="dashboard-panels">{_dashboard_tabs(panels)}'
@@ -4927,6 +7255,211 @@ class ControlBrowser:
             return self._execution_denied(clear=not after.get("session_active"))
         return JSONResponse({"outcome": "succeeded", "record": record})
 
+    def _authorize_cb_sovereign(self, request, form, purpose):
+        token = _cookie(request, SESSION_COOKIE)
+        if not token:
+            return None, self._execution_denied(clear=True)
+        if not _csrf_valid(self.key, token, purpose, form):
+            return None, self._execution_denied()
+        authorization = self._call(request, "authorize_action", {"token": token, "capability": WORK_ECONOMY_POLICY})
+        if not authorization.get("ok"):
+            return None, self._execution_denied(clear=not authorization.get("session_active"))
+        return (token, authorization.get("vault_epoch")), None
+
+    @staticmethod
+    def _cb_actor_context():
+        return {
+            "bundle": SOVEREIGN,
+            "role": "control_sovereign",
+            "surface": "/control",
+            "actor": "control_sovereign",
+            "authenticated": True,
+        }
+
+    def _run_cb_operation(self, request, token, epoch, operation):
+        cb_mod = _central_bank()
+        recheck = self._call(request, "authorize_action", {"token": token, "capability": WORK_ECONOMY_POLICY})
+        if not recheck.get("ok") or recheck.get("vault_epoch") != epoch:
+            return self._execution_denied(clear=not recheck.get("session_active"))
+        try:
+            result = operation()
+        except cb_mod.CentralBankAuthorizationError:
+            return self._execution_denied(403)
+        except cb_mod.CentralBankValidationError as exc:
+            return JSONResponse({"detail": str(exc)}, 400)
+        except (
+            cb_mod.CentralBankArrearsBlockError,
+            cb_mod.CentralBankInsufficientBalanceError,
+            cb_mod.CentralBankPendingTxError,
+        ) as exc:
+            return JSONResponse({"detail": str(exc)}, 409)
+        except cb_mod.CentralBankFreezeError as exc:
+            return JSONResponse({"detail": str(exc)}, 503)
+        except (
+            cb_mod.CentralBankStorageError,
+            cb_mod.CentralBankInvariantError,
+            OSError,
+        ) as exc:
+            _LOGGER.error("Operasi Bank Sentral gagal (%s)", type(exc).__name__)
+            return self._execution_denied(500)
+        after = self._call(request, "authorize_action", {"token": token, "capability": WORK_ECONOMY_POLICY})
+        if not after.get("ok") or after.get("vault_epoch") != epoch:
+            return self._execution_denied(clear=not after.get("session_active"))
+        return JSONResponse({"outcome": "succeeded", "result": result})
+
+    def execute_cb_fx_rate(self, request, form):
+        auth, error = self._authorize_cb_sovereign(request, form, "cb-fx-rate")
+        if error is not None:
+            return error
+        if form.keys() != {"csrf", "new_rate_rp", "reason"}:
+            return self._execution_denied(400)
+        raw_rate = form["new_rate_rp"]
+        if not re.fullmatch(r"[0-9]{1,7}", raw_rate):
+            return JSONResponse({"detail": "new_rate_rp harus berupa bilangan bulat positif."}, 400)
+        new_rate = int(raw_rate)
+        reason = form["reason"]
+        token, epoch = auth
+        folder = resolve_data_folder()
+        cb_mod = _central_bank()
+        return self._run_cb_operation(
+            request,
+            token,
+            epoch,
+            lambda: cb_mod.update_celeste_fx_rate(
+                self._cb_actor_context(),
+                new_rate,
+                reason,
+                data_folder=folder,
+            ),
+        )
+
+    def execute_cb_interest_rates(self, request, form):
+        auth, error = self._authorize_cb_sovereign(request, form, "cb-interest-rates")
+        if error is not None:
+            return error
+        if form.keys() != {"csrf", "bank_bps", "work_bps", "reason"}:
+            return self._execution_denied(400)
+        raw_bank = form["bank_bps"].strip()
+        raw_work = form["work_bps"].strip()
+        if raw_bank != "" and not re.fullmatch(r"[0-9]{1,4}", raw_bank):
+            return JSONResponse({"detail": "bank_bps harus berupa bilangan bulat 0..2000."}, 400)
+        if raw_work != "" and not re.fullmatch(r"[0-9]{1,4}", raw_work):
+            return JSONResponse({"detail": "work_bps harus berupa bilangan bulat 0..2000."}, 400)
+        bank_bps = int(raw_bank) if raw_bank != "" else None
+        work_bps = int(raw_work) if raw_work != "" else None
+        reason = form["reason"]
+        token, epoch = auth
+        folder = resolve_data_folder()
+        cb_mod = _central_bank()
+        return self._run_cb_operation(
+            request,
+            token,
+            epoch,
+            lambda: cb_mod.update_interest_rates(
+                self._cb_actor_context(),
+                bank_bps=bank_bps,
+                work_bps=work_bps,
+                reason=reason,
+                data_folder=folder,
+            ),
+        )
+
+    def execute_cb_loan(self, request, form):
+        auth, error = self._authorize_cb_sovereign(request, form, "cb-loan")
+        if error is not None:
+            return error
+        if form.keys() != {"csrf", "target", "amount", "reason", "idempotency_key"}:
+            return self._execution_denied(400)
+        target = form["target"]
+        raw_amount = form["amount"]
+        if target not in ("bank", "work"):
+            return JSONResponse({"detail": "target harus berupa 'bank' atau 'work'."}, 400)
+        if not re.fullmatch(r"[0-9]{1,12}", raw_amount):
+            return JSONResponse({"detail": "Nominal pinjaman harus berupa bilangan bulat positif."}, 400)
+        amount = int(raw_amount)
+        reason = form["reason"]
+        idem_key = form["idempotency_key"]
+        token, epoch = auth
+        folder = resolve_data_folder()
+        cb_mod = _central_bank()
+        if target == "bank":
+            op = lambda: cb_mod.inject_bank_loan_rp(
+                self._cb_actor_context(), amount, reason, idem_key, data_folder=folder,
+            )
+        else:
+            op = lambda: cb_mod.inject_work_coin_loan(
+                self._cb_actor_context(), amount, reason, idem_key, data_folder=folder,
+            )
+        return self._run_cb_operation(request, token, epoch, op)
+
+    def execute_cb_repay(self, request, form):
+        auth, error = self._authorize_cb_sovereign(request, form, "cb-repay")
+        if error is not None:
+            return error
+        if form.keys() != {"csrf", "target", "amount", "reason", "idempotency_key"}:
+            return self._execution_denied(400)
+        target = form["target"]
+        raw_amount = form["amount"]
+        if target not in ("bank", "work"):
+            return JSONResponse({"detail": "target harus berupa 'bank' atau 'work'."}, 400)
+        if not re.fullmatch(r"[0-9]{1,12}", raw_amount):
+            return JSONResponse({"detail": "Nominal pelunasan harus berupa bilangan bulat positif."}, 400)
+        amount = int(raw_amount)
+        reason = form["reason"]
+        idem_key = form["idempotency_key"]
+        token, epoch = auth
+        folder = resolve_data_folder()
+        cb_mod = _central_bank()
+        if target == "bank":
+            op = lambda: cb_mod.repay_bank_obligation_rp(
+                self._cb_actor_context(), amount, reason, idem_key, data_folder=folder,
+            )
+        else:
+            op = lambda: cb_mod.repay_work_coin_obligation(
+                self._cb_actor_context(), amount, reason, idem_key, data_folder=folder,
+            )
+        return self._run_cb_operation(request, token, epoch, op)
+
+    def execute_cb_run_interest(self, request, form):
+        auth, error = self._authorize_cb_sovereign(request, form, "cb-run-interest")
+        if error is not None:
+            return error
+        if form.keys() != {"csrf", "target_period_ym", "target"}:
+            return self._execution_denied(400)
+        period_ym = form["target_period_ym"]
+        target = form["target"]
+        if target not in ("all", "bank", "work"):
+            return JSONResponse({"detail": "target harus berupa 'all', 'bank', atau 'work'."}, 400)
+        token, epoch = auth
+        folder = resolve_data_folder()
+        cb_mod = _central_bank()
+        return self._run_cb_operation(
+            request,
+            token,
+            epoch,
+            lambda: cb_mod.run_monthly_interest(
+                self._cb_actor_context(), period_ym, target=target, data_folder=folder,
+            ),
+        )
+
+    def execute_cb_reconcile(self, request, form):
+        auth, error = self._authorize_cb_sovereign(request, form, "cb-reconcile")
+        if error is not None:
+            return error
+        if form.keys() != {"csrf"}:
+            return self._execution_denied(400)
+        token, epoch = auth
+        folder = resolve_data_folder()
+        cb_mod = _central_bank()
+        return self._run_cb_operation(
+            request,
+            token,
+            epoch,
+            lambda: cb_mod.reconcile_pending_txs(
+                self._cb_actor_context(), data_folder=folder,
+            ),
+        )
+
     def execute_work_freeze(self, request, form):
         token = _cookie(request, SESSION_COOKIE)
         if not token:
@@ -5142,6 +7675,30 @@ def install_control_browser(app, port):
     @app.post(WORK_ECONOMY_SNAPSHOT_PATH, include_in_schema=False)
     async def control_execute_work_economy_snapshot(request: Request):
         return await run_in_threadpool(browser.execute_work_economy_snapshot, request, await _form(request, max_fields=2))
+
+    @app.post(CENTRAL_BANK_FX_PATH, include_in_schema=False)
+    async def control_execute_cb_fx_rate(request: Request):
+        return await run_in_threadpool(browser.execute_cb_fx_rate, request, await _form(request, max_fields=3, max_bytes=3072))
+
+    @app.post(CENTRAL_BANK_RATES_PATH, include_in_schema=False)
+    async def control_execute_cb_interest_rates(request: Request):
+        return await run_in_threadpool(browser.execute_cb_interest_rates, request, await _form(request, max_fields=4, max_bytes=3072))
+
+    @app.post(CENTRAL_BANK_LOAN_PATH, include_in_schema=False)
+    async def control_execute_cb_loan(request: Request):
+        return await run_in_threadpool(browser.execute_cb_loan, request, await _form(request, max_fields=5, max_bytes=3072))
+
+    @app.post(CENTRAL_BANK_REPAY_PATH, include_in_schema=False)
+    async def control_execute_cb_repay(request: Request):
+        return await run_in_threadpool(browser.execute_cb_repay, request, await _form(request, max_fields=5, max_bytes=3072))
+
+    @app.post(CENTRAL_BANK_INTEREST_RUN_PATH, include_in_schema=False)
+    async def control_execute_cb_run_interest(request: Request):
+        return await run_in_threadpool(browser.execute_cb_run_interest, request, await _form(request, max_fields=3, max_bytes=1024))
+
+    @app.post(CENTRAL_BANK_RECONCILE_PATH, include_in_schema=False)
+    async def control_execute_cb_reconcile(request: Request):
+        return await run_in_threadpool(browser.execute_cb_reconcile, request, await _form(request, max_fields=1, max_bytes=1024))
 
     @app.post(CONTROL_PATH + "{action}", include_in_schema=False)
     async def control_mutate(request: Request, action: str):
@@ -5463,14 +8020,43 @@ class VaultControlPanel:
                                  checked=True, list_id="approval-queue")
         request.state.vault_panel_document = True
         return HTMLResponse(f"""<!doctype html>
-<html lang="id">
+<html lang="id" data-theme="modern">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Control Plane Access</title>
+  <script id="vault-theme-init">{_VAULT_THEME_INIT_SCRIPT}</script>
   <style>{_VAULT_PANEL_STYLE}</style>
 </head>
 <body>
+<div class="solar-atmosphere" hidden aria-hidden="true">
+  <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMin slice" focusable="false">
+    <defs>
+      <pattern id="vault-solar-honeycomb" width="72" height="42" patternUnits="userSpaceOnUse">
+        <path d="M 0 0 H 24 L 36 21 H 60 L 72 0 M 0 42 H 24 L 36 21 M 60 21 L 72 42"
+              fill="none" stroke="#b3d3a2" stroke-opacity=".08"/>
+      </pattern>
+      <filter id="vault-solar-pairing-ink" color-interpolation-filters="sRGB">
+        <feComponentTransfer>
+          <feFuncR type="linear" slope="-1.1014" intercept="1.0472"/>
+          <feFuncG type="linear" slope="-.9855" intercept="1.0137"/>
+          <feFuncB type="linear" slope="-.7801" intercept=".8236"/>
+        </feComponentTransfer>
+      </filter>
+    </defs>
+    <rect width="1440" height="900" fill="url(#vault-solar-honeycomb)"/>
+    <path d="M -160 720 Q 40 60 720 8 Q 1400 60 1600 720
+             M -60 790 Q 190 135 720 8 Q 1250 135 1500 790
+             M 130 860 Q 380 190 720 8 Q 1060 190 1310 860
+             M 360 900 Q 520 260 720 8 Q 920 260 1080 900
+             M 720 8 V 900"
+          fill="none" stroke="#efd084" stroke-opacity=".15"/>
+    <path d="M -50 130 Q 460 315 1490 130 M -50 280 Q 560 445 1490 280
+             M -50 470 Q 560 600 1490 470"
+          fill="none" stroke="#a2d5b5" stroke-opacity=".11"/>
+  </svg>
+  <span class="solar-motes"></span>
+</div>
 <main>
   <header class="panel-header">
     <div class="header-title">
@@ -5478,6 +8064,16 @@ class VaultControlPanel:
       <span id="authority-status">{badge}</span>
     </div>
     <nav aria-label="Navigasi Vault Otoritas Control Plane">
+      <div class="theme-switcher">
+        <label class="theme-switcher-label" for="vault-theme-select">{_vault_icon("palette")}<span>Tema</span></label>
+        <select id="vault-theme-select" class="theme-select" aria-label="Pilih tema tampilan">
+          <option value="modern" selected>Modern</option>
+          <option value="old">Old · Archive</option>
+          <option value="cyberpunk">Cyberpunk</option>
+          <option value="steampunk">Steampunk</option>
+          <option value="solarpunk">Solarpunk</option>
+        </select>
+      </div>
       <a class="button" href="/">Vault</a>
       <a class="button primary" id="vault-refresh" href="{escape(PANEL_PATH)}">Perbarui</a>
       <a class="button" href="{escape(_BACKUP_URL)}">Buka Backup &amp; Restore</a>
