@@ -1047,3 +1047,26 @@ Chrome headless pada fixture lokal dengan viewport 1440 dan 375 piksel memverifi
 - Pengingat menghitung periode yang belum tercatat sejak `system_launch_ym` per target dan menampilkan hingga tiga periode tertua. Pintasan mengisi kolom periode dan memindahkan fokus. Sovereign tetap memilih target dan mengirim formulir secara manual. Bank Sentral yang belum diinisialisasi menampilkan indikator netral tanpa peringatan periode terlewat.
 - Python 3.10.6 dengan `-B` dan `GRADIO_ANALYTICS_ENABLED=False` meluluskan 11 tes UI Bank Sentral (1,046 detik), 5 tes entrypoint (1,632 detik), dan 113 tes dari lima suite regresi Control Plane (25,956 detik). Tes mencakup pergantian bulan WIB, hasil setelah eksekusi, Freeze, escaping, hash CSP, dan pintasan tanpa pengiriman formulir di Node.js. Sandbox menolak peluncuran Chrome headless sehingga tata letak responsif belum diverifikasi di browser.
 - Ukuran, waktu modifikasi, dan SHA-256 untuk 52 file di `D:\CelesteImperia\data\` cocok sebelum dan sesudah verifikasi.
+
+### Audit dan batas emisi Coin non-CB di `/work` (2026-12-28, WIB)
+
+| Jalur | Batas dan validasi sebelum audit | Penguatan dan pencatatan |
+| --- | --- | --- |
+| `_ensure_profile_unlocked` dan `_ensure_economy_v2_unlocked` melalui `_initialize_coin_profile` | Starter 25 Coin sekali per profil baru atau profil legacy yang dimigrasi. Konfigurasi menerima integer ≥ 0 tanpa plafon. Migrasi mencatat jumlah profil. Login baru belum mencatat nominal starter. | Starter 0–1.000 Coin. Nilai 0 mematikan starter. Nominal dicatat lewat `WORK_STARTER_COIN` dan `starter_coin_issued` di audit migrasi. |
+| `_grant_work_reward` melalui `claim_quick_job` dan `_complete_mission` | Default Tugas Cepat 1 × 4, Kurasi Prompt 5 × 4, Kuis Kreatif 4 × 4, Verifikasi Batch 5 × 2. Biaya awal 0. Plafon bruto 50 Coin per pekerja per tanggal server. Reward dan kuota minimal 1. Penyimpanan pengaturan Admin memeriksa total maksimum terhadap plafon aktif. Override Sovereign sudah 1–10.000. Audit mencatat delta bersih. | Plafon dasar, reward bruto per penyelesaian, dan kuota per jenis masing-masing maksimal 10.000. Runtime tetap memeriksa plafon aktif dan kuota per jenis. Audit menyimpan reward bruto dan biaya. |
+| `admin_adjust_coin_balance` dan `prepare_work_coin_adjust` | Tambah/kurang membutuhkan alasan dan saldo mencukupi untuk debit. Admin `/work` sebelumnya menerima integer positif tanpa plafon. Control Plane berpasangan sudah 1–100.000 per aksi dan alasan cetak 1–200 karakter. Keduanya mencatat `admin_adjust` dan notifikasi. Control Plane juga mencatat hasil eksekusi di audit Vault. | Pratinjau dan komit Admin `/work` memakai batas 1–100.000 per aksi yang sama dengan Control Plane. |
+| `admin_adjust_work_coin_pool` | Tambah/kurang integer 1 sampai `max_manual_adjust_coin`, default 100.000. Nilai pengaturan tersimpan dapat melebihi default. Debit dibatasi saldo, alasan minimal 3 karakter nonspasi, dan komit idempoten. Audit `ADMIN_MANUAL_ADJUST` dan receipt menyimpan delta. | Batas absolut 100.000 divalidasi sebelum lock. Pengaturan tersimpan di luar 1–100.000 ditolak. |
+| `shop_service.confirm_shop` | Top-up minimal satu unit kurs bulat dan dibatasi saldo Rp serta spread. Kurs default Rp 1.000 per Coin dan spread default 0%. Batas laju 30 permintaan per klien dan 6 konfirmasi per rekening per 60 detik. Receipt idempoten serta audit `SHOP_TOPUP` di Work, rekening, dan treasury. | Plafon 100.000 Coin per transaksi diperiksa pada pratinjau dan sebelum komit baru. |
+
+Pool membuka buku dengan snapshot `S_0` dan kontra pencatatan. `spin_mini_slot` serta `apply_slot_round_to_pool_state` memindah Coin antara pekerja dan pool dengan pemeriksaan saldo, likuiditas, serta audit putaran. Cashout mengurangi Coin. Streak, badge, dan event memberi progres atau tampilan, sedangkan payroll Kantor membayar Rupiah. Jalur kerja/slot legacy Bank dinonaktifkan.
+
+Panel **Sumber Emisi Coin Non-CB** menampilkan hari ini dan kumulatif tercatat. Hadiah misi memakai penghitung bruto, penyesuaian pool memakai receipt kredit, dan starter, kredit pekerja, serta top-up memakai hingga 300 entri audit Work yang tersimpan. Starter lama dan migrasi tanpa nominal berada di luar cakupan. Ringkasan tetap sama saat filter audit berubah. Pembacaan monitoring tidak mengambil lock, menjalankan migrasi atau recovery, memperbarui sesi, maupun membuat file. Nilai HTML dirender dengan `html.escape(..., quote=True)`.
+
+Nilai default ekonomi dipertahankan. Batas baru menolak nilai di luar rentang dan boolean. Pemeriksaan byte dan mtime terhadap 52 file runtime cocok. Delta pool, kedua buku Bank Sentral, dan kedua rekonsiliasi lintas buku tetap 0.
+
+Verifikasi dengan Python 3.10.6, `-B`, dan `GRADIO_ANALYTICS_ENABLED=False` menghasilkan **171 tes lulus**.
+
+- `test_work_v2`, `test_work_portal_v2`, `test_stage5b_work_coin_pool`, dan `test_stage5d2_work_pool_ui` — `Ran 72 tests in 68.278s`, `OK`. Folder `tests` ditambahkan ke `PYTHONPATH` untuk impor fixture portal.
+- `test_control_plane_work_economy` dan `test_control_plane_work_economy_history` — `Ran 40 tests in 10.253s`, `OK`.
+- `test_main_entrypoint` — `Ran 5 tests in 1.293s`, `OK`.
+- `test_shop`, `test_work_coin_inflation_shop`, `test_control_plane_work_coin`, dan `test_stage5c_central_bank` — `Ran 54 tests in 19.966s`, `OK`.
