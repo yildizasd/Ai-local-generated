@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 import bank_portal
 import bank_service
 import main as main_mod
+import work_office_payroll as wop
 import work_office_portal as wop_ui
 import work_office_promotion as wopromo
 import work_office_service as wos
@@ -173,6 +174,13 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
         )
         self.assertEqual(r_force.status_code, 403)
 
+        r_reset = self.client.post(
+            "/work/office/api/admin/debug/shift/reset",
+            headers=self._headers(self.admin_token, with_csrf=True),
+            json={"worker_id": "andi", "mode": "today"},
+        )
+        self.assertEqual(r_reset.status_code, 403)
+
         # Panel debug tidak muncul di HTML Admin saat OFF, tombol toggle tetap tampil
         admin_html = self.client.get("/work/office/", headers=self._headers(self.admin_token))
         self.assertEqual(admin_html.status_code, 200)
@@ -180,12 +188,14 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
         self.assertNotIn("Panel Testing (DEBUG MODE AKTIF)", admin_html.text)
         self.assertNotIn("/work/office/api/admin/debug/employee-state", admin_html.text)
         self.assertNotIn("/work/office/api/admin/debug/promotion/force-exam", admin_html.text)
+        self.assertNotIn("/work/office/api/admin/debug/shift/reset", admin_html.text)
 
         # HTML worker tidak memuat kontrol debug sama sekali
         worker_html = self.client.get("/work/office/", headers=self._headers(self.andi_token))
         self.assertEqual(worker_html.status_code, 200)
         self.assertNotIn("btn-toggle-debug-mode", worker_html.text)
         self.assertNotIn("Panel Testing (DEBUG MODE AKTIF)", worker_html.text)
+        self.assertNotIn("/work/office/api/admin/debug/shift/reset", worker_html.text)
 
     def test_auth_csrf_origin_and_hrd_tier_denied(self) -> None:
         # Aktifkan debug mode oleh work_admin
@@ -218,6 +228,21 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
         self.assertIn("Panel Testing (DEBUG MODE AKTIF)", admin_html_on.text)
         self.assertIn("/work/office/api/admin/debug/employee-state", admin_html_on.text)
         self.assertIn("/work/office/api/admin/debug/promotion/force-exam", admin_html_on.text)
+        self.assertIn("/work/office/api/admin/debug/shift/reset", admin_html_on.text)
+
+        # CSRF & Origin wajib pada endpoint reset shift
+        bad_reset_csrf = self.client.post(
+            "/work/office/api/admin/debug/shift/reset",
+            headers=self._headers(self.admin_token, with_csrf=False),
+            json={"worker_id": "andi", "mode": "today"},
+        )
+        self.assertEqual(bad_reset_csrf.status_code, 403)
+        bad_reset_origin = self.client.post(
+            "/work/office/api/admin/debug/shift/reset",
+            headers=self._headers(self.admin_token, with_csrf=True, origin="https://evil.example"),
+            json={"worker_id": "andi", "mode": "today"},
+        )
+        self.assertEqual(bad_reset_origin.status_code, 403)
 
         # Angkat andi ke tier simulasi hrd
         self.assertEqual(
@@ -251,6 +276,7 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
                 ("/work/office/api/admin/debug/toggle", {"enabled": False}),
                 ("/work/office/api/admin/debug/employee-state", {"worker_id": "budi", "preset": "promo_junior"}),
                 ("/work/office/api/admin/debug/promotion/force-exam", {"worker_id": "budi", "forced_mode": "advanced_quiz"}),
+                ("/work/office/api/admin/debug/shift/reset", {"worker_id": "budi", "mode": "today"}),
             ):
                 r = self.client.post(path, headers=self._headers(tok, with_csrf=True), json=payload)
                 self.assertEqual(r.status_code, 403, f"{tok_label} harus ditolak pada {path}")
@@ -403,6 +429,7 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
                 ("/work/office/api/admin/debug/toggle", {"enabled": False}),
                 ("/work/office/api/admin/debug/employee-state", {"worker_id": "andi", "preset": "promo_junior"}),
                 ("/work/office/api/admin/debug/promotion/force-exam", {"worker_id": "andi", "forced_mode": "advanced_quiz"}),
+                ("/work/office/api/admin/debug/shift/reset", {"worker_id": "andi", "mode": "today"}),
             ):
                 r = self.client.post(
                     path,
@@ -412,6 +439,110 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 503, f"{label} gagal blokir {path}")
                 self.assertEqual(r.json(), {"error": "service_frozen"})
                 self.assertEqual(r.headers.get("cache-control"), "no-store")
+
+    def test_debug_reset_daily_shift_paid_nondestructive_and_debug_only(self) -> None:
+        # Aktifkan debug mode & siapkan andi sebagai karyawan PERMANENT
+        self.assertEqual(
+            self.client.post(
+                "/work/office/api/admin/debug/toggle",
+                headers=self._headers(self.admin_token, with_csrf=True),
+                json={"enabled": True},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/work/office/api/admin/debug/employee-state",
+                headers=self._headers(self.admin_token, with_csrf=True),
+                json={"worker_id": "andi", "status": "PERMANENT", "tier": "junior_1"},
+            ).status_code,
+            200,
+        )
+
+        # Top-up kas perusahaan, jalankan 1 shift nyata hari ini, dan bayar -> PAID
+        wop.topup_company_cash_to_cap(actor="hrd_admin")
+        shift = wos.start_daily_shift("andi")
+        shift_id = shift["shift_id"]
+        raw_before = self._read_raw()
+        answers = {t["id"]: t["correct_answer"] for t in raw_before["shifts"][shift_id]["tasks"]}
+        wos.submit_daily_shift("andi", shift_id, answers)
+        pay_res = wop.pay_completed_shift(shift_id, actor="hrd_admin", bank_username="andi")
+        self.assertEqual(pay_res["payout_status"], wos.PAYOUT_STATUS_PAID)
+
+        # Sebelum reset, start_daily_shift wajib ditolak
+        with self.assertRaises(wos.WorkOfficeStateError):
+            wos.start_daily_shift("andi")
+
+        # Snapshot ledger sebelum reset shift
+        ledger_bytes_before = self.bank_ledger_path.read_bytes()
+
+        # Reset mode="today": release shift PAID tanpa menyentuh ledger/saldo
+        r_today = self.client.post(
+            "/work/office/api/admin/debug/shift/reset",
+            headers=self._headers(self.admin_token, with_csrf=True),
+            json={"worker_id": "andi", "mode": "today"},
+        )
+        self.assertEqual(r_today.status_code, 200, r_today.text)
+        body_today = r_today.json()
+        self.assertEqual(body_today["result"]["released_shift_ids"], [shift_id])
+        self.assertEqual(body_today["result"]["removed_shift_ids"], [])
+
+        # Ledger byte-for-byte identik (nol mutasi treasury/company_cash/issuance_account/saldo)
+        self.assertEqual(self.bank_ledger_path.read_bytes(), ledger_bytes_before)
+
+        # Shift PAID asli tetap utuh & ditandai debug_reset_released = True
+        raw_after_today = self._read_raw()
+        paid_shift = raw_after_today["shifts"][shift_id]
+        self.assertEqual(paid_shift["payroll_estimate"]["payout_status"], wos.PAYOUT_STATUS_PAID)
+        self.assertIs(paid_shift.get("debug_reset_released"), True)
+
+        # Summary admin langsung menunjukkan hari ini kosong
+        summary = body_today["state"]["worker_summaries"]["andi"]
+        self.assertFalse(summary["has_shift_today_wib"])
+        self.assertEqual(summary["today_shift_status"], "NONE")
+
+        # Audit log memuat DEBUG_RESET_DAILY_SHIFT
+        events = [e["event"] for e in raw_after_today["audit_log"]]
+        self.assertIn("DEBUG_RESET_DAILY_SHIFT", events)
+
+        # Worker langsung bisa memulai shift harian baru (IN_PROGRESS)
+        new_shift = wos.start_daily_shift("andi")
+        new_shift_id = new_shift["shift_id"]
+        self.assertNotEqual(new_shift_id, shift_id)
+        self.assertEqual(new_shift["status"], wos.SHIFT_STATUS_IN_PROGRESS)
+
+        # Tambahkan shift simulasi DEBUG_SKIPPED lalu uji mode="debug_only"
+        wos.debug_set_employee_state("andi", "hrd_admin", completed_shifts=5, accuracy_pct=85)
+        raw_with_dummy = self._read_raw()
+        dummy_ids = [
+            sid for sid, sh in raw_with_dummy["shifts"].items()
+            if sh.get("worker_id") == "andi"
+            and (sh.get("payroll_estimate") or {}).get("payout_status") == wos.PAYOUT_STATUS_DEBUG_SKIPPED
+        ]
+        self.assertGreater(len(dummy_ids), 0)
+
+        ledger_bytes_before_clean = self.bank_ledger_path.read_bytes()
+        r_clean = self.client.post(
+            "/work/office/api/admin/debug/shift/reset",
+            headers=self._headers(self.admin_token, with_csrf=True),
+            json={"worker_id": "andi", "mode": "debug_only"},
+        )
+        self.assertEqual(r_clean.status_code, 200, r_clean.text)
+        removed_ids = set(r_clean.json()["result"]["removed_shift_ids"])
+        self.assertTrue(set(dummy_ids).issubset(removed_ids))
+        self.assertIn(new_shift_id, removed_ids)
+
+        # Riwayat PAID tetap ada, dummy & IN_PROGRESS terhapus, ledger tidak berubah
+        raw_after_clean = self._read_raw()
+        self.assertIn(shift_id, raw_after_clean["shifts"])
+        self.assertEqual(
+            raw_after_clean["shifts"][shift_id]["payroll_estimate"]["payout_status"],
+            wos.PAYOUT_STATUS_PAID,
+        )
+        self.assertNotIn(new_shift_id, raw_after_clean["shifts"])
+        for did in dummy_ids:
+            self.assertNotIn(did, raw_after_clean["shifts"])
+        self.assertEqual(self.bank_ledger_path.read_bytes(), ledger_bytes_before_clean)
 
 
 if __name__ == "__main__":
