@@ -982,3 +982,38 @@ Chrome headless pada fixture lokal dengan viewport 1440 dan 375 piksel memverifi
 - **Integritas data runtime (`D:\CelesteImperia\data\`)**:
   - `central_bank.json`, `central_bank.json.lock`, `work_coin_pool.json`, dan `work_coin_pool.json.lock`: `False` (tidak tercipta oleh tes).
   - `bank_ledger.json`: `492846` byte, `LastWriteTimeUtc: 12/28/2026 10:00:54 AM`, SHA-256 `15643D1726D524D509E56606E78BCB0529C9120676A0BF411E5CE154C8FD9EC5` (tidak berubah).
+
+### Tahap 5F — Redesign & Polish UI Panel `#central-bank-panel` (2026-12-28, WIB)
+
+**Status:** **Selesai (UI/UX only; backend & keamanan tidak berubah).**
+
+- **Perubahan UI/UX (`control_plane_web.py`)**:
+  - **Pembersihan badge invarian**: menghapus 5 badge teknis `Δ = 0` per kartu (`Buku Rp`, `Lintas /bank`, `Buku Coin`, `Lintas /work`, `Pool`) dan menggantinya dengan 1 badge status di header (`Kas Seimbang` hijau dengan `title` tooltip saat seluruh invarian `0`, atau `Kas Tidak Seimbang` merah + alert banner `.cb-alert-danger` berisi daftar selisih `Δ` bila tidak seimbang). Badge `Pending: N` tampil amber saat `> 0` dan netral saat `0`.
+  - **Baris KPI eksekutif 4 kartu** (`.cb-kpi-strip`): `Kurs Aktif`, `Total Kewajiban Gabungan`, `Utang Pokok /bank` (aksen biru/teal `#38bdf8`), dan `Utang Pokok /work` (aksen emas/amber `#f59e0b`).
+  - **Workspace 2 kolom terpisah `/bank` vs `/work`** (`.cb-workspaces`): border atas & pill warna `/bank` (biru/teal) vs `/work` (emas/amber), seluruh label `snake_case` diganti bahasa Indonesia jelas (`Total Dicetak / Dipinjamkan`, `Pokok Sudah Dilunasi`, `Bunga Sudah Dibakar`, `Beredar Bersih`, `Sisa Pokok Utang`, `Tunggakan Bunga` dengan sorotan saat `> 0`, `Kas Cadangan /bank`, `Kas Bandar Slot /work`), serta toggle tab ringan **Operasi Likuiditas** (`Suntik Pinjaman` | `Lunasi Kewajiban`) yang tetap mempertahankan kedua form di DOM.
+  - **Pemisahan valuasi berjalan vs historis**: `Nilai Setara Rupiah (Kurs Aktif)` dan `Total Bunga Coin Terbakar (Historis)` dengan keterangan terkunci pada kurs saat dibakar.
+  - **Sekat "Kebijakan & Pemeliharaan"** (`.cb-policy-section`): grid 2 kolom untuk Ubah Kurs, Ubah Suku Bunga Bulanan (dengan catatan live `= X,XX%/bulan`), Jalankan Bunga Bulanan (WIB), dan Rekonsiliasi Transaksi Tertunda (menyorot amber bila `pending_count > 0`). Standardisasi warna tombol: `/bank` biru/teal solid, `/work` amber/emas gelap, kebijakan slate/outline konsisten.
+  - **Riwayat & Audit dengan 4 tab vanilla JS** (`Pinjaman & Pelunasan` aktif default, `Bunga Bulanan`, `Perubahan Kurs`, `Log Audit`) lengkap dengan badge jumlah baris, pill target `/bank` & `/work`, jenis & status bahasa Indonesia, waktu WIB rapi (`<time title="...">28 Des 2026 · 19:32 WIB</time>`), label event audit terstruktur, dan `font-variant-numeric: tabular-nums`.
+  - **Responsif & CSP**: breakpoint `<= 900px` (`56.25rem`) menurunkan KPI menjadi 2 kolom dan workspace/kebijakan menjadi 1 kolom (serta `overflow-x: auto` pada tabel); CSP hash `_SCRIPT_HASH` / `_DASHBOARD_CSP` otomatis diperbarui.
+  - **Tidak berubah**: backend (`central_bank_service.py`, `work_coin_pool.py`, `bank_service.py`, `work_service.py`), 6 endpoint `POST /control/api/central-bank/*`, ID form, `input name`, CSRF, validasi `Host`/`Origin`, `vault_epoch`, otorisasi `Sovereign`, perilaku `disabled` saat Freeze/tunggakan bunga, mode baca-saja saat `central_bank.json` belum ada, `html.escape(..., quote=True)`, serta 5 tema `/control-access/` (`_VAULT_PANEL_STYLE` / `_VAULT_PANEL_SCRIPT`).
+- **Penyesuaian pengujian (`tests/test_stage5d3_control_cb_ui.py`)**:
+  - Memperbarui assertion marker teks pada `test_panel_is_read_only_when_central_bank_file_missing` dan `test_end_to_end_central_bank_flows_via_control_routes` dari label `snake_case`/badge `Δ = 0` lama ke label bahasa Indonesia baru & `Kas Seimbang`, serta menambah assertion negatif agar 5 badge `Δ = 0` lama tidak muncul. Seluruh tes keamanan, CSP hash, XSS escaping, Freeze, read-only, dan 5 tema tidak diubah.
+- **Hasil verifikasi (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`)**:
+  - `tests.test_stage5d3_control_cb_ui`, `tests.test_control_plane_work_economy`, `tests.test_control_plane_work_economy_history`, `tests.test_control_plane_bank_freeze`, `tests.test_control_plane_work_freeze`, `tests.test_control_plane_app_access`: **Ran 119 tests in 17.466s (`OK`)**.
+  - Data live di `D:\CelesteImperia\data\` tidak berubah oleh pengujian (`bank_ledger.json`: `497509` byte, mtime `12/28/2026 12:32:15 PM` UTC; `central_bank.json`: `6845` byte, mtime `12/28/2026 12:35:44 PM` UTC; `work_coin_pool.json`: `135415` byte, mtime `12/28/2026 12:35:44 PM` UTC — seluruhnya sudah ada sebelum sesi dimulai pukul `12:38:34` UTC / `19:38:34` WIB).
+
+### Polish Kecil KPI & Kolom `Perubahan` Audit `work_coin_pool` di `work_portal.py` (2026-12-28, WIB)
+
+**Status:** **Selesai (UI only; backend, `SYSTEM_MAP.md`, `AUTH_OUTPUT_COUNT = 71`, & data runtime tidak berubah).**
+
+- **KPI Baris Atas Admin `/work` (`_render_admin_stats_html` & `_monitoring_values`):**
+  - Kartu ke-3 diubah dari `Hasil Bersih Slot Mini` menjadi **`Kas Bandar (Likuid)`** yang menampilkan `work_coin_pool.balance_coin` secara *read-only* dengan subteks `Utang CB: <pokok+tunggakan> • Laba/Rugi Slot: <net_slot> Coin` (fallback `"Tidak tersedia"` bila pool/Bank Sentral tidak tersedia) dan `html.escape` ketat.
+  - `adm_pool_submit_btn.click` & `handle_admin_adjust_work_coin_pool()` ikut menyegarkan `work_admin_stats_html` sebagai output ke-6 (mempertahankan indeks `0..4`, memeriksa tuple `(ok, _, dash_data)` dari `get_admin_dashboard_data(token)`).
+- **Kolom `Perubahan` Tabel `Riwayat Penyesuaian & Audit Pool` (`_render_admin_work_coin_pool_audit_html`):**
+  - Untuk event `CB_COIN_DEBIT`, nominal Coin keluar kini ditampilkan eksplisit (`-<amount> Coin`) dari `delta_coin`, `total_debit_coin`, jumlah `interest_paid_coin + principal_repaid_coin`, atau `amount_coin` (validasi integer murni non-`bool`); entri lama tanpa field nominal tetap fallback `-`.
+- **Pengujian (`tests/test_stage5d2_work_pool_ui.py`):**
+  - Menambahkan verifikasi KPI `Kas Bandar (Likuid)` saat file belum ada, saat `central_bank.json` ada (*read-only*), saat penyesuaian manual, serta menambah `test_admin_pool_audit_table_shows_cb_coin_debit_amount_and_fallback` (termasuk uji XSS `html.escape`).
+- **Hasil verifikasi (Python `3.10.6`, `-B`, `GRADIO_ANALYTICS_ENABLED=False`):**
+  - `tests.test_stage5d2_work_pool_ui -v`: **`Ran 7 tests in 12.534s` (`OK`)**.
+  - `discover -s tests -p "test_work_portal_v2.py" -v`: **`Ran 16 tests in 26.594s` (`OK`)**.
+  - Total: **23/23 lulus, 0 gagal**.
