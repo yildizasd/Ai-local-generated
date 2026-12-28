@@ -2247,6 +2247,207 @@ def do_sync_tier_ui(session_token):
 
 default_init_model = MODEL_NAMES[0]
 
+_APP_THEME_STYLE = """
+html[data-app-theme] #app-theme-choice {
+    display: inline-flex; align-items: center; gap: .45rem; flex-wrap: wrap;
+    max-width: 100%; color: var(--ci-text-secondary); font-size: .84rem; font-weight: 600;
+}
+html[data-app-theme] #app-theme-select {
+    max-width: 100%; min-height: 2.25rem; padding: .3rem .55rem;
+    background: var(--ci-input-bg); color: var(--ci-text);
+    border: 1px solid var(--ci-input-border); border-radius: var(--ci-radius-sm);
+}
+@media (max-width: 900px) {
+    html[data-app-theme] .ci-topbar .ci-nav-actions { flex: 1 1 100%; min-width: 0; gap: .5rem; }
+}
+
+html[data-app-theme="modern"] {
+    --app-bg: #090e1a; --app-card: #101828; --app-raised: #172238;
+    --app-border: #33445e; --app-accent: #60a5fa; --app-radius: 12px;
+    --app-text: #ecf4ff; --app-muted: #b3c4db;
+}
+html[data-app-theme="old"] {
+    --app-bg: #211b15; --app-card: #282018; --app-raised: #382d20;
+    --app-border: #8f6e3f; --app-accent: #e9bc7a; --app-radius: 4px;
+    --app-text: #f8ead3; --app-muted: #d4bea2;
+    --app-texture: repeating-linear-gradient(0deg, #b68d4c12 0 1px, transparent 1px 5px);
+}
+html[data-app-theme="cyberpunk"] {
+    --app-bg: #04070d; --app-card: #0b111d; --app-raised: #101828;
+    --app-border: #1e2e44; --app-accent: #22d3ee; --app-radius: 2px;
+    --app-text: #e9f7ff; --app-muted: #a6bdd3;
+    --app-texture: repeating-linear-gradient(90deg, #00d4e60a 0 1px, transparent 1px 32px);
+}
+html[data-app-theme="steampunk"] {
+    --app-bg: #0e1012; --app-card: #1b1c1d; --app-raised: #29231f;
+    --app-border: #776051; --app-accent: #d96f32; --app-radius: 5px;
+    --app-text: #fbebd9; --app-muted: #cfbfb0;
+    --app-texture: repeating-linear-gradient(0deg, #d8a43e0d 0 1px, transparent 1px 4px);
+}
+html[data-app-theme="solarpunk"] {
+    --app-bg: #071713; --app-card: #0d2922; --app-raised: #17372c;
+    --app-border: rgba(224,180,76,0.42); --app-accent: #f3cb6c; --app-radius: 14px;
+    --app-text: #f0faef; --app-muted: #bbd8cb;
+    --app-texture: repeating-linear-gradient(60deg, #69d5b211 0 1px, transparent 1px 40px);
+}
+
+html[data-app-theme]:not([data-app-theme="default"]),
+html[data-app-theme]:not([data-app-theme="default"]) .gradio-container {
+    color-scheme: dark !important;
+    --ci-bg: var(--app-bg); --ci-topbar-bg: var(--app-card);
+    --ci-surface: var(--app-card); --ci-surface-subtle: var(--app-bg);
+    --ci-surface-elevated: var(--app-raised); --ci-surface-muted: var(--app-raised);
+    --ci-surface-hover: var(--app-raised); --ci-row-hover: var(--app-raised);
+    --ci-input-bg: var(--app-bg); --ci-input-border: var(--app-border);
+    --ci-border: var(--app-border); --ci-border-strong: var(--app-border);
+    --ci-text: var(--app-text); --ci-text-heading: var(--app-text);
+    --ci-text-secondary: var(--app-muted); --ci-text-muted: var(--app-muted);
+    --ci-placeholder: var(--app-muted); --ci-btn-sec-text: var(--app-text);
+    --ci-btn-sec-bg: var(--app-card); --ci-btn-sec-hover: var(--app-raised);
+    --ci-btn-sec-border: var(--app-border); --ci-pw-hover-bg: var(--app-raised);
+    --ci-accent: var(--app-accent); --ci-accent-hover: var(--app-accent);
+    --ci-accent-text: var(--app-accent); --ci-accent-border: var(--app-border);
+    --ci-accent-soft: var(--app-raised); --ci-accent-ring: var(--app-accent);
+    --ci-tab-hover-bg: var(--app-raised); --ci-tab-active-bg: var(--app-card);
+    --ci-scroll-track: var(--app-bg); --ci-scroll-thumb: var(--app-border);
+    --ci-scroll-thumb-hover: var(--app-muted); --ci-track-bg: var(--app-raised);
+    --ci-radius-sm: min(var(--app-radius), 8px);
+    --ci-radius-md: var(--app-radius); --ci-radius-lg: var(--app-radius);
+    --ci-plan-featured-bg: var(--app-raised); --ci-plan-ultra-bg: var(--app-card);
+    --ci-plan-featured-border: var(--app-accent); --ci-plan-ultra-border: var(--app-border);
+    --ci-success-bg: #12392c; --ci-success-text: #a5efd5; --ci-success-border: #387d64;
+    --ci-warn-bg: #3d2e16; --ci-warn-text: #ffe0a2; --ci-warn-strong: #fff0c8; --ci-warn-border: #ba853b;
+    --ci-danger-bg: #3b1b22; --ci-danger-text: #ffc4ca; --ci-danger-border: #a5555d;
+    --ci-purple-bg: #2d2240; --ci-purple-text: #ddc9fc; --ci-purple-border: #755b9c;
+    --ci-shadow-sm: none; --ci-shadow-md: 0 4px 12px #0005;
+    --ci-shadow-pop: 0 6px 14px #0007;
+    --body-background-fill: var(--app-bg); --body-text-color: var(--app-text);
+    --body-text-color-subdued: var(--app-muted);
+    --block-background-fill: var(--app-card); --block-border-color: var(--app-border);
+    --block-radius: var(--app-radius); --border-color-primary: var(--app-border);
+    --background-fill-primary: var(--app-card); --background-fill-secondary: var(--app-raised);
+    --input-background-fill: var(--app-bg); --input-border-color: var(--app-border);
+    --input-placeholder-color: var(--app-muted); --input-radius: var(--ci-radius-sm);
+    --table-even-background-fill: var(--app-card); --table-odd-background-fill: var(--app-raised);
+    --table-border-color: var(--app-border); --table-row-focus: var(--app-raised);
+    --slider-color: var(--app-accent); --link-text-color: var(--app-accent);
+    --link-text-color-visited: var(--app-accent); --link-text-color-hover: var(--app-text);
+}
+html[data-app-theme]:not([data-app-theme="default"]),
+html[data-app-theme]:not([data-app-theme="default"]) body {
+    background-color: var(--app-bg) !important;
+    background-image: var(--app-texture, none) !important;
+    background-attachment: scroll !important;
+}
+html[data-app-theme]:not([data-app-theme="default"]) .ci-topbar {
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html[data-app-theme]:not([data-app-theme="default"]) .gradio-container button.primary {
+    color: var(--app-bg) !important;
+}
+html[data-app-theme="old"] :is(.ci-brand-name, .ci-auth-title, .ci-plan-name, .prose h1, .prose h2,
+    .prose h3, .prose h4, .gradio-container label > span, .label-wrap span) {
+    font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+}
+html[data-app-theme="old"] .ci-topbar { border: 3px double #b68d4c; }
+html[data-app-theme="steampunk"] .ci-topbar { border: 2px solid #d8a43e; }
+html[data-app-theme="steampunk"] .ci-brand-tag { border-color: #3fa38d; color: #a2e4d5 !important; }
+html[data-app-theme="solarpunk"] .ci-topbar { box-shadow: inset 0 1px rgba(255,238,178,0.35); }
+html[data-app-theme="solarpunk"] .ci-brand-tag { color: #81e0c3 !important; }
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-app-theme], html[data-app-theme] body,
+    html[data-app-theme] .gradio-container *,
+    html[data-app-theme] .gradio-container *::before,
+    html[data-app-theme] .gradio-container *::after {
+        transition: none !important; animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important; scroll-behavior: auto !important;
+    }
+}
+"""
+
+_APP_THEME_JS = """
+const select = element.querySelector('#app-theme-select');
+const manualToggle = element.querySelector('[data-ci-theme-toggle]');
+const root = document.documentElement;
+const styleKey = 'celeste_app_theme_style';
+const systemKey = 'celeste_app_follow_system';
+const sharedKey = 'celeste_theme_mode';
+const styles = ['default', 'modern', 'old', 'cyberpunk', 'steampunk', 'solarpunk'];
+const systemScheme = window.matchMedia('(prefers-color-scheme: dark)');
+let followsSystem = false;
+let sharedMode = root.getAttribute('data-ci-theme') === 'light' ? 'light' : 'dark';
+
+// Local display changes never write the shared light/dark preference.
+function applyBaseMode(mode) {
+    const dark = mode === 'dark';
+    const background = dark ? '#0b1120' : '#f4f6f9';
+    root.setAttribute('data-ci-theme', mode);
+    root.style.colorScheme = mode;
+    root.style.backgroundColor = background;
+    document.body.style.backgroundColor = background;
+    for (const node of [root, document.body, element.closest('.gradio-container')]) {
+        node?.classList.toggle('dark', dark);
+    }
+}
+
+function syncSystemMode() {
+    if (!followsSystem) return;
+    const mode = systemScheme.matches ? 'dark' : 'light';
+    if (root.getAttribute('data-ci-theme') !== mode) applyBaseMode(mode);
+}
+
+const themeObserver = new MutationObserver(syncSystemMode);
+
+function applyChoice(choice) {
+    if (followsSystem) {
+        themeObserver.disconnect();
+        applyBaseMode(sharedMode);
+    }
+    followsSystem = choice === 'system';
+    const style = styles.includes(choice) ? choice : 'default';
+    select.value = followsSystem ? 'system' : style;
+    root.setAttribute('data-app-theme', style);
+    if (followsSystem) {
+        sharedMode = root.getAttribute('data-ci-theme') === 'light' ? 'light' : 'dark';
+        syncSystemMode();
+        themeObserver.observe(root, {attributeFilter: ['data-ci-theme']});
+    }
+}
+
+let initialChoice = 'default';
+try {
+    const saved = localStorage.getItem(styleKey);
+    if (styles.includes(saved)) initialChoice = saved;
+    if (saved === 'default' && localStorage.getItem(systemKey) === '1') initialChoice = 'system';
+} catch {
+    initialChoice = 'default';
+}
+applyChoice(initialChoice);
+
+select.addEventListener('change', () => {
+    applyChoice(select.value);
+    try {
+        localStorage.setItem(styleKey, root.getAttribute('data-app-theme'));
+        localStorage.setItem(systemKey, followsSystem ? '1' : '0');
+    } catch {}
+});
+manualToggle.addEventListener('click', () => {
+    if (!followsSystem) return;
+    // Let the existing delegated handler toggle from the currently displayed mode.
+    followsSystem = false;
+    themeObserver.disconnect();
+    select.value = 'default';
+    try { localStorage.setItem(systemKey, '0'); } catch {}
+});
+systemScheme.addEventListener('change', syncSystemMode);
+window.addEventListener('storage', (event) => {
+    if (event.key === sharedKey && (event.newValue === 'light' || event.newValue === 'dark')) {
+        sharedMode = event.newValue;
+    }
+});
+"""
+
 _app_blocks_kwargs = {"title": "CelesteImperia — AI Image Studio"}
 if "theme" not in inspect.signature(gr.mount_gradio_app).parameters:
     _app_blocks_kwargs["theme"] = APP_THEME
@@ -2269,11 +2470,23 @@ with gr.Blocks(**_app_blocks_kwargs) as demo:
                     <span class="ci-theme-icon"></span>
                     <span class="ci-theme-label">Mode Terang</span>
                 </button>
+                <label id="app-theme-choice" for="app-theme-select">
+                    Gaya tampilan
+                    <select id="app-theme-select">
+                        <option value="default">Bawaan portal</option>
+                        <option value="system">Sistem</option>
+                        <option value="modern">Modern</option>
+                        <option value="old">Old</option>
+                        <option value="cyberpunk">Cyberpunk</option>
+                        <option value="steampunk">Steampunk</option>
+                        <option value="solarpunk">Solarpunk</option>
+                    </select>
+                </label>
                 <a class="ci-nav-link ci-nav-link-outline" href="/work/">Work Hub</a>
                 <a class="ci-nav-link ci-nav-link-outline" href="/bank/">Celeste Bank</a>
             </div>
         </div>
-    """)
+    """, head=f"<style>{_APP_THEME_STYLE}</style>", js_on_load=_APP_THEME_JS)
 
     vault_id_state = gr.BrowserState(
         default_value="",
