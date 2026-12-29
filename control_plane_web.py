@@ -146,14 +146,21 @@ const bankFreezeDetails = dialog.querySelector('#bank-freeze-details');
 const workFreezeDetails = dialog.querySelector('#work-freeze-details');
 const confirmButton = dialogForm.querySelector('button[value="confirm"]');
 const filters = new Map();
+const DASHBOARD_TAB_KEY = 'celeste_control_tab';
 let tabs;
 let activeTabId = 'tab-summary';
+try {
+    activeTabId = sessionStorage.getItem(DASHBOARD_TAB_KEY) || activeTabId;
+} catch {}
 let pendingAction;
 const elevationDeadlines = new Map();
 let restricted = false;
 
 function selectTab(tab) {
     activeTabId = tab.id;
+    try {
+        sessionStorage.setItem(DASHBOARD_TAB_KEY, activeTabId);
+    } catch {}
     for (const candidate of tabs) {
         const selected = candidate === tab;
         candidate.setAttribute('aria-selected', String(selected));
@@ -3978,6 +3985,7 @@ _DASHBOARD_STYLE = """
   .session-elevation { padding: .15rem .5rem; }
   .dashboard-nav { background: var(--card); border-bottom: 1px solid var(--line); }
   #control-tabs { display: flex; gap: .2rem .65rem; overflow-x: auto; padding-block: .2rem; }
+  #control-tabs:has(#tab-central-bank) { flex-wrap: wrap; }
   #control-tabs button {
     flex: none; white-space: nowrap; background: transparent; color: var(--muted);
     border: 0; border-bottom: 3px solid transparent; border-radius: .4rem .4rem 0 0;
@@ -4832,6 +4840,7 @@ _DASHBOARD_TABS = {
     "work": "Celeste Work",
     "app": "AI Image Studio /app",
     "system": "Kontrol Sistem",
+    "central-bank": "Bank Sentral",
 }
 _RESTORE_ACTIONS = (BANK_UNBLOCK, WORK_RESTORE, APP_RESTORE)
 _STEP_UP_LABELS = {
@@ -7857,8 +7866,9 @@ class ControlBrowser:
             panels["system"] = _dashboard_panel(
                 "system",
                 f'<div class="freeze-grid">{global_card}{app_card}{bank_card}{work_card}</div>'
-                f'{work_admin_panel}{work_economy_panel}{central_bank_panel}',
+                f'{work_admin_panel}{work_economy_panel}',
             )
+            panels["central-bank"] = _dashboard_panel("central-bank", central_bank_panel)
         return (
             f'<div id="dashboard-panels">{_dashboard_tabs(panels, audit_available=cb_snapshot is not None)}'
             f'<div class="dashboard-shell dashboard-panel-content">{_render_daily_stats(status, cb_snapshot, interest_due)}'

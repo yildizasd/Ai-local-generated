@@ -32,7 +32,8 @@ function element(selectors = {}) {
 
 const summary = element();
 const system = element();
-const panels = {'panel-summary': summary, 'panel-system': system};
+const centralBank = element();
+const panels = {'panel-summary': summary, 'panel-system': system, 'panel-central-bank': centralBank};
 const tabs = Object.keys(panels).map((id) => ({
     ...element(),
     id: id.replace('panel-', 'tab-'),
@@ -54,7 +55,7 @@ for (const control of [search, kind]) {
 }
 search.closest = (selector) => ({
     '#cb-history-audit': audit,
-    '[hidden]': system.hidden ? system : audit.hidden ? audit : null,
+    '[hidden]': centralBank.hidden ? centralBank : audit.hidden ? audit : null,
 })[selector] ?? null;
 kind.closest = (selector) => selector === '#cb-history-audit' ? audit : null;
 reset.closest = (selector) => ({'#cb-history-audit': audit, '#cb-audit-reset': reset})[selector] ?? null;
@@ -101,10 +102,10 @@ function createStorage(initial = {}, fail = false) {
     };
 }
 
-function makeDashboardEnv(storage, root = createRoot()) {
+function makeDashboardEnv(storage, root = createRoot(), sessionStorage = createStorage(), visibleTabs = tabs) {
     const theme = element();
     const dash = element({
-        '#control-tabs': element({'[role="tab"]': tabs}),
+        '#control-tabs': element({'[role="tab"]': visibleTabs}),
         '#cb-history-audit': audit,
         '#shortcut-help': help,
         '#cb-run-interest-form': interestForm,
@@ -119,13 +120,14 @@ function makeDashboardEnv(storage, root = createRoot()) {
     doc.getElementById = (id) => panels[id];
     theme.click = theme.submit = theme.requestSubmit = forbidden;
     vm.runInNewContext(scriptSource, {
-        document: doc, localStorage: storage, fetch: forbidden, setInterval() {}, performance,
+        document: doc, localStorage: storage, sessionStorage, fetch: forbidden, setInterval() {}, performance,
     });
     return {theme, root, dashboard: dash, document: doc};
 }
 
 const themeStorage = createStorage();
-const {theme, root, dashboard, document} = makeDashboardEnv(themeStorage);
+const tabStorage = createStorage();
+const {theme, root, dashboard, document} = makeDashboardEnv(themeStorage, createRoot(), tabStorage);
 for (const target of [...tabs, dashboard, dialog, search, kind, reset, document,
                       interestForm, interestPeriod, interestShortcut, document.querySelector('#summary-refresh')]) {
     target.click = target.submit = target.requestSubmit = forbidden;
@@ -173,17 +175,16 @@ for (const mode of ['solarpunk', 'light', 'system']) {
     assert.deepEqual(blockedStorage.snapshot(), {[key]: 'cyberpunk'});
 }
 
-// Restore active tabs/panels to a clean state for keyboard & filter checks.
-summary.hidden = false;
-system.hidden = true;
-tabs[0]['aria-selected'] = 'true';
-tabs[1]['aria-selected'] = 'false';
-
 const press = (key, target = dashboard, properties = {}) => document.dispatch('keydown', target, {key, ...properties});
 assert.equal(press('/'), false);
 assert.equal(press('2', dashboard, {altKey: true}), true);
 assert.equal(focused, tabs[1]);
 assert.equal(system.hidden, false);
+assert.equal(press('/'), false);
+assert.equal(press('3', dashboard, {altKey: true}), true);
+assert.equal(focused, tabs[2]);
+assert.equal(system.hidden, true);
+assert.equal(centralBank.hidden, false);
 dashboard.dispatch('click', interestShortcut);
 assert.equal(interestPeriod.value, '2026-01');
 assert.equal(interestTarget.value, 'work');
@@ -231,4 +232,15 @@ assert.equal(help.open, false);
 assert.equal(focused, helpToggle);
 assert.equal(press('9', dashboard, {altKey: true}), false);
 assert.equal(press('Enter'), false);
-assert.equal(system.hidden, false);
+assert.equal(centralBank.hidden, false);
+
+const tabKey = 'celeste_control_tab';
+assert.equal(tabStorage.getItem(tabKey), 'tab-central-bank');
+makeDashboardEnv(themeStorage, createRoot(), tabStorage);
+assert.equal(tabs[2]['aria-selected'], 'true');
+assert.equal(centralBank.hidden, false);
+assert.equal(summary.hidden, true);
+const observer = makeDashboardEnv(themeStorage, createRoot(), tabStorage, [tabs[0]]);
+assert.equal(observer.document.dispatch('keydown', observer.dashboard, {key: '3', altKey: true}), false);
+assert.equal(tabs[0]['aria-selected'], 'true');
+assert.equal(summary.hidden, false);

@@ -191,7 +191,7 @@ class ControlPlaneAppAccessTests(unittest.TestCase):
             control.OBSERVER: [summary],
             control.OPERATOR: [summary, ("bank", "Celeste Bank"), ("work", "Celeste Work"),
                                ("app", "AI Image Studio /app")],
-            control.SOVEREIGN: [summary, ("system", "Kontrol Sistem")],
+            control.SOVEREIGN: [summary, ("system", "Kontrol Sistem"), ("central-bank", "Bank Sentral")],
         }
         for bundle, tabs in expected.items():
             self.issue(bundle)
@@ -203,9 +203,11 @@ class ControlPlaneAppAccessTests(unittest.TestCase):
                     self.assertEqual(response.headers["x-frame-options"], "DENY")
                     self.assertIn("frame-ancestors 'none'", response.headers["content-security-policy"])
                     page = response.text
-                    self.assertEqual(re.findall(r'role="tab" id="tab-(\w+)" aria-controls="panel-\1">([^<]+)', page),
-                                     tabs)
-                    self.assertEqual(re.findall(r'role="tabpanel" id="panel-(\w+)" aria-labelledby="tab-\1"', page),
+                    self.assertEqual(re.findall(
+                        r'aria-keyshortcuts="Alt\+(\d+)" role="tab" id="tab-([\w-]+)" aria-controls="panel-\2">([^<]+)',
+                        page,
+                    ), [(str(index), key, label) for index, (key, label) in enumerate(tabs, 1)])
+                    self.assertEqual(re.findall(r'role="tabpanel" id="panel-([\w-]+)" aria-labelledby="tab-\1"', page),
                                      [key for key, _ in tabs])
                     self.assertEqual(re.findall(r'<strong class="session-role"[^>]*>([^<]+)</strong>', page), [bundle])
                     self.assertNotIn("Capability aktif", page)
@@ -214,6 +216,13 @@ class ControlPlaneAppAccessTests(unittest.TestCase):
                     self.assertNotIn("<code>control.status.read</code>", page)
                     self.assertEqual('<dt>Elevasi /app</dt>' in page, bundle == control.OPERATOR)
                     self.assertEqual('id="global-freeze-form"' in page, bundle == control.SOVEREIGN)
+                    self.assertEqual('id="central-bank-panel"' in page, bundle == control.SOVEREIGN)
+                    if bundle == control.SOVEREIGN:
+                        self.assertIn('<kbd>Alt+1</kbd>–<kbd>Alt+3</kbd> Pilih tab', page)
+                        system, central_bank = page.split('id="panel-system"', 1)[1].split('id="panel-central-bank"', 1)
+                        self.assertIn('id="global-freeze-form"', system)
+                        self.assertNotIn('id="central-bank-panel"', system)
+                        self.assertIn('id="central-bank-panel"', central_bank)
                     if bundle == control.OPERATOR:
                         self.assertIn("Belum aktif", page)
                         self.assertIn('title="control.status.read, bank.account.block', page)
