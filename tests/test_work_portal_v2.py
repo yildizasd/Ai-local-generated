@@ -11,7 +11,7 @@ from unittest.mock import patch
 import gradio
 from gradio.state_holder import SessionState
 
-import test_work_v2
+from tests import test_work_v2
 
 
 class WorkPortalV2Tests(unittest.TestCase):
@@ -21,7 +21,6 @@ class WorkPortalV2Tests(unittest.TestCase):
         fixture.setUp()
         self.fixture = fixture
         self.work = fixture.work
-        sys.modules["config"].ENABLE_LAN = False
         sys.modules.pop("work_portal", None)
         # Reimporting IPython under the isolated module fixture can race on Python 3.10.
         colab = patch.object(gradio.utils, "colab_check", return_value=False)

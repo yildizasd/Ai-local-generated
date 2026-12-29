@@ -12,8 +12,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import config
 import file_lock
 from numeric_input import parse_whole_number
+from tests.work_storage_fixture import patch_app_paths
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,11 +48,16 @@ class WorkV2Tests(unittest.TestCase):
             gateway_check_card_binding=Mock(return_value=(True, "", CARD)),
             gateway_credit_work_reward=Mock(side_effect=AssertionError("Bank settlement called")),
             gateway_execute_slot_wager=Mock(side_effect=AssertionError("Bank wager called")),
+            _sync_to_dev_vault=Mock(),
         )
-        config = SimpleNamespace(DATA_FOLDER=str(self.data), USERS_FOLDER=str(self.data / "users"))
-        modules = self.enter(patch.dict(sys.modules, {"config": config, "bank_service": bank}))
-        modules.pop("work_service", None)
-        modules.pop("dev_vault", None)
+        self.enter(patch_app_paths(self.data))
+        self.enter(patch.object(config, "ENABLE_LAN", False))
+        modules = self.enter(patch.dict(sys.modules, {"bank_service": bank}))
+        for name in (
+            "dev_vault", "work_service", "shop_service", "work_coin_pool",
+            "central_bank_service", "work_office_service",
+        ):
+            modules.pop(name, None)
         self.work = importlib.import_module("work_service")
         self.enter(patch.object(self.work, "WORK_ECONOMY_CONFIG_PATH", str(self.config_path)))
         self.enter(patch.object(self.work, "_sync_to_dev_vault"))
@@ -60,9 +67,9 @@ class WorkV2Tests(unittest.TestCase):
         self.now = 1000
         self.enter(patch.object(self.work, "time", SimpleNamespace(time=lambda: self.now)))
 
-    def enter(self, patcher):
-        result = patcher.start()
-        self.addCleanup(patcher.stop)
+    def enter(self, manager):
+        result = manager.__enter__()
+        self.addCleanup(manager.__exit__, None, None, None)
         return result
 
     def write(self, path, data):

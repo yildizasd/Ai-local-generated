@@ -1,5 +1,6 @@
 """Work-only visual styles through the production portal mounts."""
 
+from contextlib import ExitStack
 from pathlib import Path
 import re
 from shutil import which
@@ -12,26 +13,32 @@ from fastapi.testclient import TestClient
 
 import auth
 import bank_service
+import main
 import work_service
-from main import _create_portal_app
 from ui_theme import DARK_MODE_HEAD, WORK_CSS
+
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
 
 
 class WorkThemesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with TemporaryDirectory(prefix="celeste-work-themes-") as data:
-            root = Path(data)
-            with (patch.object(auth, "get_browser_state_secret", return_value="app-theme-fixture-secret"),
-                  patch.object(bank_service, "get_bank_browser_state_secret", return_value="bank-theme-fixture-secret"),
-                  patch.multiple(
-                      work_service,
-                      get_work_browser_state_secret=lambda: "work-theme-fixture-secret",
-                      WORK_SETTINGS_PATH=str(root / "work_settings.json"),
-                      WORK_PROFILES_PATH=str(root / "work_profiles.json"),
-                      WORK_ECONOMY_CONFIG_PATH=str(root / "work_economy_v2.json"),
-                  )):
-                app = _create_portal_app()
+        stack = ExitStack()
+        cls.addClassCleanup(stack.close)
+        root = Path(stack.enter_context(TemporaryDirectory(prefix="celeste-work-themes-")))
+        stack.enter_context(patch_app_paths(root))
+        stack.enter_context(patch_bank_paths(bank_service, root))
+        stack.enter_context(patch.multiple(main, DATA_FOLDER=str(root), USERS_FOLDER=str(root / "users")))
+        stack.enter_context(patch.object(auth, "get_browser_state_secret", return_value="app-theme-fixture-secret"))
+        stack.enter_context(patch.object(bank_service, "get_bank_browser_state_secret", return_value="bank-theme-fixture-secret"))
+        stack.enter_context(patch.multiple(
+            work_service,
+            get_work_browser_state_secret=lambda: "work-theme-fixture-secret",
+            WORK_SETTINGS_PATH=str(root / "work_settings.json"),
+            WORK_PROFILES_PATH=str(root / "work_profiles.json"),
+            WORK_ECONOMY_CONFIG_PATH=str(root / "work_economy_v2.json"),
+        ))
+        app = main._create_portal_app()
 
         # The configuration requests do not start the production lifespan.
         client = TestClient(app, base_url="http://127.0.0.1:7860", client=("127.0.0.1", 12345))

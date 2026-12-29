@@ -29,6 +29,7 @@ import control_plane_status as status
 import control_plane_web as web
 import dev_vault
 from file_lock import get_process_file_lock
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
 
 
 CAPABILITY = "work.economy.policy"
@@ -455,6 +456,7 @@ class WorkEconomyPolicyAdapterTests(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.root = Path(self.stack.enter_context(TemporaryDirectory(prefix="celeste-work-policy-")))
+        self.stack.enter_context(patch_app_paths(self.root))
         self.config_path = self.root / "work_economy_v2.json"
         self.config_path.write_bytes(Path(work_service.WORK_ECONOMY_CONFIG_PATH).read_bytes())
         self.override = self.root / "work_economy_overrides.json"
@@ -466,6 +468,7 @@ class WorkEconomyPolicyAdapterTests(unittest.TestCase):
             WORK_ECONOMY_CONFIG_PATH=self.config_path, WORK_USERS_PATH=str(self.root / "work_users.json"),
             WORK_SESSIONS_PATH=str(self.root / "work_sessions.json"),
             WORK_SETTINGS_PATH=str(self.root / "work_settings.json"),
+            _sync_to_dev_vault=Mock(),
         ))
         self.stack.enter_context(patch.multiple(
             dev_vault, DATA_FOLDER=str(self.root), WORK_PROFILES_PATH=str(self.profiles),
@@ -497,11 +500,7 @@ class WorkEconomyPolicyAdapterTests(unittest.TestCase):
         import bank_service as bank
         import shop_service as shop
 
-        self.stack.enter_context(patch.multiple(
-            bank, DATA_FOLDER=str(self.root), BANK_LEDGER_PATH=str(self.ledger),
-            BANK_USERS_PATH=str(self.root / "bank_users.json"), BANK_SESSIONS_PATH=str(self.root / "bank_sessions.json"),
-            _sync_to_dev_vault=Mock(),
-        ))
+        self.stack.enter_context(patch_bank_paths(bank, self.root))
         password = "synthetic policy wallet"
         self.ok(bank.setup_first_bank_admin("bank_admin", password, password))
         bank_token = self.ok(bank.register_bank_customer("private-worker", password, password))

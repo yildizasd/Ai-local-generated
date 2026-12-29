@@ -6,6 +6,7 @@ Seluruh pengujian berjalan terisolasi pada `TemporaryDirectory` tanpa menyentuh
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
@@ -17,6 +18,8 @@ import bank_service
 import file_lock
 import work_coin_pool as wcp
 import work_service
+
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
 
 
 class _FakeFreezeClient:
@@ -57,6 +60,10 @@ class Stage5BWorkCoinPoolTests(unittest.TestCase):
         self.lock_path = self.data_dir / "work_coin_pool.json.lock"
         self.profiles_path = self.data_dir / "work_profiles.json"
 
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch_app_paths(self.data_dir))
+        stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         pool_patch = patch.multiple(
             wcp,
             DATA_FOLDER=str(self.data_dir),
@@ -68,6 +75,8 @@ class Stage5BWorkCoinPoolTests(unittest.TestCase):
 
         work_patch = patch.multiple(
             work_service,
+            DATA_FOLDER=str(self.data_dir),
+            _sync_to_dev_vault=lambda *_args: None,
             WORK_USERS_PATH=str(self.data_dir / "work_users.json"),
             WORK_SESSIONS_PATH=str(self.data_dir / "work_sessions.json"),
             WORK_PROFILES_PATH=str(self.profiles_path),
@@ -727,6 +736,10 @@ class Stage5B2SpinMiniSlotIntegrationTests(unittest.TestCase):
         self.users_path = self.data_dir / "work_users.json"
         self.sessions_path = self.data_dir / "work_sessions.json"
 
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch_app_paths(self.data_dir))
+        stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         pool_patch = patch.multiple(
             wcp,
             DATA_FOLDER=str(self.data_dir),
@@ -738,6 +751,8 @@ class Stage5B2SpinMiniSlotIntegrationTests(unittest.TestCase):
 
         work_patch = patch.multiple(
             work_service,
+            DATA_FOLDER=str(self.data_dir),
+            _sync_to_dev_vault=lambda *_args: None,
             WORK_USERS_PATH=str(self.users_path),
             WORK_SESSIONS_PATH=str(self.sessions_path),
             WORK_PROFILES_PATH=str(self.profiles_path),
@@ -746,10 +761,6 @@ class Stage5B2SpinMiniSlotIntegrationTests(unittest.TestCase):
         )
         work_patch.start()
         self.addCleanup(work_patch.stop)
-
-        sync_patch = patch.object(work_service, "_sync_to_dev_vault")
-        sync_patch.start()
-        self.addCleanup(sync_patch.stop)
 
         self.cards = {
             "alice": {

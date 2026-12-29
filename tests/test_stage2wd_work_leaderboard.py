@@ -13,9 +13,9 @@ import unittest
 from unittest.mock import patch
 
 import bank_service
-import config
-import work_portal
 import work_service
+
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
 
 
 _INLINE_COLOR_OR_STYLE_RE = re.compile(
@@ -75,16 +75,12 @@ class Stage2WDWorkLeaderboardTests(unittest.TestCase):
         self.profiles_path = self.data_dir / "work_profiles.json"
         self.sessions_path = self.data_dir / "work_sessions.json"
 
-        self.stack.enter_context(
-            patch.multiple(
-                config,
-                DATA_FOLDER=str(self.data_dir),
-                USERS_FOLDER=str(self.users_dir),
-            )
-        )
+        self.stack.enter_context(patch_app_paths(self.data_dir, self.users_dir))
+        self.stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         self.stack.enter_context(
             patch.multiple(
                 work_service,
+                DATA_FOLDER=str(self.data_dir),
                 WORK_PROFILES_PATH=str(self.profiles_path),
                 WORK_SETTINGS_PATH=str(self.data_dir / "work_settings.json"),
                 WORK_USERS_PATH=str(self.data_dir / "work_users.json"),
@@ -96,6 +92,10 @@ class Stage2WDWorkLeaderboardTests(unittest.TestCase):
         self.stack.enter_context(
             patch.object(bank_service, "is_bank_gateway_available", return_value=True)
         )
+
+        # The portal opens its browser-state lock during import.
+        global work_portal
+        import work_portal
 
     def _write_profiles(self, profiles: dict) -> None:
         self.profiles_path.write_text(

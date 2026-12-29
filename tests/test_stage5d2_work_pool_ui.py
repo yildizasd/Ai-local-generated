@@ -25,7 +25,6 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         self.work = fixture.work
         self.data = fixture.data
 
-        sys.modules["config"].ENABLE_LAN = False
         sys.modules.pop("work_coin_pool", None)
         sys.modules.pop("central_bank_service", None)
         sys.modules.pop("work_portal", None)

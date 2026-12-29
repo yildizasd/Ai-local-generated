@@ -17,6 +17,8 @@ from unittest.mock import patch
 import work_office_promotion as wopromo
 import work_office_service as wos
 
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
+
 
 _FORBIDDEN_SECRET_KEYS = (
     "correct_answer",
@@ -819,19 +821,14 @@ class WorkOfficeStage4BPortalIntegrationTests(unittest.TestCase):
         self.data_dir = Path(stack.enter_context(TemporaryDirectory(prefix="celeste-office-stage4b-")))
 
         self.office_path = self.data_dir / "work_office.json"
-        self.bank_ledger_path = self.data_dir / "bank_ledger.json"
 
-        stack.enter_context(patch.multiple(
-            bank_service,
-            DATA_FOLDER=str(self.data_dir),
-            BANK_USERS_PATH=str(self.data_dir / "bank_users.json"),
-            BANK_SESSIONS_PATH=str(self.data_dir / "bank_sessions.json"),
-            BANK_SECRET_PATH=str(self.data_dir / ".bank_browser_secret"),
-            BANK_LEDGER_PATH=str(self.bank_ledger_path),
-            BILLING_KEY_PATH=str(self.data_dir / ".billing_card_key"),
-        ))
+        stack.enter_context(patch_app_paths(self.data_dir))
+        stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         stack.enter_context(patch.multiple(
             work_service,
+            DATA_FOLDER=str(self.data_dir),
+            WORK_SETTINGS_PATH=str(self.data_dir / "work_settings.json"),
+            _sync_to_dev_vault=lambda *_args: None,
             WORK_USERS_PATH=str(self.data_dir / "work_users.json"),
             WORK_SESSIONS_PATH=str(self.data_dir / "work_sessions.json"),
             WORK_PROFILES_PATH=str(self.data_dir / "work_profiles.json"),

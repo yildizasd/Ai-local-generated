@@ -22,6 +22,8 @@ import work_office_payroll as wop
 import work_office_service as wos
 import work_service
 
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
+
 
 class _FakeControlPlaneClient:
     def __init__(
@@ -59,26 +61,20 @@ class WorkOfficeStage2PayrollTests(unittest.TestCase):
         self.data_dir = Path(stack.enter_context(TemporaryDirectory(prefix="celeste-office-stage2-")))
 
         self.bank_users_path = self.data_dir / "bank_users.json"
-        self.bank_sessions_path = self.data_dir / "bank_sessions.json"
-        self.bank_secret_path = self.data_dir / ".bank_browser_secret"
         self.bank_ledger_path = self.data_dir / "bank_ledger.json"
-        self.billing_key_path = self.data_dir / ".billing_card_key"
         self.work_profiles_path = self.data_dir / "work_profiles.json"
         self.work_users_path = self.data_dir / "work_users.json"
         self.work_sessions_path = self.data_dir / "work_sessions.json"
         self.office_path = self.data_dir / "work_office.json"
 
-        stack.enter_context(patch.multiple(
-            bank_service,
-            DATA_FOLDER=str(self.data_dir),
-            BANK_USERS_PATH=str(self.bank_users_path),
-            BANK_SESSIONS_PATH=str(self.bank_sessions_path),
-            BANK_SECRET_PATH=str(self.bank_secret_path),
-            BANK_LEDGER_PATH=str(self.bank_ledger_path),
-            BILLING_KEY_PATH=str(self.billing_key_path),
-        ))
+        stack.enter_context(patch_app_paths(self.data_dir))
+        stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         stack.enter_context(patch.multiple(
             work_service,
+            DATA_FOLDER=str(self.data_dir),
+            WORK_SETTINGS_PATH=str(self.data_dir / "work_settings.json"),
+            WORK_SECRET_PATH=str(self.data_dir / ".work_browser_secret"),
+            _sync_to_dev_vault=lambda *_args: None,
             WORK_USERS_PATH=str(self.work_users_path),
             WORK_SESSIONS_PATH=str(self.work_sessions_path),
             WORK_PROFILES_PATH=str(self.work_profiles_path),

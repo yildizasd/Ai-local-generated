@@ -12,11 +12,11 @@ import unittest
 from unittest.mock import patch
 
 import bank_service
-import config
 import work_coin_pool
 import work_economy_history
-import work_portal
 import work_service
+
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
 
 
 _INLINE_COLOR_OR_STYLE_RE = re.compile(
@@ -84,16 +84,12 @@ class Stage2WCWorkAnalyticsTests(unittest.TestCase):
         self.economy_cfg_path = self.cfg_dir / "work_economy_v2.json"
         self.economy_cfg_path.write_text(json.dumps(_base_economy_payload()), encoding="utf-8")
 
-        self.stack.enter_context(
-            patch.multiple(
-                config,
-                DATA_FOLDER=str(self.data_dir),
-                USERS_FOLDER=str(self.users_dir),
-            )
-        )
+        self.stack.enter_context(patch_app_paths(self.data_dir, self.users_dir))
+        self.stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         self.stack.enter_context(
             patch.multiple(
                 work_service,
+                DATA_FOLDER=str(self.data_dir),
                 WORK_PROFILES_PATH=str(self.data_dir / "work_profiles.json"),
                 WORK_SETTINGS_PATH=str(self.data_dir / "work_settings.json"),
                 WORK_USERS_PATH=str(self.data_dir / "work_users.json"),
@@ -127,6 +123,10 @@ class Stage2WCWorkAnalyticsTests(unittest.TestCase):
                 return_value=(True, "", self.card_info),
             )
         )
+
+        # The portal opens its browser-state lock during import.
+        global work_portal
+        import work_portal
 
     def _create_worker_and_admin(self) -> tuple[str, str]:
         ok_a, msg_a, admin_tok = work_service.setup_first_work_admin("adm2wc", "secret123", "secret123")

@@ -21,6 +21,8 @@ import file_lock
 import work_coin_pool as wcp
 import work_service
 
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
+
 
 _WIB = timezone(timedelta(hours=7))
 
@@ -71,6 +73,9 @@ class Stage5CCentralBankTests(unittest.TestCase):
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(TemporaryDirectory(prefix="celeste-5c2-cb-")))
 
+        stack.enter_context(patch_app_paths(self.root))
+        stack.enter_context(patch_bank_paths(bank_service, self.root))
+
         self.cb_path = self.root / "central_bank.json"
         self.cb_lock_path = self.root / "central_bank.json.lock"
         self.ledger_path = self.root / "bank_ledger.json"
@@ -83,17 +88,6 @@ class Stage5CCentralBankTests(unittest.TestCase):
                 DATA_FOLDER=str(self.root),
                 CENTRAL_BANK_PATH=str(self.cb_path),
                 CENTRAL_BANK_LOCK_PATH=str(self.cb_lock_path),
-            )
-        )
-        stack.enter_context(
-            patch.multiple(
-                bank_service,
-                DATA_FOLDER=str(self.root),
-                BANK_USERS_PATH=str(self.root / "bank_users.json"),
-                BANK_SESSIONS_PATH=str(self.root / "bank_sessions.json"),
-                BANK_SECRET_PATH=str(self.root / ".bank_browser_secret"),
-                BANK_LEDGER_PATH=str(self.ledger_path),
-                BILLING_KEY_PATH=str(self.root / ".billing_card_key"),
             )
         )
         stack.enter_context(

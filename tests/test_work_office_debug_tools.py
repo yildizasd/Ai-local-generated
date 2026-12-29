@@ -17,7 +17,6 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import bank_portal
 import bank_service
 import main as main_mod
 import work_office_payroll as wop
@@ -25,6 +24,8 @@ import work_office_portal as wop_ui
 import work_office_promotion as wopromo
 import work_office_service as wos
 import work_service
+
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
 
 
 _FORBIDDEN_SECRET_KEYS = (
@@ -63,17 +64,13 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
         self.office_path = self.data_dir / "work_office.json"
         self.bank_ledger_path = self.data_dir / "bank_ledger.json"
 
-        stack.enter_context(patch.multiple(
-            bank_service,
-            DATA_FOLDER=str(self.data_dir),
-            BANK_USERS_PATH=str(self.data_dir / "bank_users.json"),
-            BANK_SESSIONS_PATH=str(self.data_dir / "bank_sessions.json"),
-            BANK_SECRET_PATH=str(self.data_dir / ".bank_browser_secret"),
-            BANK_LEDGER_PATH=str(self.bank_ledger_path),
-            BILLING_KEY_PATH=str(self.data_dir / ".billing_card_key"),
-        ))
+        stack.enter_context(patch_app_paths(self.data_dir))
+        stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         stack.enter_context(patch.multiple(
             work_service,
+            DATA_FOLDER=str(self.data_dir),
+            WORK_SETTINGS_PATH=str(self.data_dir / "work_settings.json"),
+            _sync_to_dev_vault=lambda *_args: None,
             WORK_USERS_PATH=str(self.data_dir / "work_users.json"),
             WORK_SESSIONS_PATH=str(self.data_dir / "work_sessions.json"),
             WORK_PROFILES_PATH=str(self.data_dir / "work_profiles.json"),
@@ -84,6 +81,10 @@ class WorkOfficeDebugToolsTests(unittest.TestCase):
             DATA_FOLDER=str(self.data_dir),
             WORK_OFFICE_PATH=str(self.office_path),
         ))
+
+        # Portal imports can create browser-state secrets.
+        global bank_portal
+        import bank_portal
 
         bank_service.set_control_plane_client(None)
         self.addCleanup(lambda: bank_service.set_control_plane_client(None))

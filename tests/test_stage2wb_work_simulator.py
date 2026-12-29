@@ -12,11 +12,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import config
+import bank_service
 import shop_service
 import work_office_service
-import work_portal
 import work_service
+
+from tests.work_storage_fixture import patch_app_paths, patch_bank_paths
 
 
 _INLINE_COLOR_RE = re.compile(
@@ -76,16 +77,12 @@ class Stage2WBWorkSimulatorTests(unittest.TestCase):
         self.economy_cfg_path = self.cfg_dir / "work_economy_v2.json"
         self.economy_cfg_path.write_text(json.dumps(_base_economy_payload()), encoding="utf-8")
 
-        self.stack.enter_context(
-            patch.multiple(
-                config,
-                DATA_FOLDER=str(self.data_dir),
-                USERS_FOLDER=str(self.users_dir),
-            )
-        )
+        self.stack.enter_context(patch_app_paths(self.data_dir, self.users_dir))
+        self.stack.enter_context(patch_bank_paths(bank_service, self.data_dir))
         self.stack.enter_context(
             patch.multiple(
                 work_service,
+                DATA_FOLDER=str(self.data_dir),
                 WORK_PROFILES_PATH=str(self.data_dir / "work_profiles.json"),
                 WORK_SETTINGS_PATH=str(self.data_dir / "work_settings.json"),
                 WORK_USERS_PATH=str(self.data_dir / "work_users.json"),
@@ -101,6 +98,16 @@ class Stage2WBWorkSimulatorTests(unittest.TestCase):
                 WORK_OFFICE_PATH=str(self.data_dir / "work_office.json"),
             )
         )
+
+        global work_portal
+        # Keep the simulator's storage empty while the portal initializes.
+        with patch.multiple(
+            work_service,
+            WORK_PROFILES_PATH=str(self.cfg_dir / "work_profiles.json"),
+            WORK_SETTINGS_PATH=str(self.cfg_dir / "work_settings.json"),
+            WORK_SECRET_PATH=str(self.cfg_dir / ".work_browser_secret"),
+        ):
+            import work_portal
 
     def _write_override(self, **overrides) -> Path:
         data = {
