@@ -969,6 +969,22 @@ class WorkOfficeStage4BPortalIntegrationTests(unittest.TestCase):
         page_resp = self.client.get("/work/office/", headers=self._headers(self.andi_token))
         self.assertEqual(page_resp.status_code, 200)
         self._assert_response_clean(page_resp.text)
+        self.assertNotIn("data:image/svg+xml", page_resp.text)
+        for marker in (
+            "vd-board-wrap",
+            "vd-row-spawn",
+            "vd-row-vault",
+            "vd-controls",
+            "vd-ctrl-group",
+            "vd-ap-bar",
+            "vd-guide",
+            "Cara Main Vault Defense (Aturan Asli)",
+            "vd-log-list",
+            "vd-q-chip",
+            "AP tersisa:",
+            "Eksekusi Giliran",
+        ):
+            self.assertIn(marker, page_resp.text, f"Marker UI vault_defense '{marker}' tidak ditemukan.")
 
         # Mode 1: advanced_quiz melalui HTTP API
         with patch.object(wopromo, "ALL_EXAM_MODES", (wopromo.EXAM_MODE_ADVANCED_QUIZ,)):

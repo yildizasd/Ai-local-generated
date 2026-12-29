@@ -553,30 +553,266 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .timer-pill.urgent { border-color: rgba(248, 113, 113, 0.55); background: rgba(239, 68, 68, 0.18); color: #fecaca; }
 .promo-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+/* Vault Defense (Mode 2 Ujian Promosi) */
+.vd-kpi-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+  margin-bottom: 12px;
+}
+.vd-kpi-sub { font-size: 0.72rem; color: var(--muted); margin-top: 3px; }
+.vd-vault-bar {
+  width: 100%; height: 6px; border-radius: 999px; margin-top: 7px;
+  background: var(--panel); border: 1px solid var(--border); overflow: hidden;
+}
+.vd-vault-bar-fill {
+  height: 100%; border-radius: 999px; background: var(--ok); transition: width 0.2s ease;
+}
+.vd-vault-bar-fill.is-warn { background: var(--warn); }
+.vd-vault-bar-fill.is-bad { background: var(--bad); }
+.vd-guide {
+  background: var(--panel-soft); border: 1px solid var(--border);
+  border-radius: 12px; padding: 10px 14px; margin-bottom: 12px;
+}
+.vd-guide > summary {
+  cursor: pointer; font-size: 0.84rem; font-weight: 700; color: var(--text);
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; user-select: none;
+}
+.vd-guide > summary::-webkit-details-marker { display: none; }
+.vd-guide > summary::after {
+  content: "+"; font-size: 1rem; color: var(--muted); line-height: 1;
+}
+.vd-guide[open] > summary::after { content: "−"; }
+.vd-guide[open] > summary { margin-bottom: 10px; }
+.vd-guide-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px;
+  font-size: 0.78rem; color: var(--text); line-height: 1.45;
+}
+.vd-guide-item {
+  padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel);
+}
+.vd-guide-item strong { color: var(--accent); }
+.vd-board-wrap {
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--bg); padding: 10px; margin: 12px 0;
+}
+.vd-flow-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px; font-size: 0.74rem; color: var(--muted); margin-bottom: 8px;
+}
+.vd-flow-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--panel-soft);
+  font-weight: 700; color: var(--text); font-size: 0.7rem;
+}
+.vd-flow-pill.spawn { border-color: rgba(248, 113, 113, 0.45); color: var(--bad); }
+.vd-flow-pill.vault { border-color: rgba(52, 211, 153, 0.45); color: var(--ok); }
+.vd-lane-head {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px; margin-bottom: 6px;
+}
+.vd-lane-lbl {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--panel-soft); font-size: 0.74rem; font-weight: 700;
+  color: var(--text); min-width: 0;
+}
+.vd-lane-lbl span:last-child { font-size: 0.68rem; color: var(--muted); font-weight: 600; }
 .vd-grid {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px; margin: 12px 0;
+  gap: 8px;
 }
 .vd-cell {
-  min-height: 76px; border: 1px solid var(--border); border-radius: 10px;
-  background: #0d1526; padding: 8px; display: flex; flex-direction: column;
-  justify-content: space-between; gap: 4px; font-size: 0.76rem;
+  min-width: 0; min-height: 88px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel); padding: 8px; display: flex; flex-direction: column;
+  justify-content: flex-start; gap: 6px; font-size: 0.76rem; overflow: hidden;
 }
-.vd-cell-pos { color: var(--muted); font-size: 0.68rem; }
+.vd-row-spawn {
+  border-top: 2px solid var(--bad);
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.10) 0%, var(--panel) 58%);
+}
+.vd-row-mid {
+  background: var(--panel);
+}
+.vd-row-vault {
+  border-bottom: 2px solid var(--ok);
+  background: linear-gradient(0deg, rgba(16, 185, 129, 0.11) 0%, var(--panel) 58%);
+}
+.vd-cell-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  min-width: 0;
+}
+.vd-cell-pos {
+  color: var(--muted); font-size: 0.68rem; font-weight: 600;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.vd-zone-tag {
+  font-size: 0.63rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--panel-soft); color: var(--muted);
+  white-space: nowrap;
+}
+.vd-zone-tag.spawn { color: var(--bad); border-color: rgba(248, 113, 113, 0.45); background: rgba(239, 68, 68, 0.12); }
+.vd-zone-tag.vault { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 185, 129, 0.12); }
+.vd-dir-hint { color: var(--muted); font-size: 0.7rem; line-height: 1; opacity: 0.75; }
+.vd-unit-list { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.vd-cell-empty {
+  flex: 1; display: flex; align-items: center; justify-content: center;
+  border-radius: 7px; border: 1px dashed var(--border); color: var(--muted);
+  font-size: 0.7rem; opacity: 0.72; padding: 6px 4px; text-align: center;
+}
+.vd-unit-card {
+  padding: 5px 7px; border-radius: 7px; border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+}
+.vd-unit-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  font-size: 0.72rem; font-weight: 700; min-width: 0;
+}
+.vd-unit-name {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.vd-unit-stats {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 2px 6px; font-size: 0.67rem; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .vd-enemy {
-  padding: 3px 6px; border-radius: 6px; font-weight: 700; font-size: 0.72rem;
-  background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(248, 113, 113, 0.45); color: #fecaca;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.48);
+  color: var(--text);
 }
+.vd-enemy .vd-unit-top { color: var(--bad); }
+.vd-enemy-heavy {
+  background: rgba(245, 158, 11, 0.15);
+  border-color: rgba(251, 191, 36, 0.58);
+  color: var(--text);
+}
+.vd-enemy-heavy .vd-unit-top { color: var(--warn); }
 .vd-defender {
-  padding: 3px 6px; border-radius: 6px; font-weight: 700; font-size: 0.72rem;
-  background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(52, 211, 153, 0.45); color: #a7f3d0;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.48);
+  color: var(--text);
 }
+.vd-defender .vd-unit-top { color: var(--ok); }
+.vd-defender-barrier {
+  background: rgba(56, 189, 248, 0.13);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: var(--text);
+}
+.vd-defender-barrier .vd-unit-top { color: var(--accent); }
+.vd-hp-bar {
+  width: 100%; height: 4px; border-radius: 999px;
+  background: var(--bg); overflow: hidden;
+}
+.vd-hp-fill { height: 100%; border-radius: 999px; }
+.vd-enemy .vd-hp-fill { background: var(--bad); }
+.vd-enemy-heavy .vd-hp-fill { background: var(--warn); }
+.vd-defender .vd-hp-fill { background: var(--ok); }
+.vd-defender-barrier .vd-hp-fill { background: var(--accent); }
+.vd-queued-preview {
+  padding: 4px 6px; border-radius: 7px; border: 1px dashed var(--accent);
+  background: rgba(56, 189, 248, 0.10); color: var(--accent);
+  font-size: 0.68rem; font-weight: 700; text-align: center;
+}
+.vd-ap-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--panel-soft); margin-bottom: 10px;
+  font-size: 0.82rem; font-weight: 700; color: var(--text);
+}
+.vd-ap-bar.is-empty { border-color: rgba(251, 191, 36, 0.5); }
+.vd-ap-pips { display: inline-flex; align-items: center; gap: 6px; }
+.vd-ap-pip {
+  width: 14px; height: 14px; border-radius: 999px;
+  border: 1px solid var(--accent); background: var(--accent);
+  transition: 0.15s ease;
+}
+.vd-ap-pip.spent {
+  background: transparent; border-color: var(--muted); opacity: 0.55;
+}
+.vd-controls {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; margin-bottom: 10px;
+}
+.vd-ctrl-group {
+  background: var(--panel-soft); border: 1px solid var(--border);
+  border-radius: 11px; padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.vd-ctrl-title {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font-size: 0.78rem; font-weight: 800; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--text);
+}
+.vd-ctrl-cost {
+  font-size: 0.68rem; font-weight: 700; color: var(--accent);
+  text-transform: none; letter-spacing: 0;
+}
+.vd-strike-row {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+}
+.vd-strike-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 8px 6px; min-width: 0; text-align: center;
+}
+.vd-strike-btn small { font-size: 0.68rem; font-weight: 600; color: var(--muted); }
+.vd-deploy-fields {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+}
+.vd-hint { font-size: 0.73rem; color: var(--muted); line-height: 1.35; margin: 0; }
+.vd-hint.warn { color: var(--warn); }
+.vd-hint.ok { color: var(--ok); }
+.vd-queue {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+  min-height: 30px; padding: 6px 8px; border-radius: 9px;
+  border: 1px dashed var(--border); background: var(--panel);
+}
+.vd-q-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
+  border: 1px solid rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.14);
+  color: var(--text); cursor: pointer; transition: 0.12s ease;
+}
+.vd-q-chip:hover { border-color: var(--bad); color: var(--bad); }
+.vd-q-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 17px; height: 17px; border-radius: 999px;
+  background: var(--accent); color: var(--bg); font-size: 0.66rem; font-weight: 800;
+}
+.vd-turn-actions {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.vd-turn-actions .btn-primary { flex: 1; min-width: 160px; }
 .vd-log {
-  background: #0d1526; border: 1px solid var(--border); border-radius: 10px;
-  padding: 10px 12px; font-size: 0.78rem; color: #cbd5e1; margin-top: 10px;
+  background: var(--panel-soft); border: 1px solid var(--border); border-radius: 11px;
+  padding: 11px 12px; font-size: 0.79rem; color: var(--text); margin-top: 10px;
 }
-.vd-log ul { margin: 4px 0 0; padding-left: 18px; }
-.vd-queue { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.vd-log-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px; margin-bottom: 8px;
+}
+.vd-log-list {
+  list-style: none; margin: 0; padding: 0;
+  display: flex; flex-direction: column; gap: 5px;
+}
+.vd-log-item {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border);
+  border-left: 3px solid var(--border); background: var(--panel); line-height: 1.38;
+}
+.vd-log-dmg { border-left-color: var(--bad); background: rgba(239, 68, 68, 0.08); }
+.vd-log-atk { border-left-color: var(--accent); background: rgba(56, 189, 248, 0.07); }
+.vd-log-def { border-left-color: var(--ok); background: rgba(16, 185, 129, 0.07); }
+.vd-log-wave { border-left-color: var(--warn); background: rgba(245, 158, 11, 0.08); }
+.vd-log-tag {
+  flex-shrink: 0; font-size: 0.65rem; font-weight: 800; text-transform: uppercase;
+  padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--panel-soft); color: var(--muted); margin-top: 1px;
+}
+.vd-log-dmg .vd-log-tag { color: var(--bad); border-color: rgba(248, 113, 113, 0.45); }
+.vd-log-atk .vd-log-tag { color: var(--accent); border-color: rgba(56, 189, 248, 0.45); }
+.vd-log-def .vd-log-tag { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
+.vd-log-wave .vd-log-tag { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
 .rv-grid {
   display: grid; gap: 8px; margin: 12px auto; max-width: 460px;
 }
@@ -682,17 +918,42 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .dbg-check-label {
   display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text); cursor: pointer;
 }
+@media (max-width: 900px) {
+  .vd-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 768px) {
   .dbg-quick-grid, .dbg-advanced-grid { grid-template-columns: 1fr; }
+  .vd-controls, .vd-guide-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .wrap { padding: 12px 10px 36px; }
   .topbar { padding: 12px; }
   .card { padding: 14px; }
-  .vd-cell { min-height: 64px; padding: 6px; }
+  .vd-board-wrap { padding: 7px; }
+  .vd-grid, .vd-lane-head { gap: 5px; }
+  .vd-cell { min-height: 70px; padding: 5px; gap: 4px; }
+  .vd-unit-card { padding: 4px 5px; }
+  .vd-unit-top { font-size: 0.66rem; }
+  .vd-unit-stats { font-size: 0.62rem; }
+  .vd-cell-pos { font-size: 0.62rem; }
+  .vd-zone-tag { font-size: 0.58rem; padding: 1px 4px; }
+  .vd-strike-row { grid-template-columns: 1fr; }
+  .vd-turn-actions .btn-primary, .vd-turn-actions .btn { width: 100%; }
   .rv-cell { min-height: 48px; font-size: 0.82rem; }
   .dbg-target-row, .dbg-preset-grid, .dbg-custom-grid { grid-template-columns: 1fr; }
   .dbg-inline-form { flex-direction: column; }
+}
+@media (max-width: 440px) {
+  .vd-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .vd-kpi-grid .kpi { padding: 9px 10px; }
+  .vd-kpi-grid .kpi-val { font-size: 0.98rem; }
+  .vd-deploy-fields { grid-template-columns: 1fr; }
+  .vd-lane-lbl { padding: 3px 5px; font-size: 0.68rem; }
+  .vd-lane-lbl span:last-child { display: none; }
+  .vd-zone-tag { display: none; }
+  .vd-cell-empty { font-size: 0.62rem; padding: 4px 2px; }
+  .vd-strike-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .vd-strike-btn { padding: 7px 4px; font-size: 0.74rem; }
 }
 #toast { margin-bottom: 12px; }
 """
@@ -793,7 +1054,49 @@ _OFFICE_JS = r"""
 
   let activeTimerId = null;
   let vdQueue = [];
+  let vdStateKey = "";
+  let vdDeployUnit = "sentinel";
+  let vdDeployLane = 0;
+  let vdDeployRow = 0;
+  let vdGuideOpen = false;
   let rapidInFlight = false;
+
+  const vdActionCost = (act) => {
+    if (!act) return 0;
+    if (act.type === "repair") return 2;
+    if (act.type === "strike" || act.type === "deploy") return 1;
+    return 0;
+  };
+
+  const vdEnemyMaxHp = (kind, stage, curHp) => {
+    const s = Number(stage || 1);
+    const hp = Number(curHp || 0);
+    if (kind === "breaker") return Math.max(hp, 4 + Math.max(0, s - 1));
+    return Math.max(hp, 2 + Math.floor(s / 2));
+  };
+
+  const vdDefenderMaxHp = (kind, curHp) => {
+    const hp = Number(curHp || 0);
+    if (kind === "barrier") return Math.max(hp, 5);
+    return Math.max(hp, 2);
+  };
+
+  const vdLogMeta = (line) => {
+    const s = String(line || "").toLowerCase();
+    if (s.includes("menyerang brankas") || s.includes("hancur") || s.includes("waktu ujian")) {
+      return { cls: "vd-log-dmg", tag: "Bahaya" };
+    }
+    if (s.includes("gelombang baru") || s.includes("stage ")) {
+      return { cls: "vd-log-wave", tag: "Stage" };
+    }
+    if (s.includes("pasang ") || s.includes("repair brankas") || s.includes("menahan ")) {
+      return { cls: "vd-log-def", tag: "Brankas" };
+    }
+    if (s.includes("strike ") || s.includes("sentinel ")) {
+      return { cls: "vd-log-atk", tag: "Serang" };
+    }
+    return { cls: "", tag: "Info" };
+  };
 
   const stopTimer = () => {
     if (activeTimerId !== null) {
@@ -899,48 +1202,274 @@ _OFFICE_JS = r"""
             `<p class="brand-sub" style="margin-bottom:10px;">Lulus jika menjawab benar minimal <strong>${esc(cur.pass_min)} / ${esc(cur.total_questions)}</strong> soal sebelum waktu habis.</p>` +
             renderQuestions(cur.questions || [], "promo-quiz-form", "Kirim Jawaban Ujian");
         } else if (cur.mode === "vault_defense") {
+          const nextVdKey = `${cur.exam_id || ""}:${cur.step_index ?? 0}`;
+          if (nextVdKey !== vdStateKey) {
+            vdStateKey = nextVdKey;
+            vdQueue = [];
+          }
           const enemies = cur.active_enemies || [];
           const defenders = cur.defenders || [];
+          const stageNum = Number(cur.stage || 1);
+          const totalStages = Number(cur.total_stages || 1);
+          const turnNum = Number(cur.turn || 1);
+          const maxTurns = Number(cur.max_turns_per_stage || 20);
+          const maxVaultHp = Number(cur.max_vault_hp || 10);
+          const vaultHp = Number(cur.vault_hp || 0);
+          const vaultPct = Math.max(0, Math.min(100, Math.round((vaultHp / Math.max(1, maxVaultHp)) * 100)));
+          const vaultBarCls = vaultPct <= 30 ? "is-bad" : (vaultPct <= 60 ? "is-warn" : "");
+          const gridRows = Number(cur.grid_rows || 4);
+          const gridLanes = Number(cur.grid_lanes || 3);
+          const maxAp = Number(cur.ap_per_turn || 2);
+          const usedAp = vdQueue.reduce((sum, act) => sum + vdActionCost(act), 0);
+          const remAp = Math.max(0, maxAp - usedAp);
+          const hasQueuedRepair = vdQueue.some((act) => act.type === "repair");
+          const canFreezeAct = Boolean(s.freeze_open);
+
           const cells = [];
-          for (let r = (cur.grid_rows || 4) - 1; r >= 0; r -= 1) {
-            for (let l = 0; l < (cur.grid_lanes || 3); l += 1) {
+          for (let r = gridRows - 1; r >= 0; r -= 1) {
+            const rowCls = r === gridRows - 1 ? "vd-row-spawn" : (r === 0 ? "vd-row-vault" : "vd-row-mid");
+            for (let l = 0; l < gridLanes; l += 1) {
               const eHere = enemies.filter((e) => e.lane === l && e.row === r);
               const dHere = defenders.filter((d) => d.lane === l && d.row === r);
-              const eHtml = eHere.map((e) => `<div class="vd-enemy">${esc(e.kind)} HP:${esc(e.hp)} DMG:${esc(e.dmg)}</div>`).join("");
-              const dHtml = dHere.map((d) => `<div class="vd-defender">${esc(d.kind)} HP:${esc(d.hp)}</div>`).join("");
-              cells.push(`<div class="vd-cell"><div class="vd-cell-pos">Jalur ${l} · Baris ${r}${r === 3 ? " (Spawn)" : (r === 0 ? " (Brankas)" : "")}</div>${eHtml}${dHtml}</div>`);
+              const qHere = vdQueue.filter((a) => a.type === "deploy" && a.lane === l && a.row === r);
+              const eHtml = eHere.map((e) => {
+                const isHeavy = e.kind === "breaker";
+                const eMax = vdEnemyMaxHp(e.kind, stageNum, e.hp);
+                const ePct = Math.max(0, Math.min(100, Math.round((Number(e.hp || 0) / Math.max(1, eMax)) * 100)));
+                const eIcon = isHeavy ? "◆" : "▲";
+                const eName = isHeavy ? "Breaker" : "Intruder";
+                return `
+                  <div class="vd-unit-card ${isHeavy ? "vd-enemy-heavy" : "vd-enemy"}">
+                    <div class="vd-unit-top"><span class="vd-unit-name">${eIcon} ${esc(eName)}</span><span>${esc(e.hp)}/${esc(eMax)}</span></div>
+                    <div class="vd-unit-stats"><span>HP ${esc(e.hp)}</span><span>DMG ${esc(e.dmg)}</span></div>
+                    <div class="vd-hp-bar"><div class="vd-hp-fill" style="width:${ePct}%;"></div></div>
+                  </div>`;
+              }).join("");
+              const dHtml = dHere.map((d) => {
+                const isBarrier = d.kind === "barrier";
+                const dMax = vdDefenderMaxHp(d.kind, d.hp);
+                const dPct = Math.max(0, Math.min(100, Math.round((Number(d.hp || 0) / Math.max(1, dMax)) * 100)));
+                const dIcon = isBarrier ? "■" : "✦";
+                const dName = isBarrier ? "Barrier" : "Sentinel";
+                const dRole = isBarrier ? "Blokir" : "DMG 2";
+                return `
+                  <div class="vd-unit-card ${isBarrier ? "vd-defender-barrier" : "vd-defender"}">
+                    <div class="vd-unit-top"><span class="vd-unit-name">${dIcon} ${esc(dName)}</span><span>${esc(d.hp)}/${esc(dMax)}</span></div>
+                    <div class="vd-unit-stats"><span>HP ${esc(d.hp)}</span><span>${esc(dRole)}</span></div>
+                    <div class="vd-hp-bar"><div class="vd-hp-fill" style="width:${dPct}%;"></div></div>
+                  </div>`;
+              }).join("");
+              const qPreview = qHere.map((a) =>
+                `<div class="vd-queued-preview">+ Antrean: ${esc(a.unit === "barrier" ? "Barrier" : "Sentinel")}</div>`
+              ).join("");
+              const zoneTag = r === gridRows - 1
+                ? `<span class="vd-zone-tag spawn">Spawn</span>`
+                : (r === 0 ? `<span class="vd-zone-tag vault">Brankas</span>` : `<span class="vd-dir-hint" aria-hidden="true">▼</span>`);
+              const inner = (eHtml || dHtml || qPreview)
+                ? `<div class="vd-unit-list">${eHtml}${dHtml}${qPreview}</div>`
+                : `<div class="vd-cell-empty">Kosong</div>`;
+              cells.push(`
+                <div class="vd-cell ${rowCls}">
+                  <div class="vd-cell-head">
+                    <span class="vd-cell-pos">J${l}·B${r}</span>
+                    ${zoneTag}
+                  </div>
+                  ${inner}
+                </div>`);
             }
           }
-          const logItems = (cur.last_turn_log || []).map((line) => `<li>${esc(line)}</li>`).join("");
-          const qHtml = vdQueue.map((a, idx) => {
-            const txt = a.type === "strike" ? `Strike J${a.lane}`
-              : (a.type === "deploy" ? `Deploy ${a.unit} (J${a.lane},B${a.row})`
-                : (a.type === "repair" ? "Repair (+3 HP, 2 AP)" : "Pass"));
-            return `<button type="button" class="badge badge-info" style="cursor:pointer;" data-vd-rm="${idx}">${esc(txt)} &times;</button>`;
-          }).join("") || `<span class="brand-sub">Belum ada aksi dipilih (kosong = Pass).</span>`;
+
+          const laneHeaders = Array.from({ length: gridLanes }, (_, l) => {
+            const cnt = enemies.filter((e) => e.lane === l).length;
+            return `<div class="vd-lane-lbl"><span>J${l}</span><span>${cnt > 0 ? `${cnt} musuh` : "Aman"}</span></div>`;
+          }).join("");
+
+          const strikeBtns = Array.from({ length: gridLanes }, (_, l) => {
+            const cnt = enemies.filter((e) => e.lane === l).length;
+            const dis = !canFreezeAct || remAp < 1 ? "disabled" : "";
+            const sub = cnt > 0 ? `${cnt} musuh · 3 DMG` : "Kosong";
+            return `<button type="button" class="btn vd-strike-btn" data-vd-add='{"type":"strike","lane":${l}}' ${dis}><span>Strike J${l}</span><small>${esc(sub)}</small></button>`;
+          }).join("");
+
+          const selLane = Math.max(0, Math.min(gridLanes - 1, Number(vdDeployLane || 0)));
+          const selRow = Math.max(0, Math.min(gridRows - 2, Number(vdDeployRow || 0)));
+          const selUnit = vdDeployUnit === "barrier" ? "barrier" : "sentinel";
+          const cellHasDef = defenders.some((d) => d.lane === selLane && d.row === selRow);
+          const cellHasEnemy = enemies.some((e) => e.lane === selLane && e.row === selRow);
+          const cellHasQueued = vdQueue.some((a) => a.type === "deploy" && a.lane === selLane && a.row === selRow);
+          const laneHasQueuedStrike = vdQueue.some((a) => a.type === "strike" && a.lane === selLane);
+
+          let deployReason = "";
+          let deployBlocked = false;
+          if (!canFreezeAct) {
+            deployBlocked = true;
+            deployReason = "Layanan sedang dibekukan sementara.";
+          } else if (remAp < 1) {
+            deployBlocked = true;
+            deployReason = "AP giliran ini habis.";
+          } else if (cellHasDef) {
+            deployBlocked = true;
+            deployReason = `Slot J${selLane}·B${selRow} sudah ditempati unit pertahanan.`;
+          } else if (cellHasQueued) {
+            deployBlocked = true;
+            deployReason = `Slot J${selLane}·B${selRow} sudah ada di antrean Deploy.`;
+          } else if (cellHasEnemy && !laneHasQueuedStrike) {
+            deployBlocked = true;
+            deployReason = `Slot J${selLane}·B${selRow} berisi musuh. Pilih slot lain atau Strike J${selLane} dulu.`;
+          } else if (cellHasEnemy && laneHasQueuedStrike) {
+            deployReason = `Pastikan Strike J${selLane} mengalahkan musuh di B${selRow} sebelum Deploy.`;
+          } else {
+            deployReason = `Siap pasang ${selUnit === "barrier" ? "Barrier (5 HP, Blokir)" : "Sentinel (2 HP, DMG 2)"} di J${selLane}·B${selRow}.`;
+          }
+
+          let repairReason = "+3 HP brankas (maks 10), hanya 1× per stage.";
+          let repairDisabled = false;
+          if (!canFreezeAct) {
+            repairDisabled = true;
+            repairReason = "Layanan sedang dibekukan sementara.";
+          } else if (cur.repair_used_in_stage) {
+            repairDisabled = true;
+            repairReason = "Repair sudah dipakai pada stage ini.";
+          } else if (hasQueuedRepair) {
+            repairDisabled = true;
+            repairReason = "Repair sudah ada di antrean giliran ini.";
+          } else if (vaultHp >= maxVaultHp) {
+            repairDisabled = true;
+            repairReason = "HP Brankas sudah penuh (10/10).";
+          } else if (remAp < 2) {
+            repairDisabled = true;
+            repairReason = `Butuh 2 AP (tersisa ${remAp} AP).`;
+          }
+
+          const apPips = Array.from({ length: maxAp }, (_, idx) =>
+            `<span class="vd-ap-pip ${idx >= remAp ? "spent" : ""}" aria-hidden="true"></span>`
+          ).join("");
+
+          const qHtml = vdQueue.length
+            ? vdQueue.map((a, idx) => {
+                const txt = a.type === "strike" ? `Strike J${a.lane} (1 AP)`
+                  : (a.type === "deploy" ? `Deploy ${a.unit === "barrier" ? "Barrier" : "Sentinel"} J${a.lane}·B${a.row} (1 AP)`
+                    : (a.type === "repair" ? "Repair +3 HP (2 AP)" : "Pass (0 AP)"));
+                return `<button type="button" class="vd-q-chip" data-vd-rm="${idx}" title="Hapus dari antrean"><span class="vd-q-num">${idx + 1}</span><span>${esc(txt)}</span><span aria-hidden="true">&times;</span></button>`;
+              }).join("")
+            : `<span class="brand-sub">Antrean kosong = <strong>Pass</strong> (lewati aksi pemain giliran ini).</span>`;
+
+          const logItems = (cur.last_turn_log || []).map((line) => {
+            const meta = vdLogMeta(line);
+            return `<li class="vd-log-item ${meta.cls}"><span class="vd-log-tag">${esc(meta.tag)}</span><span>${esc(line)}</span></li>`;
+          }).join("");
+
+          const submitLabel = vdQueue.length ? `Eksekusi Giliran (${usedAp} AP)` : "Eksekusi Giliran (Pass)";
 
           body = progGrid + headerMeta + `
-            <div class="grid">
-              <div class="kpi"><div class="kpi-lbl">Stage / Giliran</div><div class="kpi-val">${esc(cur.stage)}/${esc(cur.total_stages)} &bull; T${esc(cur.turn)}</div></div>
-              <div class="kpi"><div class="kpi-lbl">HP Brankas</div><div class="kpi-val">${esc(cur.vault_hp)} / ${esc(cur.max_vault_hp)}</div></div>
-              <div class="kpi"><div class="kpi-lbl">Gelombang Tersisa</div><div class="kpi-val">${esc(cur.remaining_waves_in_stage)}</div></div>
-              <div class="kpi"><div class="kpi-lbl">AP per Giliran</div><div class="kpi-val">${esc(cur.ap_per_turn)} AP</div></div>
+            <div class="vd-kpi-grid">
+              <div class="kpi">
+                <div class="kpi-lbl">Stage / Giliran</div>
+                <div class="kpi-val">${esc(stageNum)}/${esc(totalStages)} &bull; T${esc(turnNum)}/${esc(maxTurns)}</div>
+                <div class="vd-kpi-sub">Batas ${esc(maxTurns)} giliran/stage</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-lbl">HP Brankas</div>
+                <div class="kpi-val">${esc(vaultHp)} / ${esc(maxVaultHp)}</div>
+                <div class="vd-vault-bar"><div class="vd-vault-bar-fill ${vaultBarCls}" style="width:${vaultPct}%;"></div></div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-lbl">Gelombang Tersisa</div>
+                <div class="kpi-val">${esc(cur.remaining_waves_in_stage)}</div>
+                <div class="vd-kpi-sub">Total 3 gelombang/stage</div>
+              </div>
+              <div class="kpi">
+                <div class="kpi-lbl">AP Tersisa</div>
+                <div class="kpi-val">${esc(remAp)} / ${esc(maxAp)} AP</div>
+                <div class="vd-kpi-sub">Reset tiap giliran</div>
+              </div>
             </div>
-            <div class="vd-grid">${cells.join("")}</div>
-            <div class="row-actions" style="margin-bottom:8px;">
-              <button type="button" class="btn" data-vd-add='{"type":"strike","lane":0}'>Strike J0 (1 AP)</button>
-              <button type="button" class="btn" data-vd-add='{"type":"strike","lane":1}'>Strike J1 (1 AP)</button>
-              <button type="button" class="btn" data-vd-add='{"type":"strike","lane":2}'>Strike J2 (1 AP)</button>
-              <select id="vd-unit" style="width:auto;"><option value="sentinel">Sentinel</option><option value="barrier">Barrier</option></select>
-              <select id="vd-lane" style="width:auto;"><option value="0">Jalur 0</option><option value="1">Jalur 1</option><option value="2">Jalur 2</option></select>
-              <select id="vd-row" style="width:auto;"><option value="0">Baris 0</option><option value="1">Baris 1</option><option value="2">Baris 2</option></select>
-              <button type="button" class="btn" id="btn-vd-deploy">Deploy (1 AP)</button>
-              <button type="button" class="btn" data-vd-add='{"type":"repair"}' ${cur.repair_used_in_stage ? "disabled" : ""}>Repair (2 AP)</button>
-              <button type="button" class="btn" id="btn-vd-clear">Reset Aksi</button>
+
+            <details class="vd-guide" id="vd-guide"${vdGuideOpen ? " open" : ""}>
+              <summary>Cara Main Vault Defense (Aturan Asli)</summary>
+              <div class="vd-guide-grid">
+                <div class="vd-guide-item"><strong>Tujuan Menang:</strong> Bertahan hingga semua gelombang di <strong>${esc(totalStages)} stage</strong> habis dengan HP Brankas &gt; 0 (maks ${esc(maxTurns)} giliran/stage).</div>
+                <div class="vd-guide-item"><strong>AP &amp; Giliran:</strong> Setiap giliran mendapat <strong>${esc(maxAp)} AP</strong> (tidak bisa ditabung). Antrean kosong berarti <strong>Pass</strong>.</div>
+                <div class="vd-guide-item"><strong>Musuh:</strong> <em>Intruder</em> (DMG 1, HP ${esc(2 + Math.floor(stageNum / 2))} di Stage ${esc(stageNum)}) &amp; <em>Breaker</em> (DMG 2, muncul di gelombang 3 Stage &ge;2). Muncul di Baris 3 dan bergerak turun ke Baris 0 (Brankas).</div>
+                <div class="vd-guide-item"><strong>Unit Deploy (1 AP, Baris 0–2):</strong> <em>Sentinel</em> (HP 2, DMG 2, otomatis menembak musuh terdekat di jalurnya &ge; barisnya) &amp; <em>Barrier</em> (HP 5, memblokir tanpa menyerang).</div>
+                <div class="vd-guide-item"><strong>Strike (1 AP) &amp; Repair (2 AP):</strong> <em>Strike</em> memberi <strong>3 DMG</strong> ke musuh terdekat (baris terendah) di jalur itu. <em>Repair</em> memulihkan <strong>+3 HP</strong> Brankas (maks 10), maks 1&times;/stage.</div>
+                <div class="vd-guide-item"><strong>Urutan Resolusi:</strong> Aksi pemain &rarr; Tembakan otomatis Sentinel &rarr; Gerak/serang musuh &rarr; Cek kekalahan &rarr; Gelombang baru / lanjut stage. Unit pertahanan &amp; kuota Repair direset tiap ganti stage.</div>
+              </div>
+            </details>
+
+            <div class="vd-board-wrap">
+              <div class="vd-flow-bar">
+                <span class="vd-flow-pill spawn">&#9660; Baris 3: Spawn Musuh</span>
+                <span>Arah ancaman: Spawn &rarr; Brankas</span>
+                <span class="vd-flow-pill vault">&#9632; Baris 0: Brankas</span>
+              </div>
+              <div class="vd-lane-head">${laneHeaders}</div>
+              <div class="vd-grid">${cells.join("")}</div>
             </div>
-            <div class="vd-queue" id="vd-queue">${qHtml}</div>
-            <button type="button" class="btn btn-primary" id="btn-vd-submit" ${s.freeze_open ? "" : "disabled"}>Eksekusi Giliran</button>
-            <div class="vd-log"><strong>Log Giliran:</strong><ul>${logItems}</ul></div>`;
+
+            <div class="vd-ap-bar ${remAp === 0 ? "is-empty" : ""}">
+              <span>AP tersisa: <strong>${esc(remAp)} / ${esc(maxAp)}</strong> ${remAp === 0 ? "&middot; Siap eksekusi giliran" : ""}</span>
+              <span class="vd-ap-pips" aria-label="Indikator AP">${apPips}</span>
+            </div>
+
+            <div class="vd-controls">
+              <div class="vd-ctrl-group">
+                <div class="vd-ctrl-title"><span>Serang (Strike)</span><span class="vd-ctrl-cost">1 AP &middot; 3 DMG</span></div>
+                <div class="vd-strike-row">${strikeBtns}</div>
+                <p class="vd-hint">Menghantam musuh terdekat (baris terendah) pada jalur yang dipilih.</p>
+              </div>
+
+              <div class="vd-ctrl-group">
+                <div class="vd-ctrl-title"><span>Pasang Unit (Deploy)</span><span class="vd-ctrl-cost">1 AP &middot; B0–B2</span></div>
+                <div class="vd-deploy-fields">
+                  <label class="fld">Unit
+                    <select id="vd-unit">
+                      <option value="sentinel"${selUnit === "sentinel" ? " selected" : ""}>Sentinel</option>
+                      <option value="barrier"${selUnit === "barrier" ? " selected" : ""}>Barrier</option>
+                    </select>
+                  </label>
+                  <label class="fld">Jalur
+                    <select id="vd-lane">
+                      <option value="0"${selLane === 0 ? " selected" : ""}>J0</option>
+                      <option value="1"${selLane === 1 ? " selected" : ""}>J1</option>
+                      <option value="2"${selLane === 2 ? " selected" : ""}>J2</option>
+                    </select>
+                  </label>
+                  <label class="fld">Baris
+                    <select id="vd-row">
+                      <option value="0"${selRow === 0 ? " selected" : ""}>B0 (Brankas)</option>
+                      <option value="1"${selRow === 1 ? " selected" : ""}>B1</option>
+                      <option value="2"${selRow === 2 ? " selected" : ""}>B2</option>
+                    </select>
+                  </label>
+                </div>
+                <button type="button" class="btn" id="btn-vd-deploy" ${deployBlocked ? "disabled" : ""}>Tambah Deploy (1 AP)</button>
+                <p class="vd-hint ${deployBlocked && remAp >= 1 && canFreezeAct ? "warn" : ""}">${esc(deployReason)}</p>
+              </div>
+
+              <div class="vd-ctrl-group">
+                <div class="vd-ctrl-title"><span>Brankas (Repair)</span><span class="vd-ctrl-cost">2 AP &middot; +3 HP</span></div>
+                <button type="button" class="btn btn-ok" data-vd-add='{"type":"repair"}' ${repairDisabled ? "disabled" : ""}>Repair Brankas (2 AP)</button>
+                <p class="vd-hint ${repairDisabled && !cur.repair_used_in_stage && vaultHp < maxVaultHp ? "warn" : ""}">${esc(repairReason)}</p>
+              </div>
+
+              <div class="vd-ctrl-group">
+                <div class="vd-ctrl-title"><span>Kontrol Giliran</span><span class="vd-ctrl-cost">${esc(vdQueue.length)} aksi &middot; ${esc(usedAp)} AP</span></div>
+                <div class="vd-queue" id="vd-queue">${qHtml}</div>
+                <div class="vd-turn-actions">
+                  <button type="button" class="btn" id="btn-vd-clear" ${vdQueue.length ? "" : "disabled"}>Reset Aksi</button>
+                  <button type="button" class="btn btn-primary" id="btn-vd-submit" ${canFreezeAct ? "" : "disabled"}>${esc(submitLabel)}</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="vd-log">
+              <div class="vd-log-head">
+                <strong>Log Giliran Terbaru</strong>
+                <span class="badge badge-info">Stage ${esc(stageNum)} &middot; Giliran ${esc(turnNum)}</span>
+              </div>
+              <ul class="vd-log-list">${logItems}</ul>
+            </div>`;
         } else if (cur.mode === "rapid_validation" && cur.subvariant === "moving_target") {
           const gSize = Number(cur.grid_size || 4);
           const cellsHtml = (cur.cells || []).map((c) => {
@@ -1202,10 +1731,51 @@ _OFFICE_JS = r"""
     }
 
     if (curExam && curExam.mode === "vault_defense") {
+      const maxAp = Number(curExam.ap_per_turn || 2);
+      const getUsedAp = () => vdQueue.reduce((sum, act) => sum + vdActionCost(act), 0);
+
+      const guideEl = document.getElementById("vd-guide");
+      if (guideEl) {
+        guideEl.addEventListener("toggle", () => {
+          vdGuideOpen = guideEl.open;
+        });
+      }
+
+      const unitSel = document.getElementById("vd-unit");
+      const laneSel = document.getElementById("vd-lane");
+      const rowSel = document.getElementById("vd-row");
+      if (unitSel) {
+        unitSel.addEventListener("change", () => {
+          vdDeployUnit = unitSel.value === "barrier" ? "barrier" : "sentinel";
+          render(s);
+        });
+      }
+      if (laneSel) {
+        laneSel.addEventListener("change", () => {
+          vdDeployLane = parseInt(laneSel.value, 10) || 0;
+          render(s);
+        });
+      }
+      if (rowSel) {
+        rowSel.addEventListener("change", () => {
+          vdDeployRow = parseInt(rowSel.value, 10) || 0;
+          render(s);
+        });
+      }
+
       rootEl.querySelectorAll("[data-vd-add]").forEach((btn) => {
         btn.addEventListener("click", () => {
           try {
             const act = JSON.parse(btn.dataset.vdAdd);
+            const cost = vdActionCost(act);
+            if (act.type === "repair" && (curExam.repair_used_in_stage || vdQueue.some((a) => a.type === "repair"))) {
+              showToast("Repair hanya dapat dipakai 1x per stage.", "warn");
+              return;
+            }
+            if (getUsedAp() + cost > maxAp) {
+              showToast(`AP tidak cukup (tersisa ${Math.max(0, maxAp - getUsedAp())} AP).`, "warn");
+              return;
+            }
             vdQueue.push(act);
             render(s);
           } catch (_) {}
@@ -1214,11 +1784,18 @@ _OFFICE_JS = r"""
       const deployBtn = document.getElementById("btn-vd-deploy");
       if (deployBtn) {
         deployBtn.addEventListener("click", () => {
+          if (getUsedAp() + 1 > maxAp) {
+            showToast(`AP tidak cukup (tersisa ${Math.max(0, maxAp - getUsedAp())} AP).`, "warn");
+            return;
+          }
+          vdDeployUnit = (document.getElementById("vd-unit").value === "barrier") ? "barrier" : "sentinel";
+          vdDeployLane = parseInt(document.getElementById("vd-lane").value, 10) || 0;
+          vdDeployRow = parseInt(document.getElementById("vd-row").value, 10) || 0;
           vdQueue.push({
             type: "deploy",
-            unit: document.getElementById("vd-unit").value,
-            lane: parseInt(document.getElementById("vd-lane").value, 10),
-            row: parseInt(document.getElementById("vd-row").value, 10),
+            unit: vdDeployUnit,
+            lane: vdDeployLane,
+            row: vdDeployRow,
           });
           render(s);
         });
