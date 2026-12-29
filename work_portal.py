@@ -1273,6 +1273,18 @@ def _render_topbar_html(settings: dict) -> str:
                     <span class="ci-theme-icon"></span>
                     <span class="ci-theme-label">Mode Terang</span>
                 </button>
+                <label id="work-theme-choice" for="work-theme-select">
+                    Gaya tampilan
+                    <select id="work-theme-select">
+                        <option value="default">Bawaan portal</option>
+                        <option value="system">Sistem</option>
+                        <option value="modern">Modern</option>
+                        <option value="old">Old</option>
+                        <option value="cyberpunk">Cyberpunk</option>
+                        <option value="steampunk">Steampunk</option>
+                        <option value="solarpunk">Solarpunk</option>
+                    </select>
+                </label>
                 <a class="ci-nav-link ci-nav-link-outline" href="/work/office">Masuk Kantor</a>
                 <a class="ci-nav-link ci-nav-link-outline" href="/bank/">Celeste Bank</a>
                 <a class="ci-nav-link ci-nav-link-outline" href="/app/">AI Studio</a>
@@ -3011,6 +3023,230 @@ def handle_admin_unsuspend(token: str, target_user: str, audit_kw: str):
 # ANTARMUKA CELESTE WORK HUB
 # ═══════════════════════════════════════════════════════════════
 
+_WORK_THEME_STYLE = """
+html[data-work-theme] #work-theme-choice {
+    display: inline-flex; align-items: center; gap: .45rem; flex-wrap: wrap;
+    max-width: 100%; color: var(--ci-text-secondary); font-size: .84rem; font-weight: 600;
+}
+html[data-work-theme] #work-theme-select {
+    max-width: 100%; min-height: 2.25rem; padding: .3rem .55rem;
+    background: var(--ci-input-bg); color: var(--ci-text);
+    border: 1px solid var(--ci-input-border); border-radius: var(--ci-radius-sm);
+}
+@media (max-width: 900px) {
+    html[data-work-theme] .ci-topbar .ci-nav-actions { flex: 1 1 100%; min-width: 0; gap: .5rem; }
+}
+
+html[data-work-theme="modern"] {
+    --work-bg: #090e1a; --work-card: #101828; --work-raised: #172238;
+    --work-border: #33445e; --work-accent: #60a5fa; --work-radius: 12px;
+    --work-text: #ecf4ff; --work-muted: #b3c4db;
+}
+html[data-work-theme="old"] {
+    --work-bg: #211b15; --work-card: #282018; --work-raised: #382d20;
+    --work-border: #8f6e3f; --work-accent: #e9bc7a; --work-radius: 4px;
+    --work-text: #f8ead3; --work-muted: #d4bea2;
+    --work-texture: repeating-linear-gradient(0deg, #b68d4c12 0 1px, transparent 1px 5px);
+}
+html[data-work-theme="cyberpunk"] {
+    --work-bg: #04070d; --work-card: #0b111d; --work-raised: #101828;
+    --work-border: #1e2e44; --work-accent: #22d3ee; --work-radius: 2px;
+    --work-text: #e9f7ff; --work-muted: #a6bdd3;
+    --work-texture: repeating-linear-gradient(90deg, #00d4e60a 0 1px, transparent 1px 32px);
+}
+html[data-work-theme="steampunk"] {
+    --work-bg: #0e1012; --work-card: #1b1c1d; --work-raised: #29231f;
+    --work-border: #776051; --work-accent: #d96f32; --work-radius: 5px;
+    --work-text: #fbebd9; --work-muted: #cfbfb0;
+    --work-texture: repeating-linear-gradient(0deg, #d8a43e0d 0 1px, transparent 1px 4px);
+}
+html[data-work-theme="solarpunk"] {
+    --work-bg: #071713; --work-card: #0d2922; --work-raised: #17372c;
+    --work-border: rgba(224,180,76,0.42); --work-accent: #f3cb6c; --work-radius: 14px;
+    --work-text: #f0faef; --work-muted: #bbd8cb;
+    --work-texture: repeating-linear-gradient(60deg, #69d5b211 0 1px, transparent 1px 40px);
+}
+
+html[data-work-theme]:not([data-work-theme="default"]),
+html[data-work-theme]:not([data-work-theme="default"]) .gradio-container {
+    color-scheme: dark !important;
+    --ci-bg: var(--work-bg); --ci-topbar-bg: var(--work-card);
+    --ci-surface: var(--work-card); --ci-surface-subtle: var(--work-bg);
+    --ci-surface-elevated: var(--work-raised); --ci-surface-muted: var(--work-raised);
+    --ci-surface-hover: var(--work-raised); --ci-row-hover: var(--work-raised);
+    --ci-input-bg: var(--work-bg); --ci-input-border: var(--work-border);
+    --ci-border: var(--work-border); --ci-border-strong: var(--work-border);
+    --ci-text: var(--work-text); --ci-text-heading: var(--work-text);
+    --ci-text-secondary: var(--work-muted); --ci-text-muted: var(--work-muted);
+    --ci-placeholder: var(--work-muted); --ci-btn-sec-text: var(--work-text);
+    --ci-btn-sec-bg: var(--work-card); --ci-btn-sec-hover: var(--work-raised);
+    --ci-btn-sec-border: var(--work-border); --ci-pw-hover-bg: var(--work-raised);
+    --ci-accent: var(--work-accent); --ci-accent-hover: var(--work-accent);
+    --ci-accent-text: var(--work-accent); --ci-accent-border: var(--work-border);
+    --ci-accent-soft: var(--work-raised); --ci-accent-ring: var(--work-accent);
+    --ci-tab-hover-bg: var(--work-raised); --ci-tab-active-bg: var(--work-card);
+    --ci-scroll-track: var(--work-bg); --ci-scroll-thumb: var(--work-border);
+    --ci-scroll-thumb-hover: var(--work-muted); --ci-track-bg: var(--work-raised);
+    --ci-radius-sm: min(var(--work-radius), 8px);
+    --ci-radius-md: var(--work-radius); --ci-radius-lg: var(--work-radius);
+    --cw-violet: #c4b5fd; --cw-violet-soft: #2d2240; --cw-violet-border: #755b9c;
+    --cw-gold-bright: #ffdb83; --ci-job-reward: #a5efd5;
+    --ci-success-bg: #12392c; --ci-success-text: #a5efd5; --ci-success-border: #387d64;
+    --ci-warn-bg: #3d2e16; --ci-warn-text: #ffe0a2; --ci-warn-strong: #fff0c8; --ci-warn-border: #ba853b;
+    --ci-danger-bg: #3b1b22; --ci-danger-text: #ffc4ca; --ci-danger-border: #a5555d;
+    --ci-purple-bg: #2d2240; --ci-purple-text: #ddc9fc; --ci-purple-border: #755b9c;
+    --ci-shadow-sm: none; --ci-shadow-md: 0 4px 12px #0005;
+    --ci-shadow-pop: 0 6px 14px #0007;
+    --body-background-fill: var(--work-bg); --body-text-color: var(--work-text);
+    --body-text-color-subdued: var(--work-muted);
+    --block-background-fill: var(--work-card); --block-border-color: var(--work-border);
+    --block-radius: var(--work-radius); --border-color-primary: var(--work-border);
+    --background-fill-primary: var(--work-card); --background-fill-secondary: var(--work-raised);
+    --input-background-fill: var(--work-bg); --input-border-color: var(--work-border);
+    --input-placeholder-color: var(--work-muted); --input-radius: var(--ci-radius-sm);
+    --table-even-background-fill: var(--work-card); --table-odd-background-fill: var(--work-raised);
+    --table-border-color: var(--work-border); --table-row-focus: var(--work-raised);
+    --slider-color: var(--work-accent); --link-text-color: var(--work-accent);
+    --link-text-color-visited: var(--work-accent); --link-text-color-hover: var(--work-text);
+}
+html[data-work-theme]:not([data-work-theme="default"]),
+html[data-work-theme]:not([data-work-theme="default"]) body {
+    background-color: var(--work-bg) !important;
+    background-image: var(--work-texture, none) !important;
+    background-attachment: scroll !important;
+}
+html[data-work-theme]:not([data-work-theme="default"]) .ci-topbar {
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html[data-work-theme]:not([data-work-theme="default"]) .gradio-container
+    :is(button.primary, .cw-coin-dialog-actions button[data-coin-event="submit"]) {
+    color: var(--work-bg) !important;
+}
+html[data-work-theme]:not([data-work-theme="default"]) .cw-shell {
+    font-variant-numeric: tabular-nums;
+}
+html[data-work-theme]:not([data-work-theme="default"]) .cw-shell :is(.cw-stat-card, .cw-job-card,
+    .cw-badge-card, .cw-ctrl-card, .cw-pool-audit-wrap, .cw-coin-panel, .cw-inbox-card) {
+    border-radius: var(--work-radius) !important;
+}
+html[data-work-theme]:not([data-work-theme="default"]) .cw-coin-risk.high {
+    background: #482718 !important; color: #ffc199 !important; border-color: #c97546 !important;
+}
+html[data-work-theme]:not([data-work-theme="default"]) :is(.cw-coin-dialog, .cw-inbox-drawer)::backdrop {
+    background: rgba(2,6,23,0.72) !important;
+}
+html[data-work-theme="old"] :is(.ci-brand-name, .ci-auth-title, .cw-stat-label, .cw-coin-panel h3,
+    .cw-inbox-heading h2, .prose h1, .prose h2, .prose h3, .prose h4,
+    .gradio-container label > span, .label-wrap span) {
+    font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+}
+html[data-work-theme="old"] .ci-topbar { border: 3px double #b68d4c; }
+html[data-work-theme="steampunk"] .ci-topbar { border: 2px solid #d8a43e; }
+html[data-work-theme="steampunk"] .ci-brand-tag { border-color: #3fa38d; color: #a2e4d5 !important; }
+html[data-work-theme="solarpunk"] .ci-topbar { box-shadow: inset 0 1px rgba(255,238,178,0.35); }
+html[data-work-theme="solarpunk"] .ci-brand-tag { color: #81e0c3 !important; }
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-work-theme], html[data-work-theme] body,
+    html[data-work-theme] .gradio-container *,
+    html[data-work-theme] .gradio-container *::before,
+    html[data-work-theme] .gradio-container *::after {
+        transition: none !important; animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important; scroll-behavior: auto !important;
+    }
+    html[data-work-theme] .cw-confetti-layer { display: none; }
+}
+"""
+
+_WORK_THEME_JS = """
+const root = document.documentElement;
+const styleKey = 'celeste_work_theme_style';
+const systemKey = 'celeste_work_follow_system';
+const sharedKey = 'celeste_theme_mode';
+const styles = ['default', 'modern', 'old', 'cyberpunk', 'steampunk', 'solarpunk'];
+const systemScheme = window.matchMedia('(prefers-color-scheme: dark)');
+let followsSystem = false;
+let sharedMode = root.getAttribute('data-ci-theme') === 'light' ? 'light' : 'dark';
+
+// Local display changes never write the shared light/dark preference.
+function applyBaseMode(mode) {
+    const dark = mode === 'dark';
+    const background = dark ? '#0b1120' : '#f4f6f9';
+    root.setAttribute('data-ci-theme', mode);
+    root.style.colorScheme = mode;
+    root.style.backgroundColor = background;
+    document.body.style.backgroundColor = background;
+    for (const node of [root, document.body, element.closest('.gradio-container')]) {
+        node?.classList.toggle('dark', dark);
+    }
+}
+
+function syncSystemMode() {
+    if (!followsSystem) return;
+    const mode = systemScheme.matches ? 'dark' : 'light';
+    if (root.getAttribute('data-ci-theme') !== mode) applyBaseMode(mode);
+}
+
+const themeObserver = new MutationObserver(syncSystemMode);
+
+// Saving portal settings can replace the topbar's HTML.
+function syncThemeSelect() {
+    const select = element.querySelector('#work-theme-select');
+    const choice = followsSystem ? 'system' : root.getAttribute('data-work-theme');
+    if (select && select.value !== choice) select.value = choice;
+}
+
+function applyChoice(choice) {
+    if (followsSystem) {
+        themeObserver.disconnect();
+        applyBaseMode(sharedMode);
+    }
+    followsSystem = choice === 'system';
+    const style = styles.includes(choice) ? choice : 'default';
+    root.setAttribute('data-work-theme', style);
+    syncThemeSelect();
+    if (followsSystem) {
+        sharedMode = root.getAttribute('data-ci-theme') === 'light' ? 'light' : 'dark';
+        syncSystemMode();
+        themeObserver.observe(root, {attributeFilter: ['data-ci-theme']});
+    }
+}
+
+let initialChoice = 'default';
+try {
+    const saved = localStorage.getItem(styleKey);
+    if (styles.includes(saved)) initialChoice = saved;
+    if (saved === 'default' && localStorage.getItem(systemKey) === '1') initialChoice = 'system';
+} catch {
+    initialChoice = 'default';
+}
+applyChoice(initialChoice);
+
+new MutationObserver(syncThemeSelect).observe(element, {childList: true, subtree: true});
+element.addEventListener('change', (event) => {
+    if (event.target.id !== 'work-theme-select') return;
+    applyChoice(event.target.value);
+    try {
+        localStorage.setItem(styleKey, root.getAttribute('data-work-theme'));
+        localStorage.setItem(systemKey, followsSystem ? '1' : '0');
+    } catch {}
+});
+element.addEventListener('click', (event) => {
+    if (!followsSystem || !event.target.closest?.('[data-ci-theme-toggle]')) return;
+    // Let the existing delegated handler toggle from the currently displayed mode.
+    followsSystem = false;
+    themeObserver.disconnect();
+    syncThemeSelect();
+    try { localStorage.setItem(systemKey, '0'); } catch {}
+});
+systemScheme.addEventListener('change', syncSystemMode);
+window.addEventListener('storage', (event) => {
+    if (event.key === sharedKey && (event.newValue === 'light' || event.newValue === 'dark')) {
+        sharedMode = event.newValue;
+    }
+});
+"""
+
 _init_settings = get_work_settings()
 _init_economy = get_work_mission_economy(_init_settings)
 
@@ -3030,7 +3266,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     work_session_state = gr.State("")
 
     with gr.Column(elem_classes=["cw-shell"]):
-        work_topbar_html = gr.HTML(_render_topbar_html(_init_settings))
+        work_topbar_html = gr.HTML(
+            _render_topbar_html(_init_settings), head=f"<style>{_WORK_THEME_STYLE}</style>", js_on_load=_WORK_THEME_JS,
+        )
 
         # ═══════════════════════════════════════════════════════
         #  LAYAR MASUK (PEKERJA VIA KARTU / ADMIN WORK HUB)
