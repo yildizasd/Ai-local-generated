@@ -73,7 +73,7 @@ def is_work_portal_available() -> bool:
 from config import DATA_FOLDER
 from file_lock import DynamicCrossProcessRLock, write_bytes_atomic, write_json_atomic, write_text_atomic
 from numeric_input import parse_finite_number, parse_whole_number
-from session_expiry import SESSION_TTL, prune_expired_sessions
+from session_expiry import SESSION_TTL, prune_expired_sessions, session_deadline
 from shop_journal import JOURNAL_NAME, recover_shop_journal
 import work_coin_pool
 from work_economy_policy import (
@@ -2653,3 +2653,192 @@ def submit_batch_code(worker_token: str, entered_code: str):
     if not code:
         return False, "Masukkan kode batch yang tertera.", {"correct": False}
     return _complete_mission(worker_token, "batch", code)
+
+
+# ═══════════════════════════════════════════════════════════════
+# PAPAN PERINGKAT PRESTASI PEKERJA (TAHAP 2W-D, 100% READ-ONLY)
+# ═══════════════════════════════════════════════════════════════
+
+LEADERBOARD_METRICS = ("xp", "streak", "missions")
+MAX_LEADERBOARD_LIMIT = 50
+
+
+def _mask_worker_label(username: str) -> str:
+    """Masking ketat username pekerja agar identitas penuh tidak pernah terekspos."""
+    clean = username.strip() if isinstance(username, str) else ""
+    if len(clean) <= 1:
+        return "***"
+    if len(clean) == 2:
+        return f"{clean[0]}***"
+    return f"{clean[0]}***{clean[-1]}"
+
+
+def _parse_nonneg_int_strict(value) -> int:
+    """Terima hanya int murni non-negatif (tolak bool, float, str, negatif)."""
+    return value if type(value) is int and value >= 0 else 0
+
+
+def resolve_worker_username_readonly(token: Optional[str]) -> str:
+    """Resolusi username pekerja aktif secara murni baca-saja tanpa lock/tulis/gateway."""
+    tok = token.strip() if isinstance(token, str) else ""
+    if not tok:
+        return ""
+    if not os.path.exists(WORK_SESSIONS_PATH):
+        return ""
+    try:
+        with open(WORK_SESSIONS_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError, TypeError):
+        return ""
+    if (
+        not isinstance(data, dict)
+        or data.get("economy_version") != ECONOMY_VERSION
+        or not isinstance(data.get("sessions"), dict)
+    ):
+        return ""
+    meta = data["sessions"].get(tok)
+    if not isinstance(meta, dict) or meta.get("role") != "worker":
+        return ""
+    deadline = session_deadline(meta)
+    if deadline is None or datetime.now() >= deadline:
+        return ""
+    return _normalize_username(meta.get("bank_username", ""))
+
+
+def get_worker_leaderboard_readonly(
+    worker_username: str = "",
+    *,
+    metric: str = "xp",
+    limit: int = 10,
+) -> dict:
+    """Baca papan peringkat prestasi pekerja 100% read-only tanpa lock, migrasi, atau penulisan file.
+
+    Hanya membaca metrik prestasi non-finansial (xp, streak_days, total misi selesai).
+    Tidak pernah membaca/mengembalikan saldo celeste_coin, total_reward_coin, nomor rekening,
+    kartu debit, maupun identitas penuh pekerja lain.
+    """
+    raw_metric = metric.strip().lower() if isinstance(metric, str) else ""
+    if raw_metric in LEADERBOARD_METRICS:
+        active_metric = raw_metric
+        metric_fallback = False
+    else:
+        active_metric = "xp"
+        metric_fallback = True
+
+    if type(limit) is not int or limit < 1:
+        safe_limit = 10
+    else:
+        safe_limit = min(limit, MAX_LEADERBOARD_LIMIT)
+
+    norm_self = _normalize_username(worker_username)
+
+    def _empty_result(*, storage_error: bool = False, self_suspended: bool = False) -> dict:
+        return {
+            "metric": active_metric,
+            "metric_fallback": metric_fallback,
+            "limit": safe_limit,
+            "entries": [],
+            "total_ranked_workers": 0,
+            "self_rank": None,
+            "self_value": None,
+            "self_rank_level": None,
+            "self_rank_title": None,
+            "gap_to_next_rank": None,
+            "self_suspended": self_suspended,
+            "storage_error": storage_error,
+        }
+
+    if not os.path.exists(WORK_PROFILES_PATH):
+        return _empty_result()
+
+    try:
+        with open(WORK_PROFILES_PATH, "r", encoding="utf-8") as fh:
+            store = json.load(fh)
+    except (OSError, ValueError, TypeError):
+        return _empty_result(storage_error=True)
+
+    if not isinstance(store, dict) or not isinstance(store.get("profiles"), dict):
+        return _empty_result(storage_error=True)
+
+    self_suspended = False
+    self_candidate = None
+    candidates = []
+
+    for raw_uname, prof in store["profiles"].items():
+        uname = _normalize_username(raw_uname)
+        if not uname or not isinstance(prof, dict):
+            continue
+        if bool(prof.get("suspended")) is True:
+            if norm_self and uname == norm_self:
+                self_suspended = True
+            continue
+
+        xp = _parse_nonneg_int_strict(prof.get("xp"))
+        streak_days = _parse_nonneg_int_strict(prof.get("streak_days"))
+        missions_total = (
+            _parse_nonneg_int_strict(prof.get("quick_completed"))
+            + _parse_nonneg_int_strict(prof.get("curate_completed"))
+            + _parse_nonneg_int_strict(prof.get("quiz_completed"))
+            + _parse_nonneg_int_strict(prof.get("batch_completed"))
+        )
+        if active_metric == "xp":
+            value = xp
+        elif active_metric == "streak":
+            value = streak_days
+        else:
+            value = missions_total
+
+        tie_hash = hashlib.sha256(f"ci-lb:{uname}".encode("utf-8")).hexdigest()
+        sort_key = (value, xp, missions_total, streak_days, tie_hash)
+        cand = (sort_key, uname, value, xp, streak_days, missions_total)
+        candidates.append(cand)
+        if norm_self and uname == norm_self:
+            self_candidate = cand
+
+    result = _empty_result(storage_error=False, self_suspended=self_suspended)
+    result["total_ranked_workers"] = len(candidates)
+    if not candidates:
+        return result
+
+    top_candidates = nlargest(safe_limit, candidates, key=lambda c: c[0])
+    entries = []
+    for idx, (_sk, uname, value, xp, streak_days, missions_total) in enumerate(top_candidates, start=1):
+        is_self = bool(norm_self and uname == norm_self)
+        masked = _mask_worker_label(uname)
+        rank_info = compute_rank_info(xp)
+        entries.append({
+            "rank": idx,
+            "label": "Anda" if is_self else masked,
+            "masked_label": masked,
+            "is_self": is_self,
+            "value": value,
+            "xp": xp,
+            "rank_level": rank_info["level"],
+            "rank_title": rank_info["title"],
+            "streak_days": streak_days,
+            "missions_total": missions_total,
+        })
+    result["entries"] = entries
+
+    if self_candidate is not None and not self_suspended:
+        self_key = self_candidate[0]
+        self_value = self_candidate[2]
+        self_xp = self_candidate[3]
+        better_count = 0
+        next_above = None
+        for cand in candidates:
+            if cand[0] > self_key:
+                better_count += 1
+                if next_above is None or cand[0] < next_above[0]:
+                    next_above = cand
+        self_rank = better_count + 1
+        self_rank_info = compute_rank_info(self_xp)
+        result["self_rank"] = self_rank
+        result["self_value"] = self_value
+        result["self_rank_level"] = self_rank_info["level"]
+        result["self_rank_title"] = self_rank_info["title"]
+        result["gap_to_next_rank"] = (
+            0 if self_rank == 1 or next_above is None else max(0, next_above[2] - self_value)
+        )
+
+    return result

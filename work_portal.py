@@ -1945,6 +1945,11 @@ _WORK_ANALYTICS_CSS = """
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
+@media (max-width: 640px) {
+    .cw-ana-kpi-grid, .cw-ana-kpi-grid-5 {
+        grid-template-columns: 1fr;
+    }
+}
 @media (max-width: 520px) {
     .cw-ana-kpi-grid, .cw-ana-kpi-grid-5 {
         grid-template-columns: 1fr;
@@ -2206,6 +2211,11 @@ _WORK_MACRO_TREND_CSS = """
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .cw-macro-charts {
+        grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 640px) {
+    .cw-macro-kpi-grid {
         grid-template-columns: 1fr;
     }
 }
@@ -3926,6 +3936,12 @@ _COIN_DIALOG_CSS = """
     font-variant-numeric: tabular-nums;
     overflow-wrap: anywhere;
 }
+@media (max-width: 900px) {
+    .cw-coin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+    .cw-coin-metrics { grid-template-columns: 1fr; }
+}
 @media (max-width: 34rem) {
     .cw-coin-metrics { grid-template-columns: 1fr; }
 }
@@ -4686,6 +4702,11 @@ _WORK_SIM_CSS = """
         text-align: left;
     }
 }
+@media (max-width: 640px) {
+    .cw-sim-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+}
 @media (max-width: 520px) {
     .cw-sim-kpi-grid {
         grid-template-columns: 1fr;
@@ -5372,6 +5393,470 @@ def handle_sim_office_refresh(tier_id, accuracy_score_raw, shift_count_raw, dail
 
 
 # ═══════════════════════════════════════════════════════════════
+# PAPAN PERINGKAT PRESTASI PEKERJA (TAHAP 2W-D, 100% READ-ONLY)
+# ═══════════════════════════════════════════════════════════════
+
+_WORK_LEADERBOARD_CSS = """
+.cw-lb-panel, .cw-lb-num, .cw-lb-kpi-val, .cw-lb-badge, .cw-lb-table td, .cw-lb-table th {
+    font-variant-numeric: tabular-nums;
+}
+.cw-lb-panel {
+    margin-top: 10px;
+    background: var(--ci-surface, var(--background-fill-primary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-md, 10px);
+    padding: 14px 16px;
+    color: var(--ci-text, var(--body-text-color));
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.cw-lb-panel.cw-lb-empty {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border-style: dashed;
+    gap: 6px;
+}
+.cw-lb-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.cw-lb-title {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+    line-height: 1.25;
+}
+.cw-lb-sub {
+    font-size: 0.78rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-top: 2px;
+}
+.cw-lb-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    background: var(--ci-surface-muted, var(--background-fill-secondary));
+    color: var(--ci-text-secondary, var(--body-text-color));
+}
+.cw-lb-badge-accent {
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+    color: var(--ci-accent-text, var(--body-text-color));
+    border-color: var(--ci-accent-border, var(--border-color-primary));
+}
+.cw-lb-badge-warn {
+    background: var(--ci-warn-bg, var(--background-fill-secondary));
+    color: var(--ci-warn-text, var(--body-text-color));
+    border-color: var(--ci-warn-border, var(--border-color-primary));
+}
+.cw-lb-badge-danger {
+    background: var(--ci-danger-bg, var(--background-fill-secondary));
+    color: var(--ci-danger-text, var(--body-text-color));
+    border-color: var(--ci-danger-border, var(--border-color-primary));
+}
+.cw-lb-badge-success {
+    background: var(--ci-success-bg, var(--background-fill-secondary));
+    color: var(--ci-success-text, var(--body-text-color));
+    border-color: var(--ci-success-border, var(--border-color-primary));
+}
+.cw-lb-alert {
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 9px 12px;
+    font-size: 0.82rem;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    color: var(--ci-text, var(--body-text-color));
+}
+.cw-lb-alert-warn {
+    background: var(--ci-warn-bg, var(--background-fill-secondary));
+    color: var(--ci-warn-text, var(--body-text-color));
+    border-color: var(--ci-warn-border, var(--border-color-primary));
+}
+.cw-lb-alert-danger {
+    background: var(--ci-danger-bg, var(--background-fill-secondary));
+    color: var(--ci-danger-text, var(--body-text-color));
+    border-color: var(--ci-danger-border, var(--border-color-primary));
+}
+.cw-lb-self-card {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border: 1px solid var(--ci-accent-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.cw-lb-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+.cw-lb-kpi {
+    background: var(--ci-surface, var(--background-fill-primary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 9px 11px;
+    min-width: 0;
+}
+.cw-lb-kpi-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-bottom: 3px;
+}
+.cw-lb-kpi-val {
+    font-size: 1rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+    overflow-wrap: anywhere;
+}
+.cw-lb-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+}
+.cw-lb-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+    color: var(--ci-text, var(--body-text-color));
+}
+.cw-lb-table th,
+.cw-lb-table td {
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--ci-border, var(--border-color-primary));
+    vertical-align: middle;
+}
+.cw-lb-table th {
+    background: var(--ci-surface-muted, var(--background-fill-secondary));
+    color: var(--ci-text-secondary, var(--body-text-color));
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+.cw-lb-table tbody tr:last-child td {
+    border-bottom: none;
+}
+.cw-lb-table tbody tr:hover td {
+    background: var(--ci-row-hover, var(--background-fill-secondary));
+}
+.cw-lb-row-self td {
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+    font-weight: 700;
+}
+.cw-lb-col-num {
+    text-align: right;
+    white-space: nowrap;
+}
+.cw-lb-col-rank {
+    width: 64px;
+    white-space: nowrap;
+}
+.cw-lb-rank-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 800;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    background: var(--ci-surface-muted, var(--background-fill-secondary));
+    color: var(--ci-text-heading, var(--body-text-color));
+}
+.cw-lb-rank-top {
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+    color: var(--ci-accent-text, var(--body-text-color));
+    border-color: var(--ci-accent-border, var(--border-color-primary));
+}
+.cw-lb-footer {
+    font-size: 0.76rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    line-height: 1.4;
+}
+@media (max-width: 900px) {
+    .cw-lb-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .cw-lb-table th,
+    .cw-lb-table td {
+        padding: 7px 8px;
+        font-size: 0.8rem;
+    }
+}
+@media (max-width: 640px) {
+    .cw-lb-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 520px) {
+    .cw-lb-panel {
+        padding: 12px;
+    }
+    .cw-lb-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+}
+"""
+
+_LEADERBOARD_METRIC_META = {
+    "xp": ("XP / Pangkat", "XP"),
+    "streak": ("Streak Aktif", "Hari"),
+    "missions": ("Total Misi Selesai", "Misi"),
+}
+
+
+def _render_leaderboard_placeholder_html() -> str:
+    return (
+        '<div class="cw-lb-panel cw-lb-empty">'
+        '<div class="cw-lb-title">Papan Peringkat Prestasi (On-Demand)</div>'
+        '<div class="cw-lb-sub">'
+        'Pilih metrik lalu klik <strong>Perbarui Peringkat</strong> untuk memuat Top-10 pekerja '
+        'aktif secara anonim (ter-masking) tanpa lock maupun penulisan file.'
+        '</div>'
+        '</div>'
+    )
+
+
+def _render_worker_leaderboard_html(board: dict) -> str:
+    """Render HTML aman papan peringkat pekerja anonim/ter-masking."""
+    if not isinstance(board, dict):
+        return (
+            '<div class="cw-lb-panel cw-lb-empty">'
+            '<div class="cw-lb-title">Papan Peringkat Tidak Tersedia</div>'
+            '<div class="cw-lb-sub">Data peringkat sementara tidak dapat dimuat.</div>'
+            '</div>'
+        )
+
+    metric = str(board.get("metric") or "xp")
+    metric_label, metric_unit = _LEADERBOARD_METRIC_META.get(metric, _LEADERBOARD_METRIC_META["xp"])
+    esc_metric_label = html.escape(metric_label, quote=True)
+    esc_metric_unit = html.escape(metric_unit, quote=True)
+
+    notices = []
+    if board.get("metric_fallback"):
+        notices.append(
+            '<div class="cw-lb-alert cw-lb-alert-warn">'
+            'Metrik yang diminta tidak dikenal atau dibatasi; menampilkan fallback aman '
+            '<strong>XP / Pangkat</strong>.'
+            '</div>'
+        )
+
+    if board.get("storage_error"):
+        return (
+            '<div class="cw-lb-panel cw-lb-empty">'
+            + "".join(notices)
+            + '<div class="cw-lb-title">Papan Peringkat Tidak Tersedia</div>'
+            '<div class="cw-lb-sub">'
+            'Berkas profil pekerja gagal dibaca atau rusak. Tidak ada berkas yang diubah.'
+            '</div>'
+            '</div>'
+        )
+
+    entries = board.get("entries") if isinstance(board.get("entries"), list) else []
+    total_ranked = board.get("total_ranked_workers")
+    if type(total_ranked) is not int or total_ranked < 0:
+        total_ranked = len(entries)
+
+    if board.get("self_suspended"):
+        notices.append(
+            '<div class="cw-lb-alert cw-lb-alert-danger">'
+            'Akun Anda saat ini berstatus <strong>ditangguhkan (suspended)</strong> sehingga '
+            'dikecualikan dari daftar peringkat pekerja.'
+            '</div>'
+        )
+
+    if total_ranked == 0 or not entries:
+        return (
+            '<div class="cw-lb-panel cw-lb-empty">'
+            + "".join(notices)
+            + '<div class="cw-lb-head">'
+            '<div>'
+            f'<div class="cw-lb-title">Papan Peringkat · {esc_metric_label}</div>'
+            '<div class="cw-lb-sub">Belum ada pekerja aktif yang dapat diperingkatkan.</div>'
+            '</div>'
+            '<span class="cw-lb-badge">Read-Only · Anonim</span>'
+            '</div>'
+            '<div class="cw-lb-footer">'
+            'Perlindungan privasi: nama pekerja lain selalu ter-masking, akun suspended dikecualikan, '
+            'dan data finansial tidak pernah dibaca atau ditampilkan.'
+            '</div>'
+            '</div>'
+        )
+
+    # Kartu "Posisi Anda"
+    self_rank = board.get("self_rank")
+    self_value = board.get("self_value")
+    gap_to_next = board.get("gap_to_next_rank")
+    self_level = board.get("self_rank_level")
+    self_title = str(board.get("self_rank_title") or "")
+
+    if board.get("self_suspended"):
+        self_card_html = (
+            '<div class="cw-lb-self-card">'
+            '<div class="cw-lb-head">'
+            '<div class="cw-lb-title">Posisi Anda</div>'
+            '<span class="cw-lb-badge cw-lb-badge-danger">Dikecualikan (Suspended)</span>'
+            '</div>'
+            '<div class="cw-lb-sub">Akun yang ditangguhkan tidak masuk ke dalam peringkat aktif.</div>'
+            '</div>'
+        )
+    elif type(self_rank) is int and self_rank >= 1 and type(self_value) is int:
+        rank_badge = f"#{self_rank} dari {total_ranked}"
+        if self_rank == 1:
+            gap_text = "Peringkat #1 (Tertinggi)"
+            gap_class = "cw-lb-badge cw-lb-badge-success"
+            gap_badge_text = "Memimpin"
+        else:
+            safe_gap = gap_to_next if type(gap_to_next) is int and gap_to_next >= 0 else 0
+            gap_text = f"+{safe_gap:,} {esc_metric_unit}".replace(",", ".")
+            gap_class = "cw-lb-badge cw-lb-badge-accent"
+            gap_badge_text = "Mengejar Peringkat"
+        rank_meta = (
+            f"Lv.{self_level} {html.escape(self_title, quote=True)}"
+            if type(self_level) is int and self_title
+            else "-"
+        )
+        fmt_self_val = f"{self_value:,} {esc_metric_unit}".replace(",", ".")
+        self_card_html = (
+            '<div class="cw-lb-self-card">'
+            '<div class="cw-lb-head">'
+            '<div class="cw-lb-title">Posisi Anda</div>'
+            f'<span class="{gap_class}">{html.escape(gap_badge_text, quote=True)}</span>'
+            '</div>'
+            '<div class="cw-lb-kpi-grid">'
+            '<div class="cw-lb-kpi">'
+            '<div class="cw-lb-kpi-label">Peringkat Saat Ini</div>'
+            f'<div class="cw-lb-kpi-val">{html.escape(rank_badge, quote=True)}</div>'
+            '</div>'
+            '<div class="cw-lb-kpi">'
+            f'<div class="cw-lb-kpi-label">Nilai {esc_metric_label}</div>'
+            f'<div class="cw-lb-kpi-val">{fmt_self_val}</div>'
+            '</div>'
+            '<div class="cw-lb-kpi">'
+            '<div class="cw-lb-kpi-label">Selisih ke Peringkat Atas</div>'
+            f'<div class="cw-lb-kpi-val">{gap_text}</div>'
+            '</div>'
+            '<div class="cw-lb-kpi">'
+            '<div class="cw-lb-kpi-label">Pangkat Karier</div>'
+            f'<div class="cw-lb-kpi-val">{rank_meta}</div>'
+            '</div>'
+            '</div>'
+            '</div>'
+        )
+    else:
+        self_card_html = (
+            '<div class="cw-lb-self-card">'
+            '<div class="cw-lb-head">'
+            '<div class="cw-lb-title">Posisi Anda</div>'
+            '<span class="cw-lb-badge">Belum Terperingkat</span>'
+            '</div>'
+            '<div class="cw-lb-sub">'
+            'Selesaikan misi atau login sebagai pekerja aktif untuk melihat peringkat pribadi Anda.'
+            '</div>'
+            '</div>'
+        )
+
+    rows_html = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        r_num = item.get("rank")
+        if type(r_num) is not int or r_num < 1:
+            continue
+        is_self = bool(item.get("is_self"))
+        row_cls = "cw-lb-row-self" if is_self else ""
+        rank_cls = "cw-lb-rank-pill cw-lb-rank-top" if r_num <= 3 else "cw-lb-rank-pill"
+        display_label = "Anda" if is_self else str(item.get("label") or "***")
+        esc_label = html.escape(display_label, quote=True)
+        self_pill = ' <span class="cw-lb-badge cw-lb-badge-accent">Anda</span>' if is_self else ""
+        lvl = item.get("rank_level")
+        r_title = str(item.get("rank_title") or "")
+        esc_rank_str = (
+            f"Lv.{lvl} {html.escape(r_title, quote=True)}"
+            if type(lvl) is int and r_title
+            else "-"
+        )
+        xp_val = item.get("xp") if type(item.get("xp")) is int and item.get("xp") >= 0 else 0
+        streak_val = item.get("streak_days") if type(item.get("streak_days")) is int and item.get("streak_days") >= 0 else 0
+        missions_val = item.get("missions_total") if type(item.get("missions_total")) is int and item.get("missions_total") >= 0 else 0
+        main_val = item.get("value") if type(item.get("value")) is int and item.get("value") >= 0 else 0
+        fmt_main = f"{main_val:,} {esc_metric_unit}".replace(",", ".")
+        fmt_xp = f"{xp_val:,}".replace(",", ".")
+        fmt_streak = f"{streak_val:,} hr".replace(",", ".")
+        fmt_missions = f"{missions_val:,}".replace(",", ".")
+        label_cell = esc_label if not is_self else f"Pekerja{self_pill}"
+
+        rows_html.append(
+            f'<tr class="{row_cls}">'
+            f'<td class="cw-lb-col-rank"><span class="{rank_cls}">#{r_num}</span></td>'
+            f'<td>{label_cell}</td>'
+            f'<td>{esc_rank_str}</td>'
+            f'<td class="cw-lb-col-num"><strong>{fmt_main}</strong></td>'
+            f'<td class="cw-lb-col-num">{fmt_xp}</td>'
+            f'<td class="cw-lb-col-num">{fmt_streak}</td>'
+            f'<td class="cw-lb-col-num">{fmt_missions}</td>'
+            '</tr>'
+        )
+
+    table_html = (
+        '<div class="cw-lb-table-wrap">'
+        '<table class="cw-lb-table">'
+        '<thead><tr>'
+        '<th class="cw-lb-col-rank">Rank</th>'
+        '<th>Pekerja</th>'
+        '<th>Pangkat</th>'
+        f'<th class="cw-lb-col-num">{esc_metric_label}</th>'
+        '<th class="cw-lb-col-num">XP</th>'
+        '<th class="cw-lb-col-num">Streak</th>'
+        '<th class="cw-lb-col-num">Misi</th>'
+        '</tr></thead>'
+        f'<tbody>{"".join(rows_html)}</tbody>'
+        '</table>'
+        '</div>'
+    )
+
+    shown_count = len(rows_html)
+    return (
+        '<div class="cw-lb-panel">'
+        + "".join(notices)
+        + '<div class="cw-lb-head">'
+        '<div>'
+        f'<div class="cw-lb-title">Top-{shown_count} Pekerja · {esc_metric_label}</div>'
+        f'<div class="cw-lb-sub">Menampilkan {shown_count} dari {total_ranked} pekerja aktif (akun suspended dikecualikan).</div>'
+        '</div>'
+        '<span class="cw-lb-badge">Read-Only · Anonim</span>'
+        '</div>'
+        + self_card_html
+        + table_html
+        + '<div class="cw-lb-footer">'
+        'Perlindungan privasi ketat: username pekerja lain selalu disamarkan (ter-masking). '
+        'Peringkat hanya memakai prestasi non-finansial (XP, streak, dan total misi selesai) '
+        'tanpa saldo Coin, nomor rekening, atau data kartu.'
+        '</div>'
+        '</div>'
+    )
+
+
+def handle_worker_leaderboard_refresh(token: str, metric: str = "xp") -> str:
+    """Callback on-demand papan peringkat pekerja (100% read-only, tanpa lock/tulis)."""
+    worker_username = work_service.resolve_worker_username_readonly(token)
+    board = work_service.get_worker_leaderboard_readonly(worker_username, metric=metric, limit=10)
+    return _render_worker_leaderboard_html(board)
+
+
+# ═══════════════════════════════════════════════════════════════
 # ANTARMUKA CELESTE WORK HUB
 # ═══════════════════════════════════════════════════════════════
 
@@ -5387,6 +5872,10 @@ html[data-work-theme] #work-theme-select {
 }
 @media (max-width: 900px) {
     html[data-work-theme] .ci-topbar .ci-nav-actions { flex: 1 1 100%; min-width: 0; gap: .5rem; }
+}
+@media (max-width: 520px) {
+    html[data-work-theme] #work-theme-choice { flex: 1 1 100%; width: 100%; justify-content: space-between; }
+    html[data-work-theme] #work-theme-select { flex: 1 1 140px; min-width: 0; }
 }
 
 html[data-work-theme="modern"] {
@@ -5695,7 +6184,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                 work_refresh_btn = gr.Button("Sinkronkan Data", variant="secondary", scale=0)
                 work_logout_btn = gr.Button("Lepas Kartu / Keluar", variant="secondary", scale=0)
                 worker_inbox_html = gr.HTML(
-                    "", visible=False, scale=0, min_width=78,
+                    "", visible=False, scale=0, min_width=78, elem_classes=["cw-inbox-slot"],
                     css_template=_COIN_ASSET_CSS + _INBOX_CSS, js_on_load=_INBOX_JS,
                 )
 
@@ -5802,6 +6291,28 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                 elem_id="cw-worker-history",
                                 wrap=True,
                                 elem_classes=["ci-wide-table"],
+                            )
+                            # Panel Leaderboard Prestasi (Tahap 2W-D — 100% read-only, di luar TRANSITION_OUTPUT_COUNT)
+                            gr.Markdown(
+                                "### Papan Peringkat Prestasi Pekerja (Anonim & Read-Only)\n"
+                                "Bandingkan progres XP/Pangkat, Streak Aktif, atau Total Misi Selesai "
+                                "secara anonim tanpa menampilkan saldo Coin maupun data finansial."
+                            )
+                            with gr.Row():
+                                lb_metric_radio = gr.Radio(
+                                    choices=[
+                                        ("XP / Pangkat", "xp"),
+                                        ("Streak Aktif", "streak"),
+                                        ("Total Misi Selesai", "missions"),
+                                    ],
+                                    value="xp",
+                                    label="Metrik Peringkat",
+                                    scale=3,
+                                )
+                                lb_refresh_btn = gr.Button("Perbarui Peringkat", variant="secondary", scale=1)
+                            lb_result_html = gr.HTML(
+                                _render_leaderboard_placeholder_html(),
+                                css_template=_WORK_LEADERBOARD_CSS,
                             )
 
                     with gr.TabItem("Shop") as shop_tab:
@@ -6564,6 +7075,29 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         outputs=[sim_office_tier_dd, sim_office_salary_input, sim_office_result_html],
         api_visibility="private",
         show_progress="minimal",
+    )
+
+    # Wiring Tahap 2W-D: Papan Peringkat Prestasi Pekerja (mandiri, 100% read-only, di luar TRANSITION_OUTPUT_COUNT)
+    lb_metric_radio.change(
+        fn=handle_worker_leaderboard_refresh,
+        inputs=[work_session_state, lb_metric_radio],
+        outputs=[lb_result_html],
+        api_visibility="private",
+        show_progress="hidden",
+    )
+    lb_refresh_btn.click(
+        fn=handle_worker_leaderboard_refresh,
+        inputs=[work_session_state, lb_metric_radio],
+        outputs=[lb_result_html],
+        api_visibility="private",
+        show_progress="minimal",
+    )
+    work_session_state.change(
+        fn=lambda _tok: _render_leaderboard_placeholder_html(),
+        inputs=[work_session_state],
+        outputs=[lb_result_html],
+        api_visibility="private",
+        show_progress="hidden",
     )
 
 
