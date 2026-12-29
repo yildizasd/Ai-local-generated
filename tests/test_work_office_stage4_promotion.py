@@ -159,24 +159,48 @@ class WorkOfficeStage4PromotionTests(unittest.TestCase):
             now=now,
         )
 
-    def _play_vault_defense_to_win(self, worker_id: str, start_dt: datetime) -> dict:
+    def _play_vault_defense_to_win(
+        self, worker_id: str, start_dt: datetime, *, use_tactics: bool = False
+    ) -> dict:
         cur_dt = start_dt
-        for _ in range(100):
+        for _ in range(150):
             status = wopromo.get_promotion_status(worker_id, now=cur_dt)
             cur = status["promotion_exam"]["current_exam"]
             if cur is None:
                 self.fail("Ujian vault_defense berakhir sebelum menang.")
-            enemies = sorted(cur["active_enemies"], key=lambda e: (e["row"], e["lane"]))
+            enemies = sorted(cur["active_enemies"], key=lambda e: (e["row"], -e["hp"], e["lane"]))
+            defs = cur["defenders"]
             actions = []
             ap = cur["ap_per_turn"]
-            for e in enemies:
-                if ap <= 0:
-                    break
-                actions.append({"type": "strike", "lane": e["lane"]})
-                ap -= 1
-            if ap > 0 and enemies:
-                actions.append({"type": "strike", "lane": enemies[0]["lane"]})
-                ap -= 1
+            if use_tactics:
+                occ = {(d["lane"], d["row"]) for d in defs} | {(e["lane"], e["row"]) for e in enemies}
+                if cur["vault_hp"] <= 7 and not cur["repair_used_in_stage"] and ap >= 2:
+                    actions.append({"type": "repair"})
+                    ap -= 2
+                elif cur["stage"] >= 4 and cur["turn"] == 1 and enemies:
+                    lane0 = enemies[0]["lane"]
+                    if (lane0, 0) not in occ:
+                        actions.append({"type": "deploy", "unit": "railgun", "lane": lane0, "row": 0})
+                        ap -= 2
+                elif ap >= 2 and cur["stage"] >= 3:
+                    for lane in (0, 1, 2):
+                        if any(e["lane"] == lane for e in enemies) and not any(d["lane"] == lane for d in defs):
+                            if (lane, 0) not in occ:
+                                actions.append({"type": "deploy", "unit": "sentinel", "lane": lane, "row": 0})
+                                ap -= 1
+                                break
+                while ap > 0 and enemies:
+                    actions.append({"type": "strike", "lane": enemies[0]["lane"]})
+                    ap -= 1
+            else:
+                for e in enemies:
+                    if ap <= 0:
+                        break
+                    actions.append({"type": "strike", "lane": e["lane"]})
+                    ap -= 1
+                if ap > 0 and enemies:
+                    actions.append({"type": "strike", "lane": enemies[0]["lane"]})
+                    ap -= 1
             if not actions:
                 actions.append({"type": "pass"})
             cur_dt = cur_dt + timedelta(seconds=1)
@@ -190,7 +214,7 @@ class WorkOfficeStage4PromotionTests(unittest.TestCase):
             _assert_no_secrets(self, res)
             if res["exam_finished"]:
                 return res
-        self.fail("vault_defense tidak selesai dalam 100 giliran.")
+        self.fail("vault_defense tidak selesai dalam 150 giliran.")
 
     # ═══════════════════════════════════════════════════════════
     # 1. BACKWARD-COMPATIBILITY CONFIG & VALIDASI FAIL-CLOSED
@@ -785,6 +809,246 @@ class WorkOfficeStage4PromotionTests(unittest.TestCase):
         for ev in ("HRD_SLOT_LOCK_UPDATED", "HRD_APPOINTED_MANUAL", "HRD_DEMOTED_TO_SENIOR3"):
             self.assertIn(ev, events)
 
+    # ═══════════════════════════════════════════════════════════
+    # 8. UNIT BARU (RAILGUN, AEGIS), JUGGERNAUT, & STAGE DINAMIS
+    # ═══════════════════════════════════════════════════════════
+
+    def test_vault_defense_railgun_piercing_and_ap_cost(self) -> None:
+        self._hire_permanent("vd_rg", tier_id="junior_1", total_shifts=10, accuracy_score=85.0)
+        start = self._force_start_mode("vd_rg", wopromo.EXAM_MODE_VAULT_DEFENSE, now=self.base_now)
+        cur = start["promotion_exam"]["current_exam"]
+
+        # Railgun butuh 2 AP — tidak boleh digabung dengan aksi 1 AP lain
+        with self.assertRaises(wos.WorkOfficeValidationError):
+            wopromo.submit_vault_defense_turn(
+                "vd_rg",
+                [
+                    {"type": "deploy", "unit": "railgun", "lane": 0, "row": 1},
+                    {"type": "strike", "lane": 0},
+                ],
+                step_index=cur["step_index"],
+                nonce=cur["nonce"],
+                now=self.base_now + timedelta(seconds=1),
+            )
+
+        # Atur posisi musuh deterministik: 3 musuh di jalur 0 (row 0, 2, 3) + 1 musuh di jalur 1 (row 2)
+        raw = self._read_raw()
+        rc = raw["employees"]["vd_rg"]["promotion_exam"]["current_exam"]
+        rc["wave_schedule"] = {"1": [], "2": []}
+        rc["active_enemies"] = [
+            {"id": "E-BELOW", "kind": "intruder", "lane": 0, "row": 0, "hp": 3, "dmg": 1},
+            {"id": "E-MID", "kind": "intruder", "lane": 0, "row": 2, "hp": 2, "dmg": 1},
+            {"id": "E-TOP", "kind": "breaker", "lane": 0, "row": 3, "hp": 5, "dmg": 2},
+            {"id": "E-OTHER", "kind": "intruder", "lane": 1, "row": 2, "hp": 3, "dmg": 1},
+        ]
+        rc["defenders"] = []
+        self._write_raw(raw)
+
+        res = wopromo.submit_vault_defense_turn(
+            "vd_rg",
+            [{"type": "deploy", "unit": "railgun", "lane": 0, "row": 1}],
+            step_index=rc["step_index"],
+            nonce=rc["nonce"],
+            now=self.base_now + timedelta(seconds=2),
+        )
+        _assert_no_secrets(self, res)
+        cur_after = res["promotion_exam"]["current_exam"]
+        by_id = {e["id"]: e for e in cur_after["active_enemies"]}
+
+        # E-MID (row 2, 2 HP) tumbang; E-TOP (row 3, 5 HP) jadi 3 HP & maju ke row 2;
+        # E-BELOW (row 0 < unit.row 1) menghantam brankas tanpa kena tembakan railgun;
+        # E-OTHER (jalur 1) tetap 3 HP & maju ke row 1.
+        self.assertNotIn("E-MID", by_id)
+        self.assertEqual(by_id["E-TOP"]["hp"], 3)
+        self.assertEqual(by_id["E-TOP"]["row"], 2)
+        self.assertNotIn("E-BELOW", by_id)
+        self.assertEqual(cur_after["vault_hp"], 9)
+        self.assertEqual(by_id["E-OTHER"]["hp"], 3)
+        self.assertEqual(by_id["E-OTHER"]["row"], 1)
+
+        rg_def = next(d for d in cur_after["defenders"] if d["kind"] == "railgun")
+        self.assertEqual(rg_def["hp"], wopromo.RAILGUN_MAX_HP)
+        self.assertTrue(any("Railgun jalur 0 menembus 2 musuh" in line for line in res["turn_log"]))
+
+        # Giliran berikutnya: E-TOP (row 2, 3 HP) kena Railgun -> 1 HP, lalu menabrak Railgun (row 1)
+        # dan menghancurkan Railgun (2 HP - 2 DMG = 0)
+        res2 = wopromo.submit_vault_defense_turn(
+            "vd_rg",
+            [{"type": "pass"}],
+            step_index=cur_after["step_index"],
+            nonce=cur_after["nonce"],
+            now=self.base_now + timedelta(seconds=4),
+        )
+        cur_after2 = res2["promotion_exam"]["current_exam"]
+        by_id2 = {e["id"]: e for e in cur_after2["active_enemies"]}
+        self.assertEqual(by_id2["E-TOP"]["hp"], 1)
+        self.assertEqual(by_id2["E-TOP"]["row"], 2)
+        self.assertFalse(any(d["kind"] == "railgun" for d in cur_after2["defenders"]))
+
+    def test_vault_defense_aegis_blocks_and_shoots(self) -> None:
+        self._hire_permanent("vd_ag", tier_id="junior_1", total_shifts=10, accuracy_score=85.0)
+        self._force_start_mode("vd_ag", wopromo.EXAM_MODE_VAULT_DEFENSE, now=self.base_now)
+
+        raw = self._read_raw()
+        rc = raw["employees"]["vd_ag"]["promotion_exam"]["current_exam"]
+        rc["wave_schedule"] = {"1": [], "2": []}
+        rc["active_enemies"] = [
+            {"id": "E-FRONT", "kind": "breaker", "lane": 1, "row": 2, "hp": 5, "dmg": 2},
+            {"id": "E-BACK", "kind": "intruder", "lane": 1, "row": 3, "hp": 3, "dmg": 1},
+            {"id": "E-STRIKE", "kind": "intruder", "lane": 2, "row": 3, "hp": 2, "dmg": 1},
+        ]
+        rc["defenders"] = []
+        self._write_raw(raw)
+
+        # Aegis 1 AP bisa dikombinasikan dengan Strike 1 AP
+        res = wopromo.submit_vault_defense_turn(
+            "vd_ag",
+            [
+                {"type": "deploy", "unit": "aegis", "lane": 1, "row": 1},
+                {"type": "strike", "lane": 2},
+            ],
+            step_index=rc["step_index"],
+            nonce=rc["nonce"],
+            now=self.base_now + timedelta(seconds=2),
+        )
+        cur_after = res["promotion_exam"]["current_exam"]
+        by_id = {e["id"]: e for e in cur_after["active_enemies"]}
+
+        # E-STRIKE mati oleh Strike; E-FRONT kena 1 DMG dari Aegis (5 -> 4),
+        # lalu tertahan di row 2 sambil memukul Aegis (4 HP - 2 DMG = 2 HP);
+        # E-BACK tidak kena (non-piercing) dan maju ke row 2.
+        self.assertNotIn("E-STRIKE", by_id)
+        self.assertEqual(by_id["E-FRONT"]["hp"], 4)
+        self.assertEqual(by_id["E-FRONT"]["row"], 2)
+        self.assertEqual(by_id["E-BACK"]["hp"], 3)
+        ag_def = next(d for d in cur_after["defenders"] if d["kind"] == "aegis")
+        self.assertEqual(ag_def["hp"], 2)
+        self.assertTrue(any("Aegis jalur 1 menembak E-FRONT (HP 4)." in line for line in res["turn_log"]))
+
+    def test_juggernaut_spawn_scaling_and_legacy_stage_distribution(self) -> None:
+        sched = wopromo._build_vault_wave_schedule(6, random.Random(77))
+
+        # Stage 1 & 2 wajib identik dengan perilaku lama (tanpa juggernaut)
+        s1_kinds = [e["kind"] for w in sched["1"] for e in w]
+        s2_kinds = [e["kind"] for w in sched["2"] for e in w]
+        self.assertNotIn("juggernaut", s1_kinds)
+        self.assertNotIn("juggernaut", s2_kinds)
+        self.assertEqual([len(w) for w in sched["1"]], [1, 2, 1])
+        self.assertEqual([len(w) for w in sched["2"]], [2, 1, 2])
+        self.assertEqual(sched["1"][0][0]["hp"], 2)
+        self.assertEqual(sched["2"][2][0]["kind"], "breaker")
+        self.assertEqual(sched["2"][2][0]["hp"], 5)
+        self.assertEqual(sched["2"][2][0]["dmg"], 2)
+
+        # Stage 3..6 wajib memunculkan juggernaut dengan HP 6 + (stage - 3), DMG 2
+        for st in range(3, 7):
+            jugs = [e for w in sched[str(st)] for e in w if e["kind"] == "juggernaut"]
+            self.assertGreaterEqual(len(jugs), 1, f"Stage {st} harus memuat juggernaut")
+            for j in jugs:
+                self.assertEqual(j["hp"], 6 + (st - 3))
+                self.assertEqual(j["dmg"], 2)
+
+        # Rumus batas waktu dinamis
+        self.assertEqual(wopromo.compute_vault_defense_time_limit_seconds(2, is_senior=False), 300)
+        self.assertEqual(wopromo.compute_vault_defense_time_limit_seconds(1, is_senior=False), 210)
+        self.assertEqual(wopromo.compute_vault_defense_time_limit_seconds(5, is_senior=False), 570)
+        self.assertEqual(wopromo.compute_vault_defense_time_limit_seconds(6, is_senior=False), 660)
+        self.assertEqual(wopromo.compute_vault_defense_time_limit_seconds(3, is_senior=True), 420)
+        self.assertEqual(wopromo.compute_vault_defense_time_limit_seconds(1, is_senior=True), 240)
+        self.assertEqual(wopromo.compute_vault_defense_time_limit_seconds(6, is_senior=True), 690)
+
+        # Uji menang dinamis: Junior 1 stage, Junior 4 stage, Senior 6 stage
+        wos.update_office_config("admin", {"vault_defense_junior_stages": 1}, now=self.base_now)
+        self._hire_permanent("vd_j1", tier_id="junior_1", total_shifts=10, accuracy_score=90.0)
+        s_j1 = self._force_start_mode("vd_j1", wopromo.EXAM_MODE_VAULT_DEFENSE, now=self.base_now)
+        self.assertEqual(s_j1["promotion_exam"]["current_exam"]["total_stages"], 1)
+        self.assertEqual(s_j1["promotion_exam"]["current_exam"]["time_limit_seconds"], 210)
+        self.assertTrue(self._play_vault_defense_to_win("vd_j1", self.base_now)["exam_passed"])
+
+        wos.update_office_config("admin", {"vault_defense_junior_stages": 4}, now=self.base_now)
+        self._hire_permanent("vd_j4", tier_id="junior_1", total_shifts=10, accuracy_score=90.0)
+        s_j4 = self._force_start_mode("vd_j4", wopromo.EXAM_MODE_VAULT_DEFENSE, now=self.base_now)
+        self.assertEqual(s_j4["promotion_exam"]["current_exam"]["total_stages"], 4)
+        self.assertEqual(s_j4["promotion_exam"]["current_exam"]["time_limit_seconds"], 480)
+        self.assertTrue(self._play_vault_defense_to_win("vd_j4", self.base_now)["exam_passed"])
+
+        wos.update_office_config("admin", {"vault_defense_senior_stages": 6}, now=self.base_now)
+        self._hire_permanent("vd_s6", tier_id="senior_1", total_shifts=50, accuracy_score=90.0)
+        s_s6 = self._force_start_mode("vd_s6", wopromo.EXAM_MODE_VAULT_DEFENSE, now=self.base_now)
+        self.assertEqual(s_s6["promotion_exam"]["current_exam"]["total_stages"], 6)
+        self.assertEqual(s_s6["promotion_exam"]["current_exam"]["time_limit_seconds"], 690)
+        self.assertTrue(
+            self._play_vault_defense_to_win("vd_s6", self.base_now, use_tactics=True)["exam_passed"]
+        )
+
+    def test_stage_config_legacy_default_validation_and_active_exam_snapshot(self) -> None:
+        # Config lama tanpa field stage harus default 2/3 lewat get_office_config & readonly
+        legacy = {
+            "version": 1,
+            "config": {
+                k: v for k, v in wos.DEFAULT_OFFICE_CONFIG.items()
+                if k not in (
+                    "hrd_slot_locked",
+                    "promotion_cooldown_days",
+                    "promotion_rules",
+                    "debug_mode_enabled",
+                    "vault_defense_junior_stages",
+                    "vault_defense_senior_stages",
+                )
+            },
+            "employees": {},
+            "shifts": {},
+            "audit_log": [],
+        }
+        self._write_raw(legacy)
+        cfg_rw = wos.get_office_config()
+        cfg_ro = wos.get_office_config_readonly()
+        self.assertEqual(cfg_rw["vault_defense_junior_stages"], 2)
+        self.assertEqual(cfg_rw["vault_defense_senior_stages"], 3)
+        self.assertEqual(cfg_ro["vault_defense_junior_stages"], 2)
+        self.assertEqual(cfg_ro["vault_defense_senior_stages"], 3)
+
+        # Validasi ketat fail-closed
+        for bad in (
+            {"vault_defense_junior_stages": 0},
+            {"vault_defense_junior_stages": 7},
+            {"vault_defense_junior_stages": -1},
+            {"vault_defense_junior_stages": True},
+            {"vault_defense_junior_stages": 2.5},
+            {"vault_defense_junior_stages": "3.5"},
+            {"vault_defense_junior_stages": None},
+            {"vault_defense_senior_stages": 0},
+            {"vault_defense_senior_stages": 7},
+            {"vault_defense_senior_stages": False},
+            {"vault_defense_senior_stages": 3.5},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(wos.WorkOfficeValidationError):
+                    wos.update_office_config("admin", bad)
+
+        # Snapshot: mulai ujian saat junior_stages=2, lalu admin ubah ke 5
+        self._hire_permanent("snap_old", tier_id="junior_1", total_shifts=10, accuracy_score=90.0)
+        s_old = self._force_start_mode("snap_old", wopromo.EXAM_MODE_VAULT_DEFENSE, now=self.base_now)
+        self.assertEqual(s_old["promotion_exam"]["current_exam"]["total_stages"], 2)
+        self.assertEqual(s_old["promotion_exam"]["current_exam"]["time_limit_seconds"], 300)
+
+        wos.update_office_config("admin", {"vault_defense_junior_stages": 5}, now=self.base_now)
+        audit_cfgs = [e for e in wos.get_audit_log(limit=20) if e["event"] == "CONFIG_UPDATED"]
+        self.assertTrue(audit_cfgs)
+        self.assertEqual(audit_cfgs[-1]["details"]["vault_defense_junior_stages"], 5)
+
+        # Ujian aktif tetap snapshot 2 stage / 300s dan lulus setelah Stage 2
+        st_mid = wopromo.get_promotion_status("snap_old", now=self.base_now)
+        self.assertEqual(st_mid["promotion_exam"]["current_exam"]["total_stages"], 2)
+        self.assertEqual(st_mid["promotion_exam"]["current_exam"]["time_limit_seconds"], 300)
+        self.assertTrue(self._play_vault_defense_to_win("snap_old", self.base_now)["exam_passed"])
+
+        # Ujian baru memakai config 5 stage / 570s
+        self._hire_permanent("snap_new", tier_id="junior_1", total_shifts=10, accuracy_score=90.0)
+        s_new = self._force_start_mode("snap_new", wopromo.EXAM_MODE_VAULT_DEFENSE, now=self.base_now)
+        self.assertEqual(s_new["promotion_exam"]["current_exam"]["total_stages"], 5)
+        self.assertEqual(s_new["promotion_exam"]["current_exam"]["time_limit_seconds"], 570)
+
 
 class _FakeStage4ControlPlaneClient:
     def __init__(self, *, work_allowed: bool = True, bank_gateway_allowed: bool = True) -> None:
@@ -1159,6 +1423,88 @@ class WorkOfficeStage4BPortalIntegrationTests(unittest.TestCase):
             self.assertEqual(r.status_code, 503, path)
             self.assertEqual(r.json(), {"error": "service_frozen"})
             self.assertEqual(r.headers.get("cache-control"), "no-store")
+
+    def test_admin_stage_config_rbac_validation_and_portal_svg_hygiene(self) -> None:
+        import re
+
+        self._seed_permanent("andi", tier_id="senior_3", total_shifts=80, accuracy=95.0)
+        self._seed_permanent("budi", tier_id="junior_1", total_shifts=10, accuracy=90.0)
+
+        # Worker biasa & tier simulasi hrd ditolak HTTP 403
+        self.assertEqual(
+            self.client.post(
+                "/work/office/api/admin/hrd-slot/lock",
+                headers=self._headers(self.admin_token, with_csrf=True),
+                json={"locked": False},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/work/office/api/admin/hrd/appoint",
+                headers=self._headers(self.admin_token, with_csrf=True),
+                json={"worker_id": "andi"},
+            ).status_code,
+            200,
+        )
+        for tok in (self.budi_token, self.andi_token):
+            r_deny = self.client.post(
+                "/work/office/api/admin/config",
+                headers=self._headers(tok, with_csrf=True),
+                json={"vault_defense_junior_stages": 4, "vault_defense_senior_stages": 5},
+            )
+            self.assertEqual(r_deny.status_code, 403)
+
+        # Admin: nilai invalid ditolak HTTP 400
+        for bad_val in (0, 7, -2, True, 2.5, "3.5", None):
+            r_bad = self.client.post(
+                "/work/office/api/admin/config",
+                headers=self._headers(self.admin_token, with_csrf=True),
+                json={"vault_defense_junior_stages": bad_val},
+            )
+            self.assertEqual(r_bad.status_code, 400, f"Nilai invalid {bad_val!r} harus ditolak")
+
+        # Admin: nilai valid 1..6 disimpan & muncul di state
+        r_ok = self.client.post(
+            "/work/office/api/admin/config",
+            headers=self._headers(self.admin_token, with_csrf=True),
+            json={"vault_defense_junior_stages": 4, "vault_defense_senior_stages": 5},
+        )
+        self.assertEqual(r_ok.status_code, 200, r_ok.text)
+        self.assertEqual(r_ok.json()["config"]["vault_defense_junior_stages"], 4)
+        self.assertEqual(r_ok.json()["config"]["vault_defense_senior_stages"], 5)
+
+        # Admin HTML memuat kontrol input stage Vault Defense
+        admin_html = self.client.get("/work/office/", headers=self._headers(self.admin_token))
+        self.assertEqual(admin_html.status_code, 200)
+        self.assertIn("cfg-vd-junior-stages", admin_html.text)
+        self.assertIn("cfg-vd-senior-stages", admin_html.text)
+
+        # Worker HTML memuat marker unit baru & bebas secret leak
+        worker_html = self.client.get("/work/office/", headers=self._headers(self.budi_token))
+        self.assertEqual(worker_html.status_code, 200)
+        self._assert_response_clean(worker_html.text)
+        for marker in (
+            "Railgun",
+            "Aegis",
+            "Juggernaut",
+            'data-vd-tool="railgun"',
+            'data-vd-tool="aegis"',
+            "vd-sight-pierce",
+            "vd-arena-shell",
+            "vd-corner-orn",
+            "vd-cinema-banner",
+            "vd-vault-crown",
+        ):
+            self.assertIn(marker, worker_html.text, f"Marker UI baru '{marker}' tidak ditemukan.")
+
+        # Higienitas SVG pada source work_office_portal.py: 0 data:image/svg+xml & 0 id= di dalam <svg>
+        portal_src = Path(self._wop_ui.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("data:image/svg+xml", portal_src)
+        svg_blocks = re.findall(r"<svg\b[^>]*>.*?</svg>", portal_src, flags=re.IGNORECASE | re.DOTALL)
+        self.assertGreaterEqual(len(svg_blocks), 7)
+        for blk in svg_blocks:
+            self.assertIsNone(re.search(r"\bid\s*=", blk, flags=re.IGNORECASE), f"Atribut id= ditemukan di SVG: {blk[:80]}")
 
 
 if __name__ == "__main__":

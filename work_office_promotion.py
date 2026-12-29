@@ -6,8 +6,8 @@ Ruang lingkup:
 - 3 mode ujian acak dengan validasi ketat di server & zero secret leakage:
   1. `advanced_quiz`: soal analisis parametrik acak (3 soal Junior / 4 soal Senior),
      timer ketat server (90s / 120s), lulus >= 2/3 (Junior) atau >= 3/4 (Senior).
-  2. `vault_defense`: turn-based grid 3 jalur x 4 baris, 2 stage (Junior) / 3 stage (Senior),
-     resolusi gelombang & pertempuran deterministik di server.
+  2. `vault_defense`: turn-based grid 3 jalur x 4 baris, stage dinamis (default 2 Junior /
+     3 Senior, dapat diatur admin 1–6), resolusi gelombang & pertempuran deterministik di server.
   3. `rapid_validation`: pilih acak `moving_target` (4x4 / 5x5 + jebakan "Anomali", 45s)
      atau `number_sequence` (1..12 / 1..16, 45s–55s) dengan validasi nonce, step_index,
      deadline ketat, dan deteksi anti-cheat klik terlalu cepat (< 80 ms).
@@ -70,22 +70,53 @@ ADV_QUIZ_SENIOR_SECONDS = 120
 # Mode 2: vault_defense
 VAULT_DEFENSE_LANES = 3
 VAULT_DEFENSE_ROWS = 4
-VAULT_DEFENSE_JUNIOR_STAGES = 2
-VAULT_DEFENSE_SENIOR_STAGES = 3
+VAULT_DEFENSE_MIN_STAGES = wos.MIN_VAULT_DEFENSE_STAGES
+VAULT_DEFENSE_MAX_STAGES = wos.MAX_VAULT_DEFENSE_STAGES
+VAULT_DEFENSE_JUNIOR_STAGES = wos.DEFAULT_VAULT_DEFENSE_JUNIOR_STAGES
+VAULT_DEFENSE_SENIOR_STAGES = wos.DEFAULT_VAULT_DEFENSE_SENIOR_STAGES
 VAULT_DEFENSE_WAVES_PER_STAGE = 3
 VAULT_DEFENSE_MAX_HP = 10
 VAULT_DEFENSE_AP_PER_TURN = 2
 VAULT_DEFENSE_JUNIOR_SECONDS = 300
 VAULT_DEFENSE_SENIOR_SECONDS = 420
+VAULT_DEFENSE_EXTRA_STAGE_SECONDS = 90
+VAULT_DEFENSE_MIN_SECONDS = 180
 VAULT_DEFENSE_MAX_TURNS_PER_STAGE = 20
 
 DEFENDER_SENTINEL = "sentinel"
 DEFENDER_BARRIER = "barrier"
+DEFENDER_RAILGUN = "railgun"
+DEFENDER_AEGIS = "aegis"
+ALL_DEFENDER_UNITS: Tuple[str, ...] = (
+    DEFENDER_SENTINEL,
+    DEFENDER_BARRIER,
+    DEFENDER_RAILGUN,
+    DEFENDER_AEGIS,
+)
+
 SENTINEL_MAX_HP = 2
 SENTINEL_DAMAGE = 2
 BARRIER_MAX_HP = 5
+RAILGUN_MAX_HP = 2
+RAILGUN_DAMAGE = 2
+RAILGUN_AP_COST = 2
+AEGIS_MAX_HP = 4
+AEGIS_DAMAGE = 1
+AEGIS_AP_COST = 1
 STRIKE_DAMAGE = 3
 REPAIR_AMOUNT = 3
+
+DEFENDER_SPECS: Dict[str, Dict[str, Any]] = {
+    DEFENDER_SENTINEL: {"ap_cost": 1, "max_hp": SENTINEL_MAX_HP, "dmg": SENTINEL_DAMAGE, "piercing": False},
+    DEFENDER_BARRIER: {"ap_cost": 1, "max_hp": BARRIER_MAX_HP, "dmg": 0, "piercing": False},
+    DEFENDER_RAILGUN: {"ap_cost": RAILGUN_AP_COST, "max_hp": RAILGUN_MAX_HP, "dmg": RAILGUN_DAMAGE, "piercing": True},
+    DEFENDER_AEGIS: {"ap_cost": AEGIS_AP_COST, "max_hp": AEGIS_MAX_HP, "dmg": AEGIS_DAMAGE, "piercing": False},
+}
+
+ENEMY_INTRUDER = "intruder"
+ENEMY_BREAKER = "breaker"
+ENEMY_JUGGERNAUT = "juggernaut"
+ALL_ENEMY_KINDS: Tuple[str, ...] = (ENEMY_INTRUDER, ENEMY_BREAKER, ENEMY_JUGGERNAUT)
 
 # Mode 3: rapid_validation
 RAPID_MIN_CLICK_INTERVAL_MS = 80
@@ -962,24 +993,85 @@ def _create_advanced_quiz(is_senior: bool, now_dt: datetime, rng: Any) -> Dict[s
 # MODE 2: VAULT DEFENSE (TURN-BASED GRID 3 JALUR x 4 BARIS)
 # ═══════════════════════════════════════════════════════════════
 
+def compute_vault_defense_time_limit_seconds(total_stages: int, *, is_senior: bool) -> int:
+    """Hitung batas waktu Vault Defense dinamis (±90s per stage dari default, min 180s)."""
+    stages = wos._validate_strict_int(
+        total_stages, "total_stages", VAULT_DEFENSE_MIN_STAGES, VAULT_DEFENSE_MAX_STAGES
+    )
+    base_stages = VAULT_DEFENSE_SENIOR_STAGES if is_senior else VAULT_DEFENSE_JUNIOR_STAGES
+    base_seconds = VAULT_DEFENSE_SENIOR_SECONDS if is_senior else VAULT_DEFENSE_JUNIOR_SECONDS
+    return max(
+        VAULT_DEFENSE_MIN_SECONDS,
+        base_seconds + (stages - base_stages) * VAULT_DEFENSE_EXTRA_STAGE_SECONDS,
+    )
+
+
+def _resolve_vault_defense_total_stages(
+    config: Optional[Mapping[str, Any]], *, is_senior: bool
+) -> int:
+    key = "vault_defense_senior_stages" if is_senior else "vault_defense_junior_stages"
+    default_val = VAULT_DEFENSE_SENIOR_STAGES if is_senior else VAULT_DEFENSE_JUNIOR_STAGES
+    raw_val = config.get(key, default_val) if isinstance(config, Mapping) else default_val
+    return wos._validate_strict_int(raw_val, key, VAULT_DEFENSE_MIN_STAGES, VAULT_DEFENSE_MAX_STAGES)
+
+
+def _compute_enemy_stats(kind: str, stage: int) -> Tuple[int, int]:
+    """Kembalikan `(hp, dmg)` deterministik untuk musuh pada stage tertentu."""
+    if kind == ENEMY_JUGGERNAUT:
+        return (6 + max(0, stage - 3), 2)
+    if kind == ENEMY_BREAKER:
+        return (4 + (stage // 2), 2)
+    return (2 + (stage // 2), 1)
+
+
 def _build_vault_wave_schedule(total_stages: int, rng: Any) -> Dict[str, List[List[Dict[str, Any]]]]:
     """Susun gelombang musuh deterministik per stage (tersimpan eksklusif di server)."""
     schedule: Dict[str, List[List[Dict[str, Any]]]] = {}
     for stage in range(1, total_stages + 1):
         waves: List[List[Dict[str, Any]]] = []
         for wave_idx in range(1, VAULT_DEFENSE_WAVES_PER_STAGE + 1):
-            enemy_count = 1 if (stage == 1 and wave_idx == 1) else min(2, 1 + ((stage + wave_idx) % 2))
-            if stage >= 3 and wave_idx >= 2:
+            if stage <= 2:
+                enemy_count = 1 if (stage == 1 and wave_idx == 1) else min(2, 1 + ((stage + wave_idx) % 2))
+            elif stage == 3:
+                enemy_count = 2 if wave_idx >= 2 else min(2, 1 + ((stage + wave_idx) % 2))
+            elif stage == 4:
                 enemy_count = 2
+            elif stage == 5:
+                enemy_count = 3 if wave_idx == VAULT_DEFENSE_WAVES_PER_STAGE else 2
+            else:
+                enemy_count = 3 if wave_idx >= 2 else 2
+
             lanes = rng.sample(list(range(VAULT_DEFENSE_LANES)), enemy_count)
             wave_enemies: List[Dict[str, Any]] = []
             for idx, lane in enumerate(lanes, start=1):
-                is_heavy = (stage >= 2 and wave_idx == VAULT_DEFENSE_WAVES_PER_STAGE and idx == 1)
-                hp = 4 + (stage - 1) if is_heavy else (2 + (stage // 2))
-                dmg = 2 if is_heavy else 1
+                if stage <= 2:
+                    is_heavy = (stage >= 2 and wave_idx == VAULT_DEFENSE_WAVES_PER_STAGE and idx == 1)
+                    kind = ENEMY_BREAKER if is_heavy else ENEMY_INTRUDER
+                elif stage == 3:
+                    kind = (
+                        ENEMY_JUGGERNAUT
+                        if (wave_idx == VAULT_DEFENSE_WAVES_PER_STAGE and idx == 1)
+                        else ENEMY_INTRUDER
+                    )
+                elif stage == 4:
+                    if wave_idx == VAULT_DEFENSE_WAVES_PER_STAGE and idx == 1:
+                        kind = ENEMY_JUGGERNAUT
+                    elif (wave_idx == VAULT_DEFENSE_WAVES_PER_STAGE and idx == 2) or (wave_idx == 2 and idx == 1):
+                        kind = ENEMY_BREAKER
+                    else:
+                        kind = ENEMY_INTRUDER
+                else:
+                    if wave_idx >= 2 and idx == 1:
+                        kind = ENEMY_JUGGERNAUT
+                    elif (wave_idx == 1 and idx == 1) or (wave_idx == VAULT_DEFENSE_WAVES_PER_STAGE and idx == 2):
+                        kind = ENEMY_BREAKER
+                    else:
+                        kind = ENEMY_INTRUDER
+
+                hp, dmg = _compute_enemy_stats(kind, stage)
                 wave_enemies.append({
                     "id": f"E-S{stage}W{wave_idx}-{idx}-{uuid.uuid4().hex[:4].upper()}",
-                    "kind": "breaker" if is_heavy else "intruder",
+                    "kind": kind,
                     "lane": lane,
                     "row": VAULT_DEFENSE_ROWS - 1,
                     "hp": hp,
@@ -1000,9 +1092,15 @@ def _spawn_next_wave_unlocked(current: Dict[str, Any]) -> int:
     return len(next_wave)
 
 
-def _create_vault_defense(is_senior: bool, now_dt: datetime, rng: Any) -> Dict[str, Any]:
-    total_stages = VAULT_DEFENSE_SENIOR_STAGES if is_senior else VAULT_DEFENSE_JUNIOR_STAGES
-    limit_sec = VAULT_DEFENSE_SENIOR_SECONDS if is_senior else VAULT_DEFENSE_JUNIOR_SECONDS
+def _create_vault_defense(
+    is_senior: bool,
+    now_dt: datetime,
+    rng: Any,
+    *,
+    config: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    total_stages = _resolve_vault_defense_total_stages(config, is_senior=is_senior)
+    limit_sec = compute_vault_defense_time_limit_seconds(total_stages, is_senior=is_senior)
     schedule = _build_vault_wave_schedule(total_stages, rng)
     now_iso = _format_wib_precise_iso(now_dt)
     current: Dict[str, Any] = {
@@ -1050,11 +1148,11 @@ def _validate_vault_actions(raw_actions: Any, ap_budget: int) -> List[Dict[str, 
             validated.append({"type": "strike", "lane": lane})
         elif kind == "deploy":
             unit = act.get("unit")
-            if unit not in (DEFENDER_SENTINEL, DEFENDER_BARRIER):
+            if type(unit) is not str or unit not in DEFENDER_SPECS:
                 raise wos.WorkOfficeValidationError(f"Unit defender '{unit}' tidak dikenal.")
             lane = wos._validate_strict_int(act.get("lane"), f"actions[{idx}].lane", 0, VAULT_DEFENSE_LANES - 1)
             row = wos._validate_strict_int(act.get("row"), f"actions[{idx}].row", 0, VAULT_DEFENSE_ROWS - 2)
-            used_ap += 1
+            used_ap += int(DEFENDER_SPECS[unit]["ap_cost"])
             validated.append({"type": "deploy", "unit": unit, "lane": lane, "row": row})
         elif kind == "repair":
             used_ap += 2
@@ -1175,11 +1273,12 @@ def _create_exam_instance(
     now_dt: datetime,
     rng: Any,
     forced_rapid_variant: Optional[str] = None,
+    config: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     if mode == EXAM_MODE_ADVANCED_QUIZ:
         return _create_advanced_quiz(is_senior, now_dt, rng)
     if mode == EXAM_MODE_VAULT_DEFENSE:
-        return _create_vault_defense(is_senior, now_dt, rng)
+        return _create_vault_defense(is_senior, now_dt, rng, config=config)
     if mode == EXAM_MODE_RAPID_VALIDATION:
         return _create_rapid_validation(
             is_senior, now_dt, rng, forced_subvariant=forced_rapid_variant
@@ -1222,7 +1321,11 @@ def start_promotion_exam(
             is_senior = _is_senior_promotion(rule)
             planned_modes = generator_rng.sample(list(ALL_EXAM_MODES), required_exams)
             first_exam = _create_exam_instance(
-                planned_modes[0], is_senior=is_senior, now_dt=now_dt, rng=generator_rng
+                planned_modes[0],
+                is_senior=is_senior,
+                now_dt=now_dt,
+                rng=generator_rng,
+                config=state["config"],
             )
             emp["promotion_exam"] = {
                 "target_tier": str(rule["target_tier"]),
@@ -1274,7 +1377,11 @@ def start_promotion_exam(
                 next_mode = str(planned[idx])
                 is_senior = bool(exam_state.get("is_senior_track", False))
                 next_exam = _create_exam_instance(
-                    next_mode, is_senior=is_senior, now_dt=now_dt, rng=generator_rng
+                    next_mode,
+                    is_senior=is_senior,
+                    now_dt=now_dt,
+                    rng=generator_rng,
+                    config=state["config"],
                 )
                 exam_state["current_exam"] = next_exam
                 exam_state["awaiting_next_exam"] = False
@@ -1394,6 +1501,7 @@ def debug_start_promotion_exam(
             now_dt=now_dt,
             rng=generator_rng,
             forced_rapid_variant=forced_rapid_variant,
+            config=state["config"],
         )
         emp["promotion_exam"] = {
             "target_tier": str(rule["target_tier"]),
@@ -1664,7 +1772,7 @@ def submit_vault_defense_turn(
                         f"Sel jalur {lane} baris {row} sedang terisi."
                     )
                 unit = act["unit"]
-                d_hp = SENTINEL_MAX_HP if unit == DEFENDER_SENTINEL else BARRIER_MAX_HP
+                d_hp = int(DEFENDER_SPECS[unit]["max_hp"])
                 defenders.append({
                     "id": f"D-{uuid.uuid4().hex[:4].upper()}",
                     "kind": unit,
@@ -1683,21 +1791,48 @@ def submit_vault_defense_turn(
                     f"Repair brankas: HP {before_hp} -> {current['vault_hp']}."
                 )
 
-        # 2. Tembakan otomatis Sentinel
+        # 2. Tembakan otomatis unit pertahanan (Sentinel, Aegis, Railgun piercing)
         for d in defenders:
-            if d["kind"] != DEFENDER_SENTINEL:
-                continue
+            d_kind = d["kind"]
             d_lane = int(d["lane"])
             d_row = int(d["row"])
-            targets = [e for e in enemies if int(e["lane"]) == d_lane and int(e["row"]) >= d_row]
-            if targets:
-                target = min(targets, key=lambda e: int(e["row"]))
-                target["hp"] = int(target["hp"]) - SENTINEL_DAMAGE
-                if target["hp"] <= 0:
-                    enemies.remove(target)
-                    turn_log.append(f"Sentinel jalur {d_lane} mengalahkan {target['id']}.")
-                else:
-                    turn_log.append(f"Sentinel jalur {d_lane} menembak {target['id']} (HP {target['hp']}).")
+            if d_kind == DEFENDER_SENTINEL:
+                targets = [e for e in enemies if int(e["lane"]) == d_lane and int(e["row"]) >= d_row]
+                if targets:
+                    target = min(targets, key=lambda e: int(e["row"]))
+                    target["hp"] = int(target["hp"]) - SENTINEL_DAMAGE
+                    if target["hp"] <= 0:
+                        enemies.remove(target)
+                        turn_log.append(f"Sentinel jalur {d_lane} mengalahkan {target['id']}.")
+                    else:
+                        turn_log.append(f"Sentinel jalur {d_lane} menembak {target['id']} (HP {target['hp']}).")
+            elif d_kind == DEFENDER_AEGIS:
+                targets = [e for e in enemies if int(e["lane"]) == d_lane and int(e["row"]) >= d_row]
+                if targets:
+                    target = min(targets, key=lambda e: int(e["row"]))
+                    target["hp"] = int(target["hp"]) - AEGIS_DAMAGE
+                    if target["hp"] <= 0:
+                        enemies.remove(target)
+                        turn_log.append(f"Aegis jalur {d_lane} mengalahkan {target['id']}.")
+                    else:
+                        turn_log.append(f"Aegis jalur {d_lane} menembak {target['id']} (HP {target['hp']}).")
+            elif d_kind == DEFENDER_RAILGUN:
+                targets = sorted(
+                    (e for e in enemies if int(e["lane"]) == d_lane and int(e["row"]) >= d_row),
+                    key=lambda e: int(e["row"]),
+                )
+                if targets:
+                    parts: List[str] = []
+                    for target in targets:
+                        target["hp"] = int(target["hp"]) - RAILGUN_DAMAGE
+                        if target["hp"] <= 0:
+                            enemies.remove(target)
+                            parts.append(f"{target['id']} tumbang")
+                        else:
+                            parts.append(f"{target['id']} HP {target['hp']}")
+                    turn_log.append(
+                        f"Railgun jalur {d_lane} menembus {len(targets)} musuh ({', '.join(parts)})."
+                    )
 
         # 3. Gerakan & serangan musuh
         surviving_enemies: List[Dict[str, Any]] = []

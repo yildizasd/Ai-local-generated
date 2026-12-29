@@ -104,6 +104,11 @@ MAX_PROMOTION_COOLDOWN_DAYS = 30
 MAX_PROMOTION_MIN_SHIFTS = 10_000
 MAX_PROMOTION_REQUIRED_EXAMS = 3
 
+MIN_VAULT_DEFENSE_STAGES = 1
+MAX_VAULT_DEFENSE_STAGES = 6
+DEFAULT_VAULT_DEFENSE_JUNIOR_STAGES = 2
+DEFAULT_VAULT_DEFENSE_SENIOR_STAGES = 3
+
 DEFAULT_PROMOTION_RULES: Dict[str, Dict[str, Any]] = {
     "junior_1": {
         "target_tier": "junior_2",
@@ -178,6 +183,8 @@ DEFAULT_OFFICE_CONFIG: Dict[str, Any] = {
     "max_accuracy_bonus_pct": 20,
     "hrd_slot_locked": True,
     "promotion_cooldown_days": 2,
+    "vault_defense_junior_stages": DEFAULT_VAULT_DEFENSE_JUNIOR_STAGES,
+    "vault_defense_senior_stages": DEFAULT_VAULT_DEFENSE_SENIOR_STAGES,
     "debug_mode_enabled": False,
     "promotion_rules": copy.deepcopy(DEFAULT_PROMOTION_RULES),
     "tiers": {
@@ -248,6 +255,8 @@ _ALLOWED_CONFIG_KEYS = _LEGACY_REQUIRED_CONFIG_KEYS | frozenset({
     "hrd_slot_locked",
     "promotion_cooldown_days",
     "promotion_rules",
+    "vault_defense_junior_stages",
+    "vault_defense_senior_stages",
 })
 
 _ALLOWED_PROMOTION_RULE_KEYS = frozenset({
@@ -524,6 +533,27 @@ def _validate_loaded_config(cfg: Any) -> Dict[str, Any]:
             cfg["debug_mode_enabled"] = False
         elif type(cfg["debug_mode_enabled"]) is not bool:
             raise WorkOfficeValidationError("debug_mode_enabled harus berupa boolean.")
+
+        # Field jumlah stage Vault Defense (backward-compatible default: junior=2, senior=3)
+        if "vault_defense_junior_stages" not in cfg:
+            cfg["vault_defense_junior_stages"] = DEFAULT_VAULT_DEFENSE_JUNIOR_STAGES
+        else:
+            cfg["vault_defense_junior_stages"] = _validate_strict_int(
+                cfg["vault_defense_junior_stages"],
+                "vault_defense_junior_stages",
+                MIN_VAULT_DEFENSE_STAGES,
+                MAX_VAULT_DEFENSE_STAGES,
+            )
+
+        if "vault_defense_senior_stages" not in cfg:
+            cfg["vault_defense_senior_stages"] = DEFAULT_VAULT_DEFENSE_SENIOR_STAGES
+        else:
+            cfg["vault_defense_senior_stages"] = _validate_strict_int(
+                cfg["vault_defense_senior_stages"],
+                "vault_defense_senior_stages",
+                MIN_VAULT_DEFENSE_STAGES,
+                MAX_VAULT_DEFENSE_STAGES,
+            )
     except WorkOfficeValidationError as exc:
         raise WorkOfficeStorageError(str(exc)) from exc
     return cfg
@@ -1670,6 +1700,20 @@ def update_office_config(
                 MIN_PROMOTION_COOLDOWN_DAYS,
                 MAX_PROMOTION_COOLDOWN_DAYS,
             )
+        if "vault_defense_junior_stages" in updates:
+            new_cfg["vault_defense_junior_stages"] = _validate_strict_int(
+                updates["vault_defense_junior_stages"],
+                "vault_defense_junior_stages",
+                MIN_VAULT_DEFENSE_STAGES,
+                MAX_VAULT_DEFENSE_STAGES,
+            )
+        if "vault_defense_senior_stages" in updates:
+            new_cfg["vault_defense_senior_stages"] = _validate_strict_int(
+                updates["vault_defense_senior_stages"],
+                "vault_defense_senior_stages",
+                MIN_VAULT_DEFENSE_STAGES,
+                MAX_VAULT_DEFENSE_STAGES,
+            )
         if "promotion_rules" in updates:
             rule_updates = updates["promotion_rules"]
             if not isinstance(rule_updates, Mapping) or not rule_updates:
@@ -1692,13 +1736,17 @@ def update_office_config(
             new_cfg["promotion_rules"] = _validate_promotion_rules(merged_rules, new_cfg["tiers"])
 
         state["config"] = new_cfg
+        audit_details: Dict[str, Any] = {"updated_keys": sorted(updates.keys())}
+        if "vault_defense_junior_stages" in updates or "vault_defense_senior_stages" in updates:
+            audit_details["vault_defense_junior_stages"] = new_cfg["vault_defense_junior_stages"]
+            audit_details["vault_defense_senior_stages"] = new_cfg["vault_defense_senior_stages"]
         _append_audit(
             state,
             event="CONFIG_UPDATED",
             actor=act,
             worker_id=None,
             now_dt=now_dt,
-            details={"updated_keys": sorted(updates.keys())},
+            details=audit_details,
         )
         _save_unlocked(path, state)
         return copy.deepcopy(new_cfg)

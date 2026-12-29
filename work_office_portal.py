@@ -347,6 +347,8 @@ def _build_user_state(worker_id: str) -> Dict[str, Any]:
             "open_application_tiers": cfg.get("open_application_tiers"),
             "hrd_slot_locked": bool(cfg.get("hrd_slot_locked", True)),
             "promotion_cooldown_days": int(cfg.get("promotion_cooldown_days", 2)),
+            "vault_defense_junior_stages": int(cfg.get("vault_defense_junior_stages", 2)),
+            "vault_defense_senior_stages": int(cfg.get("vault_defense_senior_stages", 3)),
             "promotion_rules": cfg.get("promotion_rules"),
             "tiers": cfg.get("tiers"),
         },
@@ -467,6 +469,27 @@ _OFFICE_CSS = """
   --ok: #34d399;
   --warn: #fbbf24;
   --bad: #f87171;
+  --vd-gold: #e7c97a;
+  --vd-gold-bright: #f8e7b5;
+  --vd-gold-dim: rgba(231, 201, 122, 0.36);
+  --vd-gold-soft: rgba(231, 201, 122, 0.14);
+  --vd-gold-glow: rgba(231, 201, 122, 0.22);
+  --vd-bezel-bg: linear-gradient(180deg, rgba(16, 24, 43, 0.98) 0%, rgba(9, 14, 28, 0.99) 100%);
+  --vd-corridor-spot: rgba(231, 201, 122, 0.06);
+  --vd-tile-mesh: rgba(231, 201, 122, 0.045);
+  --vd-vault-surface: linear-gradient(90deg, rgba(16, 185, 129, 0.14) 0%, rgba(231, 201, 122, 0.08) 28%, rgba(14, 165, 233, 0.16) 50%, rgba(231, 201, 122, 0.08) 72%, rgba(16, 185, 129, 0.14) 100%);
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --vd-gold: #9a7228;
+    --vd-gold-bright: #7c5818;
+    --vd-gold-dim: rgba(154, 114, 40, 0.38);
+    --vd-gold-soft: rgba(154, 114, 40, 0.12);
+    --vd-gold-glow: rgba(154, 114, 40, 0.18);
+    --vd-bezel-bg: linear-gradient(180deg, rgba(20, 29, 50, 0.96) 0%, rgba(12, 18, 34, 0.98) 100%);
+    --vd-corridor-spot: rgba(154, 114, 40, 0.07);
+    --vd-tile-mesh: rgba(154, 114, 40, 0.05);
+  }
 }
 * { box-sizing: border-box; }
 body {
@@ -553,13 +576,20 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .timer-pill.urgent { border-color: rgba(248, 113, 113, 0.55); background: rgba(239, 68, 68, 0.18); color: #fecaca; }
 .promo-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-/* Vault Defense (Mode 2 Ujian Promosi) — Tactical 2D Arena */
+/* Vault Defense (Mode 2 Ujian Promosi) — Sovereign Vault 2D Arena */
+.vd-arena-shell {
+  max-width: 920px; margin: 0 auto; width: 100%; min-width: 0;
+}
 .vd-kpi-grid {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
-  margin-bottom: 6px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px;
+  margin-bottom: 7px;
 }
 .vd-kpi-grid .kpi {
-  padding: 6px 10px; border-radius: 10px;
+  padding: 7px 11px; border-radius: 10px;
+  border-color: var(--border);
+  border-top: 1px solid var(--vd-gold-dim);
+  background: linear-gradient(180deg, rgba(231, 201, 122, 0.045) 0%, var(--panel-soft) 100%);
+  box-shadow: inset 0 1px 0 rgba(248, 231, 181, 0.08);
 }
 .vd-kpi-grid .kpi-lbl { font-size: 0.64rem; letter-spacing: 0.05em; }
 .vd-kpi-grid .kpi-val { font-size: 0.96rem; margin-top: 2px; }
@@ -606,14 +636,161 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-guide-item strong { color: var(--accent); }
 .vd-board-wrap {
-  border: 1px solid var(--border); border-radius: 13px;
+  position: relative;
+  border: 1px solid var(--vd-gold-dim); border-radius: 15px;
   background:
-    radial-gradient(circle at 50% 0%, rgba(248, 113, 113, 0.10) 0%, transparent 44%),
-    radial-gradient(circle at 50% 100%, rgba(52, 211, 153, 0.10) 0%, transparent 46%),
-    linear-gradient(180deg, rgba(15, 23, 42, 0.96), var(--bg));
-  padding: 8px 10px 9px; margin: 6px 0 8px;
+    radial-gradient(ellipse 68% 36% at 50% 0%, rgba(248, 113, 113, 0.14) 0%, transparent 65%),
+    radial-gradient(ellipse 56% 58% at 50% 42%, var(--vd-corridor-spot) 0%, transparent 72%),
+    radial-gradient(ellipse 72% 38% at 50% 100%, rgba(52, 211, 153, 0.13) 0%, transparent 68%),
+    var(--vd-bezel-bg);
+  padding: 11px 12px 12px; margin: 7px 0 9px;
   overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.1), 0 8px 24px rgba(2, 6, 23, 0.35);
+  box-shadow:
+    inset 0 0 0 1px var(--vd-gold-soft),
+    inset 0 1px 0 rgba(248, 231, 181, 0.24),
+    inset 0 -1px 0 var(--vd-gold-soft),
+    0 12px 32px rgba(2, 6, 23, 0.48),
+    0 0 24px rgba(231, 201, 122, 0.07);
+}
+.vd-corner-orn {
+  position: absolute; width: 20px; height: 20px;
+  pointer-events: none; z-index: 3;
+  color: var(--vd-gold); opacity: 0.72;
+  filter: drop-shadow(0 0 4px var(--vd-gold-glow));
+}
+.vd-corner-orn.is-tl { top: 4px; left: 4px; }
+.vd-corner-orn.is-tr { top: 4px; right: 4px; transform: scaleX(-1); }
+.vd-corner-orn.is-bl { bottom: 4px; left: 4px; transform: scaleY(-1); }
+.vd-corner-orn.is-br { bottom: 4px; right: 4px; transform: scale(-1, -1); }
+.vd-scanline {
+  position: absolute; left: 0; right: 0; top: 0; height: 22%;
+  pointer-events: none; z-index: 1; opacity: 0.12;
+  background: linear-gradient(180deg, transparent, rgba(56, 189, 248, 0.28) 50%, transparent);
+  animation: vd-scan-sweep 6.5s linear infinite;
+}
+@keyframes vd-scan-sweep {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(560%); }
+}
+.vd-mode-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 0.64rem; font-weight: 800; letter-spacing: 0.02em;
+  border: 1px solid var(--border); background: var(--panel-soft);
+  color: var(--text); white-space: nowrap;
+}
+.vd-mode-pill.is-strike {
+  border-color: rgba(248, 113, 113, 0.58);
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--bad);
+}
+.vd-mode-pill.is-sentinel {
+  border-color: rgba(52, 211, 153, 0.58);
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--ok);
+}
+.vd-mode-pill.is-barrier {
+  border-color: rgba(56, 189, 248, 0.58);
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+}
+.vd-mode-pill.is-aegis {
+  border-color: rgba(45, 212, 191, 0.58);
+  background: rgba(20, 184, 166, 0.18);
+  color: #99f6e4;
+}
+.vd-mode-pill.is-railgun {
+  border-color: rgba(192, 132, 252, 0.62);
+  background: rgba(168, 85, 247, 0.18);
+  color: #e9d5ff;
+}
+.vd-phase-banner {
+  position: absolute; top: 34px; left: 50%; transform: translateX(-50%);
+  z-index: 12; pointer-events: none;
+  padding: 3px 12px; border-radius: 999px;
+  font-size: 0.66rem; font-weight: 800; letter-spacing: 0.06em;
+  text-transform: uppercase; white-space: nowrap;
+  border: 1px solid var(--accent);
+  background: rgba(11, 17, 32, 0.92); color: var(--text);
+  box-shadow: 0 4px 14px rgba(2, 6, 23, 0.65);
+  animation: vd-banner-in 0.24s ease-out;
+}
+.vd-phase-banner.is-warn { border-color: var(--warn); color: var(--warn); }
+.vd-phase-banner.is-bad { border-color: var(--bad); color: var(--bad); }
+.vd-phase-banner.is-ok { border-color: var(--ok); color: var(--ok); }
+@keyframes vd-banner-in {
+  0% { opacity: 0; transform: translate(-50%, -6px) scale(0.94); }
+  100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+.vd-stage-clear-banner {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 14; pointer-events: none;
+  padding: 8px 18px; border-radius: 12px;
+  border: 1.5px solid var(--ok);
+  background: rgba(11, 17, 32, 0.92);
+  color: var(--ok); text-align: center;
+  box-shadow: 0 8px 26px rgba(2, 6, 23, 0.7), 0 0 18px rgba(52, 211, 153, 0.35);
+  animation: vd-stage-clear-pop 0.95s ease-out forwards;
+}
+.vd-stage-clear-title {
+  font-size: 0.88rem; font-weight: 900; letter-spacing: 0.1em;
+  text-transform: uppercase; line-height: 1.2;
+}
+.vd-stage-clear-sub {
+  font-size: 0.66rem; font-weight: 700; color: var(--text);
+  margin-top: 2px; letter-spacing: 0.04em;
+}
+@keyframes vd-stage-clear-pop {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.84); }
+  18% { opacity: 1; transform: translate(-50%, -50%) scale(1.04); }
+  32% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  78% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -58%) scale(0.96); }
+}
+.vd-cinema-banner {
+  position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%);
+  z-index: 15; pointer-events: none;
+  min-width: 210px; max-width: calc(100% - 28px);
+  padding: 10px 22px; border-radius: 12px;
+  border: 1px solid var(--vd-gold);
+  background: linear-gradient(180deg, rgba(11, 17, 32, 0.94) 0%, rgba(17, 26, 46, 0.92) 100%);
+  text-align: center;
+  box-shadow:
+    inset 0 0 0 1px var(--vd-gold-soft),
+    0 12px 32px rgba(2, 6, 23, 0.78),
+    0 0 22px var(--vd-gold-glow);
+  animation: vd-cinema-pop 1.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.vd-cinema-banner.is-royal {
+  border-color: var(--vd-gold);
+}
+.vd-cinema-banner.is-boss {
+  border-color: #fbbf24;
+  background: linear-gradient(180deg, rgba(76, 5, 25, 0.94) 0%, rgba(15, 23, 42, 0.94) 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(251, 191, 36, 0.35),
+    0 12px 34px rgba(2, 6, 23, 0.82),
+    0 0 26px rgba(244, 63, 94, 0.42);
+}
+.vd-cinema-title {
+  font-size: 0.92rem; font-weight: 900; letter-spacing: 0.14em;
+  text-transform: uppercase; line-height: 1.2;
+  color: var(--vd-gold-bright);
+}
+.vd-cinema-banner.is-boss .vd-cinema-title {
+  color: #fef08a;
+}
+.vd-cinema-sub {
+  font-size: 0.64rem; font-weight: 700; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--text);
+  margin-top: 3px; opacity: 0.92;
+}
+@keyframes vd-cinema-pop {
+  0% { opacity: 0; transform: translate(-50%, -44%) scale(0.88); }
+  16% { opacity: 1; transform: translate(-50%, -50%) scale(1.03); }
+  26% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  80% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -56%) scale(0.97); }
 }
 .vd-flow-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -715,7 +892,21 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   display: flex; flex-direction: column;
   justify-content: center; align-items: stretch;
   font-size: 0.74rem; overflow: hidden;
+  box-shadow: inset 2px 0 0 rgba(56, 189, 248, 0.12), inset -2px 0 0 rgba(56, 189, 248, 0.12);
   transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+.vd-cell::before {
+  content: ""; position: absolute; inset: 3px;
+  pointer-events: none; z-index: 1; opacity: 0.42;
+  background:
+    linear-gradient(var(--accent), var(--accent)) top left / 7px 1px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) top left / 1px 7px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) top right / 7px 1px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) top right / 1px 7px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom left / 7px 1px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom left / 1px 7px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom right / 7px 1px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom right / 1px 7px no-repeat;
 }
 .vd-cell::after {
   content: ""; position: absolute; top: 0; bottom: 0; left: 50%;
@@ -734,32 +925,43 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-row-mid {
   background:
-    linear-gradient(90deg, rgba(56, 189, 248, 0.07) 0%, transparent 7%, transparent 93%, rgba(56, 189, 248, 0.07) 100%),
-    repeating-linear-gradient(180deg, rgba(148, 163, 184, 0.04) 0 1px, transparent 1px 20px),
+    radial-gradient(ellipse 90% 100% at 50% 0%, var(--vd-corridor-spot) 0%, transparent 72%),
+    repeating-linear-gradient(45deg, var(--vd-tile-mesh) 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(-45deg, var(--vd-tile-mesh) 0 1px, transparent 1px 16px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.08) 0%, transparent 8%, transparent 92%, rgba(56, 189, 248, 0.08) 100%),
     var(--panel);
 }
 .vd-row-vault {
   border-radius: 0 0 6px 6px;
-  border-bottom: 2px solid rgba(52, 211, 153, 0.62);
-  border-left-color: rgba(52, 211, 153, 0.38);
-  border-right-color: rgba(52, 211, 153, 0.38);
+  border-bottom: 2px solid rgba(52, 211, 153, 0.68);
+  border-left-color: rgba(231, 201, 122, 0.4);
+  border-right-color: rgba(231, 201, 122, 0.4);
   background:
-    linear-gradient(90deg, rgba(52, 211, 153, 0.08) 0%, transparent 7%, transparent 93%, rgba(52, 211, 153, 0.08) 100%),
-    linear-gradient(0deg, rgba(16, 185, 129, 0.16) 0%, rgba(56, 189, 248, 0.06) 48%, var(--panel) 100%);
-  box-shadow: inset 0 -10px 18px -12px rgba(52, 211, 153, 0.55);
+    radial-gradient(ellipse 85% 95% at 50% 100%, rgba(231, 201, 122, 0.1) 0%, transparent 70%),
+    linear-gradient(90deg, rgba(52, 211, 153, 0.09) 0%, transparent 8%, transparent 92%, rgba(52, 211, 153, 0.09) 100%),
+    linear-gradient(0deg, rgba(16, 185, 129, 0.18) 0%, rgba(56, 189, 248, 0.07) 48%, var(--panel) 100%);
+  box-shadow: inset 0 -10px 18px -12px rgba(52, 211, 153, 0.58);
 }
 .vd-row-vault::after {
-  background: linear-gradient(180deg, rgba(56, 189, 248, 0.14), rgba(52, 211, 153, 0.42));
+  background: linear-gradient(180deg, rgba(231, 201, 122, 0.16), rgba(56, 189, 248, 0.24), rgba(52, 211, 153, 0.52));
 }
 .vd-conduit-bridge {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  column-gap: 10px; height: 7px; pointer-events: none;
+  column-gap: 10px; height: 10px; pointer-events: none;
 }
 .vd-conduit-line {
+  position: relative;
   width: 6px; height: 100%; margin: 0 auto;
-  background: linear-gradient(180deg, rgba(52, 211, 153, 0.72), rgba(56, 189, 248, 0.85));
-  box-shadow: 0 0 8px rgba(52, 211, 153, 0.55);
-  border-radius: 1px;
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.8), var(--vd-gold), rgba(56, 189, 248, 0.9));
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.55), 0 0 6px var(--vd-gold-glow);
+  border-radius: 2px;
+}
+.vd-conduit-rail {
+  position: relative; width: 100%; height: 100%;
+  border-left: 2px solid var(--vd-gold-dim);
+  border-right: 2px solid var(--vd-gold-dim);
+  background: linear-gradient(90deg, rgba(231, 201, 122, 0.06), transparent 22%, transparent 78%, rgba(231, 201, 122, 0.06));
+  display: flex; align-items: stretch; justify-content: center;
 }
 .vd-cell-interactive {
   cursor: pointer; user-select: none;
@@ -838,6 +1040,30 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   border-color: rgba(56, 189, 248, 0.72);
   box-shadow: 0 0 10px rgba(56, 189, 248, 0.28);
 }
+.vd-sight-pierce.vd-sight-origin::before,
+.vd-sight-pierce.vd-sight-pass::before,
+.vd-sight-pierce.vd-sight-target::before,
+.vd-sight-hover.is-pierce::before {
+  width: 3px;
+  background: linear-gradient(180deg, rgba(233, 213, 255, 0.92), rgba(192, 132, 252, 0.72), rgba(168, 85, 247, 0.55));
+  box-shadow: 0 0 10px rgba(192, 132, 252, 0.62);
+}
+.vd-sight-pierce.vd-sight-ghost.vd-sight-origin::before,
+.vd-sight-pierce.vd-sight-ghost.vd-sight-pass::before,
+.vd-sight-pierce.vd-sight-ghost.vd-sight-target::before,
+.vd-sight-hover.is-pierce::before {
+  background: repeating-linear-gradient(180deg, rgba(192, 132, 252, 0.88) 0 6px, transparent 6px 10px);
+  box-shadow: 0 0 8px rgba(192, 132, 252, 0.45);
+}
+.vd-sight-pierce.vd-sight-target::after,
+.vd-sight-pierce.vd-sight-same::after {
+  border-color: rgba(192, 132, 252, 0.82);
+  box-shadow: 0 0 12px rgba(192, 132, 252, 0.42);
+}
+.vd-lock-ring.is-pierce {
+  border-color: #c084fc;
+  box-shadow: 0 0 8px rgba(192, 132, 252, 0.45);
+}
 .vd-strike-lane-active {
   box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.38), inset 0 0 22px rgba(239, 68, 68, 0.08);
 }
@@ -887,10 +1113,46 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   position: relative; width: 46px; height: 46px;
   display: flex; align-items: center; justify-content: center;
 }
-.vd-sprite-svg { width: 44px; height: 44px; display: block; }
+.vd-sprite-svg { width: 44px; height: 44px; display: block; position: relative; z-index: 1; }
+.vd-contact-shadow {
+  position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
+  width: 32px; height: 7px; border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(2, 6, 23, 0.72) 0%, transparent 72%);
+  pointer-events: none; z-index: 0;
+}
+.vd-lock-ring {
+  position: absolute; inset: 1px; border-radius: 999px;
+  border: 1.5px dashed var(--ok); opacity: 0.85;
+  pointer-events: none; z-index: 2;
+  animation: vd-lock-spin 5.5s linear infinite;
+}
+@keyframes vd-lock-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes vd-danger-pulse {
+  0%, 100% { opacity: 0.28; }
+  50% { opacity: 0.92; }
+}
+.vd-unit-card.is-near-vault::after {
+  content: ""; position: absolute; inset: -1px; border-radius: inherit;
+  border: 1.5px solid var(--bad);
+  box-shadow: 0 0 10px rgba(248, 113, 113, 0.45);
+  pointer-events: none;
+  animation: vd-danger-pulse 1.5s ease-in-out infinite;
+}
+.vd-unit-card.is-vault-row::after {
+  animation-duration: 0.85s;
+}
+.vd-unit-card.is-low-hp {
+  border-color: var(--warn);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.34), inset 0 0 8px rgba(248, 113, 113, 0.16);
+}
+.vd-unit-card.is-low-hp .vd-hp-fill { background: var(--bad); }
 .vd-unit-list.is-multi .vd-unit-card { min-width: 54px; padding: 2px 4px 3px; }
 .vd-unit-list.is-multi .vd-sprite-wrap { width: 34px; height: 34px; }
 .vd-unit-list.is-multi .vd-sprite-svg { width: 32px; height: 32px; }
+.vd-unit-list.is-multi .vd-contact-shadow { width: 24px; height: 5px; }
 .vd-unit-foot {
   width: 100%; display: flex; flex-direction: column; gap: 2px; align-items: stretch;
 }
@@ -917,6 +1179,21 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   border-color: rgba(251, 191, 36, 0.62);
 }
 .vd-enemy-heavy .vd-role-pill { border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+.vd-enemy-juggernaut {
+  background: radial-gradient(circle at 50% 32%, rgba(244, 63, 94, 0.34), rgba(76, 5, 25, 0.82));
+  border-color: #fbbf24;
+  box-shadow: 0 0 12px rgba(244, 63, 94, 0.38), inset 0 0 8px rgba(251, 191, 36, 0.16);
+}
+.vd-enemy-juggernaut .vd-role-pill { border-color: rgba(251, 191, 36, 0.7); color: #fef08a; }
+.vd-boss-warn {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 1px 4px; border-radius: 999px;
+  font-size: 0.5rem; font-weight: 900; line-height: 1;
+  letter-spacing: 0.04em; text-transform: uppercase;
+  border: 1px solid rgba(251, 191, 36, 0.8);
+  background: rgba(127, 29, 29, 0.92); color: #fde68a;
+  margin-bottom: 1px; white-space: nowrap;
+}
 .vd-defender {
   background: radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.22), rgba(15, 23, 42, 0.88));
   border-color: rgba(52, 211, 153, 0.5);
@@ -927,6 +1204,16 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   border-color: rgba(56, 189, 248, 0.54);
 }
 .vd-defender-barrier .vd-role-pill { border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
+.vd-defender-aegis {
+  background: radial-gradient(circle at 50% 35%, rgba(45, 212, 191, 0.24), rgba(17, 94, 89, 0.52));
+  border-color: rgba(45, 212, 191, 0.62);
+}
+.vd-defender-aegis .vd-role-pill { border-color: rgba(45, 212, 191, 0.55); color: #99f6e4; }
+.vd-defender-railgun {
+  background: radial-gradient(circle at 50% 35%, rgba(192, 132, 252, 0.26), rgba(59, 7, 100, 0.58));
+  border-color: rgba(192, 132, 252, 0.68);
+}
+.vd-defender-railgun .vd-role-pill { border-color: rgba(192, 132, 252, 0.58); color: #f3e8ff; }
 .vd-hp-bar {
   width: 100%; height: 4px; border-radius: 999px;
   background: var(--bg); overflow: hidden;
@@ -935,8 +1222,11 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-hp-fill { height: 100%; border-radius: 999px; transition: width 0.2s ease; }
 .vd-enemy .vd-hp-fill { background: var(--bad); }
 .vd-enemy-heavy .vd-hp-fill { background: var(--warn); }
+.vd-enemy-juggernaut .vd-hp-fill { background: linear-gradient(90deg, #f43f5e, #fbbf24); }
 .vd-defender .vd-hp-fill { background: var(--ok); }
 .vd-defender-barrier .vd-hp-fill { background: var(--accent); }
+.vd-defender-aegis .vd-hp-fill { background: #2dd4bf; }
+.vd-defender-railgun .vd-hp-fill { background: #c084fc; }
 .vd-queued-preview {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   padding: 3px 6px; border-radius: 9px;
@@ -1004,8 +1294,27 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   0%, 100% { transform: translate(-50%, 0); opacity: 0.75; }
   50% { transform: translate(-50%, 2px); opacity: 1; }
 }
+@keyframes vd-idle-juggernaut {
+  0%, 100% { transform: scale(1, 1) translateY(0); }
+  50% { transform: scale(1.06, 0.95) translateY(-1px); }
+}
+@keyframes vd-idle-railgun-coil {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
 .vd-ambient-intruder .vd-sprite-wrap { animation: vd-idle-intruder 2.2s ease-in-out infinite; }
 .vd-ambient-breaker .vd-sprite-wrap { animation: vd-idle-breaker 1.9s ease-in-out infinite; }
+.vd-ambient-juggernaut .vd-sprite-wrap { animation: vd-idle-juggernaut 1.7s ease-in-out infinite; }
+.vd-railgun-coil { animation: vd-idle-railgun-coil 1.5s ease-in-out infinite; }
+.vd-aegis-shield { animation: vd-idle-barrier 2.1s ease-in-out infinite; }
+.vd-aegis-hex-aura {
+  transform-box: fill-box; transform-origin: center;
+  animation: vd-idle-portal 2.4s ease-in-out infinite;
+}
+.vd-juggernaut-aura {
+  transform-box: fill-box; transform-origin: center;
+  animation: vd-danger-pulse 1.5s ease-in-out infinite;
+}
 .vd-sentinel-radar {
   transform-box: fill-box; transform-origin: center;
   animation: vd-idle-radar 4.6s linear infinite;
@@ -1109,6 +1418,25 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   background: linear-gradient(180deg, #a7f3d0, rgba(52, 211, 153, 0.95), rgba(45, 212, 191, 0.78));
   box-shadow: 0 0 12px rgba(52, 211, 153, 0.75);
 }
+.vd-fx-beam.is-aegis {
+  width: 3px;
+  background: linear-gradient(180deg, #ccfbf1, rgba(45, 212, 191, 0.95), rgba(20, 184, 166, 0.8));
+  box-shadow: 0 0 10px rgba(45, 212, 191, 0.72);
+}
+.vd-fx-beam.is-railgun {
+  width: 9px;
+  background: linear-gradient(90deg, rgba(168, 85, 247, 0.35), #f5d0fe 32%, #ffffff 50%, #f5d0fe 68%, rgba(168, 85, 247, 0.35));
+  box-shadow:
+    0 0 10px rgba(245, 208, 254, 0.98),
+    0 0 22px rgba(192, 132, 252, 0.92),
+    0 0 38px rgba(126, 34, 206, 0.72);
+  animation: vd-fx-beam 0.52s ease-out forwards;
+}
+.vd-fx-beam.is-railgun::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: -6px; right: -6px;
+  background: linear-gradient(180deg, rgba(233, 213, 255, 0.45), rgba(168, 85, 247, 0.25), rgba(233, 213, 255, 0.45));
+  filter: blur(4px); pointer-events: none;
+}
 .vd-fx-sparks {
   position: absolute; left: 50%; top: 50%; width: 1px; height: 1px;
   pointer-events: none; z-index: 6;
@@ -1122,6 +1450,8 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-fx-sparks.is-strike .vd-spark { background: #fca5a5; box-shadow: 0 0 6px #f87171; }
 .vd-fx-sparks.is-sentinel .vd-spark { background: #6ee7b7; box-shadow: 0 0 6px #34d399; }
+.vd-fx-sparks.is-aegis .vd-spark { background: #99f6e4; box-shadow: 0 0 6px #2dd4bf; }
+.vd-fx-sparks.is-railgun .vd-spark { background: #e9d5ff; box-shadow: 0 0 8px #c084fc; }
 .vd-fx-sparks.is-clash .vd-spark { background: #fde68a; box-shadow: 0 0 6px #fbbf24; }
 .vd-fx-sparks.is-vault .vd-spark { background: #fecaca; box-shadow: 0 0 8px #ef4444; }
 .vd-fx-float {
@@ -1136,18 +1466,33 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-fx-float.is-dmg { color: #fecaca; border-color: rgba(248, 113, 113, 0.8); }
 .vd-fx-float.is-heal { color: #a7f3d0; border-color: rgba(52, 211, 153, 0.8); }
 .vd-fx-float.is-warn { color: #fde68a; border-color: rgba(251, 191, 36, 0.8); }
-/* Vault Core Wall */
+/* Sovereign Vault Core Wall */
 .vd-vault-wall {
   position: relative;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-  gap: 8px; margin-top: 0; padding: 6px 10px; border-radius: 10px;
-  border: 1px solid rgba(52, 211, 153, 0.48);
-  border-top: 2px solid rgba(56, 189, 248, 0.58);
+  gap: 8px; margin-top: 0; padding: 7px 12px; border-radius: 11px;
+  border: 1px solid var(--vd-gold-dim);
+  border-top: 2px solid var(--vd-gold);
   background:
-    repeating-linear-gradient(90deg, rgba(56, 189, 248, 0.05) 0 12px, transparent 12px 24px),
-    linear-gradient(90deg, rgba(16, 185, 129, 0.14) 0%, rgba(14, 165, 233, 0.16) 50%, rgba(16, 185, 129, 0.14) 100%),
+    repeating-linear-gradient(90deg, rgba(231, 201, 122, 0.045) 0 12px, transparent 12px 24px),
+    var(--vd-vault-surface),
     var(--panel-soft);
-  box-shadow: inset 0 2px 10px rgba(56, 189, 248, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(248, 231, 181, 0.22),
+    inset 0 2px 12px rgba(56, 189, 248, 0.16),
+    0 4px 16px rgba(2, 6, 23, 0.32);
+}
+@keyframes vd-vault-full-shimmer {
+  0%, 100% { box-shadow: inset 0 1px 0 rgba(248, 231, 181, 0.24), inset 0 2px 14px rgba(52, 211, 153, 0.18), 0 4px 16px rgba(2, 6, 23, 0.32); }
+  50% { box-shadow: inset 0 1px 0 rgba(248, 231, 181, 0.42), inset 0 2px 18px rgba(231, 201, 122, 0.24), 0 0 18px rgba(52, 211, 153, 0.24); }
+}
+.vd-vault-wall.is-full {
+  animation: vd-vault-full-shimmer 3.4s ease-in-out infinite;
+}
+.vd-vault-crown {
+  width: 18px; height: 11px; flex-shrink: 0; display: inline-block;
+  color: var(--vd-gold); vertical-align: middle; margin-right: 4px;
+  filter: drop-shadow(0 0 4px var(--vd-gold-glow));
 }
 .vd-vault-wall.vd-fx-vault-heal {
   animation: vd-fx-vault-heal 0.45s ease-out;
@@ -1159,20 +1504,50 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-vault-wall .vd-fx-float { top: 8%; }
 .vd-vault-wall.is-warn { border-color: rgba(251, 191, 36, 0.55); border-top-color: var(--warn); }
-.vd-vault-wall.is-bad { border-color: rgba(248, 113, 113, 0.62); border-top-color: var(--bad); }
-.vd-vault-wall-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-.vd-vault-door-svg { width: 50px; height: 28px; flex-shrink: 0; display: block; }
+.vd-vault-wall.is-bad { border-color: rgba(248, 113, 113, 0.68); border-top-color: var(--bad); }
+.vd-vault-wall-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+.vd-vault-door-svg { width: 56px; height: 32px; flex-shrink: 0; display: block; filter: drop-shadow(0 2px 6px rgba(2, 6, 23, 0.5)); }
 .vd-vault-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .vd-vault-title {
-  font-size: 0.74rem; font-weight: 800; letter-spacing: 0.05em;
-  color: var(--ok); text-transform: uppercase;
+  display: inline-flex; align-items: center;
+  font-size: 0.75rem; font-weight: 800; letter-spacing: 0.06em;
+  color: var(--vd-gold-bright); text-transform: uppercase;
 }
 .vd-vault-wall.is-warn .vd-vault-title { color: var(--warn); }
 .vd-vault-wall.is-bad .vd-vault-title { color: var(--bad); }
 .vd-vault-sub { font-size: 0.64rem; color: var(--muted); }
-.vd-vault-hp-box { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 112px; }
+.vd-vault-hp-box { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 132px; }
 .vd-vault-hp-val { font-size: 0.72rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .vd-vault-hp-box .vd-vault-bar { margin-top: 0; height: 5px; }
+.vd-vault-segments {
+  display: grid; grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 2.5px; width: 100%; height: 8px;
+}
+.vd-vseg {
+  position: relative;
+  border-radius: 2px; border: 1px solid var(--vd-gold-dim);
+  background: rgba(11, 17, 32, 0.72);
+  overflow: hidden;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+.vd-vseg.is-on {
+  background: linear-gradient(180deg, #a7f3d0 0%, var(--ok) 48%, #047857 100%);
+  border-color: rgba(231, 201, 122, 0.55);
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.vd-vault-wall.is-warn .vd-vseg.is-on {
+  background: var(--warn); border-color: rgba(251, 191, 36, 0.85);
+  box-shadow: 0 0 5px rgba(251, 191, 36, 0.45);
+}
+.vd-vault-wall.is-bad .vd-vseg.is-on {
+  background: var(--bad); border-color: rgba(248, 113, 113, 0.9);
+  box-shadow: 0 0 6px rgba(248, 113, 113, 0.55);
+  animation: vd-vseg-crit 1s ease-in-out infinite;
+}
+@keyframes vd-vseg-crit {
+  0%, 100% { opacity: 0.52; }
+  50% { opacity: 1; }
+}
 /* Tactical Tool Dock (Quick Bar) */
 .vd-tool-dock {
   display: flex; flex-direction: column; gap: 6px;
@@ -1231,6 +1606,18 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   background: rgba(16, 185, 129, 0.18);
   color: #ecfdf5;
   box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.48), inset 0 0 10px rgba(16, 185, 129, 0.14);
+}
+.vd-tool-btn.is-active.is-aegis {
+  border-color: #2dd4bf;
+  background: rgba(20, 184, 166, 0.2);
+  color: #f0fdfa;
+  box-shadow: 0 0 0 1px rgba(45, 212, 191, 0.5), inset 0 0 10px rgba(20, 184, 166, 0.14);
+}
+.vd-tool-btn.is-active.is-railgun {
+  border-color: #c084fc;
+  background: rgba(168, 85, 247, 0.22);
+  color: #faf5ff;
+  box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.56), inset 0 0 12px rgba(168, 85, 247, 0.18);
 }
 .vd-tool-btn .vd-cost-pill {
   font-size: 0.62rem; font-weight: 800; color: var(--muted);
@@ -1321,6 +1708,7 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-log-dmg { border-left-color: var(--bad); background: rgba(239, 68, 68, 0.08); }
 .vd-log-atk { border-left-color: var(--accent); background: rgba(56, 189, 248, 0.07); }
+.vd-log-deploy { border-left-color: var(--accent); background: rgba(56, 189, 248, 0.08); }
 .vd-log-def { border-left-color: var(--ok); background: rgba(16, 185, 129, 0.07); }
 .vd-log-wave { border-left-color: var(--warn); background: rgba(245, 158, 11, 0.08); }
 .vd-log-tag {
@@ -1330,6 +1718,7 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-log-dmg .vd-log-tag { color: var(--bad); border-color: rgba(248, 113, 113, 0.45); }
 .vd-log-atk .vd-log-tag { color: var(--accent); border-color: rgba(56, 189, 248, 0.45); }
+.vd-log-deploy .vd-log-tag { color: var(--accent); border-color: rgba(56, 189, 248, 0.52); }
 .vd-log-def .vd-log-tag { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
 .vd-log-wave .vd-log-tag { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
 .rv-grid {
@@ -1437,27 +1826,45 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .dbg-check-label {
   display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--text); cursor: pointer;
 }
-@media (max-width: 900px) {
+@media (min-width: 1200px) {
+  .vd-cell { min-height: 86px; }
+  .vd-sprite-wrap { width: 48px; height: 48px; }
+  .vd-sprite-svg { width: 46px; height: 46px; }
+}
+@media (max-width: 960px) {
   .vd-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .vd-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vd-tool-btn { padding: 6px 8px; }
 }
 @media (max-width: 768px) {
   .dbg-quick-grid, .dbg-advanced-grid { grid-template-columns: 1fr; }
   .vd-controls, .vd-guide-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
-  .wrap { padding: 10px 8px 32px; }
+  .wrap { padding: 10px 8px 44px; }
   .topbar { padding: 10px 12px; margin-bottom: 12px; }
   .card { padding: 12px; }
+  .vd-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-bottom: 5px; }
+  .vd-kpi-grid .kpi {
+    padding: 4px 7px; display: flex; align-items: center;
+    justify-content: space-between; gap: 4px;
+  }
+  .vd-kpi-grid .kpi-lbl { font-size: 0.58rem; }
+  .vd-kpi-grid .kpi-val { font-size: 0.82rem; margin-top: 0; }
+  .vd-kpi-grid .vd-vault-bar { display: none; }
   .vd-board-wrap { padding: 6px 6px 7px; }
   .vd-lane-head, .vd-grid, .vd-conduit-bridge { column-gap: 6px; }
   .vd-lane-lbl { padding: 4px 5px; font-size: 0.68rem; gap: 3px; }
   .vd-portal-svg { width: 18px; height: 11px; }
   .vd-cell { min-height: 70px; padding: 3px; }
   .vd-cell-empty { min-height: 54px; }
+  .vd-cell-deploy-valid {
+    box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.55), inset 0 0 18px rgba(56, 189, 248, 0.14);
+  }
   .vd-unit-card { min-width: 54px; padding: 2px 4px 3px; }
   .vd-sprite-wrap { width: 34px; height: 34px; }
   .vd-sprite-svg { width: 32px; height: 32px; }
+  .vd-contact-shadow { width: 26px; height: 6px; }
   .vd-unit-list.is-multi .vd-sprite-wrap { width: 28px; height: 28px; }
   .vd-unit-list.is-multi .vd-sprite-svg { width: 26px; height: 26px; }
   .vd-unit-meta { font-size: 0.54rem; gap: 2px; }
@@ -1467,12 +1874,20 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-vault-wall { padding: 5px 8px; gap: 6px; }
   .vd-vault-door-svg { width: 42px; height: 24px; }
   .vd-vault-title { font-size: 0.68rem; }
-  .vd-vault-hp-box { min-width: 82px; }
+  .vd-vault-hp-box { min-width: 96px; }
+  .vd-tool-dock {
+    position: sticky; bottom: 0; z-index: 25;
+    background: rgba(17, 26, 46, 0.96);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 -6px 18px rgba(2, 6, 23, 0.5);
+    border-radius: 12px 12px 0 0;
+    margin-bottom: 8px;
+  }
   .vd-palette-row { flex-direction: column; align-items: stretch; }
-  .vd-tool-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .vd-tool-btn { justify-content: center; padding: 6px 6px; font-size: 0.72rem; }
+  .vd-tool-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .vd-tool-btn { flex-direction: column; justify-content: center; gap: 2px; padding: 5px 4px; font-size: 0.7rem; min-height: 44px; text-align: center; }
   .vd-palette-exec { margin-left: 0; width: 100%; }
-  .vd-palette-exec .btn { flex: 1; }
+  .vd-palette-exec .btn { flex: 1; min-height: 44px; }
   .vd-queue { justify-content: flex-start; width: 100%; }
   .vd-strike-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .rv-cell { min-height: 48px; font-size: 0.82rem; }
@@ -1480,9 +1895,9 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .dbg-inline-form { flex-direction: column; }
 }
 @media (max-width: 440px) {
-  .vd-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
-  .vd-kpi-grid .kpi { padding: 5px 8px; }
-  .vd-kpi-grid .kpi-val { font-size: 0.88rem; }
+  .vd-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .vd-kpi-grid .kpi { padding: 4px 6px; }
+  .vd-kpi-grid .kpi-val { font-size: 0.78rem; }
   .vd-deploy-fields { grid-template-columns: 1fr; }
   .vd-lane-head, .vd-grid, .vd-conduit-bridge { column-gap: 4px; }
   .vd-lane-lbl { padding: 4px 3px; font-size: 0.64rem; justify-content: center; }
@@ -1492,22 +1907,45 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-unit-card { min-width: 44px; padding: 2px 3px; }
   .vd-sprite-wrap { width: 28px; height: 28px; }
   .vd-sprite-svg { width: 26px; height: 26px; }
+  .vd-contact-shadow { width: 22px; height: 5px; }
   .vd-unit-meta { font-size: 0.5rem; flex-direction: column; gap: 1px; }
   .vd-queued-preview { min-width: 44px; font-size: 0.5rem; padding: 2px; }
   .vd-queued-preview .vd-sprite-svg { width: 24px; height: 24px; }
   .vd-hover-ghost .vd-sprite-svg { width: 26px; height: 26px; }
   .vd-vault-sub { display: none; }
-  .vd-vault-hp-box { min-width: 72px; }
-  .vd-flow-pill { font-size: 0.58rem; padding: 2px 5px; }
+  .vd-vault-hp-box { min-width: 84px; }
+  .vd-vault-segments { height: 6px; gap: 1px; }
+  .vd-flow-bar { gap: 4px; }
+  .vd-flow-pill, .vd-mode-pill { font-size: 0.58rem; padding: 2px 5px; }
   .vd-strike-btn { padding: 6px 3px; font-size: 0.7rem; }
+  .vd-phase-banner { font-size: 0.58rem; padding: 2px 9px; top: 44px; }
+  .vd-corner-orn { width: 14px; height: 14px; }
+  .vd-cinema-banner { padding: 8px 14px; min-width: 170px; }
+  .vd-cinema-title { font-size: 0.78rem; letter-spacing: 0.1em; }
+  .vd-cinema-sub { font-size: 0.56rem; letter-spacing: 0.06em; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .vd-scanline { display: none !important; animation: none !important; }
   .vd-ambient-intruder .vd-sprite-wrap,
   .vd-ambient-breaker .vd-sprite-wrap,
+  .vd-ambient-juggernaut .vd-sprite-wrap,
+  .vd-railgun-coil,
+  .vd-aegis-shield,
+  .vd-aegis-hex-aura,
+  .vd-juggernaut-aura,
   .vd-sentinel-radar,
   .vd-barrier-arc,
   .vd-portal-pulse,
   .vd-vault-core-glow,
+  .vd-vault-wall.is-full,
+  .vd-lock-ring,
+  .vd-unit-card.is-near-vault::after,
+  .vd-unit-card.is-low-hp,
+  .vd-vseg,
+  .vd-phase-banner,
+  .vd-stage-clear-banner,
+  .vd-cinema-banner,
+  .vd-cell-deploy-valid,
   .vd-threat-arrow,
   .vd-fx-hit,
   .vd-fx-hitstop,
@@ -1517,6 +1955,7 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-fx-spawn,
   .vd-fx-deploy,
   .vd-fx-beam,
+  .vd-fx-beam.is-railgun,
   .vd-spark,
   .vd-fx-vault-heal,
   .vd-fx-vault-dmg,
@@ -1636,6 +2075,7 @@ _OFFICE_JS = r"""
   let vdAdvControlsOpen = false;
   let vdPendingFx = null;
   let vdFxTimerId = null;
+  let vdLastCinemaKey = "";
   let vdPlaybackActive = false;
   let vdPlaybackTimers = [];
   let vdAudioCtx = null;
@@ -1720,6 +2160,13 @@ _OFFICE_JS = r"""
       } else if (kind === "sentinel") {
         vdTone(ctx, { type: "square", freq: 1280, endFreq: 480, dur: 0.075, vol: 0.032 });
         vdTone(ctx, { type: "triangle", freq: 1120, endFreq: 390, dur: 0.08, vol: 0.04, delay: 0.085 });
+      } else if (kind === "aegis") {
+        vdTone(ctx, { type: "triangle", freq: 720, endFreq: 420, dur: 0.09, vol: 0.042 });
+        vdTone(ctx, { type: "sine", freq: 980, endFreq: 660, dur: 0.06, vol: 0.03, delay: 0.03 });
+      } else if (kind === "railgun") {
+        vdTone(ctx, { type: "sawtooth", freq: 320, endFreq: 1640, dur: 0.09, vol: 0.04 });
+        vdTone(ctx, { type: "sawtooth", freq: 1520, endFreq: 140, dur: 0.22, vol: 0.065, delay: 0.075 });
+        vdNoiseHit(ctx, 0.08, 0.11, 0.07);
       } else if (kind === "deploy") {
         vdTone(ctx, { type: "sine", freq: 160, endFreq: 52, dur: 0.14, vol: 0.095 });
         vdTone(ctx, { type: "triangle", freq: 640, endFreq: 860, dur: 0.09, vol: 0.045, delay: 0.05 });
@@ -1751,24 +2198,51 @@ _OFFICE_JS = r"""
     vdPlaybackActive = false;
   };
 
+  const VD_DEFENDER_SPECS = {
+    sentinel: {
+      label: "Sentinel", cost: 1, maxHp: 2, dmg: 2, piercing: false, role: "D2",
+      cardCls: "vd-defender", modeCls: "is-sentinel", modeText: "Mode: Pasang Sentinel",
+      hintText: "Alat Sentinel aktif: sorot & klik ubin kosong B0–B2 untuk pasang turret (1 AP · HP 2 · DMG 2).",
+    },
+    barrier: {
+      label: "Barrier", cost: 1, maxHp: 5, dmg: 0, piercing: false, role: "BLK",
+      cardCls: "vd-defender-barrier", modeCls: "is-barrier", modeText: "Mode: Pasang Barrier",
+      hintText: "Alat Barrier aktif: sorot & klik ubin kosong B0–B2 untuk pasang tameng (1 AP · HP 5 · Blokir).",
+    },
+    aegis: {
+      label: "Aegis", cost: 1, maxHp: 4, dmg: 1, piercing: false, role: "D1·B",
+      cardCls: "vd-defender-aegis", modeCls: "is-aegis", modeText: "Mode: Pasang Aegis",
+      hintText: "Alat Aegis aktif: sorot & klik ubin kosong B0–B2 untuk benteng aktif (1 AP · HP 4 · Blokir + DMG 1).",
+    },
+    railgun: {
+      label: "Railgun", cost: 2, maxHp: 2, dmg: 2, piercing: true, role: "P2",
+      cardCls: "vd-defender-railgun", modeCls: "is-railgun", modeText: "Mode: Pasang Railgun",
+      hintText: "Alat Railgun aktif: sorot & klik ubin kosong B0–B2 (2 AP · HP 2 · DMG 2 menembus SEMUA musuh di jalur).",
+    },
+  };
+
+  const vdIsDeployUnit = (unit) => Object.prototype.hasOwnProperty.call(VD_DEFENDER_SPECS, unit);
+
   const vdActionCost = (act) => {
     if (!act) return 0;
     if (act.type === "repair") return 2;
-    if (act.type === "strike" || act.type === "deploy") return 1;
+    if (act.type === "deploy") return (VD_DEFENDER_SPECS[act.unit] && VD_DEFENDER_SPECS[act.unit].cost) || 1;
+    if (act.type === "strike") return 1;
     return 0;
   };
 
   const vdEnemyMaxHp = (kind, stage, curHp) => {
     const s = Number(stage || 1);
     const hp = Number(curHp || 0);
-    if (kind === "breaker") return Math.max(hp, 4 + Math.max(0, s - 1));
+    if (kind === "juggernaut") return Math.max(hp, 6 + Math.max(0, s - 3));
+    if (kind === "breaker") return Math.max(hp, 4 + Math.floor(s / 2));
     return Math.max(hp, 2 + Math.floor(s / 2));
   };
 
   const vdDefenderMaxHp = (kind, curHp) => {
     const hp = Number(curHp || 0);
-    if (kind === "barrier") return Math.max(hp, 5);
-    return Math.max(hp, 2);
+    const spec = VD_DEFENDER_SPECS[kind];
+    return Math.max(hp, spec ? spec.maxHp : 2);
   };
 
   const vdLogMeta = (line) => {
@@ -1779,10 +2253,13 @@ _OFFICE_JS = r"""
     if (s.includes("gelombang baru") || s.includes("stage ")) {
       return { cls: "vd-log-wave", tag: "Stage" };
     }
-    if (s.includes("pasang ") || s.includes("repair brankas") || s.includes("menahan ")) {
+    if (s.includes("pasang ")) {
+      return { cls: "vd-log-deploy", tag: "Deploy" };
+    }
+    if (s.includes("repair brankas") || s.includes("menahan ")) {
       return { cls: "vd-log-def", tag: "Brankas" };
     }
-    if (s.includes("strike ") || s.includes("sentinel ")) {
+    if (s.includes("strike ") || s.includes("sentinel ") || s.includes("railgun ") || s.includes("aegis ")) {
       return { cls: "vd-log-atk", tag: "Serang" };
     }
     return { cls: "", tag: "Info" };
@@ -1791,75 +2268,148 @@ _OFFICE_JS = r"""
   const vdSpriteSvg = (kind) => {
     if (kind === "intruder") {
       return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <rect x="16" y="6" width="4" height="7" rx="2" fill="#7f1d1d" stroke="#f87171" stroke-width="1"/>
-        <rect x="28" y="6" width="4" height="7" rx="2" fill="#7f1d1d" stroke="#f87171" stroke-width="1"/>
-        <circle cx="18" cy="6.5" r="2.2" fill="#fda4af" opacity="0.9"/>
-        <circle cx="30" cy="6.5" r="2.2" fill="#fda4af" opacity="0.9"/>
-        <polygon points="24,43 6,21 15,14 24,19 33,14 42,21" fill="#991b1b" stroke="#f87171" stroke-width="1.7" stroke-linejoin="round"/>
-        <polygon points="24,39 13,22 24,13 35,22" fill="#ef4444" stroke="#fda4af" stroke-width="1.2" stroke-linejoin="round"/>
-        <polygon points="24,34 18,24 24,20 30,24" fill="#450a0a"/>
-        <rect x="18" y="25" width="12" height="3.2" rx="1.6" fill="#fecdd3"/>
-        <circle cx="24" cy="26.6" r="1.9" fill="#fb7185"/>
-        <line x1="10" y1="21" x2="17" y2="25" stroke="#fda4af" stroke-width="1.4" stroke-linecap="round"/>
-        <line x1="38" y1="21" x2="31" y2="25" stroke="#fda4af" stroke-width="1.4" stroke-linecap="round"/>
+        <ellipse cx="24" cy="41.5" rx="14" ry="3.2" fill="#2a0a10" stroke="#7f1d1d" stroke-width="0.9"/>
+        <rect x="15.5" y="5.5" width="4" height="7" rx="2" fill="#450a0a" stroke="#f87171" stroke-width="1"/>
+        <rect x="28.5" y="5.5" width="4" height="7" rx="2" fill="#450a0a" stroke="#f87171" stroke-width="1"/>
+        <circle cx="17.5" cy="5.8" r="2.2" fill="#fda4af"/>
+        <circle cx="30.5" cy="5.8" r="2.2" fill="#fda4af"/>
+        <polygon points="24,42 5,20 15,13 24,18 33,13 43,20" fill="#7f1d1d" stroke="#fca5a5" stroke-width="1.6" stroke-linejoin="round"/>
+        <polygon points="24,38 12,21.5 24,12.5 36,21.5" fill="#dc2626" stroke="#fecdd3" stroke-width="1.1" stroke-linejoin="round"/>
+        <polygon points="24,33 17.5,23.5 24,19 30.5,23.5" fill="#3b0a0a" stroke="#f87171" stroke-width="0.8"/>
+        <rect x="17.5" y="24.2" width="13" height="3.2" rx="1.6" fill="#ffe4e6"/>
+        <circle cx="24" cy="25.8" r="2" fill="#fb7185"/>
+        <line x1="9.5" y1="20.5" x2="17" y2="24.5" stroke="#fecdd3" stroke-width="1.3" stroke-linecap="round"/>
+        <line x1="38.5" y1="20.5" x2="31" y2="24.5" stroke="#fecdd3" stroke-width="1.3" stroke-linecap="round"/>
       </svg>`;
     }
     if (kind === "breaker") {
       return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <rect x="4" y="8" width="10" height="30" rx="3" fill="#451a03" stroke="#b91c1c" stroke-width="1.5"/>
-        <rect x="34" y="8" width="10" height="30" rx="3" fill="#451a03" stroke="#b91c1c" stroke-width="1.5"/>
-        <line x1="6" y1="14" x2="13" y2="14" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="6" y1="20" x2="13" y2="20" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="6" y1="26" x2="13" y2="26" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="6" y1="32" x2="13" y2="32" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="35" y1="14" x2="42" y2="14" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="35" y1="20" x2="42" y2="20" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="35" y1="26" x2="42" y2="26" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="35" y1="32" x2="42" y2="32" stroke="#ea580c" stroke-width="1.5"/>
-        <rect x="12" y="9" width="24" height="26" rx="4" fill="#9a3412" stroke="#fb923c" stroke-width="1.7"/>
-        <polygon points="9,33 39,33 34,44 24,41 14,44" fill="#b91c1c" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round"/>
-        <polygon points="17,34 24,40 31,34" fill="#ea580c"/>
-        <rect x="16" y="14" width="16" height="14" rx="3" fill="#7c2d12" stroke="#fbbf24" stroke-width="1.4"/>
-        <circle cx="24" cy="21" r="4.5" fill="#fb923c"/>
-        <circle cx="24" cy="21" r="2.2" fill="#fde68a"/>
-        <rect x="22" y="27" width="4" height="9" rx="1.5" fill="#fbbf24" stroke="#7c2d12" stroke-width="0.9"/>
+        <rect x="5" y="38.5" width="38" height="4.5" rx="2.2" fill="#271005" stroke="#b45309" stroke-width="1"/>
+        <rect x="4" y="8" width="9.5" height="29.5" rx="3" fill="#451a03" stroke="#ea580c" stroke-width="1.5"/>
+        <rect x="34.5" y="8" width="9.5" height="29.5" rx="3" fill="#451a03" stroke="#ea580c" stroke-width="1.5"/>
+        <line x1="6" y1="14" x2="12" y2="14" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="6" y1="20" x2="12" y2="20" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="6" y1="26" x2="12" y2="26" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="6" y1="32" x2="12" y2="32" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="36" y1="14" x2="42" y2="14" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="36" y1="20" x2="42" y2="20" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="36" y1="26" x2="42" y2="26" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="36" y1="32" x2="42" y2="32" stroke="#fbbf24" stroke-width="1.4"/>
+        <rect x="12" y="9" width="24" height="25.5" rx="4" fill="#7c2d12" stroke="#fdba74" stroke-width="1.6"/>
+        <polygon points="9,32 39,32 34,43 24,40 14,43" fill="#991b1b" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round"/>
+        <polygon points="17,33 24,39 31,33" fill="#ea580c"/>
+        <rect x="16" y="13.5" width="16" height="14" rx="3" fill="#431407" stroke="#fde68a" stroke-width="1.3"/>
+        <circle cx="24" cy="20.5" r="4.6" fill="#fb923c"/>
+        <circle cx="24" cy="20.5" r="2.2" fill="#fef3c7"/>
+        <rect x="22" y="26.5" width="4" height="9" rx="1.5" fill="#fbbf24" stroke="#451a03" stroke-width="0.9"/>
       </svg>`;
     }
     if (kind === "sentinel") {
       return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <polygon points="15,12 33,12 39,18 39,34 33,40 15,40 9,34 9,18" fill="#064e3b" stroke="#34d399" stroke-width="1.7" stroke-linejoin="round"/>
-        <rect x="16.5" y="4" width="5.5" height="16" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1.4"/>
-        <rect x="26" y="4" width="5.5" height="16" rx="2" fill="#0f766e" stroke="#5eead4" stroke-width="1.4"/>
-        <rect x="17" y="3.2" width="4.5" height="3.2" rx="1" fill="#a7f3d0"/>
-        <rect x="26.5" y="3.2" width="4.5" height="3.2" rx="1" fill="#a7f3d0"/>
-        <circle cx="24" cy="26" r="10" fill="#0f766e" stroke="#5eead4" stroke-width="1.7"/>
+        <polygon points="10,40 38,40 42,35 6,35" fill="#042f2e" stroke="#34d399" stroke-width="1" opacity="0.9"/>
+        <polygon points="15,12 33,12 39,18 39,34 33,40 15,40 9,34 9,18" fill="#064e3b" stroke="#6ee7b7" stroke-width="1.6" stroke-linejoin="round"/>
+        <polygon points="17,15 31,15 35.5,19.5 35.5,32 31,36.5 17,36.5 12.5,32 12.5,19.5" fill="none" stroke="#e7c97a" stroke-width="0.85" opacity="0.65"/>
+        <rect x="16.5" y="3.5" width="5.5" height="16.5" rx="2" fill="#0f766e" stroke="#99f6e4" stroke-width="1.3"/>
+        <rect x="26" y="3.5" width="5.5" height="16.5" rx="2" fill="#0f766e" stroke="#99f6e4" stroke-width="1.3"/>
+        <rect x="17" y="2.8" width="4.5" height="3.2" rx="1" fill="#ccfbf1"/>
+        <rect x="26.5" y="2.8" width="4.5" height="3.2" rx="1" fill="#ccfbf1"/>
+        <circle cx="24" cy="26" r="10" fill="#065f46" stroke="#5eead4" stroke-width="1.6"/>
         <g class="vd-sentinel-radar">
-          <circle cx="24" cy="26" r="7.2" fill="none" stroke="#6ee7b7" stroke-width="1.2" stroke-dasharray="6 8" opacity="0.85"/>
+          <circle cx="24" cy="26" r="7.2" fill="none" stroke="#6ee7b7" stroke-width="1.2" stroke-dasharray="6 8" opacity="0.9"/>
           <line x1="24" y1="26" x2="24" y2="18.8" stroke="#a7f3d0" stroke-width="1.5" stroke-linecap="round"/>
         </g>
         <circle cx="24" cy="26" r="4.4" fill="#064e3b" stroke="#34d399" stroke-width="1.2"/>
-        <circle cx="24" cy="26" r="2.2" fill="#a7f3d0"/>
-        <line x1="11" y1="26" x2="14.5" y2="26" stroke="#34d399" stroke-width="1.5" stroke-linecap="round"/>
-        <line x1="33.5" y1="26" x2="37" y2="26" stroke="#34d399" stroke-width="1.5" stroke-linecap="round"/>
+        <circle cx="24" cy="26" r="2.2" fill="#d1fae5"/>
       </svg>`;
     }
     if (kind === "barrier") {
       return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <rect x="4" y="37" width="40" height="5" rx="2.2" fill="#082f49" stroke="#e7c97a" stroke-width="0.95" opacity="0.9"/>
         <g class="vd-barrier-arc">
-          <path d="M8 16 Q24 3 40 16" fill="none" stroke="#bae6fd" stroke-width="2.5" stroke-linecap="round" opacity="0.92"/>
-          <path d="M6 22 Q24 8 42 22" fill="none" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round"/>
-          <path d="M10 26 Q24 15 38 26" fill="none" stroke="#67e8f9" stroke-width="2" stroke-linecap="round" opacity="0.85"/>
+          <path d="M8 15 Q24 2 40 15" fill="none" stroke="#e0f2fe" stroke-width="2.4" stroke-linecap="round" opacity="0.95"/>
+          <path d="M5.5 21 Q24 6.5 42.5 21" fill="none" stroke="#38bdf8" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M10 25 Q24 14 38 25" fill="none" stroke="#67e8f9" stroke-width="2" stroke-linecap="round" opacity="0.88"/>
         </g>
-        <rect x="5" y="25" width="38" height="11" rx="3" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1.7"/>
-        <rect x="13" y="28.5" width="22" height="4" rx="1.5" fill="#0369a1" stroke="#67e8f9" stroke-width="1"/>
-        <rect x="5" y="20" width="8" height="19" rx="2.5" fill="#0369a1" stroke="#bae6fd" stroke-width="1.4"/>
-        <rect x="35" y="20" width="8" height="19" rx="2.5" fill="#0369a1" stroke="#bae6fd" stroke-width="1.4"/>
-        <circle cx="9" cy="24" r="2" fill="#bae6fd"/>
-        <circle cx="39" cy="24" r="2" fill="#bae6fd"/>
+        <rect x="5" y="24.5" width="38" height="12" rx="3" fill="#0c4a6e" stroke="#7dd3fc" stroke-width="1.6"/>
+        <rect x="13" y="28.2" width="22" height="4.4" rx="1.5" fill="#0369a1" stroke="#e7c97a" stroke-width="1"/>
+        <rect x="4.5" y="19.5" width="8.2" height="19.5" rx="2.5" fill="#075985" stroke="#bae6fd" stroke-width="1.4"/>
+        <rect x="35.3" y="19.5" width="8.2" height="19.5" rx="2.5" fill="#075985" stroke="#bae6fd" stroke-width="1.4"/>
+        <circle cx="8.6" cy="23.5" r="2.1" fill="#e0f2fe"/>
+        <circle cx="39.4" cy="23.5" r="2.1" fill="#e0f2fe"/>
+      </svg>`;
+    }
+    if (kind === "aegis") {
+      return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <polygon class="vd-aegis-hex-aura" points="24,2.5 43,13.5 43,34.5 24,45.5 5,34.5 5,13.5" fill="rgba(45,212,191,0.08)" stroke="#5eead4" stroke-width="1.1" stroke-dasharray="4 3" opacity="0.85"/>
+        <rect x="10" y="38.5" width="28" height="4.2" rx="2" fill="#042f2e" stroke="#e7c97a" stroke-width="0.9"/>
+        <g class="vd-aegis-shield">
+          <path d="M9 17 L24 7 L39 17 L37 31 L24 41 L11 31 Z" fill="#134e4a" stroke="#2dd4bf" stroke-width="1.9" stroke-linejoin="round"/>
+          <path d="M13 19 L24 12 L35 19 L33.5 29.5 L24 36.5 L14.5 29.5 Z" fill="#0f766e" stroke="#e7c97a" stroke-width="1" stroke-linejoin="round"/>
+        </g>
+        <rect x="20.8" y="4" width="6.4" height="12" rx="2" fill="#115e59" stroke="#99f6e4" stroke-width="1.3"/>
+        <circle cx="24" cy="5.2" r="2.1" fill="#f0fdfa"/>
+        <polygon points="24,17.5 30.5,23.5 24,29.5 17.5,23.5" fill="#042f2e" stroke="#5eead4" stroke-width="1.3"/>
+        <circle cx="24" cy="23.5" r="2.8" fill="#2dd4bf"/>
+        <circle cx="24" cy="23.5" r="1.3" fill="#f0fdfa"/>
+      </svg>`;
+    }
+    if (kind === "railgun") {
+      return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <polygon points="8,41 40,41 43,35 5,35" fill="#1e1b4b" stroke="#e7c97a" stroke-width="1.05"/>
+        <polygon points="12,37.5 36,37.5 40,29.5 34,19.5 14,19.5 8,29.5" fill="#3b0764" stroke="#d8b4fe" stroke-width="1.6" stroke-linejoin="round"/>
+        <rect x="14.8" y="2.5" width="5.2" height="24.5" rx="1.6" fill="#581c87" stroke="#f3e8ff" stroke-width="1.25"/>
+        <rect x="28" y="2.5" width="5.2" height="24.5" rx="1.6" fill="#581c87" stroke="#f3e8ff" stroke-width="1.25"/>
+        <line x1="17.4" y1="3" x2="17.4" y2="24" stroke="#e7c97a" stroke-width="0.9" opacity="0.7"/>
+        <line x1="30.6" y1="3" x2="30.6" y2="24" stroke="#e7c97a" stroke-width="0.9" opacity="0.7"/>
+        <g class="vd-railgun-coil">
+          <line x1="20" y1="6.5" x2="28" y2="6.5" stroke="#f5d0fe" stroke-width="2.1" stroke-linecap="round"/>
+          <line x1="20" y1="11.5" x2="28" y2="11.5" stroke="#e9d5ff" stroke-width="1.9" stroke-linecap="round"/>
+          <line x1="20" y1="16.5" x2="28" y2="16.5" stroke="#c084fc" stroke-width="1.9" stroke-linecap="round"/>
+          <line x1="24" y1="1.5" x2="24" y2="25" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" opacity="0.92"/>
+        </g>
+        <circle cx="24" cy="29.5" r="6.8" fill="#1e1b4b" stroke="#e9d5ff" stroke-width="1.5"/>
+        <circle cx="24" cy="29.5" r="3.6" fill="#c084fc"/>
+        <circle cx="24" cy="29.5" r="1.6" fill="#ffffff"/>
+        <rect x="10" y="34.5" width="28" height="4.5" rx="2" fill="#4c1d95" stroke="#d8b4fe" stroke-width="1.1"/>
+      </svg>`;
+    }
+    if (kind === "juggernaut") {
+      return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+        <circle class="vd-juggernaut-aura" cx="24" cy="24" r="21.5" fill="rgba(244,63,94,0.1)" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="6 4"/>
+        <rect x="4" y="39" width="40" height="4.6" rx="2.2" fill="#2e0210" stroke="#fbbf24" stroke-width="1"/>
+        <polygon points="7.5,6 16,12.5 11,17.5 3.5,12.5" fill="#881337" stroke="#fde047" stroke-width="1.3" stroke-linejoin="round"/>
+        <polygon points="40.5,6 32,12.5 37,17.5 44.5,12.5" fill="#881337" stroke="#fde047" stroke-width="1.3" stroke-linejoin="round"/>
+        <rect x="5" y="13" width="38" height="21" rx="4" fill="#4c0519" stroke="#fb7185" stroke-width="1.8"/>
+        <polygon points="7,30.5 41,30.5 35.5,44 24,40 12.5,44" fill="#9f1239" stroke="#fbbf24" stroke-width="1.7" stroke-linejoin="round"/>
+        <rect x="10.5" y="16" width="27" height="12" rx="3" fill="#881337" stroke="#fde047" stroke-width="1.3"/>
+        <polygon points="14.5,19.8 22,23 14.5,24.6" fill="#fef08a"/>
+        <polygon points="33.5,19.8 26,23 33.5,24.6" fill="#fef08a"/>
+        <polygon points="24,9 28.5,14.5 24,18 19.5,14.5" fill="#fbbf24" stroke="#450a0a" stroke-width="0.9"/>
+        <line x1="16.5" y1="35.5" x2="31.5" y2="35.5" stroke="#fef08a" stroke-width="2" stroke-linecap="round"/>
+        <line x1="19.5" y1="38.8" x2="28.5" y2="38.8" stroke="#fda4af" stroke-width="1.5" stroke-linecap="round"/>
       </svg>`;
     }
     return "";
   };
+
+  const vdCornerOrnamentsHtml = () => {
+    const svg = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M2 22 V6 L6 2 H22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M5 17 V8 L8 5 H17" fill="none" stroke="currentColor" stroke-width="1" opacity="0.72"/>
+      <polygon points="6,6 9,4 8,8" fill="currentColor" opacity="0.9"/>
+    </svg>`;
+    return `
+      <span class="vd-corner-orn is-tl" aria-hidden="true">${svg}</span>
+      <span class="vd-corner-orn is-tr" aria-hidden="true">${svg}</span>
+      <span class="vd-corner-orn is-bl" aria-hidden="true">${svg}</span>
+      <span class="vd-corner-orn is-br" aria-hidden="true">${svg}</span>`;
+  };
+
+  const vdVaultCrownSvg = () => `<svg class="vd-vault-crown" viewBox="0 0 24 14" aria-hidden="true" focusable="false">
+    <polygon points="2,12 4,4 9,8 12,2 15,8 20,4 22,12" fill="rgba(231,201,122,0.22)" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+    <circle cx="12" cy="1.8" r="1.2" fill="currentColor"/>
+    <line x1="3" y1="12.6" x2="21" y2="12.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+  </svg>`;
 
   const vdPortalGateSvg = () => `<svg class="vd-portal-svg" viewBox="0 0 28 16" aria-hidden="true" focusable="false">
     <path d="M3 14 V5 A11 4 0 0 1 25 5 V14" fill="rgba(239,68,68,0.18)" stroke="#f87171" stroke-width="1.6"/>
@@ -1889,24 +2439,28 @@ _OFFICE_JS = r"""
 
   const vdVaultDoorSvg = (statusCls) => {
     const accent = statusCls === "is-bad" ? "#f87171" : (statusCls === "is-warn" ? "#fbbf24" : "#34d399");
-    const core = statusCls === "is-bad" ? "#fecaca" : (statusCls === "is-warn" ? "#fde68a" : "#a7f3d0");
+    const core = statusCls === "is-bad" ? "#fecaca" : (statusCls === "is-warn" ? "#fde68a" : "#d1fae5");
     return `<svg class="vd-vault-door-svg" viewBox="0 0 64 36" aria-hidden="true" focusable="false">
-      <rect x="1.5" y="2" width="61" height="32" rx="5" fill="#0f172a" stroke="#38bdf8" stroke-width="1.8"/>
-      <rect x="6" y="6" width="52" height="24" rx="3" fill="#17223a" stroke="${accent}" stroke-width="1.5"/>
-      <line x1="6" y1="12" x2="18" y2="12" stroke="#38bdf8" stroke-width="1.4" opacity="0.72"/>
-      <line x1="6" y1="24" x2="18" y2="24" stroke="#38bdf8" stroke-width="1.4" opacity="0.72"/>
-      <line x1="46" y1="12" x2="58" y2="12" stroke="#38bdf8" stroke-width="1.4" opacity="0.72"/>
-      <line x1="46" y1="24" x2="58" y2="24" stroke="#38bdf8" stroke-width="1.4" opacity="0.72"/>
-      <circle class="vd-vault-core-glow" cx="32" cy="18" r="10.2" fill="none" stroke="${accent}" stroke-width="1.6" opacity="0.75"/>
-      <circle cx="32" cy="18" r="8.2" fill="#0b1120" stroke="${accent}" stroke-width="1.8"/>
-      <circle class="vd-vault-core-glow" cx="32" cy="18" r="4.1" fill="${accent}"/>
-      <circle cx="32" cy="18" r="1.8" fill="${core}"/>
-      <line x1="32" y1="9.5" x2="32" y2="13.5" stroke="${core}" stroke-width="1.5" stroke-linecap="round"/>
-      <line x1="32" y1="22.5" x2="32" y2="26.5" stroke="${core}" stroke-width="1.5" stroke-linecap="round"/>
-      <line x1="23.5" y1="18" x2="27.5" y2="18" stroke="${core}" stroke-width="1.5" stroke-linecap="round"/>
-      <line x1="36.5" y1="18" x2="40.5" y2="18" stroke="${core}" stroke-width="1.5" stroke-linecap="round"/>
-      <rect x="10" y="16" width="4" height="4" rx="1" fill="${accent}"/>
-      <rect x="50" y="16" width="4" height="4" rx="1" fill="${accent}"/>
+      <rect x="1.5" y="2" width="61" height="32" rx="5" fill="#0b1120" stroke="#e7c97a" stroke-width="1.7"/>
+      <rect x="4.5" y="5" width="55" height="26" rx="3.5" fill="#17223a" stroke="${accent}" stroke-width="1.4"/>
+      <line x1="5" y1="11.5" x2="18.5" y2="11.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
+      <line x1="5" y1="24.5" x2="18.5" y2="24.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
+      <line x1="45.5" y1="11.5" x2="59" y2="11.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
+      <line x1="45.5" y1="24.5" x2="59" y2="24.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
+      <circle class="vd-vault-core-glow" cx="32" cy="18" r="11.5" fill="none" stroke="#e7c97a" stroke-width="1.1" stroke-dasharray="4 3" opacity="0.82"/>
+      <circle cx="32" cy="18" r="9.4" fill="#090e1c" stroke="${accent}" stroke-width="1.8"/>
+      <circle class="vd-vault-core-glow" cx="32" cy="18" r="4.5" fill="${accent}"/>
+      <circle cx="32" cy="18" r="2" fill="${core}"/>
+      <line x1="32" y1="8.6" x2="32" y2="13.2" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
+      <line x1="32" y1="22.8" x2="32" y2="27.4" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
+      <line x1="22.6" y1="18" x2="27.2" y2="18" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
+      <line x1="36.8" y1="18" x2="41.4" y2="18" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
+      <line x1="25.4" y1="11.4" x2="28.6" y2="14.6" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
+      <line x1="38.6" y1="24.6" x2="35.4" y2="21.4" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
+      <line x1="38.6" y1="11.4" x2="35.4" y2="14.6" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
+      <line x1="25.4" y1="24.6" x2="28.6" y2="21.4" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
+      <rect x="8.5" y="15.5" width="4.5" height="5" rx="1" fill="#e7c97a"/>
+      <rect x="51" y="15.5" width="4.5" height="5" rx="1" fill="#e7c97a"/>
     </svg>`;
   };
 
@@ -1914,6 +2468,8 @@ _OFFICE_JS = r"""
     key,
     strikeLanes: new Set(),
     sentinelLanes: new Set(),
+    aegisLanes: new Set(),
+    railgunLanes: new Set(),
     hitEnemyIds: new Set(),
     recoilDefenderIds: new Set(),
     advancingEnemyIds: new Set(),
@@ -1981,14 +2537,14 @@ _OFFICE_JS = r"""
       } else if (act.type === "deploy") {
         hasP1 = true;
         p1HasDeploy = true;
-        const unit = act.unit === "barrier" ? "barrier" : "sentinel";
+        const unit = vdIsDeployUnit(act.unit) ? act.unit : "sentinel";
         const lane = Number(act.lane);
         const row = Number(act.row);
         const occupied = simDefs.some((d) => Number(d.lane) === lane && Number(d.row) === row)
           || simEnemies.some((e) => Number(e.lane) === lane && Number(e.row) === row);
         if (!occupied) {
           const tmpId = `TMP-D-${lane}-${row}-${simDefs.length}`;
-          simDefs.push({ id: tmpId, kind: unit, lane, row, hp: unit === "barrier" ? 5 : 2 });
+          simDefs.push({ id: tmpId, kind: unit, lane, row, hp: VD_DEFENDER_SPECS[unit].maxHp });
           fx1.deployedDefenderIds.add(tmpId);
         }
       } else if (act.type === "repair") {
@@ -2003,7 +2559,8 @@ _OFFICE_JS = r"""
     });
     if (hasP1) {
       phases.push({
-        label: "Fase 1 · Aksi Pemain",
+        label: "FASE 1 · AKSI",
+        tone: "is-warn",
         dur: 340,
         snap: cloneState(),
         fx: fx1,
@@ -2013,37 +2570,88 @@ _OFFICE_JS = r"""
       if (p1HasRepair && !phases[phases.length - 1].sfx.includes("repair")) phases[phases.length - 1].sfx.push("repair");
     }
 
-    // Fase 2: Tembakan otomatis Sentinel
+    // Fase 2: Tembakan otomatis Sentinel, Aegis, & Railgun (piercing)
     const fx2 = vdEmptyFx("p2");
     let hasP2 = false;
+    const p2Sfx = [];
+    const p2Kinds = new Set();
     simDefs.forEach((d) => {
-      if (d.kind !== "sentinel") return;
+      const dKind = d.kind;
       const dLane = Number(d.lane);
       const dRow = Number(d.row);
-      const targets = simEnemies.filter((e) => Number(e.lane) === dLane && Number(e.row) >= dRow);
-      if (targets.length) {
-        hasP2 = true;
-        fx2.sentinelLanes.add(dLane);
-        fx2.recoilDefenderIds.add(d.id);
-        const target = targets.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
-        const tRow = Number(target.row);
-        target.hp = Number(target.hp) - 2;
-        fx2.cellSparks[`${dLane}:${tRow}`] = "sentinel";
-        vdPushCellFloat(fx2, dLane, tRow, "-2", "dmg");
-        if (target.hp <= 0) {
-          simEnemies = simEnemies.filter((e) => e.id !== target.id);
-        } else {
-          fx2.hitEnemyIds.add(target.id);
+      if (dKind === "sentinel") {
+        const targets = simEnemies.filter((e) => Number(e.lane) === dLane && Number(e.row) >= dRow);
+        if (targets.length) {
+          hasP2 = true;
+          p2Kinds.add("sentinel");
+          if (!p2Sfx.includes("sentinel")) p2Sfx.push("sentinel");
+          fx2.sentinelLanes.add(dLane);
+          fx2.recoilDefenderIds.add(d.id);
+          const target = targets.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
+          const tRow = Number(target.row);
+          target.hp = Number(target.hp) - 2;
+          fx2.cellSparks[`${dLane}:${tRow}`] = "sentinel";
+          vdPushCellFloat(fx2, dLane, tRow, "-2", "dmg");
+          if (target.hp <= 0) {
+            simEnemies = simEnemies.filter((e) => e.id !== target.id);
+          } else {
+            fx2.hitEnemyIds.add(target.id);
+          }
+        }
+      } else if (dKind === "aegis") {
+        const targets = simEnemies.filter((e) => Number(e.lane) === dLane && Number(e.row) >= dRow);
+        if (targets.length) {
+          hasP2 = true;
+          p2Kinds.add("aegis");
+          if (!p2Sfx.includes("aegis")) p2Sfx.push("aegis");
+          fx2.aegisLanes.add(dLane);
+          fx2.recoilDefenderIds.add(d.id);
+          const target = targets.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
+          const tRow = Number(target.row);
+          target.hp = Number(target.hp) - 1;
+          fx2.cellSparks[`${dLane}:${tRow}`] = "aegis";
+          vdPushCellFloat(fx2, dLane, tRow, "-1", "dmg");
+          if (target.hp <= 0) {
+            simEnemies = simEnemies.filter((e) => e.id !== target.id);
+          } else {
+            fx2.hitEnemyIds.add(target.id);
+          }
+        }
+      } else if (dKind === "railgun") {
+        const targets = simEnemies
+          .filter((e) => Number(e.lane) === dLane && Number(e.row) >= dRow)
+          .sort((a, b) => Number(a.row) - Number(b.row));
+        if (targets.length) {
+          hasP2 = true;
+          p2Kinds.add("railgun");
+          if (!p2Sfx.includes("railgun")) p2Sfx.push("railgun");
+          fx2.railgunLanes.add(dLane);
+          fx2.recoilDefenderIds.add(d.id);
+          targets.forEach((target) => {
+            const tRow = Number(target.row);
+            target.hp = Number(target.hp) - 2;
+            fx2.cellSparks[`${dLane}:${tRow}`] = "railgun";
+            vdPushCellFloat(fx2, dLane, tRow, "-2 PIERCE", "dmg");
+            if (target.hp <= 0) {
+              simEnemies = simEnemies.filter((e) => e.id !== target.id);
+            } else {
+              fx2.hitEnemyIds.add(target.id);
+            }
+          });
         }
       }
     });
     if (hasP2) {
+      const p2Label = p2Kinds.size > 1
+        ? "FASE 2 · TEMBAKAN UNIT"
+        : (p2Kinds.has("railgun") ? "FASE 2 · RAILGUN PIERCE" : (p2Kinds.has("aegis") ? "FASE 2 · AEGIS" : "FASE 2 · SENTINEL"));
       phases.push({
-        label: "Fase 2 · Tembakan Sentinel",
-        dur: 320,
+        label: p2Label,
+        tone: "is-ok",
+        dur: p2Kinds.has("railgun") ? 380 : 320,
         snap: cloneState(),
         fx: fx2,
-        sfx: ["sentinel"],
+        sfx: p2Sfx,
       });
     }
 
@@ -2098,7 +2706,8 @@ _OFFICE_JS = r"""
       if (p3Hit) sfx3.push("hit");
       if (p3VaultHit) sfx3.push("vault_hit");
       phases.push({
-        label: p3VaultHit ? "Fase 3 · Brankas Terhantam!" : "Fase 3 · Gerak Musuh",
+        label: p3VaultHit ? "FASE 3 · BRANKAS TERHANTAM" : "FASE 3 · MUSUH",
+        tone: "is-bad",
         dur: 380,
         snap: cloneState(),
         fx: fx3,
@@ -2126,6 +2735,10 @@ _OFFICE_JS = r"""
         finalFx.vaultFloat = { text: `Stage ${nextExam.stage}!`, kind: "heal" };
       }
     }
+    finalFx.banner = stageCleared ? "" : (spawnedAny ? "GELOMBANG BARU" : "");
+    finalFx.bannerTone = spawnedAny ? "is-warn" : "";
+    finalFx.stageChanged = Boolean(nextExam && Number(nextExam.stage || 1) > Number(prevSnap.stage || 1));
+    finalFx.stageClearText = stageCleared ? (nextExam ? `STAGE ${nextExam.stage} SIAP` : "PERTAHANAN SUKSES") : "";
     return { phases, finalFx, spawnedAny, stageCleared };
   };
 
@@ -2147,7 +2760,8 @@ _OFFICE_JS = r"""
     const isPlayback = Boolean(opts.isPlayback);
     const turnFx = opts.turnFx || null;
     const phaseLabel = opts.phaseLabel || "";
-    const deployToolActive = !isPlayback && (activeTool === "sentinel" || activeTool === "barrier");
+    const deployToolActive = !isPlayback && vdIsDeployUnit(activeTool);
+    const activeDeployCost = deployToolActive ? VD_DEFENDER_SPECS[activeTool].cost : 1;
 
     const nearestEnemyRowByLane = {};
     for (let l = 0; l < gridLanes; l += 1) {
@@ -2158,35 +2772,62 @@ _OFFICE_JS = r"""
     }
 
     const sentinelSightMap = {};
-    const markSight = (l, r, flags, isGhost) => {
+    const sentinelTargetIds = new Set();
+    const railgunTargetIds = new Set();
+    const markSight = (l, r, flags, isGhost, isPierce) => {
       const key = `${l}:${r}`;
       if (!sentinelSightMap[key]) {
-        sentinelSightMap[key] = { origin: false, pass: false, target: false, same: false, hasLive: false, hasGhost: false };
+        sentinelSightMap[key] = { origin: false, pass: false, target: false, same: false, hasLive: false, hasGhost: false, pierce: false };
       }
       const entry = sentinelSightMap[key];
       if (flags.origin) entry.origin = true;
       if (flags.pass) entry.pass = true;
       if (flags.target) entry.target = true;
       if (flags.same) entry.same = true;
+      if (isPierce) entry.pierce = true;
       if (isGhost) entry.hasGhost = true;
       else entry.hasLive = true;
     };
-    const allSentinels = [
-      ...defenders.filter((d) => d.kind === "sentinel").map((d) => ({ lane: Number(d.lane), row: Number(d.row), isGhost: false })),
-      ...queue.filter((a) => a.type === "deploy" && a.unit === "sentinel").map((a) => ({ lane: Number(a.lane), row: Number(a.row), isGhost: true })),
+    const allShooters = [
+      ...defenders.filter((d) => d.kind === "sentinel" || d.kind === "aegis" || d.kind === "railgun")
+        .map((d) => ({ kind: d.kind, lane: Number(d.lane), row: Number(d.row), isGhost: false })),
+      ...queue.filter((a) => a.type === "deploy" && (a.unit === "sentinel" || a.unit === "aegis" || a.unit === "railgun"))
+        .map((a) => ({ kind: a.unit, lane: Number(a.lane), row: Number(a.row), isGhost: true })),
     ];
-    allSentinels.forEach((sn) => {
+    allShooters.forEach((sn) => {
+      const isPierce = sn.kind === "railgun";
       const candidates = enemies.filter((e) => Number(e.lane) === sn.lane && Number(e.row) >= sn.row);
+      if (isPierce) {
+        const endRow = gridRows - 1;
+        const enemyRowSet = new Set(candidates.map((e) => Number(e.row)));
+        if (!sn.isGhost) {
+          candidates.forEach((e) => { if (e.id) railgunTargetIds.add(e.id); });
+        }
+        for (let r = sn.row; r <= endRow; r += 1) {
+          const isTargetHere = enemyRowSet.has(r);
+          if (r === sn.row) {
+            markSight(sn.lane, r, { origin: r < endRow, same: isTargetHere }, sn.isGhost, true);
+          } else {
+            markSight(sn.lane, r, { pass: r < endRow, target: isTargetHere }, sn.isGhost, true);
+          }
+        }
+        return;
+      }
       if (!candidates.length) return;
       const tRow = Math.min(...candidates.map((e) => Number(e.row)));
+      if (!sn.isGhost) {
+        candidates.forEach((e) => {
+          if (Number(e.row) === tRow && e.id) sentinelTargetIds.add(e.id);
+        });
+      }
       if (sn.row === tRow) {
-        markSight(sn.lane, sn.row, { same: true }, sn.isGhost);
+        markSight(sn.lane, sn.row, { same: true }, sn.isGhost, false);
         return;
       }
       for (let r = sn.row; r <= tRow; r += 1) {
-        if (r === sn.row) markSight(sn.lane, r, { origin: true }, sn.isGhost);
-        else if (r === tRow) markSight(sn.lane, r, { target: true }, sn.isGhost);
-        else markSight(sn.lane, r, { pass: true }, sn.isGhost);
+        if (r === sn.row) markSight(sn.lane, r, { origin: true }, sn.isGhost, false);
+        else if (r === tRow) markSight(sn.lane, r, { target: true }, sn.isGhost, false);
+        else markSight(sn.lane, r, { pass: true }, sn.isGhost, false);
       }
     });
 
@@ -2201,12 +2842,24 @@ _OFFICE_JS = r"""
         const multiCls = totalTokens > 1 ? " is-multi" : "";
 
         const eHtml = eHere.map((e, eIdx) => {
+          const isJug = e.kind === "juggernaut";
           const isHeavy = e.kind === "breaker";
           const eMax = vdEnemyMaxHp(e.kind, stageNum, e.hp);
-          const ePct = Math.max(0, Math.min(100, Math.round((Number(e.hp || 0) / Math.max(1, eMax)) * 100)));
-          const eKind = isHeavy ? "breaker" : "intruder";
-          const eName = isHeavy ? "Breaker" : "Intruder";
-          const ambientCls = isPlayback ? "" : (isHeavy ? " vd-ambient-breaker" : " vd-ambient-intruder");
+          const eHp = Number(e.hp || 0);
+          const ePct = Math.max(0, Math.min(100, Math.round((eHp / Math.max(1, eMax)) * 100)));
+          const eKind = isJug ? "juggernaut" : (isHeavy ? "breaker" : "intruder");
+          const eName = isJug ? "Juggernaut" : (isHeavy ? "Breaker" : "Intruder");
+          const eCardCls = isJug ? "vd-enemy-juggernaut" : (isHeavy ? "vd-enemy-heavy" : "vd-enemy");
+          const isRailTargeted = !isPlayback && e.id && railgunTargetIds.has(e.id);
+          const isTargeted = !isPlayback && e.id && sentinelTargetIds.has(e.id);
+          const lockHtml = isRailTargeted
+            ? `<span class="vd-lock-ring is-pierce" aria-hidden="true"></span>`
+            : (isTargeted ? `<span class="vd-lock-ring" aria-hidden="true"></span>` : "");
+          const isNearVault = !isPlayback && r <= 1;
+          const isVaultRow = !isPlayback && r === 0;
+          const isLowHp = eHp > 0 && eHp / Math.max(1, eMax) <= 0.5;
+          const ambientCls = isPlayback ? "" : (isJug ? " vd-ambient-juggernaut" : (isHeavy ? " vd-ambient-breaker" : " vd-ambient-intruder"));
+          const statusCls = `${isNearVault ? " is-near-vault" : ""}${isVaultRow ? " is-vault-row" : ""}${isLowHp ? " is-low-hp" : ""}`;
           const idleDelay = `style="animation-delay:${((l * 0.27 + r * 0.19 + eIdx * 0.13) % 1.4).toFixed(2)}s;"`;
           const eFxCls = turnFx
             ? `${turnFx.hitEnemyIds.has(e.id) ? " vd-fx-hit vd-fx-hitstop" : ""}`
@@ -2215,8 +2868,9 @@ _OFFICE_JS = r"""
               + `${turnFx.lungingEnemyIds.has(e.id) ? " vd-fx-lunge" : ""}`
             : "";
           return `
-            <div class="vd-unit-card ${isHeavy ? "vd-enemy-heavy" : "vd-enemy"}${ambientCls}${eFxCls}" title="${esc(eName)} · HP ${esc(e.hp)}/${esc(eMax)} · DMG ${esc(e.dmg)}">
-              <div class="vd-sprite-wrap" ${isPlayback ? "" : idleDelay}>${vdSpriteSvg(eKind)}</div>
+            <div class="vd-unit-card ${eCardCls}${ambientCls}${statusCls}${eFxCls}" title="${esc(eName)} · HP ${esc(e.hp)}/${esc(eMax)} · DMG ${esc(e.dmg)}">
+              ${isJug ? `<span class="vd-boss-warn" aria-label="Musuh Berat Juggernaut">&#9888; JUG</span>` : ""}
+              <div class="vd-sprite-wrap" ${isPlayback ? "" : idleDelay}><span class="vd-contact-shadow" aria-hidden="true"></span>${vdSpriteSvg(eKind)}${lockHtml}</div>
               <div class="vd-unit-foot">
                 <div class="vd-hp-bar"><div class="vd-hp-fill" style="width:${ePct}%;"></div></div>
                 <div class="vd-unit-meta"><span class="vd-unit-hp-txt">${esc(e.hp)}/${esc(eMax)}</span><span class="vd-role-pill">D${esc(e.dmg)}</span></div>
@@ -2225,30 +2879,30 @@ _OFFICE_JS = r"""
         }).join("");
 
         const dHtml = dHere.map((d) => {
-          const isBarrier = d.kind === "barrier";
-          const dMax = vdDefenderMaxHp(d.kind, d.hp);
-          const dPct = Math.max(0, Math.min(100, Math.round((Number(d.hp || 0) / Math.max(1, dMax)) * 100)));
-          const dKind = isBarrier ? "barrier" : "sentinel";
-          const dName = isBarrier ? "Barrier" : "Sentinel";
-          const dRole = isBarrier ? "BLK" : "D2";
+          const dKind = vdIsDeployUnit(d.kind) ? d.kind : "sentinel";
+          const dSpec = VD_DEFENDER_SPECS[dKind];
+          const dMax = vdDefenderMaxHp(dKind, d.hp);
+          const dHp = Number(d.hp || 0);
+          const dPct = Math.max(0, Math.min(100, Math.round((dHp / Math.max(1, dMax)) * 100)));
+          const isLowHp = dHp > 0 && dHp / Math.max(1, dMax) <= 0.5;
           const dFxCls = turnFx
             ? `${turnFx.deployedDefenderIds.has(d.id) ? " vd-fx-deploy" : ""}`
               + `${turnFx.hitDefenderIds.has(d.id) ? " vd-fx-hit vd-fx-hitstop" : ""}`
               + `${turnFx.recoilDefenderIds.has(d.id) ? " vd-fx-recoil" : ""}`
             : "";
           return `
-            <div class="vd-unit-card ${isBarrier ? "vd-defender-barrier" : "vd-defender"}${dFxCls}" title="${esc(dName)} · HP ${esc(d.hp)}/${esc(dMax)}">
-              <div class="vd-sprite-wrap">${vdSpriteSvg(dKind)}</div>
+            <div class="vd-unit-card ${dSpec.cardCls}${isLowHp ? " is-low-hp" : ""}${dFxCls}" title="${esc(dSpec.label)} · HP ${esc(d.hp)}/${esc(dMax)}${dSpec.piercing ? " · Piercing" : ""}">
+              <div class="vd-sprite-wrap"><span class="vd-contact-shadow" aria-hidden="true"></span>${vdSpriteSvg(dKind)}</div>
               <div class="vd-unit-foot">
                 <div class="vd-hp-bar"><div class="vd-hp-fill" style="width:${dPct}%;"></div></div>
-                <div class="vd-unit-meta"><span class="vd-unit-hp-txt">${esc(d.hp)}/${esc(dMax)}</span><span class="vd-role-pill">${esc(dRole)}</span></div>
+                <div class="vd-unit-meta"><span class="vd-unit-hp-txt">${esc(d.hp)}/${esc(dMax)}</span><span class="vd-role-pill">${esc(dSpec.role)}</span></div>
               </div>
             </div>`;
         }).join("");
 
         const qPreview = qHere.map((a) => {
-          const qKind = a.unit === "barrier" ? "barrier" : "sentinel";
-          const qName = qKind === "barrier" ? "Barrier" : "Sentinel";
+          const qKind = vdIsDeployUnit(a.unit) ? a.unit : "sentinel";
+          const qName = VD_DEFENDER_SPECS[qKind].label;
           return `<div class="vd-queued-preview">${vdSpriteSvg(qKind)}<span class="vd-queued-text">${esc(qName)}</span></div>`;
         }).join("");
 
@@ -2297,14 +2951,14 @@ _OFFICE_JS = r"""
               cellTitle = `Jalur J${l} · Baris B${r}`;
             }
           } else if (r <= gridRows - 2 && dHere.length === 0 && eHere.length === 0) {
-            if (canFreezeAct && remAp >= 1) {
-              const tLabel = activeTool === "barrier" ? "Barrier" : "Sentinel";
+            if (canFreezeAct && remAp >= activeDeployCost) {
+              const tLabel = VD_DEFENDER_SPECS[activeTool].label;
               cellAct = "deploy";
               cellStateCls = `vd-cell-interactive vd-cell-act-deploy${deployToolActive ? " vd-cell-deploy-valid" : ""}`;
-              cellTitle = `Klik untuk Deploy ${tLabel} di J${l}·B${r} (1 AP)`;
+              cellTitle = `Klik untuk Deploy ${tLabel} di J${l}·B${r} (${activeDeployCost} AP)`;
             } else {
               cellStateCls = "vd-cell-disabled";
-              cellTitle = !canFreezeAct ? "Layanan dibekukan sementara." : "AP habis — eksekusi giliran atau hapus aksi.";
+              cellTitle = !canFreezeAct ? "Layanan dibekukan sementara." : `AP tidak cukup (butuh ${activeDeployCost} AP, tersisa ${remAp} AP).`;
             }
           } else if (eHere.length > 0) {
             if (canFreezeAct && remAp >= 1) {
@@ -2329,6 +2983,7 @@ _OFFICE_JS = r"""
           if (sightEntry.pass) sClasses.push("vd-sight-pass");
           if (sightEntry.target) sClasses.push("vd-sight-target");
           if (sightEntry.same) sClasses.push("vd-sight-same");
+          if (sightEntry.pierce) sClasses.push("vd-sight-pierce");
           if (!sightEntry.hasLive && sightEntry.hasGhost) sClasses.push("vd-sight-ghost");
           sightHtml = `<span class="${sClasses.join(" ")}" aria-hidden="true"></span>`;
         }
@@ -2341,8 +2996,12 @@ _OFFICE_JS = r"""
         if (turnFx) {
           if (turnFx.strikeLanes.has(l)) {
             fxBeamHtml = `<span class="vd-fx-beam is-strike" aria-hidden="true"></span>`;
+          } else if (turnFx.railgunLanes && turnFx.railgunLanes.has(l)) {
+            fxBeamHtml = `<span class="vd-fx-beam is-railgun" aria-hidden="true"></span>`;
           } else if (turnFx.sentinelLanes.has(l)) {
             fxBeamHtml = `<span class="vd-fx-beam is-sentinel" aria-hidden="true"></span>`;
+          } else if (turnFx.aegisLanes && turnFx.aegisLanes.has(l)) {
+            fxBeamHtml = `<span class="vd-fx-beam is-aegis" aria-hidden="true"></span>`;
           }
           const sparkKind = turnFx.cellSparks && turnFx.cellSparks[`${l}:${r}`];
           if (sparkKind) fxSparkHtml = vdSparksHtml(sparkKind);
@@ -2377,14 +3036,33 @@ _OFFICE_JS = r"""
       return `<button type="button" class="vd-lane-lbl" data-vd-lane-strike="${l}" data-vd-strike-lane="${l}" title="${esc(laneTitle)}" ${laneStrikeDisabled}><span class="vd-lane-id">${vdPortalGateSvg()}<span>J${l}</span></span><span class="vd-lane-threat${alertCls}">${cnt > 0 ? `${cnt} musuh` : "Aman"}</span></button>`;
     }).join("");
 
-    const conduits = Array.from({ length: gridLanes }, () => `<span class="vd-conduit-line" aria-hidden="true"></span>`).join("");
+    const conduits = Array.from({ length: gridLanes }, () =>
+      `<span class="vd-conduit-rail" aria-hidden="true"><span class="vd-conduit-line"></span></span>`
+    ).join("");
+    const segCount = Math.max(1, maxVaultHp);
+    const shieldSegments = Array.from({ length: segCount }, (_, idx) =>
+      `<span class="vd-vseg${idx < vaultHp ? " is-on" : ""}" aria-hidden="true"></span>`
+    ).join("");
+    const modeSpec = VD_DEFENDER_SPECS[activeTool];
+    const modeCls = modeSpec ? modeSpec.modeCls : "is-strike";
+    const modeText = modeSpec ? modeSpec.modeText : "Mode: Strike";
+    const bannerText = phaseLabel || (turnFx && turnFx.banner) || "";
+    const bannerTone = opts.phaseTone || (turnFx && turnFx.bannerTone) || "";
+    const stageClearText = (turnFx && turnFx.stageClearText) || "";
+    const cinemaBanner = opts.cinemaBanner || null;
+    const vaultFullCls = vaultHp >= maxVaultHp ? " is-full" : "";
 
     return `
+      ${vdCornerOrnamentsHtml()}
+      <div class="vd-scanline" aria-hidden="true"></div>
+      ${bannerText ? `<div class="vd-phase-banner ${esc(bannerTone)}" id="vd-phase-pill">${esc(bannerText)}</div>` : ""}
+      ${cinemaBanner ? `<div class="vd-cinema-banner ${esc(cinemaBanner.tone || "is-royal")}" role="status"><div class="vd-cinema-title">${esc(cinemaBanner.title)}</div><div class="vd-cinema-sub">${esc(cinemaBanner.sub)}</div></div>` : ""}
+      ${stageClearText ? `<div class="vd-stage-clear-banner" role="status"><div class="vd-stage-clear-title">STAGE BERSIH</div><div class="vd-stage-clear-sub">${esc(stageClearText)}</div></div>` : ""}
       <div class="vd-flow-bar">
         <div class="vd-flow-left">
           <span class="vd-flow-pill spawn">&#9660; Spawn (B3)</span>
           <span class="vd-flow-pill vault">&#9632; Brankas (B0)</span>
-          ${phaseLabel ? `<span class="vd-phase-pill" id="vd-phase-pill">${esc(phaseLabel)}</span>` : ""}
+          <span class="vd-mode-pill ${modeCls}">${esc(modeText)}</span>
         </div>
         <div class="vd-flow-right">
           <button type="button" class="vd-sfx-btn ${vdSoundEnabled ? "is-on" : ""}" id="btn-vd-sfx" aria-pressed="${vdSoundEnabled ? "true" : "false"}" title="Aktifkan/matikan efek suara Web Audio">${vdSoundEnabled ? "&#128266; SFX ON" : "&#128263; SFX OFF"}</button>
@@ -2393,19 +3071,19 @@ _OFFICE_JS = r"""
       <div class="vd-lane-head">${laneHeaders}</div>
       <div class="vd-grid">${cells.join("")}</div>
       <div class="vd-conduit-bridge" aria-hidden="true">${conduits}</div>
-      <div class="vd-vault-wall ${vaultBarCls}${turnFx && turnFx.vaultFx ? ` ${turnFx.vaultFx}` : ""}">
+      <div class="vd-vault-wall ${vaultBarCls}${vaultFullCls}${turnFx && turnFx.vaultFx ? ` ${turnFx.vaultFx}` : ""}">
         ${turnFx && turnFx.vaultSparks ? vdSparksHtml(turnFx.vaultSparks) : ""}
         ${turnFx && turnFx.vaultFloat ? `<span class="vd-fx-float is-${esc(turnFx.vaultFloat.kind)}" aria-hidden="true">${esc(turnFx.vaultFloat.text)}</span>` : ""}
         <div class="vd-vault-wall-left">
           ${vdVaultDoorSvg(vaultBarCls)}
           <div class="vd-vault-meta">
-            <span class="vd-vault-title">Inti Brankas</span>
+            <span class="vd-vault-title">${vdVaultCrownSvg()}<span>Inti Brankas</span></span>
             <span class="vd-vault-sub">Pertahankan Baris 0 (HP &gt; 0)</span>
           </div>
         </div>
         <div class="vd-vault-hp-box">
           <span class="vd-vault-hp-val">HP ${esc(vaultHp)} / ${esc(maxVaultHp)}</span>
-          <div class="vd-vault-bar"><div class="vd-vault-bar-fill ${vaultBarCls}" style="width:${vaultPct}%;"></div></div>
+          <div class="vd-vault-segments" role="img" aria-label="Perisai Brankas ${esc(vaultHp)} dari ${esc(maxVaultHp)}">${shieldSegments}</div>
         </div>
       </div>`;
   };
@@ -2540,8 +3218,29 @@ _OFFICE_JS = r"""
           const canFreezeAct = Boolean(s.freeze_open);
           const selLane = Math.max(0, Math.min(gridLanes - 1, Number(vdDeployLane || 0)));
           const selRow = Math.max(0, Math.min(gridRows - 2, Number(vdDeployRow || 0)));
-          const selUnit = vdDeployUnit === "barrier" ? "barrier" : "sentinel";
-          const activeTool = (vdActiveTool === "sentinel" || vdActiveTool === "barrier") ? vdActiveTool : "strike";
+          const selUnit = vdIsDeployUnit(vdDeployUnit) ? vdDeployUnit : "sentinel";
+          const selUnitSpec = VD_DEFENDER_SPECS[selUnit];
+          const selDeployCost = selUnitSpec.cost;
+          const activeTool = vdIsDeployUnit(vdActiveTool) ? vdActiveTool : "strike";
+
+          let cinemaBanner = null;
+          if (!vdPrefersReducedMotion()) {
+            const hasJug = enemies.some((e) => e.kind === "juggernaut");
+            const isFinalWave = Number(cur.remaining_waves_in_stage) === 0 && enemies.length > 0;
+            const stageIntroKey = `${cur.exam_id || ""}:S${stageNum}:intro`;
+            const jugKey = `${cur.exam_id || ""}:S${stageNum}:jug`;
+            const finalKey = `${cur.exam_id || ""}:S${stageNum}:final`;
+            if ((Number(cur.step_index || 0) === 0 || (turnFx && turnFx.stageChanged)) && vdLastCinemaKey !== stageIntroKey) {
+              vdLastCinemaKey = stageIntroKey;
+              cinemaBanner = { title: `STAGE ${stageNum} / ${totalStages}`, sub: "PERTAHANKAN BRANKAS", tone: "is-royal" };
+            } else if (hasJug && vdLastCinemaKey !== jugKey) {
+              vdLastCinemaKey = jugKey;
+              cinemaBanner = { title: "ANCAMAN BERAT", sub: "JUGGERNAUT MEMASUKI ARENA", tone: "is-boss" };
+            } else if (isFinalWave && vdLastCinemaKey !== finalKey) {
+              vdLastCinemaKey = finalKey;
+              cinemaBanner = { title: "GELOMBANG PUNCAK", sub: `STAGE ${stageNum} / ${totalStages} · GELOMBANG TERAKHIR`, tone: "is-boss" };
+            }
+          }
 
           const boardInnerHtml = vdBuildBoardHtml(cur, {
             queue: vdQueue,
@@ -2551,6 +3250,7 @@ _OFFICE_JS = r"""
             turnFx,
             phaseLabel: "",
             isPlayback: false,
+            cinemaBanner,
           });
 
           const strikeBtns = Array.from({ length: gridLanes }, (_, l) => {
@@ -2570,9 +3270,9 @@ _OFFICE_JS = r"""
           if (!canFreezeAct) {
             deployBlocked = true;
             deployReason = "Layanan sedang dibekukan sementara.";
-          } else if (remAp < 1) {
+          } else if (remAp < selDeployCost) {
             deployBlocked = true;
-            deployReason = "AP giliran ini habis.";
+            deployReason = `Butuh ${selDeployCost} AP (tersisa ${remAp} AP).`;
           } else if (cellHasDef) {
             deployBlocked = true;
             deployReason = `Slot J${selLane}·B${selRow} sudah ditempati unit pertahanan.`;
@@ -2585,7 +3285,14 @@ _OFFICE_JS = r"""
           } else if (cellHasEnemy && laneHasQueuedStrike) {
             deployReason = `Pastikan Strike J${selLane} mengalahkan musuh di B${selRow} sebelum Deploy.`;
           } else {
-            deployReason = `Siap pasang ${selUnit === "barrier" ? "Barrier (5 HP, Blokir)" : "Sentinel (2 HP, DMG 2)"} di J${selLane}·B${selRow}.`;
+            const unitDesc = selUnit === "barrier"
+              ? "Barrier (1 AP · 5 HP · Blokir)"
+              : (selUnit === "aegis"
+                ? "Aegis (1 AP · 4 HP · Blokir + DMG 1)"
+                : (selUnit === "railgun"
+                  ? "Railgun (2 AP · 2 HP · DMG 2 Piercing)"
+                  : "Sentinel (1 AP · 2 HP · DMG 2)"));
+            deployReason = `Siap pasang ${unitDesc} di J${selLane}·B${selRow}.`;
           }
 
           let repairReason = "+3 HP brankas (maks 10), hanya 1× per stage.";
@@ -2614,7 +3321,7 @@ _OFFICE_JS = r"""
           const qHtml = vdQueue.length
             ? vdQueue.map((a, idx) => {
                 const txt = a.type === "strike" ? `Strike J${a.lane}`
-                  : (a.type === "deploy" ? `${a.unit === "barrier" ? "Barrier" : "Sentinel"} J${a.lane}·B${a.row}`
+                  : (a.type === "deploy" ? `${(VD_DEFENDER_SPECS[a.unit] && VD_DEFENDER_SPECS[a.unit].label) || "Sentinel"} J${a.lane}·B${a.row}`
                     : (a.type === "repair" ? "Repair +3 HP" : "Pass"));
                 return `<button type="button" class="vd-q-chip" data-vd-rm="${idx}" title="Hapus dari antrean"><span class="vd-q-num">${idx + 1}</span><span>${esc(txt)}</span><span aria-hidden="true">&times;</span></button>`;
               }).join("")
@@ -2624,11 +3331,9 @@ _OFFICE_JS = r"""
             ? "Layanan sedang dibekukan sementara."
             : (remAp < 1
               ? "AP habis — klik Eksekusi Giliran atau hapus chip antrean."
-              : (activeTool === "strike"
-                ? "Alat Strike aktif: klik gerbang atau koridor musuh untuk antre serangan (3 DMG)."
-                : (activeTool === "sentinel"
-                  ? "Alat Sentinel aktif: sorot & klik ubin kosong B0–B2 untuk pasang turret (HP 2 · DMG 2)."
-                  : "Alat Barrier aktif: sorot & klik ubin kosong B0–B2 untuk pasang tameng (HP 5 · Blokir).")));
+              : (VD_DEFENDER_SPECS[activeTool]
+                ? VD_DEFENDER_SPECS[activeTool].hintText
+                : "Alat Strike aktif: klik gerbang atau koridor musuh untuk antre serangan (3 DMG)."));
 
           const logItems = (cur.last_turn_log || []).map((line) => {
             const meta = vdLogMeta(line);
@@ -2637,7 +3342,7 @@ _OFFICE_JS = r"""
 
           const submitLabel = vdQueue.length ? `Eksekusi Giliran (${usedAp} AP)` : "Eksekusi Giliran (Pass)";
 
-          body = headerMeta + `
+          body = headerMeta + `<div class="vd-arena-shell">
             <div class="vd-kpi-grid">
               <div class="kpi">
                 <div class="kpi-lbl">Stage / Giliran</div>
@@ -2661,12 +3366,12 @@ _OFFICE_JS = r"""
             <details class="vd-guide" id="vd-guide"${vdGuideOpen ? " open" : ""}>
               <summary>Cara Main Vault Defense (Aturan Asli)</summary>
               <div class="vd-guide-grid">
-                <div class="vd-guide-item"><strong>Tujuan Menang:</strong> Bertahan hingga semua gelombang di <strong>${esc(totalStages)} stage</strong> habis dengan HP Brankas &gt; 0 (maks ${esc(maxTurns)} giliran/stage).</div>
+                <div class="vd-guide-item"><strong>Tujuan Menang:</strong> Bertahan hingga semua gelombang di <strong>${esc(totalStages)} stage</strong> habis (batas waktu <strong>${esc(cur.time_limit_seconds || 300)}s</strong>, maks ${esc(maxTurns)} giliran/stage) dengan HP Brankas &gt; 0.</div>
                 <div class="vd-guide-item"><strong>AP &amp; Giliran:</strong> Setiap giliran mendapat <strong>${esc(maxAp)} AP</strong> (tidak bisa ditabung). Antrean kosong berarti <strong>Pass</strong>.</div>
-                <div class="vd-guide-item"><strong>Musuh:</strong> <em>Intruder</em> (DMG 1, HP ${esc(2 + Math.floor(stageNum / 2))} di Stage ${esc(stageNum)}) &amp; <em>Breaker</em> (DMG 2, muncul di gelombang 3 Stage &ge;2). Muncul di Baris 3 dan bergerak turun ke Baris 0 (Brankas).</div>
-                <div class="vd-guide-item"><strong>Unit Deploy (1 AP, Baris 0–2):</strong> <em>Sentinel</em> (HP 2, DMG 2, otomatis menembak musuh terdekat di jalurnya &ge; barisnya) &amp; <em>Barrier</em> (HP 5, memblokir tanpa menyerang).</div>
-                <div class="vd-guide-item"><strong>Strike (1 AP) &amp; Repair (2 AP):</strong> <em>Strike</em> memberi <strong>3 DMG</strong> ke musuh terdekat (baris terendah) di jalur itu. <em>Repair</em> memulihkan <strong>+3 HP</strong> Brankas (maks 10), maks 1&times;/stage.</div>
-                <div class="vd-guide-item"><strong>Urutan Resolusi:</strong> Aksi pemain &rarr; Tembakan otomatis Sentinel &rarr; Gerak/serang musuh &rarr; Cek kekalahan &rarr; Gelombang baru / lanjut stage. Unit pertahanan &amp; kuota Repair direset tiap ganti stage.</div>
+                <div class="vd-guide-item"><strong>Musuh:</strong> <em>Intruder</em> (DMG 1, HP ${esc(2 + Math.floor(stageNum / 2))} di Stage ${esc(stageNum)}), <em>Breaker</em> (DMG 2, HP ${esc(4 + Math.floor(stageNum / 2))}, muncul mulai Stage &ge;2), &amp; <em>Juggernaut</em> (DMG 2, HP ${esc(6 + Math.max(0, stageNum - 3))}, khusus Stage &ge;3 gelombang akhir / Stage &ge;4).</div>
+                <div class="vd-guide-item"><strong>Unit Deploy (Baris 0–2):</strong> <em>Sentinel</em> (1 AP, ${esc(VD_DEFENDER_SPECS.sentinel.maxHp)} HP, ${esc(VD_DEFENDER_SPECS.sentinel.dmg)} DMG), <em>Barrier</em> (1 AP, ${esc(VD_DEFENDER_SPECS.barrier.maxHp)} HP, blokir), <em>Aegis</em> (1 AP, ${esc(VD_DEFENDER_SPECS.aegis.maxHp)} HP, blokir + ${esc(VD_DEFENDER_SPECS.aegis.dmg)} DMG), <em>Railgun</em> (2 AP, ${esc(VD_DEFENDER_SPECS.railgun.maxHp)} HP, ${esc(VD_DEFENDER_SPECS.railgun.dmg)} DMG <strong>piercing</strong> semua musuh di jalur &ge; barisnya).</div>
+                <div class="vd-guide-item"><strong>Strike (1 AP) &amp; Repair (2 AP):</strong> <em>Strike</em> memberi <strong>3 DMG</strong> ke musuh terdekat (baris terendah) di jalur itu. <em>Repair</em> memulihkan <strong>+3 HP</strong> Brankas (maks ${esc(maxVaultHp)}), maks 1&times;/stage.</div>
+                <div class="vd-guide-item"><strong>Urutan Resolusi:</strong> Aksi pemain &rarr; Tembakan otomatis unit (Sentinel / Aegis / Railgun) &rarr; Gerak/serang musuh &rarr; Cek kekalahan &rarr; Gelombang baru / lanjut stage. Unit pertahanan &amp; kuota Repair direset tiap ganti stage.</div>
               </div>
             </details>
 
@@ -2685,6 +3390,8 @@ _OFFICE_JS = r"""
                   <button type="button" class="vd-tool-btn is-strike${activeTool === "strike" ? " is-active" : ""}" data-vd-tool="strike" aria-pressed="${activeTool === "strike" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Strike <span class="vd-cost-pill">1 AP</span></button>
                   <button type="button" class="vd-tool-btn is-sentinel${activeTool === "sentinel" ? " is-active" : ""}" data-vd-tool="sentinel" aria-pressed="${activeTool === "sentinel" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Sentinel <span class="vd-cost-pill">1 AP</span></button>
                   <button type="button" class="vd-tool-btn${activeTool === "barrier" ? " is-active" : ""}" data-vd-tool="barrier" aria-pressed="${activeTool === "barrier" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Barrier <span class="vd-cost-pill">1 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-aegis${activeTool === "aegis" ? " is-active" : ""}" data-vd-tool="aegis" aria-pressed="${activeTool === "aegis" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Aegis <span class="vd-cost-pill">1 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-railgun${activeTool === "railgun" ? " is-active" : ""}" data-vd-tool="railgun" aria-pressed="${activeTool === "railgun" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Railgun <span class="vd-cost-pill">2 AP</span></button>
                   <button type="button" class="vd-tool-btn" data-vd-add='{"type":"repair"}' ${repairDisabled ? "disabled" : ""} title="${esc(repairReason)}">Repair <span class="vd-cost-pill">2 AP</span></button>
                 </div>
                 <div class="vd-palette-exec">
@@ -2705,12 +3412,14 @@ _OFFICE_JS = r"""
                 </div>
 
                 <div class="vd-ctrl-group">
-                  <div class="vd-ctrl-title"><span>Pasang Unit (Deploy)</span><span class="vd-ctrl-cost">1 AP &middot; B0–B2</span></div>
+                  <div class="vd-ctrl-title"><span>Pasang Unit (Deploy)</span><span class="vd-ctrl-cost">1–2 AP &middot; B0–B2</span></div>
                   <div class="vd-deploy-fields">
                     <label class="fld">Unit
                       <select id="vd-unit">
-                        <option value="sentinel"${selUnit === "sentinel" ? " selected" : ""}>Sentinel</option>
-                        <option value="barrier"${selUnit === "barrier" ? " selected" : ""}>Barrier</option>
+                        <option value="sentinel"${selUnit === "sentinel" ? " selected" : ""}>Sentinel (1 AP)</option>
+                        <option value="barrier"${selUnit === "barrier" ? " selected" : ""}>Barrier (1 AP)</option>
+                        <option value="aegis"${selUnit === "aegis" ? " selected" : ""}>Aegis (1 AP)</option>
+                        <option value="railgun"${selUnit === "railgun" ? " selected" : ""}>Railgun (2 AP)</option>
                       </select>
                     </label>
                     <label class="fld">Jalur
@@ -2728,8 +3437,8 @@ _OFFICE_JS = r"""
                       </select>
                     </label>
                   </div>
-                  <button type="button" class="btn" id="btn-vd-deploy" ${deployBlocked ? "disabled" : ""}>Tambah Deploy (1 AP)</button>
-                  <p class="vd-hint ${deployBlocked && remAp >= 1 && canFreezeAct ? "warn" : ""}">${esc(deployReason)}</p>
+                  <button type="button" class="btn" id="btn-vd-deploy" ${deployBlocked ? "disabled" : ""}>Tambah Deploy (${esc(selDeployCost)} AP)</button>
+                  <p class="vd-hint ${deployBlocked && remAp >= selDeployCost && canFreezeAct ? "warn" : ""}">${esc(deployReason)}</p>
                 </div>
 
                 <div class="vd-ctrl-group">
@@ -2746,7 +3455,7 @@ _OFFICE_JS = r"""
                 <span class="badge badge-info">Stage ${esc(stageNum)} &middot; Giliran ${esc(turnNum)}</span>
               </div>
               <ul class="vd-log-list">${logItems}</ul>
-            </div>` + progGrid;
+            </div></div>` + progGrid;
         } else if (cur.mode === "rapid_validation" && cur.subvariant === "moving_target") {
           const gSize = Number(cur.grid_size || 4);
           const cellsHtml = (cur.cells || []).map((c) => {
@@ -3045,9 +3754,9 @@ _OFFICE_JS = r"""
         btn.addEventListener("click", () => {
           if (vdPlaybackActive) return;
           const tool = btn.dataset.vdTool;
-          if (tool === "strike" || tool === "sentinel" || tool === "barrier") {
+          if (tool === "strike" || vdIsDeployUnit(tool)) {
             vdActiveTool = tool;
-            if (tool === "sentinel" || tool === "barrier") vdDeployUnit = tool;
+            if (vdIsDeployUnit(tool)) vdDeployUnit = tool;
             vdPlaySfx("ui");
             render(s);
           }
@@ -3059,7 +3768,7 @@ _OFFICE_JS = r"""
       const rowSel = document.getElementById("vd-row");
       if (unitSel) {
         unitSel.addEventListener("change", () => {
-          vdDeployUnit = unitSel.value === "barrier" ? "barrier" : "sentinel";
+          vdDeployUnit = vdIsDeployUnit(unitSel.value) ? unitSel.value : "sentinel";
           vdActiveTool = vdDeployUnit;
           render(s);
         });
@@ -3107,23 +3816,29 @@ _OFFICE_JS = r"""
 
       const clearGhostPreview = () => {
         rootEl.querySelectorAll(".vd-hover-ghost").forEach((el) => el.remove());
-        rootEl.querySelectorAll(".vd-sight-hover").forEach((el) => el.classList.remove("vd-sight-hover"));
+        rootEl.querySelectorAll(".vd-sight-hover").forEach((el) => el.classList.remove("vd-sight-hover", "is-pierce"));
       };
 
       const applyGhostPreview = (cell) => {
         clearGhostPreview();
         if (vdPlaybackActive) return;
-        if (vdActiveTool !== "sentinel" && vdActiveTool !== "barrier") return;
+        if (!vdIsDeployUnit(vdActiveTool)) return;
         const lane = parseInt(cell.dataset.vdCellLane, 10);
         const row = parseInt(cell.dataset.vdCellRow, 10);
         if (Number.isNaN(lane) || Number.isNaN(row)) return;
+        const spec = VD_DEFENDER_SPECS[vdActiveTool];
         const ghost = document.createElement("div");
         ghost.className = "vd-hover-ghost";
         ghost.setAttribute("aria-hidden", "true");
-        const label = vdActiveTool === "barrier" ? "Barrier" : "Sentinel";
-        ghost.innerHTML = `${vdSpriteSvg(vdActiveTool)}<span>+ ${label}</span>`;
+        ghost.innerHTML = `${vdSpriteSvg(vdActiveTool)}<span>+ ${spec.label}</span>`;
         cell.appendChild(ghost);
-        if (vdActiveTool === "sentinel") {
+        if (vdActiveTool === "railgun") {
+          const maxRow = Number(curExam.grid_rows || 4) - 1;
+          for (let r = row + 1; r <= maxRow; r += 1) {
+            const sc = rootEl.querySelector(`.vd-cell[data-vd-cell-lane="${lane}"][data-vd-cell-row="${r}"]`);
+            if (sc) sc.classList.add("vd-sight-hover", "is-pierce");
+          }
+        } else if (vdActiveTool === "sentinel" || vdActiveTool === "aegis") {
           const candidates = (curExam.active_enemies || []).filter((e) => Number(e.lane) === lane && Number(e.row) >= row);
           if (candidates.length) {
             const tRow = Math.min(...candidates.map((e) => Number(e.row)));
@@ -3158,13 +3873,14 @@ _OFFICE_JS = r"""
           return;
         }
         if (act === "deploy") {
-          if (getUsedAp() + 1 > maxAp) {
-            showToast(`AP tidak cukup (tersisa ${Math.max(0, maxAp - getUsedAp())} AP).`, "warn");
+          const chosenUnit = vdIsDeployUnit(vdActiveTool)
+            ? vdActiveTool
+            : (unitSel && vdIsDeployUnit(unitSel.value) ? unitSel.value : "sentinel");
+          const unitCost = VD_DEFENDER_SPECS[chosenUnit].cost;
+          if (getUsedAp() + unitCost > maxAp) {
+            showToast(`AP tidak cukup (butuh ${unitCost} AP, tersisa ${Math.max(0, maxAp - getUsedAp())} AP).`, "warn");
             return;
           }
-          const chosenUnit = (vdActiveTool === "sentinel" || vdActiveTool === "barrier")
-            ? vdActiveTool
-            : (unitSel && unitSel.value === "barrier" ? "barrier" : "sentinel");
           vdDeployUnit = chosenUnit;
           vdDeployLane = lane;
           vdDeployRow = row;
@@ -3236,11 +3952,14 @@ _OFFICE_JS = r"""
       if (deployBtn) {
         deployBtn.addEventListener("click", () => {
           if (vdPlaybackActive) return;
-          if (getUsedAp() + 1 > maxAp) {
-            showToast(`AP tidak cukup (tersisa ${Math.max(0, maxAp - getUsedAp())} AP).`, "warn");
+          const rawUnit = document.getElementById("vd-unit").value;
+          const chosenUnit = vdIsDeployUnit(rawUnit) ? rawUnit : "sentinel";
+          const unitCost = VD_DEFENDER_SPECS[chosenUnit].cost;
+          if (getUsedAp() + unitCost > maxAp) {
+            showToast(`AP tidak cukup (butuh ${unitCost} AP, tersisa ${Math.max(0, maxAp - getUsedAp())} AP).`, "warn");
             return;
           }
-          vdDeployUnit = (document.getElementById("vd-unit").value === "barrier") ? "barrier" : "sentinel";
+          vdDeployUnit = chosenUnit;
           vdDeployLane = parseInt(document.getElementById("vd-lane").value, 10) || 0;
           vdDeployRow = parseInt(document.getElementById("vd-row").value, 10) || 0;
           vdQueue.push({
@@ -3332,6 +4051,7 @@ _OFFICE_JS = r"""
                   canFreezeAct: false,
                   turnFx: ph.fx,
                   phaseLabel: ph.label,
+                  phaseTone: ph.tone || "",
                   isPlayback: true,
                 });
                 (ph.sfx || []).forEach((kind) => vdPlaySfx(kind));
@@ -3340,9 +4060,25 @@ _OFFICE_JS = r"""
               offsetMs += ph.dur;
             });
 
+            if (stageCleared && !sameExam) {
+              const clearTimer = setTimeout(() => {
+                const liveBoard = document.getElementById("vd-board-wrap");
+                if (liveBoard) {
+                  const overlay = document.createElement("div");
+                  overlay.className = "vd-stage-clear-banner";
+                  overlay.setAttribute("role", "status");
+                  overlay.innerHTML = `<div class="vd-stage-clear-title">STAGE BERSIH</div><div class="vd-stage-clear-sub">PERTAHANAN SUKSES</div>`;
+                  liveBoard.appendChild(overlay);
+                }
+                vdPlaySfx("stage_clear");
+              }, offsetMs);
+              vdPlaybackTimers.push(clearTimer);
+              offsetMs += 550;
+            }
+
             const finalTimer = setTimeout(() => {
               vdCancelPlayback();
-              if (stageCleared) vdPlaySfx("stage_clear");
+              if (stageCleared && sameExam) vdPlaySfx("stage_clear");
               else if (spawnedAny) vdPlaySfx("spawn");
               if (sameExam) vdPendingFx = finalFx;
               showToast(data.message || "Giliran diproses.", data.result && data.result.exam_passed === false ? "warn" : "ok");
@@ -3361,15 +4097,17 @@ _OFFICE_JS = r"""
         clearTimeout(vdFxTimerId);
         vdFxTimerId = null;
       }
-      const hasActiveFx = rootEl.querySelector(".vd-fx-float, .vd-fx-beam, .vd-fx-sparks, .vd-fx-hit, .vd-fx-hitstop, .vd-fx-spawn, .vd-fx-deploy, .vd-fx-recoil, .vd-fx-advance, .vd-fx-lunge, .vd-fx-vault-heal, .vd-fx-vault-dmg");
+      const hasCinema = Boolean(rootEl.querySelector(".vd-cinema-banner"));
+      const hasStageClear = Boolean(rootEl.querySelector(".vd-stage-clear-banner"));
+      const hasActiveFx = hasCinema || hasStageClear || rootEl.querySelector(".vd-phase-banner, .vd-fx-float, .vd-fx-beam, .vd-fx-sparks, .vd-fx-hit, .vd-fx-hitstop, .vd-fx-spawn, .vd-fx-deploy, .vd-fx-recoil, .vd-fx-advance, .vd-fx-lunge, .vd-fx-vault-heal, .vd-fx-vault-dmg");
       if (hasActiveFx) {
         vdFxTimerId = setTimeout(() => {
-          rootEl.querySelectorAll(".vd-fx-float, .vd-fx-beam, .vd-fx-sparks").forEach((el) => el.remove());
+          rootEl.querySelectorAll(".vd-cinema-banner, .vd-phase-banner, .vd-stage-clear-banner, .vd-fx-float, .vd-fx-beam, .vd-fx-sparks").forEach((el) => el.remove());
           rootEl.querySelectorAll(".vd-fx-hit, .vd-fx-hitstop, .vd-fx-spawn, .vd-fx-deploy, .vd-fx-recoil, .vd-fx-advance, .vd-fx-lunge, .vd-fx-vault-heal, .vd-fx-vault-dmg").forEach((el) => {
             el.classList.remove("vd-fx-hit", "vd-fx-hitstop", "vd-fx-spawn", "vd-fx-deploy", "vd-fx-recoil", "vd-fx-advance", "vd-fx-lunge", "vd-fx-vault-heal", "vd-fx-vault-dmg");
           });
           vdFxTimerId = null;
-        }, 620);
+        }, hasCinema ? 1350 : (hasStageClear ? 950 : 620));
       }
     }
 
@@ -3568,6 +4306,12 @@ _OFFICE_JS = r"""
             <label class="fld">Pajak Payroll (%)<input type="number" id="cfg-tax-pct" value="${esc(cfg.payroll_tax_pct)}" min="0" max="50" /></label>
             <label class="fld">Cooldown Promosi (hari WIB)<input type="number" id="cfg-promo-cd" value="${esc(cfg.promotion_cooldown_days ?? 2)}" min="1" max="30" /></label>
           </div>
+          <h3>Pengaturan Ujian Promosi (Vault Defense)</h3>
+          <div class="grid">
+            <label class="fld">Jumlah Stage Junior (1–6)<input type="number" id="cfg-vd-junior-stages" value="${esc(cfg.vault_defense_junior_stages ?? 2)}" min="1" max="6" required /></label>
+            <label class="fld">Jumlah Stage Senior (1–6)<input type="number" id="cfg-vd-senior-stages" value="${esc(cfg.vault_defense_senior_stages ?? 3)}" min="1" max="6" required /></label>
+          </div>
+          <p class="brand-sub" style="margin:6px 0 0;">Batas waktu menyesuaikan otomatis (&plusmn;90s per stage dari default Junior 2 stage = 300s / Senior 3 stage = 420s, min 180s) dan hanya berlaku untuk ujian baru.</p>
           <h3>Nominal Gaji Harian per Tier (Rp)</h3>
           <div class="grid">${tierInputs}</div>
           <div style="margin-top:12px;"><button type="submit" class="btn btn-primary">Simpan Konfigurasi</button></div>
@@ -3734,6 +4478,8 @@ _OFFICE_JS = r"""
             pay_period_mode: document.getElementById("cfg-pay-mode").value,
             payroll_tax_pct: parseInt(document.getElementById("cfg-tax-pct").value, 10),
             promotion_cooldown_days: parseInt(document.getElementById("cfg-promo-cd").value, 10),
+            vault_defense_junior_stages: parseInt(document.getElementById("cfg-vd-junior-stages").value, 10),
+            vault_defense_senior_stages: parseInt(document.getElementById("cfg-vd-senior-stages").value, 10),
             tiers,
           });
           showToast(data.message || "Konfigurasi disimpan.", "ok");
