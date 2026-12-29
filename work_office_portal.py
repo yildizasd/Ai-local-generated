@@ -494,6 +494,29 @@ _OFFICE_CSS = """
   .vd-board-wrap.has-pbr-bg .vd-cell {
     background-color: rgba(15, 23, 42, 0.10);
   }
+  .vd-cam-btn {
+    background: rgba(241, 245, 249, 0.88);
+    color: #1e293b;
+    border-color: rgba(100, 116, 139, 0.35);
+  }
+  .vd-cam-btn.is-active,
+  .vd-cam-btn[aria-pressed="true"] {
+    background: rgba(154, 114, 40, 0.16);
+    color: #7c5818;
+    border-color: var(--vd-gold);
+  }
+  .vd-preview-box {
+    background: rgba(241, 245, 249, 0.72);
+    border-color: rgba(100, 116, 139, 0.28);
+  }
+  .vd-preview-chip {
+    background: rgba(255, 255, 255, 0.85);
+    color: #1e293b;
+  }
+  .vd-preview-chip.is-ko { color: #b91c1c; background: rgba(254, 226, 226, 0.9); border-color: rgba(220, 38, 38, 0.42); }
+  .vd-preview-chip.is-deploy { color: #0369a1; background: rgba(224, 242, 254, 0.9); border-color: rgba(2, 132, 199, 0.42); }
+  .vd-preview-chip.is-heal { color: #047857; background: rgba(209, 250, 229, 0.9); border-color: rgba(5, 150, 105, 0.42); }
+  .vd-preview-chip.is-hover { color: #92400e; background: rgba(254, 243, 199, 0.9); border-color: rgba(217, 119, 6, 0.42); }
 }
 * { box-sizing: border-box; }
 body {
@@ -676,8 +699,36 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-board-wrap.is-3d :is(.vd-grid, .vd-conduit-bridge, .vd-scanline, .vd-pbr-bg-canvas, .vd-pbr-fx-canvas) {
   display: none;
 }
-.vd-board-wrap.is-3d .vd-3d-viewport { order: 1; }
-.vd-board-wrap.is-3d .vd-vault-wall { order: 2; }
+.vd-board-wrap:not(.is-3d) .vd-cam-bar { display: none !important; }
+.vd-board-wrap.is-3d .vd-cam-bar { order: 1; }
+.vd-board-wrap.is-3d .vd-3d-viewport { order: 2; }
+.vd-board-wrap.is-3d .vd-vault-wall { order: 3; }
+.vd-cam-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px; margin: 6px 0 2px; position: relative; z-index: 3;
+}
+.vd-cam-bar[hidden] { display: none !important; }
+.vd-cam-group {
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.vd-cam-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 28px; min-width: 34px; padding: 3px 10px;
+  border-radius: 999px; font-family: inherit; font-size: 0.66rem; font-weight: 800;
+  letter-spacing: 0.02em; border: 1px solid var(--border);
+  background: var(--panel-soft); color: var(--muted); cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+.vd-cam-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.vd-cam-btn.is-active,
+.vd-cam-btn[aria-pressed="true"] {
+  border-color: var(--vd-gold);
+  background: rgba(231, 201, 122, 0.18);
+  color: var(--vd-gold-bright);
+  box-shadow: 0 0 0 1px var(--vd-gold-soft);
+}
+.vd-cam-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.vd-cam-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .vd-flow-bar,
 .vd-lane-head,
 .vd-grid,
@@ -1131,6 +1182,20 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-strike-target .vd-enemy-heavy {
   border-color: var(--bad);
   box-shadow: 0 0 12px rgba(239, 68, 68, 0.44);
+}
+.vd-cell-queued-strike {
+  box-shadow: inset 0 0 0 1.5px rgba(251, 191, 36, 0.72), inset 0 0 18px rgba(239, 68, 68, 0.18);
+}
+.vd-queued-strike-target {
+  border-color: var(--warn) !important;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.55), 0 0 10px rgba(239, 68, 68, 0.36);
+}
+.vd-queued-strike-tag {
+  position: absolute; top: 2px; left: 2px; z-index: 6;
+  padding: 1px 4px; border-radius: 3px; font-size: 0.48rem; font-weight: 800;
+  letter-spacing: 0.04em; text-transform: uppercase; pointer-events: none;
+  background: rgba(239, 68, 68, 0.9); color: #fff7ed;
+  border: 1px solid rgba(251, 191, 36, 0.75); line-height: 1.1;
 }
 .vd-cell-stage {
   flex: 1; display: flex; align-items: center; justify-content: center;
@@ -1688,6 +1753,45 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-tool-hint {
   font-size: 0.68rem; color: var(--muted); line-height: 1.3; margin: 0;
 }
+.vd-preview-box {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 6px 9px; border-radius: 8px;
+  border: 1px dashed rgba(148, 163, 184, 0.34);
+  background: rgba(11, 17, 32, 0.52);
+  font-size: 0.68rem; line-height: 1.3; color: var(--text);
+}
+.vd-preview-box[hidden] { display: none; }
+.vd-preview-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 5px; font-weight: 700;
+}
+.vd-preview-badge {
+  font-size: 0.58rem; font-weight: 800; letter-spacing: 0.03em;
+  text-transform: uppercase; padding: 1px 6px; border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  background: rgba(251, 191, 36, 0.12); color: var(--warn);
+}
+.vd-preview-items {
+  display: flex; flex-wrap: wrap; gap: 4px; align-items: center;
+}
+.vd-preview-chip {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 6px; border-radius: 999px;
+  font-size: 0.64rem; font-weight: 700;
+  border: 1px solid var(--border); background: var(--panel); color: var(--text);
+}
+.vd-preview-chip.is-ko {
+  border-color: rgba(248, 113, 113, 0.55); background: rgba(239, 68, 68, 0.16); color: #fecaca;
+}
+.vd-preview-chip.is-deploy {
+  border-color: rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.14); color: #bae6fd;
+}
+.vd-preview-chip.is-heal {
+  border-color: rgba(52, 211, 153, 0.52); background: rgba(16, 185, 129, 0.16); color: #a7f3d0;
+}
+.vd-preview-chip.is-hover {
+  border-style: dashed; border-color: rgba(251, 191, 36, 0.6); background: rgba(251, 191, 36, 0.12); color: #fde68a;
+}
 .vd-queue {
   display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center;
   min-height: 22px; flex: 1; justify-content: flex-end;
@@ -1943,8 +2047,12 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-palette-row { flex-direction: column; align-items: stretch; }
   .vd-tool-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
   .vd-tool-btn { flex-direction: column; justify-content: center; gap: 2px; padding: 5px 4px; font-size: 0.7rem; min-height: 44px; text-align: center; }
-  .vd-palette-exec { margin-left: 0; width: 100%; }
-  .vd-palette-exec .btn { flex: 1; min-height: 44px; }
+  .vd-cam-bar { display: flex; flex-wrap: wrap; gap: 5px; }
+  .vd-cam-group { flex: 1 1 135px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .vd-cam-btn { min-height: 40px; padding: 4px 4px; font-size: 0.7rem; justify-content: center; }
+  .vd-palette-exec { margin-left: 0; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .vd-palette-exec .btn { min-height: 44px; padding: 6px 8px; }
+  .vd-palette-exec #btn-vd-submit { grid-column: 1 / -1; }
   .vd-queue { justify-content: flex-start; width: 100%; }
   .vd-strike-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .rv-cell { min-height: 48px; font-size: 0.82rem; }
@@ -2287,13 +2395,58 @@ _OFFICE_JS = r"""
     vd3dCanvas = null;
   };
 
+  const vdSyncCamControls = (arena, camState = null) => {
+    const board = arena?.board;
+    if (!board) return;
+    let preset = "iso";
+    let zoom = 1;
+    let minZoom = 0.78;
+    let maxZoom = 1.65;
+    let defaultZoom = 1;
+    if (camState) {
+      preset = camState.preset || preset;
+      zoom = Number(camState.zoom ?? zoom);
+      minZoom = Number(camState.minZoom ?? minZoom);
+      maxZoom = Number(camState.maxZoom ?? maxZoom);
+      defaultZoom = Number(camState.defaultZoom ?? defaultZoom);
+    } else if (vd3dCtrl?.getCameraState) {
+      const st = vd3dCtrl.getCameraState();
+      if (st) {
+        preset = st.preset || preset;
+        zoom = Number(st.zoom ?? zoom);
+        minZoom = Number(st.minZoom ?? minZoom);
+        maxZoom = Number(st.maxZoom ?? maxZoom);
+        defaultZoom = Number(st.defaultZoom ?? defaultZoom);
+      }
+    } else {
+      try {
+        const saved = localStorage.getItem("celeste_office_vd_cam");
+        if (saved === "top" || saved === "iso" || saved === "pov") preset = saved;
+      } catch (_) {}
+    }
+    board.querySelectorAll("[data-vd-cam]").forEach((btn) => {
+      const active = btn.dataset.vdCam === preset;
+      btn.setAttribute("aria-pressed", String(active));
+      btn.classList.toggle("is-active", active);
+    });
+    const outBtn = board.querySelector('[data-vd-zoom="out"]');
+    const inBtn = board.querySelector('[data-vd-zoom="in"]');
+    const rstBtn = board.querySelector('[data-vd-zoom="reset"]');
+    if (outBtn) outBtn.disabled = zoom <= minZoom + 1e-3;
+    if (inBtn) inBtn.disabled = zoom >= maxZoom - 1e-3;
+    if (rstBtn) rstBtn.disabled = Math.abs(zoom - defaultZoom) <= 1e-3;
+  };
+
   const vdShowView = (arena, use3d) => {
     arena.board.classList.toggle("is-3d", use3d);
     arena.canvas.parentElement.hidden = !use3d;
     arena.canvas.hidden = !use3d;
+    const camBar = arena.board.querySelector("#vd-cam-bar");
+    if (camBar) camBar.hidden = !use3d;
     arena.board.querySelectorAll("[data-vd-view]").forEach((button) => {
       button.setAttribute("aria-pressed", String((button.dataset.vdView === "3d") === use3d));
     });
+    vdSyncCamControls(arena);
     if (use3d) vdUnmountCanvasLayer();
     else if (!vdCanvasCtrl) vdCanvasCtrl = vdMountCanvasLayer(arena.board);
   };
@@ -2349,8 +2502,11 @@ _OFFICE_JS = r"""
           if (cell) vd3dArena.activateCell(cell);
         },
         onCellHover: (lane, row) => {
-          vd3dArena.canvas.style.cursor = findCell(lane, row)?.dataset.vdCellAct ? "pointer" : "";
+          const cell = findCell(lane, row);
+          vd3dArena.canvas.style.cursor = cell?.dataset.vdCellAct ? "pointer" : "";
+          vd3dArena.onHoverAction?.(vdHoverActionFromCell(cell, lane, row));
         },
+        onCameraChange: (st) => vdSyncCamControls(vd3dArena, st),
         onContextLost: vdFallbackTo2d,
       });
       if (!vd3dCtrl) return;
@@ -2359,6 +2515,7 @@ _OFFICE_JS = r"""
     vdShowView(arena, true);
     vd3dCtrl.updateState(arena.exam, arena.meta);
     vd3dCtrl.resize();
+    vdSyncCamControls(arena);
   };
 
   const vdCreateSeededRng = (seed) => {
@@ -3737,6 +3894,205 @@ _OFFICE_JS = r"""
     return 0;
   };
 
+  const vdUndoLastAction = (queue) => {
+    if (!Array.isArray(queue) || !queue.length) return null;
+    return queue.pop();
+  };
+
+  const vdEnemyLabel = (kind) => (kind === "juggernaut" ? "Juggernaut" : (kind === "breaker" ? "Breaker" : "Intruder"));
+
+  const vdHoverActionFromCell = (cell, lane, row) => {
+    if (!cell || !cell.dataset || !cell.dataset.vdCellAct) return null;
+    const act = cell.dataset.vdCellAct;
+    if (act === "strike") return { type: "strike", lane: Number(lane) };
+    if (act === "deploy" && vdIsDeployUnit(vdActiveTool)) {
+      return { type: "deploy", unit: vdActiveTool, lane: Number(lane), row: Number(row) };
+    }
+    return null;
+  };
+
+  const vdEstimateTurnPreview = (examLike, queue, hoverAction = null) => {
+    const safeExam = examLike || {};
+    const maxAp = Number(safeExam.ap_per_turn || 2);
+    const maxVaultHp = Number(safeExam.max_vault_hp || 10);
+    const qList = Array.isArray(queue) ? queue : [];
+    const gridRows = Number(safeExam.grid_rows || 4);
+    const gridLanes = Number(safeExam.grid_lanes || 3);
+    const usedAp = qList.reduce((sum, act) => sum + vdActionCost(act), 0);
+    let simVaultHp = Number(safeExam.vault_hp || 0);
+    const simEnemies = (safeExam.active_enemies || []).map((e) => ({
+      ...e,
+      id: e.id || `E-${e.lane}-${e.row}`,
+      lane: Number(e.lane),
+      row: Number(e.row),
+      hp: Number(e.hp || 0),
+      initialHp: Number(e.hp || 0),
+      hitByStrike: false,
+      hitByQueuedStrike: false,
+      hitByDefender: false,
+    }));
+    const simDefs = (safeExam.defenders || []).map((d) => ({
+      ...d,
+      lane: Number(d.lane),
+      row: Number(d.row),
+      hp: Number(d.hp || 0),
+      isHover: false,
+    }));
+    const deployedUnits = [];
+    const strikeHits = [];
+    const queuedStrikeTargetIds = new Set();
+    const queuedStrikeCells = [];
+    const queuedStrikeCellSet = new Set();
+    let repairGain = 0;
+    let repairUsed = Boolean(safeExam.repair_used_in_stage);
+    let hoverAp = 0;
+    let hoverApplied = false;
+
+    const applyAction = (act, isHover) => {
+      if (!act) return;
+      if (act.type === "strike") {
+        const lane = Number(act.lane);
+        if (!Number.isInteger(lane) || lane < 0 || lane >= gridLanes) return;
+        const alive = simEnemies.filter((e) => e.hp > 0 && e.lane === lane);
+        if (!alive.length) {
+          strikeHits.push({ lane, row: null, enemyId: null, enemyName: null, hpBefore: 0, hpAfter: 0, defeated: false, isHover });
+          return;
+        }
+        const target = alive.reduce((best, cur) => (cur.row < best.row ? cur : best));
+        const hpBefore = target.hp;
+        target.hp -= 3;
+        target.hitByStrike = true;
+        if (!isHover) {
+          target.hitByQueuedStrike = true;
+          if (target.id) queuedStrikeTargetIds.add(target.id);
+          const ck = `${lane}:${target.row}`;
+          if (!queuedStrikeCellSet.has(ck)) {
+            queuedStrikeCellSet.add(ck);
+            queuedStrikeCells.push({ lane, row: target.row, enemyId: target.id });
+          }
+        }
+        strikeHits.push({
+          lane, row: target.row, enemyId: target.id, enemyName: vdEnemyLabel(target.kind),
+          hpBefore, hpAfter: Math.max(0, target.hp), defeated: target.hp <= 0, isHover,
+        });
+      } else if (act.type === "deploy") {
+        const unit = vdIsDeployUnit(act.unit) ? act.unit : "sentinel";
+        const lane = Number(act.lane);
+        const row = Number(act.row);
+        if (!Number.isInteger(lane) || lane < 0 || lane >= gridLanes) return;
+        if (!Number.isInteger(row) || row < 0 || row > gridRows - 2) return;
+        const occupied = simDefs.some((d) => d.lane === lane && d.row === row)
+          || simEnemies.some((e) => e.hp > 0 && e.lane === lane && e.row === row);
+        if (occupied) return;
+        simDefs.push({ id: `PRV-${lane}-${row}-${simDefs.length}`, kind: unit, lane, row, hp: VD_DEFENDER_SPECS[unit].maxHp, isHover });
+        deployedUnits.push({ unit, label: VD_DEFENDER_SPECS[unit].label, lane, row, isHover });
+      } else if (act.type === "repair") {
+        if (repairUsed) return;
+        repairUsed = true;
+        const before = simVaultHp;
+        simVaultHp = Math.min(maxVaultHp, simVaultHp + 3);
+        repairGain += (simVaultHp - before);
+      }
+    };
+
+    qList.forEach((act) => applyAction(act, false));
+    if (hoverAction && !qList.some((a) => hoverAction.type === "deploy" && a.type === "deploy" && Number(a.lane) === Number(hoverAction.lane) && Number(a.row) === Number(hoverAction.row))) {
+      const hCost = vdActionCost(hoverAction);
+      const validRepair = hoverAction.type !== "repair" || (!repairUsed && simVaultHp < maxVaultHp);
+      const validDeploy = hoverAction.type !== "deploy" || (
+        Number(hoverAction.row) <= gridRows - 2
+        && !simDefs.some((d) => d.lane === Number(hoverAction.lane) && d.row === Number(hoverAction.row))
+        && !simEnemies.some((e) => e.hp > 0 && e.lane === Number(hoverAction.lane) && e.row === Number(hoverAction.row))
+      );
+      if (hCost > 0 && usedAp + hCost <= maxAp && validRepair && validDeploy) {
+        const beforeLen = strikeHits.length + deployedUnits.length + repairGain;
+        applyAction(hoverAction, true);
+        if (strikeHits.length + deployedUnits.length + repairGain > beforeLen) {
+          hoverAp = hCost;
+          hoverApplied = true;
+        }
+      }
+    }
+
+    const defenderHits = [];
+    simDefs.forEach((d) => {
+      const spec = VD_DEFENDER_SPECS[d.kind];
+      if (!spec || spec.dmg <= 0) return;
+      const alive = simEnemies.filter((e) => e.hp > 0 && e.lane === d.lane && e.row >= d.row);
+      if (!alive.length) return;
+      if (spec.piercing) {
+        alive.sort((a, b) => a.row - b.row).forEach((target) => {
+          const hpBefore = target.hp;
+          target.hp -= spec.dmg;
+          target.hitByDefender = true;
+          defenderHits.push({
+            unit: d.kind, label: spec.label, lane: d.lane, fromRow: d.row, row: target.row,
+            enemyId: target.id, enemyName: vdEnemyLabel(target.kind),
+            dmg: spec.dmg, hpBefore, hpAfter: Math.max(0, target.hp), defeated: target.hp <= 0,
+            isHover: d.isHover, piercing: true,
+          });
+        });
+      } else {
+        const target = alive.reduce((best, cur) => (cur.row < best.row ? cur : best));
+        const hpBefore = target.hp;
+        target.hp -= spec.dmg;
+        target.hitByDefender = true;
+        defenderHits.push({
+          unit: d.kind, label: spec.label, lane: d.lane, fromRow: d.row, row: target.row,
+          enemyId: target.id, enemyName: vdEnemyLabel(target.kind),
+          dmg: spec.dmg, hpBefore, hpAfter: Math.max(0, target.hp), defeated: target.hp <= 0,
+          isHover: d.isHover, piercing: false,
+        });
+      }
+    });
+
+    const enemyOutcomes = simEnemies
+      .filter((e) => e.hitByStrike || e.hitByDefender)
+      .map((e) => ({
+        id: e.id, name: vdEnemyLabel(e.kind), lane: e.lane, row: e.row,
+        hpBefore: e.initialHp, hpAfter: Math.max(0, e.hp), defeated: e.hp <= 0,
+        hitByStrike: e.hitByStrike, hitByDefender: e.hitByDefender,
+      }));
+
+    return {
+      usedAp, hoverAp, projectedAp: usedAp + hoverAp, maxAp,
+      deployedUnits, strikeHits, defenderHits, enemyOutcomes, repairGain,
+      queuedStrikeTargetIds, queuedStrikeCells,
+      defeatedCount: enemyOutcomes.filter((e) => e.defeated).length,
+      hoverApplied,
+      hasContent: qList.length > 0 || hoverApplied,
+    };
+  };
+
+  const vdRenderTurnPreviewHtml = (preview) => {
+    if (!preview || !preview.hasContent) return "";
+    const chips = [];
+    preview.deployedUnits.forEach((d) => {
+      chips.push(`<span class="vd-preview-chip is-deploy${d.isHover ? " is-hover" : ""}">${d.isHover ? "Arahkan: " : ""}${esc(d.label)} J${esc(d.lane)}·B${esc(d.row)}</span>`);
+    });
+    if (preview.repairGain > 0) {
+      chips.push(`<span class="vd-preview-chip is-heal">Repair +${esc(preview.repairGain)} HP</span>`);
+    }
+    const emptyStrikes = preview.strikeHits.filter((h) => !h.enemyId);
+    emptyStrikes.forEach((h) => {
+      chips.push(`<span class="vd-preview-chip${h.isHover ? " is-hover" : ""}">Strike J${esc(h.lane)}: kosong</span>`);
+    });
+    preview.enemyOutcomes.forEach((o) => {
+      const src = o.hitByStrike && o.hitByDefender ? "Strike+Unit" : (o.hitByStrike ? "Strike" : "Unit");
+      const status = o.defeated ? "KO" : `sisa ${o.hpAfter}/${o.hpBefore} HP`;
+      chips.push(`<span class="vd-preview-chip${o.defeated ? " is-ko" : ""}">${esc(src)} → ${esc(o.name)} J${esc(o.lane)}·B${esc(o.row)}: ${esc(status)}</span>`);
+    });
+    const apTxt = preview.hoverAp > 0
+      ? `AP: ${esc(preview.usedAp)} (+${esc(preview.hoverAp)} preview) / ${esc(preview.maxAp)}`
+      : `AP terpakai: ${esc(preview.usedAp)} / ${esc(preview.maxAp)}`;
+    return `
+      <div class="vd-preview-head">
+        <span>Estimasi Giliran &middot; ${apTxt}${preview.defeatedCount ? ` &middot; ${esc(preview.defeatedCount)} KO` : ""}</span>
+        <span class="vd-preview-badge">Simulasi Lokal &middot; Server Otoritatif</span>
+      </div>
+      ${chips.length ? `<div class="vd-preview-items">${chips.join("")}</div>` : ""}`;
+  };
+
   const vdEnemyMaxHp = (kind, stage, curHp) => {
     const s = Number(stage || 1);
     const hp = Number(curHp || 0);
@@ -4300,6 +4656,14 @@ _OFFICE_JS = r"""
         : null;
     }
 
+    const queuedStrikePreview = (!isPlayback && queue.some((a) => a.type === "strike"))
+      ? vdEstimateTurnPreview(examLike, queue, null)
+      : null;
+    const queuedStrikeTargetIds = queuedStrikePreview ? queuedStrikePreview.queuedStrikeTargetIds : new Set();
+    const queuedStrikeCellKeys = new Set(
+      queuedStrikePreview ? queuedStrikePreview.queuedStrikeCells.map((c) => `${c.lane}:${c.row}`) : []
+    );
+
     const sentinelSightMap = {};
     const sentinelTargetIds = new Set();
     const railgunTargetIds = new Set();
@@ -4381,14 +4745,18 @@ _OFFICE_JS = r"""
           const eCardCls = isJug ? "vd-enemy-juggernaut" : (isHeavy ? "vd-enemy-heavy" : "vd-enemy");
           const isRailTargeted = !isPlayback && e.id && railgunTargetIds.has(e.id);
           const isTargeted = !isPlayback && e.id && sentinelTargetIds.has(e.id);
+          const isQueuedStrike = !isPlayback && e.id && queuedStrikeTargetIds.has(e.id);
           const lockHtml = isRailTargeted
             ? `<span class="vd-lock-ring is-pierce" aria-hidden="true"></span>`
             : (isTargeted ? `<span class="vd-lock-ring" aria-hidden="true"></span>` : "");
+          const queuedStrikeTag = isQueuedStrike
+            ? `<span class="vd-queued-strike-tag" aria-label="Target Strike antrean">TARGET</span>`
+            : "";
           const isNearVault = !isPlayback && r <= 1;
           const isVaultRow = !isPlayback && r === 0;
           const isLowHp = eHp > 0 && eHp / Math.max(1, eMax) <= 0.5;
           const ambientCls = isPlayback ? "" : (isJug ? " vd-ambient-juggernaut" : (isHeavy ? " vd-ambient-breaker" : " vd-ambient-intruder"));
-          const statusCls = `${isNearVault ? " is-near-vault" : ""}${isVaultRow ? " is-vault-row" : ""}${isLowHp ? " is-low-hp" : ""}`;
+          const statusCls = `${isNearVault ? " is-near-vault" : ""}${isVaultRow ? " is-vault-row" : ""}${isLowHp ? " is-low-hp" : ""}${isQueuedStrike ? " vd-queued-strike-target" : ""}`;
           const idleDelay = `style="animation-delay:${((l * 0.27 + r * 0.19 + eIdx * 0.13) % 1.4).toFixed(2)}s;"`;
           const eFxCls = turnFx
             ? `${turnFx.hitEnemyIds.has(e.id) ? " vd-fx-hit vd-fx-hitstop" : ""}`
@@ -4398,6 +4766,7 @@ _OFFICE_JS = r"""
             : "";
           return `
             <div class="vd-unit-card ${eCardCls}${ambientCls}${statusCls}${eFxCls}" title="${esc(eName)} · HP ${esc(e.hp)}/${esc(eMax)} · DMG ${esc(e.dmg)}">
+              ${queuedStrikeTag}
               ${isJug ? `<span class="vd-boss-warn" aria-label="Musuh Berat Juggernaut">&#9888; JUG</span>` : ""}
               <div class="vd-sprite-wrap" ${isPlayback ? "" : idleDelay}><span class="vd-contact-shadow" aria-hidden="true"></span>${vdSpriteSvg(eKind)}${lockHtml}</div>
               <div class="vd-unit-foot">
@@ -4539,8 +4908,9 @@ _OFFICE_JS = r"""
             `<span class="vd-fx-float is-${esc(f.kind)}" style="top:${16 + fIdx * 18}%;" aria-hidden="true">${esc(f.text)}</span>`
           ).join("");
         }
+        const queuedCellCls = queuedStrikeCellKeys.has(`${l}:${r}`) ? " vd-cell-queued-strike" : "";
         cells.push(`
-          <div class="vd-cell ${rowCls} ${cellStateCls}" data-vd-cell-lane="${l}" data-vd-cell-row="${r}" ${hoverStrikeAttr} ${interAttrs} title="${esc(cellTitle)}">
+          <div class="vd-cell ${rowCls} ${cellStateCls}${queuedCellCls}" data-vd-cell-lane="${l}" data-vd-cell-row="${r}" ${hoverStrikeAttr} ${interAttrs} title="${esc(cellTitle)}">
             ${sightHtml}
             ${fxBeamHtml}
             ${fxSparkHtml}
@@ -4878,6 +5248,7 @@ _OFFICE_JS = r"""
             return `<li class="vd-log-item ${meta.cls}"><span class="vd-log-tag">${esc(meta.tag)}</span><span>${esc(line)}</span></li>`;
           }).join("");
 
+          const initialPreview = vdEstimateTurnPreview(cur, vdQueue, null);
           const submitLabel = vdQueue.length ? `Eksekusi Giliran (${usedAp} AP)` : "Eksekusi Giliran (Pass)";
 
           body = headerMeta + `<div class="vd-arena-shell">
@@ -4917,6 +5288,18 @@ _OFFICE_JS = r"""
               <canvas class="vd-pbr-bg-canvas" aria-hidden="true"></canvas>
               <div class="vd-board-dom" id="vd-board-dom">${boardInnerHtml}</div>
               <canvas class="vd-pbr-fx-canvas" aria-hidden="true"></canvas>
+              <div class="vd-cam-bar" id="vd-cam-bar" hidden>
+                <div class="vd-cam-group" role="group" aria-label="Preset kamera 3D">
+                  <button type="button" class="vd-cam-btn" data-vd-cam="top" aria-pressed="false">Top</button>
+                  <button type="button" class="vd-cam-btn" data-vd-cam="iso" aria-pressed="true">Iso</button>
+                  <button type="button" class="vd-cam-btn" data-vd-cam="pov" aria-pressed="false">POV</button>
+                </div>
+                <div class="vd-cam-group" role="group" aria-label="Zoom kamera 3D">
+                  <button type="button" class="vd-cam-btn" data-vd-zoom="out" aria-label="Perkecil tampilan">&minus;</button>
+                  <button type="button" class="vd-cam-btn" data-vd-zoom="in" aria-label="Perbesar tampilan">+</button>
+                  <button type="button" class="vd-cam-btn" data-vd-zoom="reset" aria-label="Reset zoom">Reset</button>
+                </div>
+              </div>
               <div class="vd-3d-viewport" hidden>
                 <canvas class="vd-3d-canvas" aria-hidden="true" hidden></canvas>
                 <div class="vd-3d-overlay" aria-hidden="true"></div>
@@ -4941,10 +5324,12 @@ _OFFICE_JS = r"""
                   <button type="button" class="vd-tool-btn" data-vd-add='{"type":"repair"}' ${repairDisabled ? "disabled" : ""} title="${esc(repairReason)}">Repair <span class="vd-cost-pill">2 AP</span></button>
                 </div>
                 <div class="vd-palette-exec">
+                  <button type="button" class="btn" id="btn-vd-undo" ${vdQueue.length && canFreezeAct ? "" : "disabled"}>Undo</button>
                   <button type="button" class="btn" id="btn-vd-clear" ${vdQueue.length ? "" : "disabled"}>Reset</button>
                   <button type="button" class="btn btn-primary" id="btn-vd-submit" ${canFreezeAct ? "" : "disabled"}>${esc(submitLabel)}</button>
                 </div>
               </div>
+              <div class="vd-preview-box" id="vd-turn-preview" aria-live="polite"${initialPreview.hasContent ? "" : " hidden"}>${vdRenderTurnPreviewHtml(initialPreview)}</div>
               <p class="vd-tool-hint">${esc(toolHint)}</p>
             </div>
 
@@ -5463,6 +5848,16 @@ _OFFICE_JS = r"""
         }
       };
 
+      const previewEl = document.getElementById("vd-turn-preview");
+      const updateTurnPreview = (hoverAction = null) => {
+        if (!previewEl) return;
+        const est = vdEstimateTurnPreview(curExam, vdQueue, vdPlaybackActive ? null : hoverAction);
+        previewEl.hidden = !est.hasContent;
+        previewEl.innerHTML = est.hasContent ? vdRenderTurnPreviewHtml(est) : "";
+      };
+
+      const basePreview = vdEstimateTurnPreview(curExam, vdQueue, null);
+
       if (boardWrapEl) {
         const placeholder = boardWrapEl.querySelector(".vd-3d-canvas");
         if (vd3dCanvas) placeholder.parentElement.replaceWith(vd3dCanvas.parentElement);
@@ -5472,16 +5867,37 @@ _OFFICE_JS = r"""
           exam: curExam,
           meta: {
             queue: vdQueue.slice(), interactive: Boolean(s.freeze_open), enemyMaxHp: vdEnemyMaxHp,
+            strikeTargets: basePreview.queuedStrikeCells,
             activeTool: vdIsDeployUnit(vdActiveTool) && maxAp - getUsedAp() >= VD_DEFENDER_SPECS[vdActiveTool].cost
               ? vdActiveTool : null,
           },
           activateCell: handleCellActivate,
+          onHoverAction: updateTurnPreview,
         };
         boardWrapEl.addEventListener("click", (event) => {
-          const button = event.target.closest("[data-vd-view]");
-          if (!button) return;
-          vdSaveView(button.dataset.vdView === "3d");
-          vdSyncView();
+          const viewBtn = event.target.closest("[data-vd-view]");
+          if (viewBtn) {
+            vdSaveView(viewBtn.dataset.vdView === "3d");
+            vdSyncView();
+            return;
+          }
+          const camBtn = event.target.closest("[data-vd-cam]");
+          if (camBtn) {
+            if (vd3dCtrl?.setPreset) {
+              vd3dCtrl.setPreset(camBtn.dataset.vdCam);
+              vdPlaySfx("ui");
+            }
+            return;
+          }
+          const zoomBtn = event.target.closest("[data-vd-zoom]");
+          if (zoomBtn && vd3dCtrl) {
+            const zStep = (window.VaultDefense3D && window.VaultDefense3D.ZOOM_STEP) || 0.16;
+            const act = zoomBtn.dataset.vdZoom;
+            if (act === "in") vd3dCtrl.zoomBy?.(zStep);
+            else if (act === "out") vd3dCtrl.zoomBy?.(-zStep);
+            else if (act === "reset") vd3dCtrl.resetZoom?.();
+            vdPlaySfx("ui");
+          }
         });
         vdSyncView();
         if (vdCanvasCtrl && postCanvasEvents.length) vdCanvasCtrl.emitTurnEvents(postCanvasEvents);
@@ -5499,10 +5915,24 @@ _OFFICE_JS = r"""
       });
 
       rootEl.querySelectorAll('.vd-cell[data-vd-cell-act="deploy"]').forEach((cell) => {
-        cell.addEventListener("mouseenter", () => applyGhostPreview(cell));
-        cell.addEventListener("focus", () => applyGhostPreview(cell));
-        cell.addEventListener("mouseleave", clearGhostPreview);
-        cell.addEventListener("blur", clearGhostPreview);
+        const lane = parseInt(cell.dataset.vdCellLane, 10);
+        const row = parseInt(cell.dataset.vdCellRow, 10);
+        cell.addEventListener("mouseenter", () => {
+          applyGhostPreview(cell);
+          updateTurnPreview(vdHoverActionFromCell(cell, lane, row));
+        });
+        cell.addEventListener("focus", () => {
+          applyGhostPreview(cell);
+          updateTurnPreview(vdHoverActionFromCell(cell, lane, row));
+        });
+        cell.addEventListener("mouseleave", () => {
+          clearGhostPreview();
+          updateTurnPreview(null);
+        });
+        cell.addEventListener("blur", () => {
+          clearGhostPreview();
+          updateTurnPreview(null);
+        });
       });
 
       rootEl.querySelectorAll("[data-vd-lane-strike]").forEach((btn) => {
@@ -5515,10 +5945,22 @@ _OFFICE_JS = r"""
       rootEl.querySelectorAll("[data-vd-strike-lane]").forEach((el) => {
         const lane = parseInt(el.dataset.vdStrikeLane, 10);
         if (Number.isNaN(lane)) return;
-        el.addEventListener("mouseenter", () => applyStrikePreview(lane));
-        el.addEventListener("focus", () => applyStrikePreview(lane));
-        el.addEventListener("mouseleave", clearStrikePreview);
-        el.addEventListener("blur", clearStrikePreview);
+        el.addEventListener("mouseenter", () => {
+          applyStrikePreview(lane);
+          updateTurnPreview(s.freeze_open && getUsedAp() + 1 <= maxAp ? { type: "strike", lane } : null);
+        });
+        el.addEventListener("focus", () => {
+          applyStrikePreview(lane);
+          updateTurnPreview(s.freeze_open && getUsedAp() + 1 <= maxAp ? { type: "strike", lane } : null);
+        });
+        el.addEventListener("mouseleave", () => {
+          clearStrikePreview();
+          updateTurnPreview(null);
+        });
+        el.addEventListener("blur", () => {
+          clearStrikePreview();
+          updateTurnPreview(null);
+        });
       });
 
       rootEl.querySelectorAll("[data-vd-add]").forEach((btn) => {
@@ -5563,6 +6005,16 @@ _OFFICE_JS = r"""
           });
           vdPlaySfx("ui");
           render(s);
+        });
+      }
+      const undoBtn = document.getElementById("btn-vd-undo");
+      if (undoBtn) {
+        undoBtn.addEventListener("click", () => {
+          if (vdPlaybackActive || !s.freeze_open) return;
+          if (vdUndoLastAction(vdQueue)) {
+            vdPlaySfx("ui");
+            render(s);
+          }
         });
       }
       const clearBtn = document.getElementById("btn-vd-clear");
@@ -5626,7 +6078,7 @@ _OFFICE_JS = r"""
               return;
             }
 
-            rootEl.querySelectorAll("[data-vd-tool], [data-vd-add], #btn-vd-clear, #btn-vd-deploy").forEach((el) => {
+            rootEl.querySelectorAll("[data-vd-tool], [data-vd-add], #btn-vd-undo, #btn-vd-clear, #btn-vd-deploy").forEach((el) => {
               el.disabled = true;
             });
 

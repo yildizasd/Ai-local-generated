@@ -8,9 +8,59 @@
   const CONTEXT_OPTIONS = { alpha: false, antialias: true, powerPreference: "low-power" };
   const POINT_LIGHTS = 4;
   const TAU = Math.PI * 2;
+  const CAM_STORAGE_KEY = "celeste_office_vd_cam";
+  const DEFAULT_PRESET = "iso";
+  const MIN_ZOOM = 0.78;
+  const MAX_ZOOM = 1.65;
+  const DEFAULT_ZOOM = 1.0;
+  const ZOOM_STEP = 0.16;
+  const CAM_ANIM_MS = 260;
+  const CAMERA_PRESETS = Object.freeze({
+    top: Object.freeze({
+      label: "Top",
+      target: Object.freeze([0, 0.04, 0.02]),
+      back: Object.freeze([0, 3.85, 0.62]),
+      fov: Math.PI / 5.5,
+      boxX: Object.freeze([-2.42, 2.42]),
+      boxY: Object.freeze([-0.15, 0.68]),
+      boxZ: Object.freeze([-3.12, 3.16]),
+      margin: 1.02,
+      minDistance: 3.0,
+      povMode: false,
+    }),
+    iso: Object.freeze({
+      label: "Iso",
+      target: Object.freeze([0, 0.08, 0.05]),
+      back: Object.freeze([0.035, 1.50, 1.0]),
+      fov: Math.PI / 5.1,
+      boxX: Object.freeze([-2.40, 2.40]),
+      boxY: Object.freeze([-0.20, 0.72]),
+      boxZ: Object.freeze([-3.10, 3.16]),
+      margin: 1.015,
+      minDistance: 2.8,
+      povMode: false,
+    }),
+    pov: Object.freeze({
+      label: "POV",
+      target: Object.freeze([0, 0.20, -0.35]),
+      back: Object.freeze([0, 0.56, 1.0]),
+      fov: Math.PI / 3.4,
+      boxX: Object.freeze([-2.22, 2.22]),
+      boxY: Object.freeze([0.0, 0.62]),
+      boxZ: Object.freeze([-2.85, 2.52]),
+      margin: 1.04,
+      minDistance: 4.15,
+      povMode: true,
+    }),
+  });
   const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
   const mix = (a, b, t) => a + (b - a) * t;
   const adaptiveDpr = (dpr, compact) => Math.min(dpr || 1, compact ? 1.5 : 2);
+  const normalizePreset = (name) => (Object.prototype.hasOwnProperty.call(CAMERA_PRESETS, name) ? name : DEFAULT_PRESET);
+  const clampZoom = (value) => {
+    const num = Number(value);
+    return Number.isFinite(num) ? clamp(num, MIN_ZOOM, MAX_ZOOM) : DEFAULT_ZOOM;
+  };
 
   const vec3 = {
     add: (a, b) => a.map((value, i) => value + b[i]),
@@ -83,10 +133,10 @@
   function projectToScreen(viewProjection, width, height, x, y, z) {
     if (!viewProjection || !width || !height) return null;
     const w = viewProjection[3] * x + viewProjection[7] * y + viewProjection[11] * z + viewProjection[15];
-    if (!(w > 0)) return null;
+    if (!(w > 1e-4)) return null;
     const [nx, ny, depth] = transformPoint(viewProjection, [x, y, z]);
     if (![nx, ny, depth].every(Number.isFinite)) return null;
-    return { x: (nx + 1) * width / 2, y: (1 - ny) * height / 2, depth,
+    return { x: (nx + 1) * width / 2, y: (1 - ny) * height / 2, depth, w,
       visible: Math.abs(nx) <= 1 && Math.abs(ny) <= 1 && Math.abs(depth) <= 1 };
   }
 
@@ -108,30 +158,59 @@
     return lane >= 0 && lane < LANES && row >= 0 && row < ROWS ? { lane, row } : null;
   }
 
-  function cameraFor(aspect) {
-    const target = [0, 0.10, 0];
-    const back = vec3.normalize([0.30, 1.67, 1]);
+  function cameraFor(aspect, preset = DEFAULT_PRESET, zoom = DEFAULT_ZOOM) {
+    const key = normalizePreset(preset);
+    const z = clampZoom(zoom);
+    const cfg = CAMERA_PRESETS[key];
+    const target = [...cfg.target];
+    const back = vec3.normalize([...cfg.back]);
     const up = [0, 1, 0];
     const right = vec3.normalize(vec3.cross(up, back));
     const vertical = vec3.cross(back, right);
-    const fov = Math.PI / 5;
-    const tanY = Math.tan(fov / 2);
-    const tanX = tanY * aspect;
-    let distance = 0;
-    // Fit the entire bezel and both gates, including their height, into the frustum.
-    for (const x of [-2.55, 2.55]) {
-      for (const y of [-0.32, 0.84]) {
-        for (const z of [-3.38, 3.38]) {
-          const corner = vec3.sub([x, y, z], target);
+    const safeAspect = Math.max(0.25, Number(aspect) || 1);
+    const tanY = Math.tan(cfg.fov / 2);
+    const tanX = tanY * safeAspect;
+    let baseDistance = 0;
+    // Fit the arena bounding box for this preset into the frustum.
+    for (const x of cfg.boxX) {
+      for (const y of cfg.boxY) {
+        for (const zc of cfg.boxZ) {
+          const corner = vec3.sub([x, y, zc], target);
           const depth = vec3.dot(corner, back);
           const extent = Math.max(Math.abs(vec3.dot(corner, right)) / tanX, Math.abs(vec3.dot(corner, vertical)) / tanY);
-          distance = Math.max(distance, depth + extent * 1.07);
+          baseDistance = Math.max(baseDistance, depth + extent * cfg.margin);
         }
       }
     }
+    let distance;
+    let fov;
+    if (cfg.povMode) {
+      const scale = 0.60 + 0.40 * z;
+      distance = Math.max(cfg.minDistance, baseDistance / scale);
+      fov = clamp(cfg.fov / scale, Math.PI / 5.8, Math.PI / 2.6);
+    } else {
+      distance = Math.max(cfg.minDistance, baseDistance / z);
+      fov = cfg.fov;
+    }
     const eye = vec3.add(target, vec3.scale(back, distance));
-    const projection = mat4.perspective(fov, aspect, 0.1, distance + 16);
-    return { eye, viewProjection: mat4.multiply(projection, mat4.lookAt(eye, target, up)) };
+    const near = 0.22;
+    const far = Math.max(distance + 52, 72);
+    const projection = mat4.perspective(fov, safeAspect, near, far);
+    return { eye, target, fov, near, far, distance, preset: key, zoom: z,
+      viewProjection: mat4.multiply(projection, mat4.lookAt(eye, target, up)) };
+  }
+
+  function buildCameraFromPose(aspect, pose, preset, zoom) {
+    const safeAspect = Math.max(0.25, Number(aspect) || 1);
+    const eye = [...pose.eye];
+    const target = [...pose.target];
+    const fov = pose.fov;
+    const distance = Math.hypot(eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]);
+    const near = 0.22;
+    const far = Math.max(distance + 52, 72);
+    const projection = mat4.perspective(fov, safeAspect, near, far);
+    return { eye, target, fov, near, far, distance, preset: normalizePreset(preset), zoom: clampZoom(zoom),
+      viewProjection: mat4.multiply(projection, mat4.lookAt(eye, target, [0, 1, 0])) };
   }
 
   const material = (color, metal, rough, glow = 0, theme = 0) => ({ color, style: [metal, rough, glow, theme] });
@@ -455,8 +534,26 @@
       effectSurface(color, alpha, -3), points);
   }
 
+  function buildAtmosphere() {
+    const floor = new Mesh();
+    floor.face(
+      [[-32, -0.38, -38], [-32, -0.38, 26], [32, -0.38, 26], [32, -0.38, -38]],
+      effectSurface([1, 1, 1], 1, -5),
+      [[0, 0], [0, 1], [1, 1], [1, 0]]
+    );
+    const sky = new Mesh();
+    const skySurf = effectSurface([1, 1, 1], 1, -6);
+    const skyY0 = -0.42;
+    const skyY1 = 24;
+    sky.face([[-32, skyY0, -36], [32, skyY0, -36], [32, skyY1, -36], [-32, skyY1, -36]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    sky.face([[32, skyY0, -36], [32, skyY0, 26], [32, skyY1, 26], [32, skyY1, -36]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    sky.face([[-32, skyY0, 26], [-32, skyY0, -36], [-32, skyY1, -36], [-32, skyY1, 26]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    sky.face([[32, skyY0, 26], [-32, skyY0, 26], [-32, skyY1, 26], [32, skyY1, 26]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    return { floor, sky };
+  }
+
   function addAmbientGlow(mesh, camera, poses, hp, ambient) {
-    const facing = vec3.normalize(vec3.sub(camera.eye, [0, 0.10, 0]));
+    const facing = vec3.normalize(vec3.sub(camera.eye, camera.target || [0, 0.10, 0]));
     const right = vec3.normalize(vec3.cross([0, 1, 0], facing));
     const up = vec3.cross(facing, right);
     const glow = (center, width, height, color, alpha) => {
@@ -505,6 +602,45 @@
       if (!validCell(lane, 0)) return;
       const [x] = cellCenter(lane, 0);
       mesh.box(x, -2.67, 0.114, 0.30, 0.053, 0.034, AMBER);
+    });
+    const strikeTargets = [];
+    if (Array.isArray(meta.strikeTargets) && meta.strikeTargets.length) {
+      meta.strikeTargets.forEach((t) => {
+        const lane = Number(t?.lane);
+        const row = Number(t?.row);
+        if (validCell(lane, row)) strikeTargets.push({ lane, row });
+      });
+    } else {
+      const seenStrikeCells = new Set();
+      (meta.queue || []).filter((action) => action.type === "strike").forEach(({ lane }) => {
+        if (!validCell(lane, 0)) return;
+        const enemiesInLane = units.filter((u) => u.spec.enemy && u.lane === lane);
+        if (!enemiesInLane.length) return;
+        const nearest = enemiesInLane.reduce((best, cur) => (cur.row < best.row ? cur : best));
+        const key = `${nearest.lane}:${nearest.row}`;
+        if (!seenStrikeCells.has(key)) {
+          seenStrikeCells.add(key);
+          strikeTargets.push({ lane: nearest.lane, row: nearest.row });
+        }
+      });
+    }
+    const reticleCells = new Set();
+    strikeTargets.forEach(({ lane, row }) => {
+      const key = `${lane}:${row}`;
+      if (reticleCells.has(key)) return;
+      reticleCells.add(key);
+      const [tx, tz] = cellCenter(lane, row);
+      const arm = 0.25;
+      const thick = 0.044;
+      const h = 0.018;
+      const rx = 0.545;
+      const rz = 0.505;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          mesh.box(tx + sx * (rx - arm / 2), tz + sz * rz, 0.018, arm, thick, h, RED, 0.008);
+          mesh.box(tx + sx * rx, tz + sz * (rz - arm / 2), 0.018, thick, arm, h, AMBER, 0.008);
+        }
+      }
     });
     if (hovered && meta.interactive !== false) {
       const [x, z] = cellCenter(hovered.lane, hovered.row);
@@ -714,9 +850,13 @@
       overlay.appendChild(node);
       return node;
     }
-    function place(node, point, width, height, lift = 0, occupied) {
-      node.hidden = !point?.visible;
-      if (!point?.visible) return;
+    function place(node, point, width, height, lift = 0, occupied, isBadge = false) {
+      const hidden = !point?.visible || !(point.w > 0.65);
+      node.hidden = hidden;
+      if (hidden) return;
+      if (isBadge) {
+        node.style.opacity = point.w < 1.9 ? clamp((point.w - 0.65) / 1.25, 0.28, 1).toFixed(2) : "";
+      }
       const w = node.offsetWidth;
       const h = node.offsetHeight;
       const bounds = (x, y) => ({ x: clamp(x, 0, Math.max(0, width - w)), y: clamp(y, 0, Math.max(0, height - h)), w, h });
@@ -838,7 +978,7 @@
       }
       for (const [key, { root }] of badges) {
         const { x, y, z, unit } = poses.get(key);
-        place(root, project(x, y + (unit.spec.height + 0.07) * unit.scale, z), width, height, 0, occupied);
+        place(root, project(x, y + (unit.spec.height + 0.07) * unit.scale, z), width, height, 0, occupied, true);
       }
     }
     function clearFx() {
@@ -906,6 +1046,7 @@
     VARYING vec2 vUv;
     VARYING vec3 vColor;
     VARYING vec4 vStyle;
+    VARYING vec4 vClip;
 
     vec3 rotateY(vec3 point) {
       return vec3(uRotation.x * point.x + uRotation.y * point.z, point.y,
@@ -920,6 +1061,7 @@
       vColor = aColor;
       vStyle = aStyle;
       gl_Position = uViewProjection * vec4(vPosition, 1.0);
+      vClip = gl_Position;
     }
   `;
   const FRAGMENT_SHADER = `
@@ -939,6 +1081,7 @@
     VARYING vec2 vUv;
     VARYING vec3 vColor;
     VARYING vec4 vStyle;
+    VARYING vec4 vClip;
 
     const float PI = 3.14159265;
 
@@ -1001,14 +1144,58 @@
 
     void main() {
       if (vStyle.w < -0.5) {
+        float theme = uAppearance.x;
+        if (vStyle.w < -4.5) {
+          vec2 ndc = vClip.xy / max(abs(vClip.w), 0.0001);
+          float vig = smoothstep(0.42, 1.48, length(ndc));
+          vec3 darkZenith = vec3(0.042, 0.060, 0.105);
+          vec3 darkHorizon = vec3(0.088, 0.125, 0.195);
+          vec3 lightZenith = vec3(0.73, 0.77, 0.82);
+          vec3 lightHorizon = vec3(0.87, 0.85, 0.80);
+          vec3 zenith = mix(darkZenith, lightZenith, theme);
+          vec3 horizon = mix(darkHorizon, lightHorizon, theme);
+          if (vStyle.w < -5.5) {
+            float h = clamp((vPosition.y + 0.42) / 14.0, 0.0, 1.0);
+            vec3 skyCol = mix(horizon, zenith, smoothstep(0.0, 0.65, h));
+            float bloom = exp(-h * 3.5);
+            vec3 glowTint = mix(uGold * 0.16 + vec3(0.04, 0.08, 0.14), vec3(0.92, 0.87, 0.76) * 0.12, theme);
+            skyCol += glowTint * bloom;
+            skyCol *= mix(1.0, mix(0.68, 0.90, theme), vig);
+            OUTPUT = vec4(skyCol, 1.0);
+            return;
+          }
+          vec2 xz = vPosition.xz;
+          float dist = length(xz);
+          float fog = 1.0 - exp(-max(0.0, dist - 4.0) * 0.075);
+          vec3 floorBase = mix(vec3(0.052, 0.075, 0.122), vec3(0.76, 0.77, 0.76), theme);
+          vec3 col = mix(floorBase, horizon, fog);
+          vec2 cell = abs(fract(xz / vec2(1.46, 1.33) + 0.5) - 0.5) * vec2(1.46, 1.33);
+          float dLine = min(cell.x, cell.y);
+          float lw = 0.015 + dist * 0.0022;
+          float gridLine = 1.0 - smoothstep(lw * 0.35, lw, dLine);
+          float arenaMask = smoothstep(2.35, 3.35, max(abs(xz.x), abs(xz.y) * 0.76));
+          vec3 gridTint = mix(mix(vec3(0.20, 0.36, 0.54), uGold * 0.72, 0.30),
+            mix(vec3(0.55, 0.56, 0.58), vec3(0.72, 0.64, 0.50), 0.35), theme);
+          col = mix(col, gridTint, gridLine * (1.0 - fog) * mix(0.32, 0.24, theme) * (0.25 + 0.75 * arenaMask));
+          float rim = exp(-max(0.0, max(abs(xz.x) - 2.48, abs(xz.y) - 3.34)) * 0.72);
+          float spawnBias = smoothstep(0.0, -3.5, xz.y);
+          float vaultBias = smoothstep(0.0, 3.5, xz.y);
+          vec3 rimCol = mix(vec3(0.11, 0.22, 0.35), vec3(0.84, 0.80, 0.72), theme);
+          rimCol += mix(vec3(0.26, 0.05, 0.04) * spawnBias + vec3(0.05, 0.22, 0.14) * vaultBias,
+            vec3(0.10, 0.04, 0.03) * spawnBias + vec3(0.03, 0.09, 0.06) * vaultBias, theme);
+          col += rimCol * rim * mix(0.24, 0.11, theme);
+          col *= mix(1.0, mix(0.68, 0.90, theme), vig);
+          OUTPUT = vec4(col, 1.0);
+          return;
+        }
         float alpha = vStyle.z;
         if (vStyle.w < -3.5) {
-          OUTPUT = vec4(displayColor(vColor * mix(1.12, 0.92, uAppearance.x)), alpha);
+          OUTPUT = vec4(displayColor(vColor * mix(1.12, 0.92, theme)), alpha);
           return;
         }
         if (vStyle.w < -2.5) {
           float falloff = 1.0 - smoothstep(0.0, 1.0, dot(vUv, vUv));
-          float intensity = alpha * falloff * falloff * mix(1.0, 0.48, uAppearance.x);
+          float intensity = alpha * falloff * falloff * mix(1.0, 0.48, theme);
           OUTPUT = vec4(displayColor(vColor * vColor * 1.6) * intensity, 1.0);
           return;
         }
@@ -1135,6 +1322,19 @@
     let camera = null;
     let inverse = null;
     let aspect = 0;
+    let camPreset = DEFAULT_PRESET;
+    try {
+      const savedPreset = options.initialPreset ?? view.localStorage?.getItem?.(CAM_STORAGE_KEY);
+      camPreset = normalizePreset(savedPreset);
+    } catch (_) {
+      camPreset = normalizePreset(options.initialPreset);
+    }
+    let camZoom = clampZoom(options.initialZoom ?? DEFAULT_ZOOM);
+    let camCurrentPose = null;
+    let camFromPose = null;
+    let camGoalPose = null;
+    let camAnimStart = 0;
+    let camAnimating = false;
     let hovered = null;
     let exam = {};
     let meta = {};
@@ -1239,11 +1439,16 @@
       program = createProgram(gl, context.isWebGL2);
       gl.useProgram(program);
       const board = makeBatch();
+      const atmoFloor = makeBatch();
+      const atmoSky = makeBatch();
       const markers = makeBatch();
       const shadows = makeBatch();
       const glows = makeBatch();
       const combat = makeBatch();
       upload(board, buildBoard(), gl.STATIC_DRAW);
+      const atmosphere = buildAtmosphere();
+      upload(atmoFloor, atmosphere.floor, gl.STATIC_DRAW);
+      upload(atmoSky, atmosphere.sky, gl.STATIC_DRAW);
       const models = Object.fromEntries(Object.keys(UNIT_SPECS).map((kind) => [kind, Object.fromEntries(
         Object.entries(buildUnit(kind)).filter(([, mesh]) => mesh.indices.length).map(([part, mesh]) => {
           const batch = makeBatch();
@@ -1339,6 +1544,64 @@
         }
       }
 
+      const getCameraState = () => ({
+        preset: camPreset,
+        zoom: camZoom,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM,
+        defaultZoom: DEFAULT_ZOOM,
+      });
+
+      const notifyCamera = () => {
+        options.onCameraChange?.(getCameraState());
+      };
+
+      const clonePose = (cam) => ({
+        eye: [...cam.eye],
+        target: [...cam.target],
+        fov: cam.fov,
+      });
+
+      const applyGoalCamera = (immediate = false) => {
+        if (!aspect) return;
+        const targetCam = cameraFor(aspect, camPreset, camZoom);
+        const goalPose = clonePose(targetCam);
+        if (immediate || !camCurrentPose || reducedMotion?.matches || doc.hidden) {
+          camCurrentPose = goalPose;
+          camFromPose = null;
+          camGoalPose = goalPose;
+          camAnimating = false;
+          camera = targetCam;
+          inverse = mat4.invert(camera.viewProjection);
+        } else {
+          camFromPose = clonePose(camCurrentPose);
+          camGoalPose = goalPose;
+          camAnimStart = now();
+          camAnimating = true;
+        }
+        requestDraw();
+      };
+
+      const setPreset = (preset, immediate = false) => {
+        const next = normalizePreset(preset);
+        camPreset = next;
+        try { view.localStorage?.setItem?.(CAM_STORAGE_KEY, camPreset); } catch (_) {}
+        applyGoalCamera(Boolean(immediate));
+        notifyCamera();
+      };
+
+      const setZoom = (value, immediate = false) => {
+        const next = clampZoom(value);
+        const changed = Math.abs(next - camZoom) > 1e-4;
+        camZoom = next;
+        if (changed || immediate) applyGoalCamera(Boolean(immediate));
+        notifyCamera();
+        return changed;
+      };
+
+      const zoomBy = (delta) => setZoom(camZoom + Number(delta || 0));
+      const resetZoom = () => setZoom(DEFAULT_ZOOM);
+
       function renderFrame(time) {
         frame = null;
         if (doc.hidden || !camera || !cssWidth || !cssHeight) return;
@@ -1347,6 +1610,22 @@
           return;
         }
         try {
+          if (camAnimating && camFromPose && camGoalPose) {
+            const t = reducedMotion?.matches ? 1 : clamp((time - camAnimStart) / CAM_ANIM_MS);
+            const eased = 1 - (1 - t) ** 3;
+            camCurrentPose = {
+              eye: [0, 1, 2].map((i) => mix(camFromPose.eye[i], camGoalPose.eye[i], eased)),
+              target: [0, 1, 2].map((i) => mix(camFromPose.target[i], camGoalPose.target[i], eased)),
+              fov: mix(camFromPose.fov, camGoalPose.fov, eased),
+            };
+            camera = buildCameraFromPose(aspect, camCurrentPose, camPreset, camZoom);
+            inverse = mat4.invert(camera.viewProjection);
+            if (t >= 1) {
+              camCurrentPose = clonePose(camGoalPose);
+              camFromPose = null;
+              camAnimating = false;
+            }
+          }
           if (dirtyMarkers) {
             upload(markers, buildMarkers(exam, meta, hovered, units), gl.DYNAMIC_DRAW);
             dirtyMarkers = false;
@@ -1369,7 +1648,7 @@
           upload(combat, fxMesh, gl.DYNAMIC_DRAW);
           upload(glows, glowMesh, gl.DYNAMIC_DRAW);
           const light = Boolean(theme.isLight);
-          const clear = light ? [0.74, 0.78, 0.83] : [0.065, 0.085, 0.13];
+          const clear = light ? [0.73, 0.77, 0.82] : [0.042, 0.060, 0.105];
           gl.clearColor(...clear, 1);
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
           gl.uniformMatrix4fv(uniforms.uViewProjection, false, camera.viewProjection);
@@ -1388,6 +1667,14 @@
           gl.uniform4fv(uniforms["uLightColor[0]"], lightColors);
           setModel();
           setAppearance();
+          gl.disable(gl.DEPTH_TEST);
+          gl.depthMask(false);
+          gl.disable(gl.CULL_FACE);
+          draw(atmoSky);
+          gl.enable(gl.DEPTH_TEST);
+          gl.depthMask(true);
+          gl.enable(gl.CULL_FACE);
+          draw(atmoFloor);
           draw(board);
           draw(markers);
           gl.enable(gl.BLEND);
@@ -1413,7 +1700,7 @@
           gl.depthMask(true);
           gl.disable(gl.BLEND);
           overlay.draw(poses, time, cssWidth, cssHeight);
-          if (effects.length || ambient < 1 || [...poses.values()].some((pose) => pose.moved < 1)) requestDraw();
+          if (camAnimating || effects.length || ambient < 1 || [...poses.values()].some((pose) => pose.moved < 1)) requestDraw();
         } catch (_) {
           fail("render_failed");
         }
@@ -1441,7 +1728,11 @@
         if (canvas.height !== height) canvas.height = height;
         if (aspect !== width / height) {
           aspect = width / height;
-          camera = cameraFor(aspect);
+          camera = cameraFor(aspect, camPreset, camZoom);
+          camCurrentPose = clonePose(camera);
+          camGoalPose = clonePose(camera);
+          camFromPose = null;
+          camAnimating = false;
           inverse = mat4.invert(camera.viewProjection);
         }
         gl.viewport(0, 0, width, height);
@@ -1504,6 +1795,13 @@
       const settleMotion = () => {
         ambientStart = -Infinity;
         for (const unit of units) unit.previous = null;
+        if (camAnimating && camGoalPose && aspect) {
+          camCurrentPose = clonePose(camGoalPose);
+          camFromPose = null;
+          camAnimating = false;
+          camera = buildCameraFromPose(aspect, camCurrentPose, camPreset, camZoom);
+          inverse = mat4.invert(camera.viewProjection);
+        }
         clearFx();
       };
 
@@ -1514,6 +1812,44 @@
         overlay.addFloats(effects, phase, units);
         requestDraw();
       };
+
+      let pinchDist = 0;
+      const touchDist = (touches) => Math.hypot(
+        touches[0].clientX - touches[1].clientX,
+        touches[0].clientY - touches[1].clientY
+      );
+      const onWheel = (event) => {
+        if (isCompact() || !Number.isFinite(event.deltaY) || event.deltaY === 0) return;
+        const nextZoom = clampZoom(camZoom + (event.deltaY < 0 ? 0.10 : -0.10));
+        if (Math.abs(nextZoom - camZoom) > 1e-4) {
+          event.preventDefault();
+          setZoom(nextZoom);
+        }
+      };
+      const onTouchStart = (event) => {
+        if (event.touches?.length === 2) pinchDist = touchDist(event.touches);
+      };
+      const onTouchMove = (event) => {
+        if (event.touches?.length !== 2 || !(pinchDist > 0)) return;
+        const dist = touchDist(event.touches);
+        const ratio = dist / pinchDist;
+        if (Math.abs(ratio - 1) > 0.025) {
+          event.preventDefault();
+          pinchDist = dist;
+          setZoom(camZoom * ratio);
+        }
+      };
+      const onTouchEnd = () => {
+        pinchDist = 0;
+      };
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+      cleanup.push(() => canvas.removeEventListener("wheel", onWheel));
+      canvas.addEventListener("touchstart", onTouchStart, { passive: true });
+      cleanup.push(() => canvas.removeEventListener("touchstart", onTouchStart));
+      canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+      cleanup.push(() => canvas.removeEventListener("touchmove", onTouchMove));
+      listen(canvas, "touchend", onTouchEnd);
+      listen(canvas, "touchcancel", onTouchEnd);
 
       listen(canvas, "pointermove", (event) => {
         if (event.pointerType !== "touch") hover(cellAt(event));
@@ -1551,13 +1887,22 @@
       }
       readTheme();
       resize();
-      return { updateState, setTheme, resize, destroy, projectToScreen: project, playFx, clearFx,
-        triggerFx: (event, phase) => playFx([event], phase) };
+      notifyCamera();
+      return {
+        updateState, setTheme, resize, destroy, projectToScreen: project, playFx, clearFx,
+        triggerFx: (event, phase) => playFx([event], phase),
+        setPreset, setZoom, zoomBy, resetZoom, getCameraState,
+      };
     } catch (_) {
       fail("initialization_failed");
       return null;
     }
   }
 
-  if (typeof window !== "undefined") window.VaultDefense3D = { isSupported, mount };
+  if (typeof window !== "undefined") {
+    window.VaultDefense3D = {
+      isSupported, mount, CAMERA_PRESETS, MIN_ZOOM, MAX_ZOOM, DEFAULT_ZOOM, ZOOM_STEP,
+      cameraFor, pickCell, projectToScreen, cellCenter,
+    };
+  }
 })();
