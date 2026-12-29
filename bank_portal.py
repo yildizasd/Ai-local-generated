@@ -9,7 +9,7 @@ import inspect
 import logging
 import math
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
 
 import gradio as gr
@@ -376,10 +376,401 @@ def _render_tier_banner_html(tier_info: dict | None) -> str:
     """
 
 
+_TREND_CUSTOMER_MAX_MUTATIONS = 500
+_TREND_TREASURY_MAX_MUTATIONS = 1000
+_TREND_MAX_CHART_POINTS = 60
+
+
+def _parse_strict_trend_int(raw) -> int | None:
+    """Terima hanya int eksak (tolak bool, float, str, None, objek lain)."""
+    if type(raw) is int:
+        return raw
+    return None
+
+
+def _parse_trend_timestamp(raw) -> tuple[datetime | None, str | None]:
+    """Parse timestamp ISO (kompatibel Python 3.10 untuk akhiran 'Z') tanpa geser zona."""
+    if not isinstance(raw, str):
+        return None, None
+    text = raw.strip()
+    if not text:
+        return None, None
+    if text[-1] in ("Z", "z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except (ValueError, TypeError):
+        return None, None
+    return dt, dt.date().isoformat()
+
+
+def _format_recorded_date_id(date_key: str | None) -> str:
+    if not date_key:
+        return "Tanpa tanggal"
+    parts = str(date_key).split("-")
+    if len(parts) == 3 and all(p.isdigit() for p in parts):
+        return f"{parts[2]}/{parts[1]}/{parts[0]}"
+    return str(date_key)
+
+
+def _downsample_trend_points(points: list[dict], max_points: int = _TREND_MAX_CHART_POINTS) -> tuple[list[dict], bool]:
+    """Ringkas titik grafik agar tetap ringan sambil menjaga awal, akhir, min, dan maks."""
+    n = len(points)
+    cap = max(2, int(max_points))
+    if n <= cap:
+        return list(points), False
+
+    min_idx = min(range(n), key=lambda i: points[i]["balance_rp"])
+    max_idx = max(range(n), key=lambda i: points[i]["balance_rp"])
+    selected = {0, n - 1, min_idx, max_idx}
+    if len(selected) < cap:
+        step = (n - 1) / float(cap - 1)
+        for slot in range(cap):
+            if len(selected) >= cap:
+                break
+            idx = max(0, min(n - 1, int(round(slot * step))))
+            selected.add(idx)
+    if len(selected) < cap:
+        for idx in range(n):
+            if len(selected) >= cap:
+                break
+            selected.add(idx)
+    indices = sorted(selected)
+    if len(indices) > cap:
+        mandatory = sorted({0, n - 1})
+        extras = [i for i in (min_idx, max_idx) if i not in mandatory]
+        indices = sorted((mandatory + extras)[:cap])
+    return [points[i] for i in indices], True
+
+
+def build_balance_trend_series(
+    mutations,
+    *,
+    max_mutations: int = _TREND_CUSTOMER_MAX_MUTATIONS,
+    max_points: int = _TREND_MAX_CHART_POINTS,
+) -> dict:
+    """Bangun seri tren saldo kronologis murni di memori (tanpa lock/I/O)."""
+    retention_limit = max(1, int(max_mutations))
+    point_cap = max(2, int(max_points))
+    if not isinstance(mutations, list):
+        mutations = []
+
+    truncated_by_retention = len(mutations) > retention_limit
+    window = mutations[:retention_limit]
+
+    valid_records = []
+    skipped_count = 0
+    for orig_idx, item in enumerate(window):
+        if not isinstance(item, dict):
+            skipped_count += 1
+            continue
+        bal = _parse_strict_trend_int(item.get("balance_after_rp"))
+        if bal is None:
+            skipped_count += 1
+            continue
+        dt, date_key = _parse_trend_timestamp(item.get("time"))
+        valid_records.append((orig_idx, dt, date_key, bal))
+
+    if not valid_records:
+        return {
+            "valid_count": 0,
+            "skipped_count": skipped_count,
+            "retention_limit": retention_limit,
+            "truncated_by_retention": truncated_by_retention,
+            "points": [],
+            "ordered_balances": [],
+            "start_balance_rp": None,
+            "end_balance_rp": None,
+            "min_balance_rp": None,
+            "max_balance_rp": None,
+            "delta_rp": None,
+            "grouped_by_date": False,
+            "distinct_dates_count": 0,
+            "start_date": None,
+            "end_date": None,
+            "sampled": False,
+        }
+
+    parsed_dts = [r[1] for r in valid_records if r[1] is not None]
+    all_aware = bool(parsed_dts) and all(dt.tzinfo is not None for dt in parsed_dts)
+
+    def _sort_key(rec):
+        orig_idx, dt, _date_key, _bal = rec
+        if dt is not None:
+            dt_key = dt.astimezone(timezone.utc) if all_aware else dt.replace(tzinfo=None)
+            return (1, dt_key, -orig_idx)
+        return (0, datetime.min, -orig_idx)
+
+    ordered = sorted(valid_records, key=_sort_key)
+    ordered_balances = [r[3] for r in ordered]
+    start_balance_rp = ordered_balances[0]
+    end_balance_rp = ordered_balances[-1]
+    min_balance_rp = min(ordered_balances)
+    max_balance_rp = max(ordered_balances)
+    delta_rp = end_balance_rp - start_balance_rp
+
+    valid_dates = [r[2] for r in ordered if r[2]]
+    distinct_dates = list(dict.fromkeys(valid_dates))
+    distinct_dates_count = len(distinct_dates)
+    start_date = valid_dates[0] if valid_dates else None
+    end_date = valid_dates[-1] if valid_dates else None
+
+    if distinct_dates_count >= 2:
+        grouped_by_date = True
+        raw_points: List[dict] = []
+        for _orig_idx, _dt, date_key, bal in ordered:
+            bkey = date_key or "__UNDATED__"
+            if raw_points and raw_points[-1]["bucket_key"] == bkey:
+                raw_points[-1]["balance_rp"] = bal
+                raw_points[-1]["count"] += 1
+            else:
+                raw_points.append({
+                    "bucket_key": bkey,
+                    "date_key": date_key,
+                    "label": _format_recorded_date_id(date_key),
+                    "balance_rp": bal,
+                    "count": 1,
+                })
+    else:
+        grouped_by_date = False
+        raw_points = [
+            {
+                "bucket_key": date_key or "__UNDATED__",
+                "date_key": date_key,
+                "label": _format_recorded_date_id(date_key),
+                "balance_rp": bal,
+                "count": 1,
+            }
+            for _orig_idx, _dt, date_key, bal in ordered
+        ]
+
+    points, sampled = _downsample_trend_points(raw_points, max_points=point_cap)
+    return {
+        "valid_count": len(ordered),
+        "skipped_count": skipped_count,
+        "retention_limit": retention_limit,
+        "truncated_by_retention": truncated_by_retention,
+        "points": points,
+        "ordered_balances": ordered_balances,
+        "start_balance_rp": start_balance_rp,
+        "end_balance_rp": end_balance_rp,
+        "min_balance_rp": min_balance_rp,
+        "max_balance_rp": max_balance_rp,
+        "delta_rp": delta_rp,
+        "grouped_by_date": grouped_by_date,
+        "distinct_dates_count": distinct_dates_count,
+        "start_date": start_date,
+        "end_date": end_date,
+        "sampled": sampled,
+    }
+
+
+def _render_balance_trend_svg(points: list[dict], *, aria_label: str) -> str:
+    w, h = 640.0, 150.0
+    pad_x, pad_top, pad_bot = 18.0, 18.0, 18.0
+    plot_w = w - pad_x * 2.0
+    plot_h = h - pad_top - pad_bot
+    mid_y = pad_top + plot_h * 0.5
+    base_y = pad_top + plot_h
+    safe_aria = html.escape(str(aria_label or "Grafik tren saldo"), quote=True)
+
+    grid_svg = (
+        f'<line class="cb-trend-grid-line" x1="{pad_x:.1f}" y1="{pad_top:.1f}" x2="{w - pad_x:.1f}" y2="{pad_top:.1f}"/>'
+        f'<line class="cb-trend-grid-line" x1="{pad_x:.1f}" y1="{mid_y:.1f}" x2="{w - pad_x:.1f}" y2="{mid_y:.1f}"/>'
+        f'<line class="cb-trend-grid-line" x1="{pad_x:.1f}" y1="{base_y:.1f}" x2="{w - pad_x:.1f}" y2="{base_y:.1f}"/>'
+    )
+
+    if len(points) == 1:
+        cx = w * 0.5
+        body_svg = (
+            f'<line class="cb-trend-line cb-trend-line-single" x1="{pad_x:.1f}" y1="{mid_y:.1f}" x2="{w - pad_x:.1f}" y2="{mid_y:.1f}"/>'
+            f'<circle class="cb-trend-dot-halo" cx="{cx:.1f}" cy="{mid_y:.1f}" r="9"/>'
+            f'<circle class="cb-trend-dot" cx="{cx:.1f}" cy="{mid_y:.1f}" r="4.5"/>'
+        )
+    else:
+        vals = [p["balance_rp"] for p in points]
+        lo = min(vals)
+        hi = max(vals)
+        span = hi - lo
+        count = len(points)
+        zero_svg = ""
+        anchor_y = base_y
+        if lo < 0 < hi:
+            y_zero = pad_top + (1.0 - (0 - lo) / span) * plot_h
+            anchor_y = y_zero
+            zero_svg = (
+                f'<line class="cb-trend-zero-line" x1="{pad_x:.1f}" y1="{y_zero:.1f}" '
+                f'x2="{w - pad_x:.1f}" y2="{y_zero:.1f}"/>'
+            )
+
+        coords = []
+        for idx, val in enumerate(vals):
+            x = pad_x + (idx / float(count - 1)) * plot_w
+            y = mid_y if span == 0 else pad_top + (1.0 - (val - lo) / span) * plot_h
+            coords.append((x, y))
+
+        line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+        first_x, first_y = coords[0]
+        last_x, last_y = coords[-1]
+        area_d = (
+            f"M {first_x:.1f},{anchor_y:.1f} L "
+            + " L ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+            + f" L {last_x:.1f},{anchor_y:.1f} Z"
+        )
+        body_svg = (
+            f"{zero_svg}"
+            f'<path class="cb-trend-area" d="{area_d}"/>'
+            f'<polyline class="cb-trend-line" points="{line_pts}"/>'
+            f'<circle class="cb-trend-dot-start" cx="{first_x:.1f}" cy="{first_y:.1f}" r="3.5"/>'
+            f'<circle class="cb-trend-dot-halo" cx="{last_x:.1f}" cy="{last_y:.1f}" r="8"/>'
+            f'<circle class="cb-trend-dot" cx="{last_x:.1f}" cy="{last_y:.1f}" r="4.2"/>'
+        )
+
+    return (
+        f'<svg class="cb-trend-svg" viewBox="0 0 640 150" preserveAspectRatio="xMidYMid meet" '
+        f'role="img" aria-label="{safe_aria}">'
+        f"{grid_svg}{body_svg}"
+        f"</svg>"
+    )
+
+
+def _render_balance_trend_card_html(
+    series: dict,
+    *,
+    title: str,
+    empty_message: str,
+    scope_label: str,
+    aria_label: str,
+) -> str:
+    esc = lambda v: html.escape(str(v), quote=True)
+    valid_count = int(series.get("valid_count", 0) or 0)
+    skipped_count = int(series.get("skipped_count", 0) or 0)
+
+    if valid_count <= 0:
+        skip_note = (
+            f" ({skipped_count} entri tidak valid dilewati.)"
+            if skipped_count > 0
+            else ""
+        )
+        return (
+            '<div class="cb-trend-panel cb-trend-flat">'
+            '<div class="cb-trend-head">'
+            '<div>'
+            f'<div class="cb-trend-title">{esc(title)}</div>'
+            f'<div class="cb-trend-sub">Jendela riwayat: {esc(scope_label)} &bull; tanggal tercatat</div>'
+            '</div>'
+            '<span class="cb-trend-badge cb-trend-badge-flat">Belum ada data</span>'
+            '</div>'
+            f'<div class="cb-trend-empty">{esc(empty_message)}</div>'
+            f'<div class="cb-trend-foot">Menampilkan saldo berdasarkan tanggal tercatat pada riwayat di memori.{esc(skip_note)}</div>'
+            '</div>'
+        )
+
+    delta_rp = int(series["delta_rp"])
+    if delta_rp > 0:
+        dir_cls = "cb-trend-up"
+        badge_cls = "cb-trend-badge-up"
+        badge_txt = f"+{format_rupiah(delta_rp)}"
+    elif delta_rp < 0:
+        dir_cls = "cb-trend-down"
+        badge_cls = "cb-trend-badge-down"
+        badge_txt = format_rupiah(delta_rp)
+    else:
+        dir_cls = "cb-trend-flat"
+        badge_cls = "cb-trend-badge-flat"
+        badge_txt = "Stabil (Rp 0)"
+
+    start_date_txt = _format_recorded_date_id(series.get("start_date"))
+    end_date_txt = _format_recorded_date_id(series.get("end_date"))
+    distinct_dates = int(series.get("distinct_dates_count", 0) or 0)
+    date_meta = (
+        f"{distinct_dates} tanggal tercatat"
+        if distinct_dates > 0
+        else "tanpa tanggal tercatat"
+    )
+    center_axis_txt = (
+        "Rentang tanggal tercatat"
+        if series.get("grouped_by_date")
+        else "Tanggal tercatat"
+    )
+    grouping_note = (
+        "Titik grafik diringkas ke saldo akhir per tanggal tercatat"
+        if series.get("grouped_by_date")
+        else "Titik grafik menampilkan urutan kronologis mutasi"
+    )
+    foot_parts = [f"{grouping_note} ({scope_label})."]
+    if series.get("sampled"):
+        foot_parts.append(f"Ditampilkan {len(series['points'])} titik representatif (awal, akhir, terendah, tertinggi).")
+    if series.get("truncated_by_retention"):
+        foot_parts.append(f"Dibatasi {int(series['retention_limit'])} mutasi terbaru di memori.")
+    if skipped_count > 0:
+        foot_parts.append(f"{skipped_count} entri tidak valid dilewati.")
+
+    svg_html = _render_balance_trend_svg(series["points"], aria_label=aria_label)
+
+    return (
+        f'<div class="cb-trend-panel {dir_cls}">'
+        '<div class="cb-trend-head">'
+        '<div>'
+        f'<div class="cb-trend-title">{esc(title)}</div>'
+        f'<div class="cb-trend-sub">{valid_count} mutasi valid &bull; {esc(date_meta)} &bull; {esc(scope_label)}</div>'
+        '</div>'
+        f'<span class="cb-trend-badge {badge_cls}">{esc(badge_txt)}</span>'
+        '</div>'
+        '<div class="cb-trend-chart-wrap">'
+        f'{svg_html}'
+        '<div class="cb-trend-axis">'
+        f'<span>{esc(start_date_txt)}</span>'
+        f'<span class="cb-trend-axis-mid">{esc(center_axis_txt)}</span>'
+        f'<span>{esc(end_date_txt)}</span>'
+        '</div>'
+        '</div>'
+        '<div class="cb-trend-kpi-grid">'
+        f'<div class="cb-trend-kpi-card"><div class="cb-trend-kpi-label">Saldo Awal</div><div class="cb-trend-kpi-val">{esc(format_rupiah(series["start_balance_rp"]))}</div></div>'
+        f'<div class="cb-trend-kpi-card"><div class="cb-trend-kpi-label">Terendah</div><div class="cb-trend-kpi-val">{esc(format_rupiah(series["min_balance_rp"]))}</div></div>'
+        f'<div class="cb-trend-kpi-card"><div class="cb-trend-kpi-label">Tertinggi</div><div class="cb-trend-kpi-val">{esc(format_rupiah(series["max_balance_rp"]))}</div></div>'
+        f'<div class="cb-trend-kpi-card"><div class="cb-trend-kpi-label">Saldo Akhir</div><div class="cb-trend-kpi-val">{esc(format_rupiah(series["end_balance_rp"]))}</div></div>'
+        '</div>'
+        f'<div class="cb-trend-foot">{esc(" ".join(foot_parts))}</div>'
+        '</div>'
+    )
+
+
+def _render_customer_balance_trend_html(snapshot: dict | None) -> str:
+    mutations = snapshot.get("mutations") if isinstance(snapshot, dict) else []
+    series = build_balance_trend_series(
+        mutations,
+        max_mutations=_TREND_CUSTOMER_MAX_MUTATIONS,
+    )
+    return _render_balance_trend_card_html(
+        series,
+        title="Tren Saldo Rupiah",
+        empty_message="Belum ada riwayat mutasi valid untuk menampilkan grafik tren saldo Rupiah.",
+        scope_label="maks. 500 mutasi terbaru",
+        aria_label="Grafik tren saldo Rupiah nasabah",
+    )
+
+
+def _render_admin_treasury_trend_html(treasury: dict | None) -> str:
+    mutations = treasury.get("mutations") if isinstance(treasury, dict) else []
+    series = build_balance_trend_series(
+        mutations,
+        max_mutations=_TREND_TREASURY_MAX_MUTATIONS,
+    )
+    return _render_balance_trend_card_html(
+        series,
+        title="Tren Saldo Kas Bank (Treasury)",
+        empty_message="Belum ada riwayat mutasi treasury valid untuk menampilkan grafik tren saldo Kas Bank.",
+        scope_label="maks. 1.000 mutasi treasury terbaru",
+        aria_label="Grafik tren saldo Kas Bank",
+    )
+
+
 def _render_stats_html(snapshot: dict) -> str:
     card_status = "Aktif" if snapshot.get("card") else "Belum Diterbitkan"
     otp_count = int(snapshot.get("active_otp_count", 0))
     tier_banner = _render_tier_banner_html(snapshot.get("tier"))
+    trend_html = _render_customer_balance_trend_html(snapshot)
     return f"""
     {tier_banner}
     <div class="cb-stats-grid">
@@ -400,6 +791,7 @@ def _render_stats_html(snapshot: dict) -> str:
             <div class="cb-stat-value">{otp_count} kode</div>
         </div>
     </div>
+    {trend_html}
     """
 
 
@@ -658,6 +1050,7 @@ def _format_mutations(mutations: List[dict], keyword: str = "", limit: int = 0) 
 
 
 def _render_admin_stats_html(treasury: dict) -> str:
+    trend_html = _render_admin_treasury_trend_html(treasury)
     return f"""
     <div class="cb-stats-grid">
         <div class="cb-stat-card">
@@ -677,6 +1070,7 @@ def _render_admin_stats_html(treasury: dict) -> str:
             <div class="cb-stat-value">{int(treasury.get('blocked_customers_count', 0))} akun</div>
         </div>
     </div>
+    {trend_html}
     {render_admin_tier_overview_html(treasury)}
     """
 
@@ -3981,6 +4375,187 @@ html[data-bank-theme] #bank-theme-select {
     .cb-calc-row-val { text-align: left; }
 }
 
+/* Tahap 2C: Grafik Tren Saldo Nasabah & Kas Bank (token --ci-*, tabular-nums, responsif <= 900px) */
+.cb-trend-panel, .cb-trend-num, .cb-trend-kpi-val, .cb-trend-badge, .cb-trend-axis {
+    font-variant-numeric: tabular-nums;
+}
+.cb-trend-panel {
+    margin-top: 12px;
+    background: var(--ci-surface);
+    border: 1px solid var(--ci-border);
+    border-radius: var(--ci-radius-md);
+    padding: 14px 16px;
+    color: var(--ci-text);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    --cb-trend-stroke: var(--ci-accent);
+}
+.cb-trend-panel.cb-trend-up {
+    --cb-trend-stroke: var(--ci-success-text);
+}
+.cb-trend-panel.cb-trend-down {
+    --cb-trend-stroke: var(--ci-danger-text);
+}
+.cb-trend-panel.cb-trend-flat {
+    --cb-trend-stroke: var(--ci-text-muted);
+}
+.cb-trend-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.cb-trend-title {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--ci-text-heading);
+    line-height: 1.25;
+}
+.cb-trend-sub {
+    font-size: 0.78rem;
+    color: var(--ci-text-muted);
+    margin-top: 2px;
+}
+.cb-trend-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid var(--ci-border);
+    background: var(--ci-surface-muted);
+    color: var(--ci-text-secondary);
+}
+.cb-trend-badge-up {
+    background: var(--ci-success-bg);
+    color: var(--ci-success-text);
+    border-color: var(--ci-success-border);
+}
+.cb-trend-badge-down {
+    background: var(--ci-danger-bg);
+    color: var(--ci-danger-text);
+    border-color: var(--ci-danger-border);
+}
+.cb-trend-badge-flat {
+    background: var(--ci-accent-soft);
+    color: var(--ci-accent-text);
+    border-color: var(--ci-accent-border);
+}
+.cb-trend-chart-wrap {
+    background: var(--ci-surface-subtle);
+    border: 1px solid var(--ci-border);
+    border-radius: var(--ci-radius-sm);
+    padding: 10px 12px 8px;
+}
+.cb-trend-svg {
+    display: block;
+    width: 100%;
+    height: 150px;
+    overflow: visible;
+}
+.cb-trend-grid-line {
+    stroke: var(--ci-border);
+    stroke-width: 1;
+    stroke-dasharray: 4 4;
+}
+.cb-trend-zero-line {
+    stroke: var(--ci-border-strong);
+    stroke-width: 1.25;
+    stroke-dasharray: 2 3;
+}
+.cb-trend-area {
+    fill: var(--cb-trend-stroke);
+    fill-opacity: 0.14;
+}
+.cb-trend-line {
+    fill: none;
+    stroke: var(--cb-trend-stroke);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.cb-trend-line-single {
+    stroke-dasharray: 6 6;
+    stroke-opacity: 0.55;
+}
+.cb-trend-dot-start {
+    fill: var(--ci-surface);
+    stroke: var(--cb-trend-stroke);
+    stroke-width: 2;
+}
+.cb-trend-dot-halo {
+    fill: var(--cb-trend-stroke);
+    fill-opacity: 0.22;
+}
+.cb-trend-dot {
+    fill: var(--cb-trend-stroke);
+    stroke: var(--ci-surface);
+    stroke-width: 2;
+}
+.cb-trend-axis {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: 0.72rem;
+    color: var(--ci-text-muted);
+}
+.cb-trend-axis-mid {
+    text-align: center;
+}
+.cb-trend-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+.cb-trend-kpi-card {
+    background: var(--ci-surface-subtle);
+    border: 1px solid var(--ci-border);
+    border-radius: var(--ci-radius-sm);
+    padding: 9px 11px;
+    min-width: 0;
+}
+.cb-trend-kpi-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--ci-text-muted);
+    margin-bottom: 3px;
+}
+.cb-trend-kpi-val {
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: var(--ci-text-heading);
+    overflow-wrap: anywhere;
+}
+.cb-trend-empty {
+    background: var(--ci-surface-subtle);
+    border: 1px dashed var(--ci-border-strong);
+    border-radius: var(--ci-radius-sm);
+    padding: 16px 12px;
+    text-align: center;
+    font-size: 0.83rem;
+    color: var(--ci-text-secondary);
+}
+.cb-trend-foot {
+    font-size: 0.75rem;
+    color: var(--ci-text-muted);
+    line-height: 1.4;
+}
+@media (max-width: 900px) {
+    .cb-trend-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cb-trend-head { flex-direction: column; align-items: flex-start; }
+    .cb-trend-svg { height: 132px; }
+}
+@media (max-width: 520px) {
+    .cb-trend-kpi-grid { grid-template-columns: 1fr; }
+    .cb-trend-axis { flex-wrap: wrap; }
+}
+
 html[data-bank-theme="modern"] {
     --bank-bg: #090e1a; --bank-card: #101828; --bank-raised: #172238;
     --bank-border: #33445e; --bank-accent: #60a5fa; --bank-radius: 12px;
@@ -4070,11 +4645,13 @@ html[data-bank-theme]:not([data-bank-theme="default"]) .cb-shell {
 }
 html[data-bank-theme]:not([data-bank-theme="default"]) .cb-shell :is(.cb-stat-card, .cb-analytics-card,
     .cb-chart-box, .cb-fx-card, .cb-inv-card, .cb-trf-preview, .cb-otp-card, .cb-mkt-card,
-    .cb-calc-panel, .cb-calc-kpi-card, .cb-calc-alert, .cb-calc-disclaimer) {
+    .cb-calc-panel, .cb-calc-kpi-card, .cb-calc-alert, .cb-calc-disclaimer,
+    .cb-trend-panel, .cb-trend-kpi-card, .cb-trend-chart-wrap) {
     border-radius: var(--bank-radius);
 }
 html[data-bank-theme="old"] :is(.ci-brand-name, .ci-auth-title, .cb-stat-label, .cb-adm-sec-title,
     .cb-chart-title, .cb-analytics-lbl, .cb-calc-title, .cb-calc-kpi-label,
+    .cb-trend-title, .cb-trend-kpi-label,
     .prose h1, .prose h2, .prose h3, .prose h4,
     .gradio-container label > span, .label-wrap span) {
     font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
