@@ -1333,3 +1333,10 @@ Sebanyak **82 tes dari enam suite lulus** pada Python 3.10.6 dengan `-B`, `GRADI
 
 - Bagian B pada tab **Simulasi & Target** dibuka dalam mode Coin. Radio **Mode Target** menampilkan saldo, target, dan estimasi Coin atau XP saat ini, level karier, dan estimasi XP sesuai pilihan.
 - Callback `.change()` memperbarui visibilitas kedua kelompok input di luar `transition_outputs`. Form menyimpan isian tiap mode selama pergantian dan kalkulator hanya menerima isian dari mode aktif. Tes regresi memeriksa keadaan awal, pergantian dua arah, dan pengiriman isian.
+
+### Audit Coupling, Lock DAG, & Sinkronisasi SYSTEM_MAP.md (2026-12-29, WIB)
+
+- Audit arsitektur *read-only* terhadap kode produksi dan tes selesai tanpa mengubah file `*.py`, `*.js`, `*.css`, `tests/*`, maupun `D:\CelesteImperia\data\`.
+- Memetakan modul pendukung dan fixture yang sebelumnya ringkas di `SYSTEM_MAP.md`: `shop_service.py`, `shop_journal.py`, `work_economy_policy.py`, `work_economy_history.py`, dan `tests/work_storage_fixture.py`.
+- Memverifikasi perubahan UI terbaru: pemisahan tab Sovereign `/control/` (`Ringkasan Status → Kontrol Sistem → Bank Sentral`, `control_plane_web.py:4837-4844`) dan toggle radio `sim_goal_mode_radio` pada Perencana Target di `/work` (`work_portal.py:6391-6430`, di luar `TRANSITION_OUTPUT_COUNT`).
+- Memverifikasi urutan Lock DAG lintas layanan (`central_bank.json.lock` → `app_billing.json.checkout.lock` → `.bank.lock` → `work_coin_pool.json.lock` → `.work.lock` → `work_office.json.lock` → `users.json.lock` → `.credit_ledger.lock` → `.dev_vault.lock` → `.dev_vault_inbox.lock`, bebas siklus/deadlock) beserta diagram Mermaid `flowchart LR` dan tabel klasifikasi risiko coupling (Tinggi / Sedang / Rendah) di `SYSTEM_MAP.md`.
