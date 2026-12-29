@@ -3330,6 +3330,215 @@ def _sync_bank_extras(session_token: str):
 # ANTARMUKA CELESTE BANK
 # ═══════════════════════════════════════════════════════════════
 
+_BANK_THEME_STYLE = """
+html[data-bank-theme] #bank-theme-choice {
+    display: inline-flex; align-items: center; gap: .45rem; flex-wrap: wrap;
+    max-width: 100%; color: var(--ci-text-secondary); font-size: .84rem; font-weight: 600;
+}
+html[data-bank-theme] #bank-theme-select {
+    max-width: 100%; min-height: 2.25rem; padding: .3rem .55rem;
+    background: var(--ci-input-bg); color: var(--ci-text);
+    border: 1px solid var(--ci-input-border); border-radius: var(--ci-radius-sm);
+}
+@media (max-width: 900px) {
+    html[data-bank-theme] .ci-topbar .ci-nav-actions { flex: 1 1 100%; min-width: 0; gap: .5rem; }
+}
+
+html[data-bank-theme="modern"] {
+    --bank-bg: #090e1a; --bank-card: #101828; --bank-raised: #172238;
+    --bank-border: #33445e; --bank-accent: #60a5fa; --bank-radius: 12px;
+    --bank-text: #ecf4ff; --bank-muted: #b3c4db;
+}
+html[data-bank-theme="old"] {
+    --bank-bg: #211b15; --bank-card: #282018; --bank-raised: #382d20;
+    --bank-border: #8f6e3f; --bank-accent: #e9bc7a; --bank-radius: 4px;
+    --bank-text: #f8ead3; --bank-muted: #d4bea2;
+    --bank-texture: repeating-linear-gradient(0deg, #b68d4c12 0 1px, transparent 1px 5px);
+}
+html[data-bank-theme="cyberpunk"] {
+    --bank-bg: #04070d; --bank-card: #0b111d; --bank-raised: #101828;
+    --bank-border: #1e2e44; --bank-accent: #22d3ee; --bank-radius: 2px;
+    --bank-text: #e9f7ff; --bank-muted: #a6bdd3;
+    --bank-texture: repeating-linear-gradient(90deg, #00d4e60a 0 1px, transparent 1px 32px);
+}
+html[data-bank-theme="steampunk"] {
+    --bank-bg: #0e1012; --bank-card: #1b1c1d; --bank-raised: #29231f;
+    --bank-border: #776051; --bank-accent: #d96f32; --bank-radius: 5px;
+    --bank-text: #fbebd9; --bank-muted: #cfbfb0;
+    --bank-texture: repeating-linear-gradient(0deg, #d8a43e0d 0 1px, transparent 1px 4px);
+}
+html[data-bank-theme="solarpunk"] {
+    --bank-bg: #071713; --bank-card: #0d2922; --bank-raised: #17372c;
+    --bank-border: rgba(224,180,76,0.42); --bank-accent: #f3cb6c; --bank-radius: 14px;
+    --bank-text: #f0faef; --bank-muted: #bbd8cb;
+    --bank-texture: repeating-linear-gradient(60deg, #69d5b211 0 1px, transparent 1px 40px);
+}
+
+html[data-bank-theme]:not([data-bank-theme="default"]),
+html[data-bank-theme]:not([data-bank-theme="default"]) .gradio-container {
+    color-scheme: dark !important;
+    --ci-bg: var(--bank-bg); --ci-topbar-bg: var(--bank-card);
+    --ci-surface: var(--bank-card); --ci-surface-subtle: var(--bank-bg);
+    --ci-surface-elevated: var(--bank-raised); --ci-surface-muted: var(--bank-raised);
+    --ci-surface-hover: var(--bank-raised); --ci-row-hover: var(--bank-raised);
+    --ci-input-bg: var(--bank-bg); --ci-input-border: var(--bank-border);
+    --ci-border: var(--bank-border); --ci-border-strong: var(--bank-border);
+    --ci-text: var(--bank-text); --ci-text-heading: var(--bank-text);
+    --ci-text-secondary: var(--bank-muted); --ci-text-muted: var(--bank-muted);
+    --ci-placeholder: var(--bank-muted); --ci-btn-sec-text: var(--bank-text);
+    --ci-btn-sec-bg: var(--bank-card); --ci-btn-sec-hover: var(--bank-raised);
+    --ci-btn-sec-border: var(--bank-border); --ci-pw-hover-bg: var(--bank-raised);
+    --ci-accent: var(--bank-accent); --ci-accent-hover: var(--bank-accent);
+    --ci-accent-text: var(--bank-accent); --ci-accent-border: var(--bank-border);
+    --ci-accent-soft: var(--bank-raised); --ci-accent-ring: var(--bank-accent);
+    --ci-tab-hover-bg: var(--bank-raised); --ci-tab-active-bg: var(--bank-card);
+    --ci-scroll-track: var(--bank-bg); --ci-scroll-thumb: var(--bank-border);
+    --ci-scroll-thumb-hover: var(--bank-muted); --ci-track-bg: var(--bank-raised);
+    --ci-radius-sm: min(var(--bank-radius), 8px);
+    --ci-radius-md: var(--bank-radius); --ci-radius-lg: var(--bank-radius);
+    --ci-otp-code-bg: var(--bank-bg); --ci-otp-code-border: var(--bank-border);
+    --ci-otp-code-text: var(--bank-accent);
+    --ci-success-bg: #12392c; --ci-success-text: #a5efd5; --ci-success-border: #387d64;
+    --ci-warn-bg: #3d2e16; --ci-warn-text: #ffe0a2; --ci-warn-strong: #fff0c8; --ci-warn-border: #ba853b;
+    --ci-danger-bg: #3b1b22; --ci-danger-text: #ffc4ca; --ci-danger-border: #a5555d;
+    --ci-purple-bg: #2d2240; --ci-purple-text: #ddc9fc; --ci-purple-border: #755b9c;
+    --ci-shadow-sm: none; --ci-shadow-md: 0 4px 12px #0005;
+    --ci-shadow-pop: 0 6px 14px #0007;
+    --body-background-fill: var(--bank-bg); --body-text-color: var(--bank-text);
+    --body-text-color-subdued: var(--bank-muted);
+    --block-background-fill: var(--bank-card); --block-border-color: var(--bank-border);
+    --block-radius: var(--bank-radius); --border-color-primary: var(--bank-border);
+    --background-fill-primary: var(--bank-card); --background-fill-secondary: var(--bank-raised);
+    --input-background-fill: var(--bank-bg); --input-border-color: var(--bank-border);
+    --input-placeholder-color: var(--bank-muted); --input-radius: var(--ci-radius-sm);
+    --table-even-background-fill: var(--bank-card); --table-odd-background-fill: var(--bank-raised);
+    --table-border-color: var(--bank-border); --table-row-focus: var(--bank-raised);
+    --slider-color: var(--bank-accent); --link-text-color: var(--bank-accent);
+    --link-text-color-visited: var(--bank-accent); --link-text-color-hover: var(--bank-text);
+}
+html[data-bank-theme]:not([data-bank-theme="default"]),
+html[data-bank-theme]:not([data-bank-theme="default"]) body {
+    background-color: var(--bank-bg) !important;
+    background-image: var(--bank-texture, none) !important;
+    background-attachment: scroll !important;
+}
+html[data-bank-theme]:not([data-bank-theme="default"]) .ci-topbar {
+    backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+html[data-bank-theme]:not([data-bank-theme="default"]) .gradio-container button.primary {
+    color: var(--bank-bg) !important;
+}
+html[data-bank-theme]:not([data-bank-theme="default"]) .cb-shell {
+    font-variant-numeric: tabular-nums;
+}
+html[data-bank-theme]:not([data-bank-theme="default"]) .cb-shell :is(.cb-stat-card, .cb-analytics-card,
+    .cb-chart-box, .cb-fx-card, .cb-inv-card, .cb-trf-preview, .cb-otp-card, .cb-mkt-card) {
+    border-radius: var(--bank-radius);
+}
+html[data-bank-theme="old"] :is(.ci-brand-name, .ci-auth-title, .cb-stat-label, .cb-adm-sec-title,
+    .cb-chart-title, .cb-analytics-lbl, .prose h1, .prose h2, .prose h3, .prose h4,
+    .gradio-container label > span, .label-wrap span) {
+    font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+}
+html[data-bank-theme="old"] .ci-topbar { border: 3px double #b68d4c; }
+html[data-bank-theme="steampunk"] .ci-topbar { border: 2px solid #d8a43e; }
+html[data-bank-theme="steampunk"] .ci-brand-tag { border-color: #3fa38d; color: #a2e4d5 !important; }
+html[data-bank-theme="solarpunk"] .ci-topbar { box-shadow: inset 0 1px rgba(255,238,178,0.35); }
+html[data-bank-theme="solarpunk"] .ci-brand-tag { color: #81e0c3 !important; }
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-bank-theme], html[data-bank-theme] body,
+    html[data-bank-theme] .gradio-container *,
+    html[data-bank-theme] .gradio-container *::before,
+    html[data-bank-theme] .gradio-container *::after {
+        transition: none !important; animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important; scroll-behavior: auto !important;
+    }
+}
+"""
+
+_BANK_THEME_JS = """
+const select = element.querySelector('#bank-theme-select');
+const manualToggle = element.querySelector('[data-ci-theme-toggle]');
+const root = document.documentElement;
+const styleKey = 'celeste_bank_theme_style';
+const systemKey = 'celeste_bank_follow_system';
+const sharedKey = 'celeste_theme_mode';
+const styles = ['default', 'modern', 'old', 'cyberpunk', 'steampunk', 'solarpunk'];
+const systemScheme = window.matchMedia('(prefers-color-scheme: dark)');
+let followsSystem = false;
+let sharedMode = root.getAttribute('data-ci-theme') === 'light' ? 'light' : 'dark';
+
+// Local display changes never write the shared light/dark preference.
+function applyBaseMode(mode) {
+    const dark = mode === 'dark';
+    const background = dark ? '#0b1120' : '#f4f6f9';
+    root.setAttribute('data-ci-theme', mode);
+    root.style.colorScheme = mode;
+    root.style.backgroundColor = background;
+    document.body.style.backgroundColor = background;
+    for (const node of [root, document.body, element.closest('.gradio-container')]) {
+        node?.classList.toggle('dark', dark);
+    }
+}
+
+function syncSystemMode() {
+    if (!followsSystem) return;
+    const mode = systemScheme.matches ? 'dark' : 'light';
+    if (root.getAttribute('data-ci-theme') !== mode) applyBaseMode(mode);
+}
+
+const themeObserver = new MutationObserver(syncSystemMode);
+
+function applyChoice(choice) {
+    if (followsSystem) {
+        themeObserver.disconnect();
+        applyBaseMode(sharedMode);
+    }
+    followsSystem = choice === 'system';
+    const style = styles.includes(choice) ? choice : 'default';
+    select.value = followsSystem ? 'system' : style;
+    root.setAttribute('data-bank-theme', style);
+    if (followsSystem) {
+        sharedMode = root.getAttribute('data-ci-theme') === 'light' ? 'light' : 'dark';
+        syncSystemMode();
+        themeObserver.observe(root, {attributeFilter: ['data-ci-theme']});
+    }
+}
+
+let initialChoice = 'default';
+try {
+    const saved = localStorage.getItem(styleKey);
+    if (styles.includes(saved)) initialChoice = saved;
+    if (saved === 'default' && localStorage.getItem(systemKey) === '1') initialChoice = 'system';
+} catch {
+    initialChoice = 'default';
+}
+applyChoice(initialChoice);
+
+select.addEventListener('change', () => {
+    applyChoice(select.value);
+    try {
+        localStorage.setItem(styleKey, root.getAttribute('data-bank-theme'));
+        localStorage.setItem(systemKey, followsSystem ? '1' : '0');
+    } catch {}
+});
+manualToggle.addEventListener('click', () => {
+    if (!followsSystem) return;
+    // Let the existing delegated handler toggle from the currently displayed mode.
+    followsSystem = false;
+    themeObserver.disconnect();
+    select.value = 'default';
+    try { localStorage.setItem(systemKey, '0'); } catch {}
+});
+systemScheme.addEventListener('change', syncSystemMode);
+window.addEventListener('storage', (event) => {
+    if (event.key === sharedKey && (event.newValue === 'light' || event.newValue === 'dark')) {
+        sharedMode = event.newValue;
+    }
+});
+"""
+
 _blocks_kwargs = {"title": "Celeste Bank — Portal Keuangan & Payment Gateway"}
 if "theme" not in inspect.signature(gr.mount_gradio_app).parameters:
     _blocks_kwargs["theme"] = BANK_THEME
@@ -3365,6 +3574,18 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                         <span class="ci-theme-icon"></span>
                         <span class="ci-theme-label">Mode Terang</span>
                     </button>
+                    <label id="bank-theme-choice" for="bank-theme-select">
+                        Gaya tampilan
+                        <select id="bank-theme-select">
+                            <option value="default">Bawaan portal</option>
+                            <option value="system">Sistem</option>
+                            <option value="modern">Modern</option>
+                            <option value="old">Old</option>
+                            <option value="cyberpunk">Cyberpunk</option>
+                            <option value="steampunk">Steampunk</option>
+                            <option value="solarpunk">Solarpunk</option>
+                        </select>
+                    </label>
                     <a class="ci-nav-link ci-nav-link-outline" href="/work/">Work Hub</a>
                     <a class="ci-nav-link ci-nav-link-outline" href="/app/">AI Studio</a>
                 </div>
@@ -3374,7 +3595,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                     <strong>SISTEM INDEPENDEN (MODE SIMULASI)</strong> &mdash; Akun Celeste Bank terpisah sepenuhnya dari akun AI Studio (<code>/app/</code>). Jangan memasukkan nomor kartu atau CVV asli.
                 </span>
             </div>
-        """)
+        """, head=f"<style>{_BANK_THEME_STYLE}</style>", js_on_load=_BANK_THEME_JS)
 
         # ═══════════════════════════════════════════════════════
         #  AUTENTIKASI INDEPENDEN (SETUP ADMIN BANK / LOGIN / DAFTAR)
