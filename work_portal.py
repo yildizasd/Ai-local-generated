@@ -5122,19 +5122,13 @@ def _render_sim_goal_plan_html(ok: bool, msg: str, result: Optional[dict]) -> st
 
 def handle_sim_goal_mode_change(mode: str):
     is_rank = mode == "rank"
-    if is_rank:
-        return (
-            gr.update(label="XP Saat Ini (opsional >= 0)"),
-            gr.update(visible=False),
-            gr.update(visible=True),
-            gr.update(label="Estimasi XP Harian (opsional; kosongkan = otomatis)"),
-        )
-    return (
-        gr.update(label="Saldo Celeste Coin Saat Ini (opsional >= 0)"),
-        gr.update(visible=True),
-        gr.update(visible=False),
-        gr.update(label="Estimasi Pendapatan Coin Harian (opsional; kosongkan = otomatis)"),
-    )
+    return gr.update(visible=not is_rank), gr.update(visible=is_rank)
+
+
+def handle_sim_goal_submit(mode, current_coin, target_coin, daily_coin, current_xp, target_level, daily_xp) -> str:
+    if mode == "rank":
+        return handle_sim_goal_plan(mode, current_xp, None, target_level, daily_xp)
+    return handle_sim_goal_plan(mode, current_coin, target_coin, None, daily_coin)
 
 
 def handle_sim_goal_plan(mode: str, current_raw, target_coin_raw, target_level_raw, daily_rate_raw) -> str:
@@ -6395,34 +6389,45 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                 value="coin",
                                 label="Mode Target",
                             )
-                            with gr.Row():
-                                sim_goal_current_input = gr.Number(
-                                    value=0,
-                                    minimum=0,
-                                    precision=0,
-                                    label="Saldo Celeste Coin Saat Ini (opsional >= 0)",
-                                    min_width=220,
+                            with gr.Column(visible=True) as sim_goal_coin_fields:
+                                with gr.Row():
+                                    sim_goal_current_coin_input = gr.Number(
+                                        value=0,
+                                        minimum=0,
+                                        precision=0,
+                                        label="Saldo Celeste Coin Saat Ini (opsional >= 0)",
+                                        min_width=220,
+                                    )
+                                    sim_goal_target_coin_input = gr.Number(
+                                        value=500,
+                                        minimum=1,
+                                        precision=0,
+                                        label="Target Celeste Coin (> 0)",
+                                        min_width=220,
+                                    )
+                                sim_goal_daily_coin_input = gr.Textbox(
+                                    label="Estimasi Pendapatan Coin Harian (opsional; kosongkan = otomatis)",
+                                    placeholder="Kosongkan untuk pakai plafon/kapasitas misi harian aktif",
                                 )
-                                sim_goal_target_coin_input = gr.Number(
-                                    value=500,
-                                    minimum=1,
-                                    precision=0,
-                                    label="Target Celeste Coin (> 0)",
-                                    visible=True,
-                                    min_width=220,
+                            with gr.Column(visible=False) as sim_goal_rank_fields:
+                                with gr.Row():
+                                    sim_goal_current_xp_input = gr.Number(
+                                        value=0,
+                                        minimum=0,
+                                        precision=0,
+                                        label="XP Saat Ini (opsional >= 0)",
+                                        min_width=220,
+                                    )
+                                    sim_goal_target_level_dd = gr.Dropdown(
+                                        choices=_SIM_GOAL_RANK_CHOICES,
+                                        value=2,
+                                        label="Target Level Karier (Level 2–6)",
+                                        min_width=220,
+                                    )
+                                sim_goal_daily_xp_input = gr.Textbox(
+                                    label="Estimasi XP Harian (opsional; kosongkan = otomatis)",
+                                    placeholder="Kosongkan untuk pakai kapasitas XP misi harian aktif",
                                 )
-                                sim_goal_target_level_dd = gr.Dropdown(
-                                    choices=_SIM_GOAL_RANK_CHOICES,
-                                    value=2,
-                                    label="Target Level Karier (Level 2–6)",
-                                    visible=False,
-                                    min_width=220,
-                                )
-                            sim_goal_daily_input = gr.Textbox(
-                                value="",
-                                label="Estimasi Pendapatan Coin Harian (opsional; kosongkan = otomatis)",
-                                placeholder="Kosongkan untuk pakai plafon/kapasitas misi harian aktif",
-                            )
                             sim_goal_submit_btn = gr.Button("Hitung Target Harian", variant="primary")
                             sim_goal_result_html = gr.HTML(
                                 _render_sim_goal_placeholder_html(),
@@ -7044,14 +7049,21 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     sim_goal_mode_radio.change(
         fn=handle_sim_goal_mode_change,
         inputs=[sim_goal_mode_radio],
-        outputs=[sim_goal_current_input, sim_goal_target_coin_input, sim_goal_target_level_dd, sim_goal_daily_input],
+        outputs=[sim_goal_coin_fields, sim_goal_rank_fields],
         api_visibility="private",
+        queue=False,
         show_progress="hidden",
     )
     sim_goal_submit_btn.click(
-        fn=handle_sim_goal_plan,
-        inputs=[sim_goal_mode_radio, sim_goal_current_input, sim_goal_target_coin_input, sim_goal_target_level_dd, sim_goal_daily_input],
+        fn=handle_sim_goal_submit,
+        inputs=[
+            sim_goal_mode_radio,
+            sim_goal_current_coin_input, sim_goal_target_coin_input, sim_goal_daily_coin_input,
+            sim_goal_current_xp_input, sim_goal_target_level_dd, sim_goal_daily_xp_input,
+        ],
         outputs=[sim_goal_result_html],
+        # The planner validates only the inputs for the selected mode.
+        preprocess=False,
         api_visibility="private",
         show_progress="minimal",
     )

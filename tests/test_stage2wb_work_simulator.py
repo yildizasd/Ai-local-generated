@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 from contextlib import ExitStack
 import copy
 import json
@@ -11,6 +12,8 @@ import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+
+from gradio.state_holder import SessionState
 
 import bank_service
 import shop_service
@@ -384,6 +387,43 @@ class Stage2WBWorkSimulatorTests(unittest.TestCase):
                         for n in names:
                             self.assertFalse(n.startswith("sim_"), n)
                             self.assertNotEqual(n, "worker_sim_tab")
+
+    def test_goal_mode_change_toggles_only_the_form_fields(self) -> None:
+        portal = work_portal
+        demo = portal.work_demo
+        radio = portal.sim_goal_mode_radio
+        coin_fields = portal.sim_goal_coin_fields
+        rank_fields = portal.sim_goal_rank_fields
+        self.assertEqual(radio.value, "coin")
+        self.assertIs(coin_fields.visible, True)
+        self.assertIs(rank_fields.visible, False)
+        for group, fields in (
+            (coin_fields, {portal.sim_goal_current_coin_input, portal.sim_goal_target_coin_input, portal.sim_goal_daily_coin_input}),
+            (rank_fields, {portal.sim_goal_current_xp_input, portal.sim_goal_target_level_dd, portal.sim_goal_daily_xp_input}),
+        ):
+            self.assertEqual({field for field in _iter_components(group) if field in fields}, fields)
+
+        event, = (fn for fn in demo.fns.values() if fn.fn is portal.handle_sim_goal_mode_change)
+        self.assertEqual(event.targets, [(radio._id, "change")])
+        self.assertEqual(event.inputs, [radio])
+        self.assertEqual(event.outputs, [coin_fields, rank_fields])
+        self.assertTrue(set(event.outputs).isdisjoint(portal.transition_outputs))
+        state = SessionState(demo)
+        for mode, visibility in (("rank", (False, True)), ("coin", (True, False))):
+            with self.subTest(mode=mode):
+                result = asyncio.run(demo.process_api(event, [mode], state=state))
+                self.assertEqual(result["data"], [
+                    {"visible": visible, "__type__": "update"} for visible in visibility
+                ])
+
+        submit, = (fn for fn in demo.fns.values() if fn.fn is portal.handle_sim_goal_submit)
+        for inputs, expected in (
+            (["coin", 17, 517, "25", -1, 7, "invalid"], ("coin", 17, 517, None, "25")),
+            (["rank", -1, 0, "invalid", 100, 3, "40"], ("rank", 100, None, 3, "40")),
+        ):
+            with self.subTest(mode=inputs[0]), patch.object(portal, "handle_sim_goal_plan", return_value="") as plan:
+                asyncio.run(demo.process_api(submit, inputs, state=state))
+                plan.assert_called_once_with(*expected)
 
     def test_theme_3d4_slot_prefs_html_escaping_and_no_hardcoded_inline_colors(self) -> None:
         # Kontrak suara & aksen kabinet tetap utuh
