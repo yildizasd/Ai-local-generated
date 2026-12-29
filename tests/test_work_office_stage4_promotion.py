@@ -1495,6 +1495,9 @@ class WorkOfficeStage4BPortalIntegrationTests(unittest.TestCase):
             "vd-corner-orn",
             "vd-cinema-banner",
             "vd-vault-crown",
+            "vd-pbr-bg-canvas",
+            "vd-pbr-fx-canvas",
+            "vdPlayTurnSequence",
         ):
             self.assertIn(marker, worker_html.text, f"Marker UI baru '{marker}' tidak ditemukan.")
 

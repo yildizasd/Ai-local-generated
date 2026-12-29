@@ -490,6 +490,9 @@ _OFFICE_CSS = """
     --vd-corridor-spot: rgba(154, 114, 40, 0.07);
     --vd-tile-mesh: rgba(154, 114, 40, 0.05);
   }
+  .vd-board-wrap.has-pbr-bg .vd-cell {
+    background-color: rgba(15, 23, 42, 0.10);
+  }
 }
 * { box-sizing: border-box; }
 body {
@@ -651,6 +654,46 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
     inset 0 -1px 0 var(--vd-gold-soft),
     0 12px 32px rgba(2, 6, 23, 0.48),
     0 0 24px rgba(231, 201, 122, 0.07);
+}
+.vd-pbr-bg-canvas,
+.vd-pbr-fx-canvas {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+  border-radius: inherit;
+  display: block;
+}
+.vd-pbr-bg-canvas { z-index: 0; }
+.vd-pbr-fx-canvas { z-index: 8; }
+.vd-board-dom { position: static; }
+.vd-flow-bar,
+.vd-lane-head,
+.vd-grid,
+.vd-conduit-bridge,
+.vd-vault-wall {
+  position: relative; z-index: 2;
+}
+.vd-board-wrap.has-pbr-bg { background: transparent; }
+.vd-board-wrap.has-pbr-bg .vd-cell { background-color: rgba(17, 26, 46, 0.28); }
+.vd-board-wrap.has-pbr-bg .vd-row-spawn {
+  background:
+    repeating-linear-gradient(-45deg, rgba(239, 68, 68, 0.06) 0 6px, transparent 6px 14px),
+    linear-gradient(180deg, rgba(239, 68, 68, 0.16) 0%, rgba(239, 68, 68, 0.03) 58%, transparent 100%);
+}
+.vd-board-wrap.has-pbr-bg .vd-row-mid {
+  background:
+    radial-gradient(ellipse 90% 100% at 50% 0%, var(--vd-corridor-spot) 0%, transparent 72%),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.06) 0%, transparent 10%, transparent 90%, rgba(56, 189, 248, 0.06) 100%);
+}
+.vd-board-wrap.has-pbr-bg .vd-row-vault {
+  background:
+    radial-gradient(ellipse 85% 95% at 50% 100%, rgba(231, 201, 122, 0.10) 0%, transparent 70%),
+    linear-gradient(0deg, rgba(16, 185, 129, 0.18) 0%, rgba(56, 189, 248, 0.06) 48%, transparent 100%);
+}
+.vd-board-wrap.has-pbr-bg .vd-vault-wall {
+  background:
+    repeating-linear-gradient(90deg, rgba(231, 201, 122, 0.04) 0 12px, transparent 12px 24px),
+    var(--vd-vault-surface);
 }
 .vd-corner-orn {
   position: absolute; width: 20px; height: 20px;
@@ -1966,6 +2009,8 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-fx-sparks { display: none; }
   .vd-fx-beam { opacity: 0.45; }
   .vd-fx-float { transform: translate(-50%, 0); }
+  .vd-pbr-bg-canvas { opacity: 0.78; }
+  .vd-pbr-fx-canvas { display: none !important; }
 }
 #toast { margin-bottom: 12px; }
 """
@@ -2078,6 +2123,11 @@ _OFFICE_JS = r"""
   let vdLastCinemaKey = "";
   let vdPlaybackActive = false;
   let vdPlaybackTimers = [];
+  let vdCanvasCtrl = null;
+  let vdPendingCanvasEvents = null;
+  let vdMetalTileCache = { sig: "", canvas: null };
+  let vdSeenJugExamId = "";
+  let vdSeenJugIds = new Set();
   let vdAudioCtx = null;
   let vdSoundEnabled = false;
   try {
@@ -2196,6 +2246,1349 @@ _OFFICE_JS = r"""
     vdPlaybackTimers.forEach((id) => clearTimeout(id));
     vdPlaybackTimers = [];
     vdPlaybackActive = false;
+  };
+
+  const vdUnmountCanvasLayer = () => {
+    if (vdCanvasCtrl && typeof vdCanvasCtrl.destroy === "function") {
+      try { vdCanvasCtrl.destroy(); } catch (_) {}
+    }
+    vdCanvasCtrl = null;
+  };
+
+  const vdCreateSeededRng = (seed) => {
+    let a = (seed >>> 0) || 0x534f5637;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  const vdParseCssColor = (raw, fallback) => {
+    const s = String(raw || "").trim();
+    if (!s) return { ...fallback };
+    if (s[0] === "#") {
+      const hex = s.slice(1);
+      if (hex.length === 3 || hex.length === 4) {
+        const r = parseInt(hex[0] + hex[0], 16);
+        const g = parseInt(hex[1] + hex[1], 16);
+        const b = parseInt(hex[2] + hex[2], 16);
+        const a = hex.length === 4 ? parseInt(hex[3] + hex[3], 16) / 255 : 1;
+        if ([r, g, b].every((n) => !Number.isNaN(n))) return { r, g, b, a };
+      } else if (hex.length === 6 || hex.length === 8) {
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+        if ([r, g, b].every((n) => !Number.isNaN(n))) return { r, g, b, a };
+      }
+    }
+    const m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+    if (m) {
+      return {
+        r: Math.max(0, Math.min(255, Math.round(Number(m[1])))),
+        g: Math.max(0, Math.min(255, Math.round(Number(m[2])))),
+        b: Math.max(0, Math.min(255, Math.round(Number(m[3])))),
+        a: m[4] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[4]))),
+      };
+    }
+    return { ...fallback };
+  };
+
+  const vdRgba = (c, alpha = 1) => {
+    const a = Math.max(0, Math.min(1, Number(alpha)));
+    return `rgba(${c.r},${c.g},${c.b},${a.toFixed(3)})`;
+  };
+
+  const vdMixRgb = (a, b, t) => {
+    const k = Math.max(0, Math.min(1, Number(t)));
+    return {
+      r: Math.round(a.r + (b.r - a.r) * k),
+      g: Math.round(a.g + (b.g - a.g) * k),
+      b: Math.round(a.b + (b.b - a.b) * k),
+      a: 1,
+    };
+  };
+
+  const vdLuminance = (c) => (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
+
+  const vdReadThemePalette = (boardEl) => {
+    let cs = null;
+    let rootCs = null;
+    try {
+      if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+        cs = boardEl ? window.getComputedStyle(boardEl) : null;
+        rootCs = document.documentElement ? window.getComputedStyle(document.documentElement) : null;
+      }
+    } catch (_) {}
+    const readVar = (name, fb) => {
+      try {
+        const v1 = cs && typeof cs.getPropertyValue === "function" ? cs.getPropertyValue(name).trim() : "";
+        if (v1) return v1;
+        const v2 = rootCs && typeof rootCs.getPropertyValue === "function" ? rootCs.getPropertyValue(name).trim() : "";
+        return v2 || fb;
+      } catch (_) {
+        return fb;
+      }
+    };
+    const rawGold = readVar("--vd-gold", "#e7c97a");
+    const rawGoldDim = readVar("--vd-gold-dim", "rgba(231,201,122,0.36)");
+    const rawPanel = readVar("--panel", "#111a2e");
+    const rawPanelSoft = readVar("--panel-soft", "#17223a");
+    const rawBorder = readVar("--border", "rgba(148,163,184,0.22)");
+    const rawAccent = readVar("--accent", "#38bdf8");
+    const rawOk = readVar("--ok", "#34d399");
+    const rawBad = readVar("--bad", "#f87171");
+    const rawWarn = readVar("--warn", "#fbbf24");
+
+    const gold = vdParseCssColor(rawGold, { r: 231, g: 201, b: 122, a: 1 });
+    const goldDim = vdParseCssColor(rawGoldDim, { r: 231, g: 201, b: 122, a: 0.36 });
+    const panel = vdParseCssColor(rawPanel, { r: 17, g: 26, b: 46, a: 1 });
+    const panelSoft = vdParseCssColor(rawPanelSoft, { r: 23, g: 34, b: 58, a: 1 });
+    const border = vdParseCssColor(rawBorder, { r: 148, g: 163, b: 184, a: 0.22 });
+    const accent = vdParseCssColor(rawAccent, { r: 56, g: 189, b: 248, a: 1 });
+    const ok = vdParseCssColor(rawOk, { r: 52, g: 211, b: 153, a: 1 });
+    const bad = vdParseCssColor(rawBad, { r: 248, g: 113, b: 113, a: 1 });
+    const warn = vdParseCssColor(rawWarn, { r: 251, g: 191, b: 36, a: 1 });
+
+    let mediaLight = false;
+    try {
+      mediaLight = Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches);
+    } catch (_) {}
+    const docEl = document.documentElement;
+    const bodyEl = document.body;
+    const attrLight = (el) => {
+      if (!el) return false;
+      try {
+        const dt = el.getAttribute && (el.getAttribute("data-ci-theme") || el.getAttribute("data-theme"));
+        if (String(dt || "").toLowerCase() === "light") return true;
+        if (el.classList && el.classList.contains && el.classList.contains("light")) return true;
+      } catch (_) {}
+      return false;
+    };
+    const isLight = mediaLight || attrLight(docEl) || attrLight(bodyEl) || vdLuminance(panel) > 0.55;
+    const sig = `${isLight ? "L" : "D"}|${rawGold}|${rawGoldDim}|${rawPanel}|${rawPanelSoft}|${rawBorder}|${rawAccent}|${rawOk}|${rawBad}`;
+    return { gold, goldDim, panel, panelSoft, border, accent, ok, bad, warn, isLight, signature: sig };
+  };
+
+  const vdGetBrushedMetalTile = (palette) => {
+    if (vdMetalTileCache.sig === palette.signature && vdMetalTileCache.canvas) {
+      return vdMetalTileCache.canvas;
+    }
+    const size = 160;
+    let tile = null;
+    try {
+      tile = document.createElement("canvas");
+      tile.width = size;
+      tile.height = size;
+      const ctx = tile.getContext && tile.getContext("2d");
+      if (!ctx) return null;
+      const rng = vdCreateSeededRng(0x534f5637);
+      const baseA = palette.isLight
+        ? vdMixRgb(palette.panel, { r: 30, g: 41, b: 59, a: 1 }, 0.35)
+        : vdMixRgb(palette.panel, { r: 8, g: 12, b: 24, a: 1 }, 0.45);
+      const baseB = palette.isLight
+        ? vdMixRgb(palette.panelSoft, { r: 245, g: 240, b: 228, a: 1 }, 0.25)
+        : vdMixRgb(palette.panelSoft, palette.gold, 0.06);
+
+      ctx.fillStyle = vdRgba(baseA, 1);
+      ctx.fillRect(0, 0, size, size);
+
+      // Subtle vertical brushed-metal streaks aligned to the corridor axis
+      for (let x = 0; x < size; x += 1) {
+        const w = 1 + Math.floor(rng() * 2);
+        const isHighlight = rng() > 0.48;
+        const alpha = (isHighlight ? 0.025 : 0.035) + rng() * 0.04;
+        const tint = isHighlight
+          ? vdMixRgb(baseB, palette.gold, palette.isLight ? 0.14 : 0.22)
+          : { r: 2, g: 6, b: 18, a: 1 };
+        ctx.fillStyle = vdRgba(tint, alpha);
+        ctx.fillRect(x, 0, w, size);
+      }
+
+      // Faint broken machining streaks
+      for (let i = 0; i < 110; i += 1) {
+        const sx = rng() * size;
+        const sy = rng() * size;
+        const len = 18 + rng() * 68;
+        const bright = rng() > 0.45;
+        ctx.fillStyle = bright
+          ? vdRgba(vdMixRgb(baseB, { r: 255, g: 250, b: 235, a: 1 }, 0.4), 0.04 + rng() * 0.045)
+          : vdRgba({ r: 0, g: 4, b: 12, a: 1 }, 0.06 + rng() * 0.05);
+        ctx.fillRect(sx, sy, 1, len);
+      }
+
+      // Very subtle cross-machining sheen band
+      for (let y = 0; y < size; y += 8) {
+        const alpha = 0.015 + rng() * 0.02;
+        ctx.fillStyle = vdRgba(baseB, alpha);
+        ctx.fillRect(0, y, size, 1);
+      }
+
+      // Micro-grain (ImageData with rect fallback)
+      if (typeof ctx.createImageData === "function" && typeof ctx.putImageData === "function" && typeof ctx.getImageData === "function") {
+        try {
+          const img = ctx.getImageData(0, 0, size, size);
+          const d = img.data;
+          for (let i = 0; i < d.length; i += 4) {
+            const n = Math.round((rng() - 0.5) * 14);
+            d[i] = Math.max(0, Math.min(255, d[i] + n));
+            d[i + 1] = Math.max(0, Math.min(255, d[i + 1] + n));
+            d[i + 2] = Math.max(0, Math.min(255, d[i + 2] + n));
+          }
+          ctx.putImageData(img, 0, 0);
+        } catch (_) {}
+      } else {
+        for (let i = 0; i < 180; i += 1) {
+          const gx = Math.floor(rng() * size);
+          const gy = Math.floor(rng() * size);
+          ctx.fillStyle = rng() > 0.5 ? "rgba(255,255,255,0.035)" : "rgba(0,0,0,0.045)";
+          ctx.fillRect(gx, gy, 1, 1);
+        }
+      }
+
+      vdMetalTileCache = { sig: palette.signature, canvas: tile };
+      return tile;
+    } catch (_) {
+      return null;
+    }
+  };
+
+  const vdDrawChamferRect = (ctx, x, y, w, h, cut) => {
+    const c = Math.max(0, Math.min(cut, w * 0.25, h * 0.25));
+    ctx.beginPath();
+    ctx.moveTo(x + c, y);
+    ctx.lineTo(x + w - c, y);
+    ctx.lineTo(x + w, y + c);
+    ctx.lineTo(x + w, y + h - c);
+    ctx.lineTo(x + w - c, y + h);
+    ctx.lineTo(x + c, y + h);
+    ctx.lineTo(x, y + h - c);
+    ctx.lineTo(x, y + c);
+    ctx.closePath();
+  };
+
+  const vdMeasureBoardLayout = (boardEl) => {
+    const wrapRect = (boardEl && boardEl.getBoundingClientRect)
+      ? boardEl.getBoundingClientRect()
+      : { left: 0, top: 0, width: 0, height: 0 };
+    const w = Math.max(0, Math.round((boardEl && boardEl.clientWidth) || wrapRect.width || 0));
+    const h = Math.max(0, Math.round((boardEl && boardEl.clientHeight) || wrapRect.height || 0));
+    const rel = (r) => ({
+      x: r.left - wrapRect.left,
+      y: r.top - wrapRect.top,
+      w: r.width,
+      h: r.height,
+      cx: (r.left - wrapRect.left) + r.width / 2,
+      cy: (r.top - wrapRect.top) + r.height / 2,
+    });
+    const cells = {};
+    const lanes = {};
+    let maxRow = 3;
+    const cellNodes = (boardEl && boardEl.querySelectorAll)
+      ? boardEl.querySelectorAll(".vd-cell[data-vd-cell-lane][data-vd-cell-row]")
+      : [];
+    cellNodes.forEach((node) => {
+      if (!node || !node.getBoundingClientRect) return;
+      const lane = parseInt(node.getAttribute("data-vd-cell-lane") || (node.dataset && node.dataset.vdCellLane), 10);
+      const row = parseInt(node.getAttribute("data-vd-cell-row") || (node.dataset && node.dataset.vdCellRow), 10);
+      if (Number.isNaN(lane) || Number.isNaN(row)) return;
+      const box = rel(node.getBoundingClientRect());
+      if (box.w <= 0 || box.h <= 0) return;
+      cells[`${lane}:${row}`] = { ...box, lane, row };
+      if (row > maxRow) maxRow = row;
+      if (!lanes[lane]) {
+        lanes[lane] = { x: box.x, w: box.w, cx: box.cx, topY: box.y, bottomY: box.y + box.h };
+      } else {
+        lanes[lane].topY = Math.min(lanes[lane].topY, box.y);
+        lanes[lane].bottomY = Math.max(lanes[lane].bottomY, box.y + box.h);
+      }
+    });
+    const headNodes = (boardEl && boardEl.querySelectorAll)
+      ? boardEl.querySelectorAll(".vd-lane-lbl[data-vd-lane-strike]")
+      : [];
+    const laneHeads = {};
+    headNodes.forEach((node) => {
+      if (!node || !node.getBoundingClientRect) return;
+      const lane = parseInt(node.getAttribute("data-vd-lane-strike") || (node.dataset && node.dataset.vdLaneStrike), 10);
+      if (Number.isNaN(lane)) return;
+      const box = rel(node.getBoundingClientRect());
+      if (box.w > 0 && box.h > 0) laneHeads[lane] = box;
+    });
+    const vaultEl = boardEl && boardEl.querySelector ? boardEl.querySelector(".vd-vault-wall") : null;
+    const vaultBox = vaultEl && vaultEl.getBoundingClientRect ? rel(vaultEl.getBoundingClientRect()) : null;
+    const bridgeEl = boardEl && boardEl.querySelector ? boardEl.querySelector(".vd-conduit-bridge") : null;
+    const bridgeBox = bridgeEl && bridgeEl.getBoundingClientRect ? rel(bridgeEl.getBoundingClientRect()) : null;
+
+    return {
+      w,
+      h,
+      maxRow,
+      cells,
+      lanes,
+      laneHeads,
+      vaultBox: vaultBox && vaultBox.w > 0 ? vaultBox : null,
+      bridgeBox: bridgeBox && bridgeBox.w > 0 ? bridgeBox : null,
+      cell(lane, row) {
+        return cells[`${lane}:${row}`] || null;
+      },
+      laneSpan(lane) {
+        return lanes[lane] || null;
+      },
+      vaultRect() {
+        return this.vaultBox;
+      },
+    };
+  };
+
+  const vdRenderProceduralBg = (bgCanvas, bgCtx, boardEl, palette) => {
+    const layout = vdMeasureBoardLayout(boardEl);
+    const w = layout.w;
+    const h = layout.h;
+    if (w < 4 || h < 4) return null;
+    const dpr = Math.min(2, Math.max(1, Number((typeof window !== "undefined" && window.devicePixelRatio) || 1)));
+    const bw = Math.round(w * dpr);
+    const bh = Math.round(h * dpr);
+    if (bgCanvas.width !== bw) bgCanvas.width = bw;
+    if (bgCanvas.height !== bh) bgCanvas.height = bh;
+    if (typeof bgCtx.setTransform === "function") bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgCtx.clearRect(0, 0, w, h);
+
+    // 1. Base anodized metallic plate gradient (light from top-left)
+    const deepDark = palette.isLight
+      ? vdMixRgb(palette.panel, { r: 22, g: 31, b: 48, a: 1 }, 0.62)
+      : vdMixRgb(palette.panel, { r: 6, g: 10, b: 22, a: 1 }, 0.56);
+    const midMetal = palette.isLight
+      ? vdMixRgb(palette.panelSoft, { r: 30, g: 41, b: 59, a: 1 }, 0.48)
+      : vdMixRgb(palette.panelSoft, palette.gold, 0.05);
+    const baseGrad = bgCtx.createLinearGradient(0, 0, w, h);
+    baseGrad.addColorStop(0, vdRgba(midMetal, 0.98));
+    baseGrad.addColorStop(0.45, vdRgba(deepDark, 0.99));
+    baseGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, { r: 2, g: 6, b: 16, a: 1 }, 0.35), 1));
+    bgCtx.fillStyle = baseGrad;
+    bgCtx.fillRect(0, 0, w, h);
+
+    // 2. Repeated offscreen brushed-metal texture
+    const tile = vdGetBrushedMetalTile(palette);
+    if (tile && typeof bgCtx.createPattern === "function") {
+      try {
+        const pat = bgCtx.createPattern(tile, "repeat");
+        if (pat) {
+          bgCtx.save();
+          bgCtx.globalAlpha = palette.isLight ? 0.5 : 0.72;
+          bgCtx.fillStyle = pat;
+          bgCtx.fillRect(0, 0, w, h);
+          bgCtx.restore();
+        }
+      } catch (_) {}
+    }
+
+    // 3. Soft directional ambient lighting (spawn crimson top, sovereign gold mid, vault emerald bottom)
+    const addSpot = (cx, cy, rx, color, alpha) => {
+      const g = bgCtx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(24, rx));
+      g.addColorStop(0, vdRgba(color, alpha));
+      g.addColorStop(1, vdRgba(color, 0));
+      bgCtx.fillStyle = g;
+      bgCtx.fillRect(0, 0, w, h);
+    };
+    addSpot(w * 0.5, 0, w * 0.55, palette.bad, palette.isLight ? 0.10 : 0.16);
+    addSpot(w * 0.42, h * 0.38, w * 0.48, palette.gold, palette.isLight ? 0.08 : 0.09);
+    addSpot(w * 0.5, h, w * 0.58, palette.ok, palette.isLight ? 0.10 : 0.16);
+
+    // 4. Outer chamfered sovereign bezel plate + normal-like bevel edges
+    vdDrawChamferRect(bgCtx, 2.5, 2.5, w - 5, h - 5, 13);
+    bgCtx.strokeStyle = vdRgba(palette.gold, palette.isLight ? 0.28 : 0.30);
+    bgCtx.lineWidth = 1;
+    bgCtx.stroke();
+    // Top-left specular bezel rim
+    bgCtx.beginPath();
+    bgCtx.moveTo(3, h - 18);
+    bgCtx.lineTo(3, 15.5);
+    bgCtx.lineTo(15.5, 3);
+    bgCtx.lineTo(w - 18, 3);
+    bgCtx.strokeStyle = vdRgba(vdMixRgb(palette.gold, { r: 255, g: 248, b: 224, a: 1 }, 0.55), palette.isLight ? 0.26 : 0.34);
+    bgCtx.lineWidth = 1.2;
+    bgCtx.stroke();
+    // Bottom-right shadow bezel rim
+    bgCtx.beginPath();
+    bgCtx.moveTo(w - 3, 18);
+    bgCtx.lineTo(w - 3, h - 15.5);
+    bgCtx.lineTo(w - 15.5, h - 3);
+    bgCtx.lineTo(18, h - 3);
+    bgCtx.strokeStyle = "rgba(0,0,0,0.48)";
+    bgCtx.lineWidth = 1.4;
+    bgCtx.stroke();
+
+    // Precision seam ticks along outer side rails
+    bgCtx.strokeStyle = vdRgba(palette.border, 0.35);
+    bgCtx.lineWidth = 1;
+    for (let y = 26; y < h - 22; y += 22) {
+      bgCtx.beginPath();
+      bgCtx.moveTo(4, y);
+      bgCtx.lineTo(8, y);
+      bgCtx.moveTo(w - 8, y);
+      bgCtx.lineTo(w - 4, y);
+      bgCtx.stroke();
+    }
+
+    // 5. Recessed vertical energy conduit channels per lane (B3 -> vault)
+    const vaultBottom = layout.vaultBox ? layout.vaultBox.y + 8 : h - 16;
+    Object.keys(layout.lanes).forEach((laneKey) => {
+      const span = layout.lanes[laneKey];
+      const railW = Math.min(18, Math.max(10, span.w * 0.1));
+      const rx = span.cx - railW / 2;
+      const ry = span.topY - 2;
+      const rh = Math.max(12, vaultBottom - ry);
+      bgCtx.fillStyle = "rgba(2, 6, 16, 0.36)";
+      bgCtx.fillRect(rx, ry, railW, rh);
+      bgCtx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+      bgCtx.lineWidth = 0.9;
+      bgCtx.beginPath();
+      bgCtx.moveTo(rx + railW, ry);
+      bgCtx.lineTo(rx + railW, ry + rh);
+      bgCtx.stroke();
+      bgCtx.strokeStyle = "rgba(0, 0, 0, 0.44)";
+      bgCtx.beginPath();
+      bgCtx.moveTo(rx, ry);
+      bgCtx.lineTo(rx, ry + rh);
+      bgCtx.stroke();
+      // Subtle center energy vein
+      const veinGrad = bgCtx.createLinearGradient(0, ry, 0, ry + rh);
+      veinGrad.addColorStop(0, vdRgba(palette.bad, 0.24));
+      veinGrad.addColorStop(0.5, vdRgba(palette.accent, 0.20));
+      veinGrad.addColorStop(1, vdRgba(palette.ok, 0.34));
+      bgCtx.strokeStyle = veinGrad;
+      bgCtx.lineWidth = 1.4;
+      bgCtx.beginPath();
+      bgCtx.moveTo(span.cx, ry);
+      bgCtx.lineTo(span.cx, ry + rh);
+      bgCtx.stroke();
+    });
+
+    // 6. Per-cell chamfered armor plates & normal-like bevel strokes
+    const rng = vdCreateSeededRng(0x20261229);
+    Object.keys(layout.cells).forEach((key) => {
+      const c = layout.cells[key];
+      const pad = 2;
+      const px = c.x + pad;
+      const py = c.y + pad;
+      const pw = Math.max(8, c.w - pad * 2);
+      const ph = Math.max(8, c.h - pad * 2);
+      const cut = c.w < 110 ? 5 : 7;
+      const isSpawn = c.row === layout.maxRow;
+      const isVault = c.row === 0;
+      const hiColor = isSpawn ? palette.bad : (isVault ? palette.ok : vdMixRgb(palette.gold, palette.accent, 0.45));
+
+      vdDrawChamferRect(bgCtx, px, py, pw, ph, cut);
+      const pGrad = bgCtx.createLinearGradient(px, py, px + pw, py + ph);
+      const toneShift = (rng() - 0.5) * 0.03;
+      pGrad.addColorStop(0, vdRgba(vdMixRgb(midMetal, hiColor, isSpawn || isVault ? 0.10 : 0.05), 0.58 + toneShift));
+      pGrad.addColorStop(0.52, vdRgba(deepDark, 0.54));
+      pGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, { r: 2, g: 6, b: 16, a: 1 }, 0.3), 0.68));
+      bgCtx.fillStyle = pGrad;
+      bgCtx.fill();
+
+      // Subtle panel border seam
+      bgCtx.strokeStyle = vdRgba(palette.border, 0.28);
+      bgCtx.lineWidth = 0.8;
+      bgCtx.stroke();
+
+      // Normal-like directional bevel: top/left highlight
+      bgCtx.beginPath();
+      bgCtx.moveTo(px + 1, py + ph - cut);
+      bgCtx.lineTo(px + 1, py + cut);
+      bgCtx.lineTo(px + cut, py + 1);
+      bgCtx.lineTo(px + pw - cut, py + 1);
+      bgCtx.strokeStyle = vdRgba(hiColor, isSpawn || isVault ? 0.30 : 0.20);
+      bgCtx.lineWidth = 1;
+      bgCtx.stroke();
+
+      // Bottom/right recessed shadow bevel
+      bgCtx.beginPath();
+      bgCtx.moveTo(px + pw - 1, py + cut);
+      bgCtx.lineTo(px + pw - 1, py + ph - cut);
+      bgCtx.lineTo(px + pw - cut, py + ph - 1);
+      bgCtx.lineTo(px + cut, py + ph - 1);
+      bgCtx.strokeStyle = "rgba(0,0,0,0.44)";
+      bgCtx.lineWidth = 1;
+      bgCtx.stroke();
+
+      // Precision recessed seam notches inside armor plate
+      bgCtx.strokeStyle = vdRgba(palette.goldDim, 0.18);
+      bgCtx.lineWidth = 0.8;
+      bgCtx.beginPath();
+      bgCtx.moveTo(px + 8, c.cy);
+      bgCtx.lineTo(px + 16, c.cy);
+      bgCtx.moveTo(px + pw - 16, c.cy);
+      bgCtx.lineTo(px + pw - 8, c.cy);
+      bgCtx.stroke();
+
+      // Tiny corner fasteners / rivets
+      const rOff = cut + 2;
+      const rivets = [
+        [px + rOff, py + rOff],
+        [px + pw - rOff, py + rOff],
+        [px + rOff, py + ph - rOff],
+        [px + pw - rOff, py + ph - rOff],
+      ];
+      rivets.forEach(([rx, ry]) => {
+        bgCtx.fillStyle = "rgba(0,0,0,0.52)";
+        bgCtx.beginPath();
+        bgCtx.arc(rx + 0.5, ry + 0.5, 1.35, 0, Math.PI * 2);
+        bgCtx.fill();
+        bgCtx.fillStyle = vdRgba(hiColor, 0.42);
+        bgCtx.beginPath();
+        bgCtx.arc(rx, ry, 1.1, 0, Math.PI * 2);
+        bgCtx.fill();
+      });
+    });
+
+    // 7. Heavy brushed backing plate behind INTI BRANKAS
+    if (layout.vaultBox) {
+      const vb = layout.vaultBox;
+      vdDrawChamferRect(bgCtx, vb.x, vb.y, vb.w, vb.h, 8);
+      const vGrad = bgCtx.createLinearGradient(vb.x, vb.y, vb.x, vb.y + vb.h);
+      vGrad.addColorStop(0, vdRgba(vdMixRgb(midMetal, palette.gold, 0.14), 0.72));
+      vGrad.addColorStop(0.55, vdRgba(deepDark, 0.78));
+      vGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, palette.ok, 0.12), 0.85));
+      bgCtx.fillStyle = vGrad;
+      bgCtx.fill();
+      bgCtx.strokeStyle = vdRgba(palette.gold, 0.34);
+      bgCtx.lineWidth = 1;
+      bgCtx.stroke();
+      // Top specular lip
+      bgCtx.beginPath();
+      bgCtx.moveTo(vb.x + 8, vb.y + 1);
+      bgCtx.lineTo(vb.x + vb.w - 8, vb.y + 1);
+      bgCtx.strokeStyle = vdRgba(vdMixRgb(palette.gold, { r: 255, g: 255, b: 255, a: 1 }, 0.45), 0.42);
+      bgCtx.lineWidth = 1.1;
+      bgCtx.stroke();
+    }
+
+    if (boardEl.classList && typeof boardEl.classList.add === "function") {
+      boardEl.classList.add("has-pbr-bg");
+    }
+    return layout;
+  };
+
+  const vdDrawHex = (ctx, cx, cy, radius, rot = 0) => {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const ang = rot + (Math.PI / 3) * i - Math.PI / 2;
+      const vx = cx + Math.cos(ang) * radius;
+      const vy = cy + Math.sin(ang) * radius;
+      if (i === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
+    }
+    ctx.closePath();
+  };
+
+  const vdMountCanvasLayer = (boardEl) => {
+    const noop = { emitTurnEvents() {}, scheduleBgRedraw() {}, destroy() {} };
+    if (!boardEl || typeof boardEl.querySelector !== "function") return noop;
+    const bgCanvas = boardEl.querySelector(".vd-pbr-bg-canvas");
+    const fxCanvas = boardEl.querySelector(".vd-pbr-fx-canvas");
+    if (!bgCanvas || !fxCanvas || typeof bgCanvas.getContext !== "function") return noop;
+
+    let bgCtx = null;
+    let fxCtx = null;
+    try {
+      bgCtx = bgCanvas.getContext("2d");
+      fxCtx = typeof fxCanvas.getContext === "function" ? fxCanvas.getContext("2d") : null;
+    } catch (_) {
+      return noop;
+    }
+    if (!bgCtx) return noop;
+
+    let palette = vdReadThemePalette(boardEl);
+    let lastLayout = vdRenderProceduralBg(bgCanvas, bgCtx, boardEl, palette);
+    let destroyed = false;
+    let bgRedrawPending = false;
+    let resizeTimer = null;
+    let rafId = null;
+    let lastTs = 0;
+    let particles = [];
+    let rings = [];
+    let beams = [];
+    let flashes = [];
+    const sheen = { x: 0, y: 0, tx: 0, ty: 0, alpha: 0, targetAlpha: 0, inside: false };
+
+    const getDpr = () => Math.min(2, Math.max(1, Number((typeof window !== "undefined" && window.devicePixelRatio) || 1)));
+    const isHidden = () => {
+      try { return Boolean(typeof document !== "undefined" && document.hidden); } catch (_) { return false; }
+    };
+    const isDesktopPointer = () => {
+      try {
+        return Boolean(typeof window !== "undefined" && window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+      } catch (_) {
+        return false;
+      }
+    };
+    const getBudget = () => {
+      const vw = (typeof window !== "undefined" && window.innerWidth) || (lastLayout && lastLayout.w) || 1024;
+      if (vw <= 640) return { max: 42, scale: 0.55 };
+      if (vw <= 900) return { max: 84, scale: 0.8 };
+      return { max: 140, scale: 1.0 };
+    };
+    const syncFxCanvasSize = (w, h) => {
+      if (!fxCtx || w < 4 || h < 4) return false;
+      const dpr = getDpr();
+      const bw = Math.round(w * dpr);
+      const bh = Math.round(h * dpr);
+      if (fxCanvas.width !== bw) fxCanvas.width = bw;
+      if (fxCanvas.height !== bh) fxCanvas.height = bh;
+      if (typeof fxCtx.setTransform === "function") fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return true;
+    };
+    const clearFxCanvas = () => {
+      if (!fxCtx) return;
+      try {
+        const w = (lastLayout && lastLayout.w) || fxCanvas.width || 0;
+        const h = (lastLayout && lastLayout.h) || fxCanvas.height || 0;
+        fxCtx.clearRect(0, 0, w, h);
+      } catch (_) {}
+    };
+    const stopLoop = () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        try { cancelAnimationFrame(rafId); } catch (_) {}
+      }
+      rafId = null;
+      lastTs = 0;
+    };
+    const clearFxAll = () => {
+      particles = [];
+      rings = [];
+      beams = [];
+      flashes = [];
+      sheen.alpha = 0;
+      sheen.targetAlpha = 0;
+      sheen.inside = false;
+      stopLoop();
+      clearFxCanvas();
+    };
+    const pushParticle = (p) => {
+      const budget = getBudget();
+      if (particles.length >= budget.max) particles.shift();
+      particles.push(p);
+    };
+    const scaledCount = (base) => Math.max(2, Math.round(base * getBudget().scale));
+    const glowScale = () => (palette.isLight ? 0.68 : 1.0);
+    const fxBlend = () => (palette.isLight ? "source-over" : "lighter");
+    const softBlend = () => (palette.isLight ? "source-over" : "screen");
+    const toneColor = (darkRgb, lightRgb) => (palette.isLight ? lightRgb : darkRgb);
+
+    const drawFrame = () => {
+      if (!fxCtx || destroyed) return;
+      const w = (lastLayout && lastLayout.w) || boardEl.clientWidth || 0;
+      const h = (lastLayout && lastLayout.h) || boardEl.clientHeight || 0;
+      if (w < 4 || h < 4) return;
+      if (!syncFxCanvasSize(w, h)) return;
+      fxCtx.clearRect(0, 0, w, h);
+      const gs = glowScale();
+
+      // 1. Desktop cursor specular sheen (soft anisotropic metallic highlight)
+      if (sheen.alpha > 0.005) {
+        fxCtx.save();
+        fxCtx.globalCompositeOperation = softBlend();
+        const r = Math.min(220, Math.max(115, w * 0.28));
+        const g = fxCtx.createRadialGradient(sheen.x, sheen.y, 4, sheen.x, sheen.y, r);
+        const sc = toneColor({ r: 248, g: 234, b: 190, a: 1 }, { r: 255, g: 244, b: 210, a: 1 });
+        g.addColorStop(0, vdRgba(sc, 0.14 * sheen.alpha * gs));
+        g.addColorStop(0.38, vdRgba(palette.gold, 0.065 * sheen.alpha * gs));
+        g.addColorStop(1, vdRgba(palette.gold, 0));
+        fxCtx.fillStyle = g;
+        fxCtx.fillRect(0, 0, w, h);
+        // Subtle brushed vertical specular streak
+        const streak = fxCtx.createLinearGradient(sheen.x - 16, 0, sheen.x + 16, 0);
+        streak.addColorStop(0, "rgba(255,255,255,0)");
+        streak.addColorStop(0.5, vdRgba(sc, 0.09 * sheen.alpha * gs));
+        streak.addColorStop(1, "rgba(255,255,255,0)");
+        fxCtx.fillStyle = streak;
+        fxCtx.fillRect(sheen.x - 16, Math.max(0, sheen.y - r * 0.65), 32, Math.min(h, r * 1.3));
+        fxCtx.restore();
+      }
+
+      // 2. Floor bounce light / radial flashes
+      flashes.forEach((f) => {
+        const p = Math.max(0, Math.min(1, f.age / f.life));
+        const ease = 1 - p * p;
+        fxCtx.save();
+        fxCtx.globalCompositeOperation = softBlend();
+        if (f.kind === "rect") {
+          const g = fxCtx.createLinearGradient(f.x - f.w / 2, f.y, f.x + f.w / 2, f.y);
+          g.addColorStop(0, vdRgba(f.color, 0));
+          g.addColorStop(0.5, vdRgba(f.color, f.alpha * ease * gs));
+          g.addColorStop(1, vdRgba(f.color, 0));
+          fxCtx.fillStyle = g;
+          fxCtx.fillRect(f.x - f.w / 2, f.y, f.w, f.h);
+        } else {
+          const rad = f.r0 + (f.r1 - f.r0) * p;
+          const g = fxCtx.createRadialGradient(f.x, f.y, 2, f.x, f.y, Math.max(6, rad));
+          g.addColorStop(0, vdRgba(f.color, f.alpha * ease * gs));
+          g.addColorStop(1, vdRgba(f.color, 0));
+          fxCtx.fillStyle = g;
+          fxCtx.beginPath();
+          fxCtx.arc(f.x, f.y, Math.max(6, rad), 0, Math.PI * 2);
+          fxCtx.fill();
+        }
+        fxCtx.restore();
+      });
+
+      // 3. Beams & fast tracers
+      beams.forEach((b) => {
+        if (b.age < 0) return;
+        const p = Math.max(0, Math.min(1, b.age / b.life));
+        const alpha = (1 - p) * (b.coreAlpha || 1) * gs;
+        fxCtx.save();
+        fxCtx.globalCompositeOperation = fxBlend();
+        const curY2 = b.travel ? b.y1 + (b.y2 - b.y1) * Math.min(1, p * 2.1) : b.y2;
+        const curY1 = b.travel ? b.y1 + (b.y2 - b.y1) * Math.max(0, p * 1.65 - 0.55) : b.y1;
+        // Outer glow
+        fxCtx.strokeStyle = vdRgba(b.glowColor, alpha * 0.62);
+        fxCtx.lineWidth = (b.width * 2.8) * (1 - p * 0.35);
+        fxCtx.lineCap = "round";
+        fxCtx.beginPath();
+        fxCtx.moveTo(b.x, curY1);
+        fxCtx.lineTo(b.x, curY2);
+        fxCtx.stroke();
+        // Mid halo
+        fxCtx.strokeStyle = vdRgba(b.midColor || b.glowColor, alpha * 0.88);
+        fxCtx.lineWidth = (b.width * 1.35) * (1 - p * 0.25);
+        fxCtx.beginPath();
+        fxCtx.moveTo(b.x, curY1);
+        fxCtx.lineTo(b.x, curY2);
+        fxCtx.stroke();
+        // Crisp inner core
+        fxCtx.strokeStyle = vdRgba(b.coreColor || { r: 255, g: 255, b: 255, a: 1 }, alpha);
+        fxCtx.lineWidth = Math.max(1.2, b.width * 0.5 * (1 - p * 0.3));
+        fxCtx.beginPath();
+        fxCtx.moveTo(b.x, curY1);
+        fxCtx.lineTo(b.x, curY2);
+        fxCtx.stroke();
+        fxCtx.restore();
+      });
+
+      // 4. Shockwave rings & geometric hex waves
+      rings.forEach((rg) => {
+        if (rg.age < 0) return;
+        const p = Math.max(0, Math.min(1, rg.age / rg.life));
+        const easeOut = 1 - Math.pow(1 - p, 2.2);
+        const rad = rg.r0 + (rg.r1 - rg.r0) * easeOut;
+        const alpha = (1 - p) * (rg.alpha || 0.9) * gs;
+        fxCtx.save();
+        fxCtx.globalCompositeOperation = fxBlend();
+        fxCtx.strokeStyle = vdRgba(rg.color, alpha);
+        fxCtx.lineWidth = Math.max(1, (rg.lineWidth || 2) * (1 - p * 0.55));
+        if (rg.shape === "hex") {
+          vdDrawHex(fxCtx, rg.x, rg.y, rad, (rg.rot || 0) + p * (rg.spin || 0));
+          if (rg.fillAlpha) {
+            fxCtx.fillStyle = vdRgba(rg.color, rg.fillAlpha * (1 - p) * gs);
+            fxCtx.fill();
+          }
+          fxCtx.stroke();
+        } else if (rg.shape === "ellipse") {
+          fxCtx.beginPath();
+          fxCtx.ellipse(rg.x, rg.y, Math.max(2, rad), Math.max(1.5, rad * (rg.ratioY || 0.34)), 0, 0, Math.PI * 2);
+          fxCtx.stroke();
+        } else {
+          fxCtx.beginPath();
+          fxCtx.arc(rg.x, rg.y, Math.max(2, rad), 0, Math.PI * 2);
+          fxCtx.stroke();
+        }
+        fxCtx.restore();
+      });
+
+      // 5. Particles (sparks, embers, dust, healing wisps)
+      particles.forEach((pt) => {
+        const p = Math.max(0, Math.min(1, pt.age / pt.life));
+        const alpha = (1 - p) * (pt.alpha || 1) * (pt.kind === "ember" ? 0.92 : gs);
+        if (alpha <= 0.01) return;
+        fxCtx.save();
+        fxCtx.globalCompositeOperation = pt.kind === "dust" ? "source-over" : fxBlend();
+        if (pt.kind === "spark") {
+          const tail = 0.035;
+          fxCtx.strokeStyle = vdRgba(pt.color, alpha);
+          fxCtx.lineWidth = Math.max(1, pt.size);
+          fxCtx.lineCap = "round";
+          fxCtx.beginPath();
+          fxCtx.moveTo(pt.x, pt.y);
+          fxCtx.lineTo(pt.x - pt.vx * tail, pt.y - pt.vy * tail);
+          fxCtx.stroke();
+          fxCtx.fillStyle = vdRgba({ r: 255, g: 252, b: 240, a: 1 }, alpha * 0.85);
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, Math.max(0.8, pt.size * 0.5), 0, Math.PI * 2);
+          fxCtx.fill();
+        } else {
+          fxCtx.fillStyle = vdRgba(pt.color, alpha);
+          fxCtx.beginPath();
+          fxCtx.arc(pt.x, pt.y, Math.max(0.9, pt.size * (pt.kind === "dust" ? 1 + p * 0.8 : 1 - p * 0.35)), 0, Math.PI * 2);
+          fxCtx.fill();
+        }
+        fxCtx.restore();
+      });
+    };
+
+    const tick = (ts) => {
+      if (destroyed || isHidden() || vdPrefersReducedMotion()) {
+        clearFxAll();
+        return;
+      }
+      const dt = lastTs ? Math.min(0.05, Math.max(0.004, (ts - lastTs) / 1000)) : 0.016;
+      lastTs = ts;
+
+      // Update flashes
+      flashes = flashes.filter((f) => {
+        f.age += dt;
+        return f.age < f.life;
+      });
+      // Update beams
+      beams = beams.filter((b) => {
+        b.age += dt;
+        return b.age < b.life;
+      });
+      // Update rings
+      rings = rings.filter((rg) => {
+        rg.age += dt;
+        return rg.age < rg.life;
+      });
+      // Update particles
+      particles = particles.filter((pt) => {
+        pt.age += dt;
+        if (pt.age >= pt.life) return false;
+        if (pt.sway) pt.vx += Math.sin(pt.age * pt.swayFreq + pt.phase) * pt.sway * dt;
+        pt.vy += (pt.gravity || 0) * dt;
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        if (pt.bounceY !== undefined && pt.y > pt.bounceY && pt.vy > 0) {
+          pt.y = pt.bounceY;
+          pt.vy = -pt.vy * (pt.restitution || 0.45);
+          pt.vx *= 0.72;
+        }
+        if (pt.drag) {
+          const damp = Math.pow(pt.drag, dt * 60);
+          pt.vx *= damp;
+          pt.vy *= damp;
+        }
+        return true;
+      });
+
+      // Update desktop cursor sheen smoothly
+      const ease = Math.min(1, dt * 10);
+      sheen.x += (sheen.tx - sheen.x) * ease;
+      sheen.y += (sheen.ty - sheen.y) * ease;
+      sheen.alpha += (sheen.targetAlpha - sheen.alpha) * Math.min(1, dt * (sheen.targetAlpha > sheen.alpha ? 8 : 5));
+
+      const sheenSettled = Math.hypot(sheen.x - sheen.tx, sheen.y - sheen.ty) < 0.35
+        && Math.abs(sheen.alpha - sheen.targetAlpha) < 0.005;
+      if (sheenSettled) {
+        sheen.x = sheen.tx;
+        sheen.y = sheen.ty;
+        sheen.alpha = sheen.targetAlpha;
+      }
+
+      const activeFx = particles.length > 0 || rings.length > 0 || beams.length > 0 || flashes.length > 0;
+      if (!activeFx && sheenSettled && sheen.alpha <= 0.005) {
+        clearFxCanvas();
+        rafId = null;
+        lastTs = 0;
+        return;
+      }
+      drawFrame();
+      if (!activeFx && sheenSettled) {
+        // Cursor is parked on the board: stop rAF until cursor moves or an FX event arrives
+        rafId = null;
+        lastTs = 0;
+        return;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const ensureLoop = () => {
+      if (destroyed || isHidden() || vdPrefersReducedMotion() || !fxCtx) return;
+      if (typeof requestAnimationFrame !== "function") return;
+      if (rafId === null) {
+        lastTs = 0;
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const spawnBurst = (cx, cy, count, opts) => {
+      const n = scaledCount(count);
+      for (let i = 0; i < n; i += 1) {
+        const ang = (opts.angleMin ?? 0) + Math.random() * ((opts.angleMax ?? Math.PI * 2) - (opts.angleMin ?? 0));
+        const spd = (opts.speedMin ?? 45) + Math.random() * ((opts.speedMax ?? 160) - (opts.speedMin ?? 45));
+        pushParticle({
+          kind: opts.kind || "spark",
+          x: cx + (Math.random() - 0.5) * (opts.jitterX || 8),
+          y: cy + (Math.random() - 0.5) * (opts.jitterY || 8),
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          size: (opts.sizeMin ?? 1.6) + Math.random() * ((opts.sizeMax ?? 3.0) - (opts.sizeMin ?? 1.6)),
+          color: opts.altColor && Math.random() > 0.55 ? opts.altColor : opts.color,
+          life: (opts.lifeMin ?? 0.28) + Math.random() * ((opts.lifeMax ?? 0.55) - (opts.lifeMin ?? 0.28)),
+          age: 0,
+          alpha: opts.alpha ?? 0.95,
+          gravity: opts.gravity ?? 0,
+          bounceY: opts.bounceY,
+          restitution: opts.restitution,
+          drag: opts.drag ?? 0.96,
+          sway: opts.sway || 0,
+          swayFreq: 5 + Math.random() * 5,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
+    };
+
+    const emitTurnEvents = (events) => {
+      if (destroyed || !fxCtx || vdPrefersReducedMotion() || isHidden()) return;
+      if (!Array.isArray(events) || !events.length) return;
+      const layout = vdMeasureBoardLayout(boardEl);
+      lastLayout = layout;
+      if (layout.w < 4 || layout.h < 4) return;
+      syncFxCanvasSize(layout.w, layout.h);
+
+      const cRed = toneColor({ r: 248, g: 113, b: 113, a: 1 }, { r: 220, g: 38, b: 38, a: 1 });
+      const cAmber = toneColor({ r: 251, g: 191, b: 36, a: 1 }, { r: 217, g: 119, b: 6, a: 1 });
+      const cTeal = toneColor({ r: 45, g: 212, b: 191, a: 1 }, { r: 13, g: 148, b: 136, a: 1 });
+      const cGreen = toneColor({ r: 52, g: 211, b: 153, a: 1 }, { r: 16, g: 185, b: 129, a: 1 });
+      const cCyan = toneColor({ r: 56, g: 189, b: 248, a: 1 }, { r: 2, g: 132, b: 199, a: 1 });
+      const cViolet = toneColor({ r: 192, g: 132, b: 252, a: 1 }, { r: 126, g: 34, b: 206, a: 1 });
+      const cWhiteViolet = toneColor({ r: 245, g: 232, b: 255, a: 1 }, { r: 243, g: 232, b: 255, a: 1 });
+      const cGold = palette.gold;
+
+      events.forEach((ev) => {
+        if (!ev || !ev.kind) return;
+        if (ev.kind === "strike") {
+          const span = layout.laneSpan(ev.lane);
+          const targetCell = (ev.targetRow !== null && ev.targetRow !== undefined) ? layout.cell(ev.lane, ev.targetRow) : null;
+          if (!span) return;
+          const endY = targetCell ? targetCell.cy : span.bottomY;
+          beams.push({
+            x: span.cx, y1: span.topY - 6, y2: endY,
+            width: 5.5, life: 0.38, age: 0,
+            glowColor: cRed, midColor: cAmber, coreColor: { r: 255, g: 245, b: 235, a: 1 },
+          });
+          flashes.push({
+            kind: "rect", x: span.cx, y: span.topY, w: span.w * 1.15, h: Math.max(24, endY - span.topY + 24),
+            color: cRed, alpha: 0.24, life: 0.4, age: 0,
+          });
+          if (targetCell) {
+            flashes.push({ kind: "circle", x: targetCell.cx, y: targetCell.cy, r0: 8, r1: targetCell.w * 0.62, color: cAmber, alpha: 0.45, life: 0.32, age: 0 });
+            spawnBurst(targetCell.cx, targetCell.cy, 16, {
+              kind: "spark", color: cAmber, altColor: cRed,
+              speedMin: 65, speedMax: 210, gravity: 380,
+              bounceY: targetCell.y + targetCell.h - 4, restitution: 0.45,
+              lifeMin: 0.34, lifeMax: 0.62, sizeMin: 1.5, sizeMax: 2.8,
+            });
+          }
+        } else if (ev.kind === "sentinel") {
+          const fromCell = layout.cell(ev.lane, ev.fromRow);
+          const targetCell = layout.cell(ev.lane, ev.targetRow);
+          if (!fromCell || !targetCell) return;
+          // Muzzle flash
+          flashes.push({ kind: "circle", x: fromCell.cx, y: fromCell.y + 8, r0: 4, r1: 28, color: cGreen, alpha: 0.72, life: 0.2, age: 0 });
+          beams.push({
+            x: fromCell.cx, y1: fromCell.y + 6, y2: targetCell.cy,
+            width: 3.4, life: 0.26, age: 0, travel: true,
+            glowColor: cTeal, midColor: cGreen, coreColor: { r: 236, g: 253, b: 245, a: 1 },
+          });
+          spawnBurst(targetCell.cx, targetCell.cy, 12, {
+            kind: "spark", color: cGreen, altColor: cTeal,
+            speedMin: 55, speedMax: 165, gravity: 220,
+            bounceY: targetCell.y + targetCell.h - 4, restitution: 0.38,
+            lifeMin: 0.25, lifeMax: 0.48, sizeMin: 1.4, sizeMax: 2.5,
+          });
+        } else if (ev.kind === "aegis") {
+          const fromCell = layout.cell(ev.lane, ev.fromRow);
+          const targetCell = layout.cell(ev.lane, ev.targetRow);
+          if (!fromCell || !targetCell) return;
+          beams.push({
+            x: fromCell.cx, y1: fromCell.y + 6, y2: targetCell.cy,
+            width: 3, life: 0.25, age: 0, travel: true,
+            glowColor: cTeal, midColor: cCyan, coreColor: { r: 240, g: 253, b: 250, a: 1 },
+          });
+          rings.push({
+            shape: "hex", x: fromCell.cx, y: fromCell.cy,
+            r0: 14, r1: Math.min(fromCell.w, fromCell.h) * 0.56,
+            color: cTeal, fillAlpha: 0.16, lineWidth: 2, life: 0.38, age: 0, rot: 0, spin: 0.18,
+          });
+          spawnBurst(targetCell.cx, targetCell.cy, 8, {
+            kind: "spark", color: cTeal, altColor: cGreen,
+            speedMin: 40, speedMax: 120, lifeMin: 0.22, lifeMax: 0.42,
+          });
+        } else if (ev.kind === "railgun") {
+          const fromCell = layout.cell(ev.lane, ev.fromRow);
+          const span = layout.laneSpan(ev.lane);
+          if (!fromCell || !span) return;
+          const topY = span.topY - 8;
+          // High-intensity piercing beam
+          beams.push({
+            x: span.cx, y1: fromCell.y + 4, y2: topY,
+            width: 9.5, life: 0.62, age: 0,
+            glowColor: cViolet, midColor: cWhiteViolet, coreColor: { r: 255, g: 255, b: 255, a: 1 },
+          });
+          // Wide metallic floor bounce light
+          flashes.push({
+            kind: "rect", x: span.cx, y: topY, w: span.w * 1.48, h: Math.max(40, fromCell.y + fromCell.h - topY),
+            color: cViolet, alpha: 0.32, life: 0.64, age: 0,
+          });
+          flashes.push({
+            kind: "circle", x: span.cx, y: fromCell.y + 6, r0: 8, r1: 42, color: cWhiteViolet, alpha: 0.78, life: 0.3, age: 0,
+          });
+          // 4 staggered magnetic shockwave rings along the beam path
+          const pathLen = Math.max(30, fromCell.y - topY);
+          for (let i = 0; i < 4; i += 1) {
+            const ry = fromCell.y - (pathLen * (i + 0.45)) / 4.2;
+            rings.push({
+              shape: "ellipse", x: span.cx, y: ry,
+              r0: 6, r1: Math.min(54, span.w * 0.42), ratioY: 0.3,
+              color: i % 2 === 0 ? cWhiteViolet : cViolet,
+              lineWidth: 2.3, life: 0.36, age: -i * 0.055,
+            });
+          }
+          // Slow-fading plasma embers along full corridor & hits
+          const emberCount = scaledCount(20);
+          for (let i = 0; i < emberCount; i += 1) {
+            pushParticle({
+              kind: "ember",
+              x: span.cx + (Math.random() - 0.5) * span.w * 0.58,
+              y: topY + Math.random() * pathLen,
+              vx: (Math.random() - 0.5) * 34,
+              vy: -18 - Math.random() * 42,
+              size: 1.5 + Math.random() * 2.2,
+              color: Math.random() > 0.35 ? cViolet : cWhiteViolet,
+              life: 0.7 + Math.random() * 0.45,
+              age: 0,
+              alpha: 0.9,
+              sway: 26,
+              swayFreq: 5 + Math.random() * 5,
+              phase: Math.random() * Math.PI * 2,
+              drag: 0.985,
+            });
+          }
+          (ev.targetRows || []).forEach((tRow) => {
+            const tc = layout.cell(ev.lane, tRow);
+            if (!tc) return;
+            spawnBurst(tc.cx, tc.cy, 10, {
+              kind: "spark", color: cWhiteViolet, altColor: cViolet,
+              speedMin: 60, speedMax: 195, gravity: 180, lifeMin: 0.35, lifeMax: 0.68,
+            });
+          });
+        } else if (ev.kind === "deploy") {
+          const cell = layout.cell(ev.lane, ev.row);
+          if (!cell) return;
+          const dc = ev.unit === "railgun" ? cViolet : (ev.unit === "aegis" ? cTeal : (ev.unit === "barrier" ? cCyan : cGreen));
+          rings.push({
+            shape: "hex", x: cell.cx, y: cell.cy,
+            r0: Math.min(cell.w, cell.h) * 0.62, r1: Math.min(cell.w, cell.h) * 0.28,
+            color: dc, fillAlpha: 0.14, lineWidth: 2, life: 0.38, age: 0, rot: 0.25, spin: -0.35,
+          });
+          rings.push({
+            shape: "circle", x: cell.cx, y: cell.cy,
+            r0: 8, r1: Math.min(cell.w, cell.h) * 0.56,
+            color: cGold, lineWidth: 1.4, life: 0.42, age: 0.03,
+          });
+          spawnBurst(cell.cx, cell.y + cell.h * 0.72, 10, {
+            kind: "ember", color: dc, altColor: cGold,
+            angleMin: Math.PI * 1.1, angleMax: Math.PI * 1.9,
+            speedMin: 22, speedMax: 78, jitterX: cell.w * 0.42, jitterY: 6,
+            lifeMin: 0.35, lifeMax: 0.65, sizeMin: 1.4, sizeMax: 2.6,
+          });
+        } else if (ev.kind === "repair") {
+          const vb = layout.vaultRect();
+          if (!vb) return;
+          rings.push({
+            shape: "ellipse", x: vb.cx, y: vb.y + 4,
+            r0: 24, r1: vb.w * 0.58, ratioY: 0.2,
+            color: cGreen, lineWidth: 2.4, life: 0.58, age: 0,
+          });
+          flashes.push({
+            kind: "rect", x: vb.cx, y: vb.y - 6, w: vb.w, h: vb.h + 12,
+            color: cGreen, alpha: 0.28, life: 0.5, age: 0,
+          });
+          spawnBurst(vb.cx, vb.y + 6, 18, {
+            kind: "ember", color: cGreen, altColor: cGold,
+            angleMin: Math.PI * 1.15, angleMax: Math.PI * 1.85,
+            speedMin: 35, speedMax: 95, jitterX: vb.w * 0.72, jitterY: 8,
+            lifeMin: 0.55, lifeMax: 0.95, sizeMin: 1.6, sizeMax: 2.8, sway: 18,
+          });
+        } else if (ev.kind === "vault_hit") {
+          const vb = layout.vaultRect();
+          const span = layout.laneSpan(ev.lane);
+          const hx = span ? span.cx : (vb ? vb.cx : layout.w * 0.5);
+          const hy = vb ? vb.y + 4 : layout.h - 28;
+          rings.push({
+            shape: "ellipse", x: hx, y: hy,
+            r0: 12, r1: Math.max(85, (vb ? vb.w * 0.42 : 120)), ratioY: 0.28,
+            color: cRed, lineWidth: 2.8, life: 0.48, age: 0,
+          });
+          flashes.push({ kind: "circle", x: hx, y: hy, r0: 10, r1: 72, color: cRed, alpha: 0.48, life: 0.36, age: 0 });
+          spawnBurst(hx, hy, 18, {
+            kind: "spark", color: cRed, altColor: cAmber,
+            angleMin: Math.PI * 1.05, angleMax: Math.PI * 1.95,
+            speedMin: 80, speedMax: 240, gravity: 420, jitterX: 28,
+            lifeMin: 0.32, lifeMax: 0.65, sizeMin: 1.6, sizeMax: 3,
+          });
+        } else if (ev.kind === "clash") {
+          const cell = layout.cell(ev.lane, ev.row);
+          if (!cell) return;
+          flashes.push({ kind: "circle", x: cell.cx, y: cell.cy, r0: 6, r1: 30, color: cAmber, alpha: 0.42, life: 0.24, age: 0 });
+          spawnBurst(cell.cx, cell.cy, 10, {
+            kind: "spark", color: cAmber, altColor: cGold,
+            speedMin: 50, speedMax: 160, gravity: 320,
+            bounceY: cell.y + cell.h - 4, restitution: 0.4,
+            lifeMin: 0.25, lifeMax: 0.46, sizeMin: 1.4, sizeMax: 2.4,
+          });
+        } else if (ev.kind === "juggernaut_spawn") {
+          const cell = layout.cell(ev.lane, ev.row);
+          if (!cell) return;
+          rings.push({
+            shape: "ellipse", x: cell.cx, y: cell.y + cell.h * 0.72,
+            r0: 10, r1: cell.w * 0.92, ratioY: 0.36,
+            color: cRed, lineWidth: 3.2, life: 0.62, age: 0,
+          });
+          rings.push({
+            shape: "ellipse", x: cell.cx, y: cell.y + cell.h * 0.72,
+            r0: 8, r1: cell.w * 0.72, ratioY: 0.36,
+            color: cAmber, lineWidth: 2, life: 0.52, age: -0.07,
+          });
+          flashes.push({ kind: "circle", x: cell.cx, y: cell.cy, r0: 12, r1: cell.w * 0.68, color: cRed, alpha: 0.36, life: 0.42, age: 0 });
+          spawnBurst(cell.cx, cell.y + cell.h * 0.76, 16, {
+            kind: "dust", color: toneColor({ r: 148, g: 120, b: 108, a: 1 }, { r: 120, g: 92, b: 82, a: 1 }),
+            altColor: cAmber,
+            angleMin: Math.PI * 1.0, angleMax: Math.PI * 2.0,
+            speedMin: 35, speedMax: 120, jitterX: cell.w * 0.5, jitterY: 6,
+            lifeMin: 0.45, lifeMax: 0.85, sizeMin: 2.4, sizeMax: 4.4, alpha: 0.55,
+          });
+          spawnBurst(cell.cx, cell.y + cell.h * 0.65, 8, {
+            kind: "spark", color: cAmber, altColor: cRed,
+            angleMin: Math.PI * 1.05, angleMax: Math.PI * 1.95,
+            speedMin: 60, speedMax: 165, gravity: 320, lifeMin: 0.3, lifeMax: 0.55,
+          });
+        } else if (ev.kind === "vault_stage_clear") {
+          const vb = layout.vaultRect();
+          if (!vb) return;
+          rings.push({
+            shape: "ellipse", x: vb.cx, y: vb.cy,
+            r0: 28, r1: vb.w * 0.66, ratioY: 0.22,
+            color: cGold, lineWidth: 2.2, life: 0.68, age: 0,
+          });
+          spawnBurst(vb.cx, vb.y + 8, 16, {
+            kind: "ember", color: cGold, altColor: cGreen,
+            angleMin: Math.PI * 1.1, angleMax: Math.PI * 1.9,
+            speedMin: 30, speedMax: 85, jitterX: vb.w * 0.78, lifeMin: 0.55, lifeMax: 0.98,
+          });
+        }
+      });
+      ensureLoop();
+    };
+
+    const redrawBg = (forceTheme) => {
+      if (destroyed) return;
+      if (isHidden()) {
+        bgRedrawPending = true;
+        return;
+      }
+      if (forceTheme) {
+        const nextPal = vdReadThemePalette(boardEl);
+        if (nextPal.signature === palette.signature) return;
+        palette = nextPal;
+      }
+      lastLayout = vdRenderProceduralBg(bgCanvas, bgCtx, boardEl, palette);
+      bgRedrawPending = false;
+    };
+
+    const scheduleBgRedraw = (forceTheme = false) => {
+      if (destroyed) return;
+      if (resizeTimer !== null) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        redrawBg(forceTheme);
+      }, 110);
+    };
+
+    // ResizeObserver with window.resize fallback
+    let resizeObs = null;
+    const onWinResize = () => scheduleBgRedraw(false);
+    try {
+      if (typeof ResizeObserver === "function") {
+        resizeObs = new ResizeObserver(() => scheduleBgRedraw(false));
+        resizeObs.observe(boardEl);
+      } else if (typeof window !== "undefined" && window.addEventListener) {
+        window.addEventListener("resize", onWinResize);
+      }
+    } catch (_) {}
+
+    // Theme MutationObserver on documentElement & body
+    let mutObs = null;
+    try {
+      if (typeof MutationObserver === "function") {
+        mutObs = new MutationObserver(() => redrawBg(true));
+        const obsOpts = { attributes: true, attributeFilter: ["class", "data-ci-theme", "data-theme", "data-work-theme", "style"] };
+        if (document.documentElement) mutObs.observe(document.documentElement, obsOpts);
+        if (document.body) mutObs.observe(document.body, obsOpts);
+      }
+    } catch (_) {}
+
+    // Media query listeners: color scheme & reduced motion
+    let schemeMql = null;
+    let motionMql = null;
+    const onSchemeChange = () => redrawBg(true);
+    const onMotionChange = () => {
+      if (vdPrefersReducedMotion()) clearFxAll();
+    };
+    const bindMql = (mql, fn) => {
+      if (!mql) return;
+      try {
+        if (typeof mql.addEventListener === "function") mql.addEventListener("change", fn);
+        else if (typeof mql.addListener === "function") mql.addListener(fn);
+      } catch (_) {}
+    };
+    const unbindMql = (mql, fn) => {
+      if (!mql) return;
+      try {
+        if (typeof mql.removeEventListener === "function") mql.removeEventListener("change", fn);
+        else if (typeof mql.removeListener === "function") mql.removeListener(fn);
+      } catch (_) {}
+    };
+    try {
+      if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        schemeMql = window.matchMedia("(prefers-color-scheme: light)");
+        motionMql = window.matchMedia("(prefers-reduced-motion: reduce)");
+        bindMql(schemeMql, onSchemeChange);
+        bindMql(motionMql, onMotionChange);
+      }
+    } catch (_) {}
+
+    // visibilitychange protection
+    const onVisibility = () => {
+      if (isHidden()) {
+        clearFxAll();
+      } else if (bgRedrawPending) {
+        redrawBg(false);
+      }
+    };
+    try {
+      if (typeof document !== "undefined" && document.addEventListener) {
+        document.addEventListener("visibilitychange", onVisibility);
+      }
+    } catch (_) {}
+
+    // Desktop cursor specular sheen (disabled on touch)
+    const sheenEnabled = isDesktopPointer();
+    const onPointerMove = (e) => {
+      if (destroyed || !fxCtx || !sheenEnabled || vdPrefersReducedMotion() || isHidden()) return;
+      if (e && e.pointerType === "touch") return;
+      const rect = boardEl.getBoundingClientRect ? boardEl.getBoundingClientRect() : null;
+      if (!rect) return;
+      const nx = e.clientX - rect.left;
+      const ny = e.clientY - rect.top;
+      if (!sheen.inside) {
+        sheen.x = nx;
+        sheen.y = ny;
+      }
+      sheen.tx = nx;
+      sheen.ty = ny;
+      sheen.targetAlpha = 1;
+      sheen.inside = true;
+      ensureLoop();
+    };
+    const onPointerLeave = () => {
+      if (destroyed || !fxCtx || !sheenEnabled) return;
+      sheen.targetAlpha = 0;
+      sheen.inside = false;
+      ensureLoop();
+    };
+    try {
+      if (sheenEnabled && boardEl.addEventListener) {
+        boardEl.addEventListener("pointermove", onPointerMove);
+        boardEl.addEventListener("pointerleave", onPointerLeave);
+      }
+    } catch (_) {}
+
+    const destroy = () => {
+      if (destroyed) return;
+      destroyed = true;
+      if (resizeTimer !== null) { clearTimeout(resizeTimer); resizeTimer = null; }
+      clearFxAll();
+      if (resizeObs && typeof resizeObs.disconnect === "function") {
+        try { resizeObs.disconnect(); } catch (_) {}
+      } else if (typeof window !== "undefined" && window.removeEventListener) {
+        try { window.removeEventListener("resize", onWinResize); } catch (_) {}
+      }
+      if (mutObs && typeof mutObs.disconnect === "function") {
+        try { mutObs.disconnect(); } catch (_) {}
+      }
+      unbindMql(schemeMql, onSchemeChange);
+      unbindMql(motionMql, onMotionChange);
+      try {
+        if (typeof document !== "undefined" && document.removeEventListener) {
+          document.removeEventListener("visibilitychange", onVisibility);
+        }
+        if (sheenEnabled && boardEl.removeEventListener) {
+          boardEl.removeEventListener("pointermove", onPointerMove);
+          boardEl.removeEventListener("pointerleave", onPointerLeave);
+        }
+      } catch (_) {}
+    };
+
+    return { emitTurnEvents, scheduleBgRedraw, destroy };
+  };
+
+  const vdPlayTurnSequence = (boardEl, phases, opts) => {
+    vdCancelPlayback();
+    vdPlaybackActive = true;
+    const sameExam = Boolean(opts && opts.sameExam);
+    const stageCleared = Boolean(opts && opts.stageCleared);
+    const onComplete = (opts && typeof opts.onComplete === "function") ? opts.onComplete : () => {};
+
+    let offsetMs = 0;
+    (phases || []).forEach((ph) => {
+      const tId = setTimeout(() => {
+        const liveDom = document.getElementById("vd-board-dom") || document.getElementById("vd-board-wrap") || boardEl;
+        if (!liveDom) return;
+        liveDom.innerHTML = vdBuildBoardHtml(ph.snap, {
+          queue: [],
+          activeTool: vdActiveTool,
+          remAp: 0,
+          canFreezeAct: false,
+          turnFx: ph.fx,
+          phaseLabel: ph.label,
+          phaseTone: ph.tone || "",
+          isPlayback: true,
+        });
+        if (vdCanvasCtrl && ph.fx && ph.fx.fxEvents && ph.fx.fxEvents.length) {
+          vdCanvasCtrl.emitTurnEvents(ph.fx.fxEvents);
+        }
+        (ph.sfx || []).forEach((kind) => vdPlaySfx(kind));
+      }, offsetMs);
+      vdPlaybackTimers.push(tId);
+      offsetMs += ph.dur;
+    });
+
+    if (stageCleared && !sameExam) {
+      const clearTimer = setTimeout(() => {
+        const liveBoard = document.getElementById("vd-board-dom") || document.getElementById("vd-board-wrap") || boardEl;
+        if (liveBoard) {
+          const overlay = document.createElement("div");
+          overlay.className = "vd-stage-clear-banner";
+          overlay.setAttribute("role", "status");
+          overlay.innerHTML = `<div class="vd-stage-clear-title">STAGE BERSIH</div><div class="vd-stage-clear-sub">PERTAHANAN SUKSES</div>`;
+          liveBoard.appendChild(overlay);
+        }
+        if (vdCanvasCtrl) vdCanvasCtrl.emitTurnEvents([{ kind: "vault_stage_clear" }]);
+        vdPlaySfx("stage_clear");
+      }, offsetMs);
+      vdPlaybackTimers.push(clearTimer);
+      offsetMs += 550;
+    }
+
+    const finalTimer = setTimeout(() => {
+      vdCancelPlayback();
+      onComplete();
+    }, offsetMs + 40);
+    vdPlaybackTimers.push(finalTimer);
   };
 
   const VD_DEFENDER_SPECS = {
@@ -2482,6 +3875,7 @@ _OFFICE_JS = r"""
     vaultFx: "",
     vaultFloat: null,
     vaultSparks: "",
+    fxEvents: [],
   });
 
   const vdPushCellFloat = (fx, lane, row, text, kind) => {
@@ -2522,6 +3916,10 @@ _OFFICE_JS = r"""
         const lane = Number(act.lane);
         fx1.strikeLanes.add(lane);
         const candidates = simEnemies.filter((e) => Number(e.lane) === lane);
+        const strikeTargetRow = candidates.length
+          ? Number(candidates.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best)).row)
+          : null;
+        fx1.fxEvents.push({ kind: "strike", lane, targetRow: strikeTargetRow });
         if (candidates.length) {
           const target = candidates.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
           const tRow = Number(target.row);
@@ -2546,6 +3944,7 @@ _OFFICE_JS = r"""
           const tmpId = `TMP-D-${lane}-${row}-${simDefs.length}`;
           simDefs.push({ id: tmpId, kind: unit, lane, row, hp: VD_DEFENDER_SPECS[unit].maxHp });
           fx1.deployedDefenderIds.add(tmpId);
+          fx1.fxEvents.push({ kind: "deploy", unit, lane, row });
         }
       } else if (act.type === "repair") {
         hasP1 = true;
@@ -2555,6 +3954,7 @@ _OFFICE_JS = r"""
         const diff = simVaultHp - before;
         fx1.vaultFx = "vd-fx-vault-heal";
         fx1.vaultFloat = { text: `+${diff || 3} HP`, kind: "heal" };
+        fx1.fxEvents.push({ kind: "repair", diff: diff || 3 });
       }
     });
     if (hasP1) {
@@ -2589,6 +3989,7 @@ _OFFICE_JS = r"""
           fx2.recoilDefenderIds.add(d.id);
           const target = targets.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
           const tRow = Number(target.row);
+          fx2.fxEvents.push({ kind: "sentinel", lane: dLane, fromRow: dRow, targetRow: tRow });
           target.hp = Number(target.hp) - 2;
           fx2.cellSparks[`${dLane}:${tRow}`] = "sentinel";
           vdPushCellFloat(fx2, dLane, tRow, "-2", "dmg");
@@ -2608,6 +4009,7 @@ _OFFICE_JS = r"""
           fx2.recoilDefenderIds.add(d.id);
           const target = targets.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
           const tRow = Number(target.row);
+          fx2.fxEvents.push({ kind: "aegis", lane: dLane, fromRow: dRow, targetRow: tRow });
           target.hp = Number(target.hp) - 1;
           fx2.cellSparks[`${dLane}:${tRow}`] = "aegis";
           vdPushCellFloat(fx2, dLane, tRow, "-1", "dmg");
@@ -2627,6 +4029,12 @@ _OFFICE_JS = r"""
           if (!p2Sfx.includes("railgun")) p2Sfx.push("railgun");
           fx2.railgunLanes.add(dLane);
           fx2.recoilDefenderIds.add(d.id);
+          fx2.fxEvents.push({
+            kind: "railgun",
+            lane: dLane,
+            fromRow: dRow,
+            targetRows: targets.map((t) => Number(t.row)),
+          });
           targets.forEach((target) => {
             const tRow = Number(target.row);
             target.hp = Number(target.hp) - 2;
@@ -2673,6 +4081,7 @@ _OFFICE_JS = r"""
         vaultLoss += eDmg;
         p3VaultHit = true;
         fx3.lungingEnemyIds.add(e.id);
+        fx3.fxEvents.push({ kind: "vault_hit", lane: eLane, dmg: eDmg });
         return;
       }
       const nextRow = eRow - 1;
@@ -2682,6 +4091,7 @@ _OFFICE_JS = r"""
         blocker.hp = Number(blocker.hp) - eDmg;
         fx3.lungingEnemyIds.add(e.id);
         fx3.cellSparks[`${eLane}:${nextRow}`] = "clash";
+        fx3.fxEvents.push({ kind: "clash", lane: eLane, row: nextRow, dmg: eDmg });
         vdPushCellFloat(fx3, eLane, nextRow, `-${eDmg}`, "warn");
         if (blocker.hp <= 0) {
           simDefs = simDefs.filter((d) => d.id !== blocker.id);
@@ -2728,12 +4138,18 @@ _OFFICE_JS = r"""
         if (!prevIds.has(e.id)) {
           finalFx.spawnedEnemyIds.add(e.id);
           spawnedAny = true;
+          if (e.kind === "juggernaut") {
+            finalFx.fxEvents.push({ kind: "juggernaut_spawn", lane: Number(e.lane), row: Number(e.row), id: e.id || "" });
+          }
         }
       });
       if (stageCleared) {
         finalFx.vaultFx = "vd-fx-vault-heal";
         finalFx.vaultFloat = { text: `Stage ${nextExam.stage}!`, kind: "heal" };
+        finalFx.fxEvents.push({ kind: "vault_stage_clear" });
       }
+    } else if (stageCleared) {
+      finalFx.fxEvents.push({ kind: "vault_stage_clear" });
     }
     finalFx.banner = stageCleared ? "" : (spawnedAny ? "GELOMBANG BARU" : "");
     finalFx.bannerTone = spawnedAny ? "is-warn" : "";
@@ -3198,7 +4614,12 @@ _OFFICE_JS = r"""
             vdQueue = [];
           }
           const turnFx = (vdPendingFx && vdPendingFx.key === nextVdKey) ? vdPendingFx : null;
-          if (turnFx) vdPendingFx = null;
+          if (turnFx) {
+            vdPendingFx = null;
+            vdPendingCanvasEvents = (turnFx.fxEvents && turnFx.fxEvents.length) ? turnFx.fxEvents.slice() : null;
+          } else {
+            vdPendingCanvasEvents = null;
+          }
           const enemies = cur.active_enemies || [];
           const defenders = cur.defenders || [];
           const stageNum = Number(cur.stage || 1);
@@ -3375,7 +4796,11 @@ _OFFICE_JS = r"""
               </div>
             </details>
 
-            <div class="vd-board-wrap" id="vd-board-wrap">${boardInnerHtml}</div>
+            <div class="vd-board-wrap" id="vd-board-wrap">
+              <canvas class="vd-pbr-bg-canvas" aria-hidden="true"></canvas>
+              <div class="vd-board-dom" id="vd-board-dom">${boardInnerHtml}</div>
+              <canvas class="vd-pbr-fx-canvas" aria-hidden="true"></canvas>
+            </div>
 
             <div class="vd-tool-dock">
               <div class="vd-ap-bar ${remAp === 0 ? "is-empty" : ""}">
@@ -3718,6 +5143,35 @@ _OFFICE_JS = r"""
     }
 
     if (curExam && curExam.mode === "vault_defense") {
+      const boardWrapEl = document.getElementById("vd-board-wrap");
+      if (boardWrapEl) {
+        vdCanvasCtrl = vdMountCanvasLayer(boardWrapEl);
+      }
+      if (curExam.exam_id !== vdSeenJugExamId) {
+        vdSeenJugExamId = curExam.exam_id || "";
+        vdSeenJugIds = new Set();
+      }
+      const postCanvasEvents = vdPendingCanvasEvents ? vdPendingCanvasEvents.slice() : [];
+      vdPendingCanvasEvents = null;
+      postCanvasEvents.forEach((ev) => {
+        if (ev && ev.kind === "juggernaut_spawn" && ev.id) {
+          vdSeenJugIds.add(`${vdSeenJugExamId}:${ev.id}`);
+        }
+      });
+      const spawnRow = Number(curExam.grid_rows || 4) - 1;
+      (curExam.active_enemies || []).forEach((e) => {
+        if (e && e.kind === "juggernaut" && Number(e.row) === spawnRow) {
+          const jKey = `${vdSeenJugExamId}:${e.id || `${e.lane}:${e.row}`}`;
+          if (!vdSeenJugIds.has(jKey)) {
+            vdSeenJugIds.add(jKey);
+            postCanvasEvents.push({ kind: "juggernaut_spawn", lane: Number(e.lane), row: Number(e.row), id: e.id || "" });
+          }
+        }
+      });
+      if (vdCanvasCtrl && postCanvasEvents.length) {
+        vdCanvasCtrl.emitTurnEvents(postCanvasEvents);
+      }
+
       const maxAp = Number(curExam.ap_per_turn || 2);
       const getUsedAp = () => vdQueue.reduce((sum, act) => sum + vdActionCost(act), 0);
 
@@ -4033,58 +5487,21 @@ _OFFICE_JS = r"""
               return;
             }
 
-            vdCancelPlayback();
-            vdPlaybackActive = true;
             rootEl.querySelectorAll("[data-vd-tool], [data-vd-add], #btn-vd-clear, #btn-vd-deploy").forEach((el) => {
               el.disabled = true;
             });
 
-            let offsetMs = 0;
-            phases.forEach((ph) => {
-              const tId = setTimeout(() => {
-                const liveBoard = document.getElementById("vd-board-wrap");
-                if (!liveBoard) return;
-                liveBoard.innerHTML = vdBuildBoardHtml(ph.snap, {
-                  queue: [],
-                  activeTool: vdActiveTool,
-                  remAp: 0,
-                  canFreezeAct: false,
-                  turnFx: ph.fx,
-                  phaseLabel: ph.label,
-                  phaseTone: ph.tone || "",
-                  isPlayback: true,
-                });
-                (ph.sfx || []).forEach((kind) => vdPlaySfx(kind));
-              }, offsetMs);
-              vdPlaybackTimers.push(tId);
-              offsetMs += ph.dur;
+            vdPlayTurnSequence(boardEl, phases, {
+              sameExam,
+              stageCleared,
+              onComplete: () => {
+                if (stageCleared && sameExam) vdPlaySfx("stage_clear");
+                else if (spawnedAny) vdPlaySfx("spawn");
+                if (sameExam) vdPendingFx = finalFx;
+                showToast(data.message || "Giliran diproses.", data.result && data.result.exam_passed === false ? "warn" : "ok");
+                render(data.state);
+              },
             });
-
-            if (stageCleared && !sameExam) {
-              const clearTimer = setTimeout(() => {
-                const liveBoard = document.getElementById("vd-board-wrap");
-                if (liveBoard) {
-                  const overlay = document.createElement("div");
-                  overlay.className = "vd-stage-clear-banner";
-                  overlay.setAttribute("role", "status");
-                  overlay.innerHTML = `<div class="vd-stage-clear-title">STAGE BERSIH</div><div class="vd-stage-clear-sub">PERTAHANAN SUKSES</div>`;
-                  liveBoard.appendChild(overlay);
-                }
-                vdPlaySfx("stage_clear");
-              }, offsetMs);
-              vdPlaybackTimers.push(clearTimer);
-              offsetMs += 550;
-            }
-
-            const finalTimer = setTimeout(() => {
-              vdCancelPlayback();
-              if (stageCleared && sameExam) vdPlaySfx("stage_clear");
-              else if (spawnedAny) vdPlaySfx("spawn");
-              if (sameExam) vdPendingFx = finalFx;
-              showToast(data.message || "Giliran diproses.", data.result && data.result.exam_passed === false ? "warn" : "ok");
-              render(data.state);
-            }, offsetMs + 40);
-            vdPlaybackTimers.push(finalTimer);
           } catch (err) {
             vdCancelPlayback();
             submitVdBtn.disabled = false;
@@ -4491,8 +5908,13 @@ _OFFICE_JS = r"""
 
   const render = (s) => {
     if (!s) return;
-    if (s.mode === "admin") renderAdmin(s);
-    else renderWorker(s);
+    vdUnmountCanvasLayer();
+    if (s.mode === "admin") {
+      vdPendingCanvasEvents = null;
+      renderAdmin(s);
+    } else {
+      renderWorker(s);
+    }
   };
 
   render(boot.state);
