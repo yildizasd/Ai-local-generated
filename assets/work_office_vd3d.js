@@ -10,6 +10,7 @@
   const TAU = Math.PI * 2;
   const clamp = (value, min = 0, max = 1) => Math.min(max, Math.max(min, value));
   const mix = (a, b, t) => a + (b - a) * t;
+  const adaptiveDpr = (dpr, compact) => Math.min(dpr || 1, compact ? 1.5 : 2);
 
   const vec3 = {
     add: (a, b) => a.map((value, i) => value + b[i]),
@@ -136,7 +137,6 @@
   const material = (color, metal, rough, glow = 0, theme = 0) => ({ color, style: [metal, rough, glow, theme] });
   const STEEL = material([0.53, 0.60, 0.70], 0.82, 0.37, 0, 1);
   const FRAME = material([0.28, 0.35, 0.46], 0.78, 0.41, 0, 1);
-  const TILE = material([0.40, 0.52, 0.65], 0.63, 0.44, 0, 1);
   const INSET = material([0.24, 0.31, 0.42], 0.55, 0.48, 0, 1);
   const GOLD = material([0.82, 0.63, 0.33], 0.92, 0.30, 0.05, 2);
   const RED = material([0.88, 0.25, 0.20], 0.42, 0.40, 0.66);
@@ -144,6 +144,8 @@
   const AMBER = material([0.96, 0.72, 0.30], 0.48, 0.40, 0.45);
   const CYAN = material([0.29, 0.74, 0.94], 0.48, 0.40, 0.31);
   const HOVER = material([0.91, 0.79, 0.52], 0.36, 0.40, 0.29, 2);
+  const SPAWN_Z = -2.96;
+  const crystalX = (index) => (index - 4.5) * 0.315;
   const STRIDE = 18;
   const ATTRIBUTES = [["aPosition", 3], ["aNormal", 3], ["aTangent", 3], ["aUv", 2], ["aColor", 3], ["aStyle", 4]];
 
@@ -246,12 +248,14 @@
       for (let row = 0; row < ROWS; row += 1) {
         const [, z] = cellCenter(lane, row);
         const indicator = row === 3 ? RED : row === 0 ? GREEN : GOLD;
-        mesh.box(x, z, -0.069, 1.25, 1.24, 0.069, TILE, 0.032);
-        mesh.box(x, z, -0.009, 0.73, 0.67, 0.013, INSET);
+        const laneTint = lane === 1 ? [0.39, 0.53, 0.66] : [0.33, 0.45, 0.55];
+        const tileTint = laneTint.map((channel, i) => mix(channel, indicator.color[i], row === 0 || row === 3 ? 0.19 : 0.04));
+        mesh.box(x, z, -0.069, 1.25, 1.24, 0.069, material(tileTint, 0.48, 0.51, 0, 3), 0.032);
+        mesh.box(x, z, -0.018, 0.73, 0.67, 0.022, INSET);
         mesh.box(x, z + 0.49, 0, 0.47, 0.052, 0.016, indicator);
         for (const dx of [-0.48, 0.48]) mesh.box(x + dx, z - 0.49, 0, 0.12, 0.048, 0.018, STEEL);
       }
-      const gateZ = -2.96;
+      const gateZ = SPAWN_Z;
       mesh.box(x, gateZ, -0.06, 1.31, 0.58, 0.18, FRAME);
       for (const side of [-1, 1]) {
         mesh.box(x + side * 0.48, gateZ, 0.11, 0.27, 0.42, 0.65, STEEL, 0.075);
@@ -444,6 +448,42 @@
 
   const effectSurface = (color, alpha, mode = -1) => material(color, 0, 0, clamp(alpha), mode);
 
+  function glowQuad(mesh, center, across, along, color, alpha) {
+    if (alpha <= 0) return;
+    const points = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+    mesh.face(points.map(([x, y]) => vec3.add(center, vec3.add(vec3.scale(across, x), vec3.scale(along, y)))),
+      effectSurface(color, alpha, -3), points);
+  }
+
+  function addAmbientGlow(mesh, camera, poses, hp, ambient) {
+    const facing = vec3.normalize(vec3.sub(camera.eye, [0, 0.10, 0]));
+    const right = vec3.normalize(vec3.cross([0, 1, 0], facing));
+    const up = vec3.cross(facing, right);
+    const glow = (center, width, height, color, alpha) => {
+      glowQuad(mesh, vec3.add(center, vec3.scale(facing, 0.025)),
+        vec3.scale(right, width), vec3.scale(up, height), color, alpha);
+    };
+    for (let lane = 0; lane < LANES; lane += 1) {
+      glow([cellCenter(lane, 3)[0], 0.71, SPAWN_Z + 0.22], 0.61, 0.22, RED.color, 0.32);
+    }
+    const crystal = hp <= 3 ? RED : hp <= 6 ? AMBER : GREEN;
+    for (let i = 0; i < 10; i += 1) {
+      if (i < hp) glow([crystalX(i), 0.481, 3.04], 0.18, 0.13, crystal.color, 0.30);
+    }
+    for (const { unit, x, y, z, recoil } of poses.values()) {
+      if (unit.queued) continue;
+      const s = unit.scale;
+      if (unit.kind === "sentinel") {
+        const angle = TAU * ambient;
+        glow([x + (0.105 * Math.cos(angle) - 0.015 * Math.sin(angle)) * s, y + 0.735 * s,
+          z + (recoil - 0.105 * Math.sin(angle) - 0.015 * Math.cos(angle)) * s],
+        0.19 * s, 0.19 * s, ICE.color, 0.40);
+      } else if (unit.kind === "aegis") {
+        glow([x, y + 0.40 * s, z - 0.42 * s], 0.51 * s, 0.42 * s, ICE.color, 0.24);
+      }
+    }
+  }
+
   function ghostAt(units, meta, hovered) {
     if (!hovered || hovered.row >= ROWS - 1 || meta.interactive === false) return null;
     const spec = UNIT_SPECS[meta.activeTool];
@@ -457,7 +497,7 @@
     const hp = Number(exam.vault_hp ?? 10);
     const lit = hp <= 3 ? RED : hp <= 6 ? AMBER : GREEN;
     for (let i = 0; i < 10; i += 1) {
-      const x = (i - 4.5) * 0.315;
+      const x = crystalX(i);
       mesh.box(x, 3.07, 0.412, 0.274, 0.20, 0.042, DARK);
       mesh.box(x, 3.04, 0.453, 0.226, 0.135, 0.022, i < hp ? lit : ARMOR);
     }
@@ -575,13 +615,13 @@
     }
   }
 
-  function drawCombatFx(mesh, effect, progress, lights, compact) {
+  function drawCombatFx(mesh, glowMesh, effect, progress, lights, compact, eye) {
     const { kind, x, z, lane, sourceRow, particles } = effect;
     const color = FX_COLORS[kind];
     const fade = 1 - progress;
     const light = (position, range, strength) => lights.push({ position, range, color, strength: strength * fade });
-    const beam = (from, to, radius, tint, alpha, taper = 1) => {
-      mesh.tube(from, to, Math.max(radius, 0.004), 8, taper, effectSurface(tint, alpha));
+    const beam = (from, to, radius, tint, alpha, taper = 1, mode = -1) => {
+      mesh.tube(from, to, Math.max(radius, 0.004), 8, taper, effectSurface(tint, alpha, mode));
     };
     const impact = (atX, atZ, scale = 1, y = 0.39) => {
       const bloom = (0.10 + progress * 0.33) * scale;
@@ -603,8 +643,13 @@
       const endZ = isRail ? -2.68 : Math.min(startZ - 0.16, z + 0.21);
       const to = [x, isRail ? muzzle[1] : 0.39, endZ];
       if (isRail) {
-        beam(from, to, 0.18 * fade, color, fade * 0.66);
-        beam(from, to, 0.088 * fade + 0.018, [0.97, 0.91, 1], fade);
+        const center = [x, from[1], (startZ + endZ) * 0.5];
+        const along = vec3.scale(vec3.sub(to, from), 0.5);
+        const sight = vec3.normalize(vec3.sub(eye, center));
+        const across = vec3.normalize(vec3.cross(along, sight));
+        glowQuad(glowMesh, vec3.add(center, vec3.scale(sight, 0.046)),
+          vec3.scale(across, 0.14 + 0.26 * fade), along, color, fade * 0.65);
+        beam(from, to, 0.062 * fade + 0.016, [2.3, 1.45, 3.0], fade, 1, -4);
         const count = compact ? 3 : 4;
         for (let i = 0; i < count; i += 1) {
           const at = clamp((i + 0.50) / count + progress * 0.10);
@@ -669,12 +714,38 @@
       overlay.appendChild(node);
       return node;
     }
-    function place(node, point, width, height, lift = 0) {
+    function place(node, point, width, height, lift = 0, occupied) {
       node.hidden = !point?.visible;
       if (!point?.visible) return;
-      const x = clamp(point.x - node.offsetWidth / 2, 0, Math.max(0, width - node.offsetWidth));
-      const y = clamp(point.y - node.offsetHeight - lift, 0, Math.max(0, height - node.offsetHeight));
-      node.style.transform = `translate3d(${x.toFixed(2)}px,${y.toFixed(2)}px,0)`;
+      const w = node.offsetWidth;
+      const h = node.offsetHeight;
+      const bounds = (x, y) => ({ x: clamp(x, 0, Math.max(0, width - w)), y: clamp(y, 0, Math.max(0, height - h)), w, h });
+      const anchorX = point.x - w / 2;
+      const anchorY = point.y - h - lift;
+      const anchor = bounds(anchorX, anchorY);
+      let best = anchor;
+      const collides = (box) => occupied.some((other) => box.x < other.x + other.w && other.x < box.x + w
+        && box.y < other.y + other.h && other.y < box.y + h);
+      if (collides(anchor)) {
+        let bestCost = Infinity;
+        // Keep each badge near its projected unit, including when several share a cell.
+        const columns = [anchor.x, ...occupied.flatMap((box) => [box.x - w - 2, box.x + box.w + 2])];
+        const rows = [anchor.y, ...occupied.flatMap((box) => [box.y - h - 2, box.y + box.h + 2])];
+        for (const y of rows) {
+          for (const x of columns) {
+            const box = bounds(x, y);
+            const distance = (box.x - anchor.x) ** 2 + (box.y - anchor.y) ** 2;
+            if (distance >= bestCost) continue;
+            if (collides(box)) continue;
+            best = box;
+            bestCost = distance;
+            if (distance === 0) break;
+          }
+          if (bestCost === 0) break;
+        }
+      }
+      occupied.push(best);
+      node.style.transform = `translate3d(${best.x.toFixed(2)}px,${best.y.toFixed(2)}px,0)`;
     }
     function sync(units) {
       if (!overlay) return;
@@ -753,10 +824,7 @@
       }
     }
     function draw(poses, now, width, height) {
-      badges.forEach(({ root }, key) => {
-        const { x, y, z, unit } = poses.get(key);
-        place(root, project(x, y + (unit.spec.height + 0.07) * unit.scale, z), width, height);
-      });
+      const occupied = [];
       for (let i = floats.length - 1; i >= 0; i -= 1) {
         const { node, x, y, z, effect, stack } = floats[i];
         const p = (now - effect.start) / effect.duration;
@@ -766,7 +834,11 @@
           continue;
         }
         node.style.opacity = String(clamp((1 - p) * 2.4));
-        place(node, project(x, y + p * 0.27, z), width, height, 5 + stack * 15);
+        place(node, project(x, y + p * 0.27, z), width, height, 5 + stack * 15, occupied);
+      }
+      for (const [key, { root }] of badges) {
+        const { x, y, z, unit } = poses.get(key);
+        place(root, project(x, y + (unit.spec.height + 0.07) * unit.scale, z), width, height, 0, occupied);
       }
     }
     function clearFx() {
@@ -870,6 +942,32 @@
 
     const float PI = 3.14159265;
 
+    vec3 displayColor(vec3 radiance) {
+      // Compress the peak channel together with the others to retain the highlight tint.
+      float peak = max(radiance.r, max(radiance.g, radiance.b));
+      vec3 linear = radiance / (1.0 + peak);
+      return mix(linear * 12.92, 1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055,
+        step(vec3(0.0031308), linear));
+    }
+
+    vec3 environment(vec3 ray, vec3 n, vec3 v, vec3 color, float metallic, float roughness, float theme) {
+      vec3 floorLight = mix(vec3(0.15, 0.13, 0.12), vec3(0.26, 0.23, 0.20), theme);
+      vec3 horizon = mix(vec3(0.46, 0.56, 0.72), vec3(0.64, 0.68, 0.72), theme);
+      vec3 sky = mix(vec3(0.27, 0.37, 0.54), vec3(0.43, 0.52, 0.62), theme);
+      vec3 reflected = mix(horizon, floorLight, smoothstep(0.0, 0.80, -ray.y));
+      reflected = mix(reflected, sky, smoothstep(0.0, 0.85, ray.y));
+      float gold = max(dot(ray, vec3(-0.78, 0.38, 0.50)), 0.0);
+      float cyan = max(dot(ray, vec3(0.74, 0.58, -0.34)), 0.0);
+      float spread = mix(11.0, 2.5, roughness);
+      reflected += (uGold * uGold * pow(gold, spread) * 0.65
+        + vec3(0.12, 0.57, 0.84) * pow(cyan, spread) * 0.54) * mix(1.0, 0.59, theme);
+      reflected = mix(reflected, horizon * 0.76, roughness * roughness);
+      vec3 f0 = mix(vec3(0.04), color, metallic);
+      float grazing = pow(clamp(1.0 - dot(n, v), 0.0, 1.0), 5.0);
+      vec3 fresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) * grazing;
+      return reflected * fresnel * (1.0 - 0.45 * roughness);
+    }
+
     float smithSchlick(float cosine, float k) {
       return cosine / (cosine * (1.0 - k) + k);
     }
@@ -904,6 +1002,16 @@
     void main() {
       if (vStyle.w < -0.5) {
         float alpha = vStyle.z;
+        if (vStyle.w < -3.5) {
+          OUTPUT = vec4(displayColor(vColor * mix(1.12, 0.92, uAppearance.x)), alpha);
+          return;
+        }
+        if (vStyle.w < -2.5) {
+          float falloff = 1.0 - smoothstep(0.0, 1.0, dot(vUv, vUv));
+          float intensity = alpha * falloff * falloff * mix(1.0, 0.48, uAppearance.x);
+          OUTPUT = vec4(displayColor(vColor * vColor * 1.6) * intensity, 1.0);
+          return;
+        }
         if (vStyle.w < -1.5) alpha *= 1.0 - smoothstep(0.0, 1.0, length(vUv));
         OUTPUT = vec4(vColor, alpha);
         return;
@@ -916,8 +1024,12 @@
       vec3 n = normalize(mat3(tangent, bitangent, normal) * (SAMPLE(uNormals, uv).rgb * 2.0 - 1.0));
       vec3 v = normalize(uEye - vPosition);
       vec3 tint = vColor;
-      if (vStyle.w > 1.5) tint = mix(tint, uGold, 0.40);
-      else if (vStyle.w > 0.5) tint = mix(tint, uPanel, mix(0.12, 0.44, theme));
+      if (vStyle.w > 2.5) {
+        tint = mix(tint, uPanel, mix(0.08, 0.22, theme));
+        float edge = smoothstep(0.43, 0.60, abs(vPosition.x - clamp(floor(vPosition.x / 1.46 + 0.5), -1.0, 1.0) * 1.46));
+        tint *= mix(1.0, 0.80, edge);
+      } else if (vStyle.w > 1.5) tint = mix(tint, uGold, 0.40);
+      else if (vStyle.w > 0.5) tint = mix(tint, uPanel, mix(0.12, 0.34, theme));
       vec3 color = tint * SAMPLE(uAlbedo, uv).rgb;
       color *= color;
       vec2 maps = SAMPLE(uProperties, uv).rg;
@@ -926,7 +1038,8 @@
       float hemi = 0.5 + 0.5 * n.y;
       vec3 sky = mix(vec3(0.60, 0.73, 0.94), vec3(0.72, 0.77, 0.86), theme);
       vec3 ground = mix(vec3(0.27, 0.23, 0.27), vec3(0.42, 0.38, 0.33), theme);
-      vec3 lit = mix(ground, sky, hemi) * color * mix(0.90, 0.74, theme);
+      vec3 lit = mix(ground, sky, hemi) * color * mix(0.80, 0.69, theme) * (1.0 - 0.42 * metallic);
+      lit += environment(reflect(-v, n), n, v, color, metallic, roughness, theme);
       lit += directLight(n, v, normalize(vec3(-0.48, 0.93, 0.33)), color, metallic, roughness)
         * vec3(1.62, 1.52, 1.36);
       lit += pointLight(vec3(0.0, 0.85, -2.63), vec3(2.5, 0.40, 0.27), n, v, color, metallic, roughness);
@@ -943,7 +1056,7 @@
       lit += color * vStyle.z;
       lit += vec3(1.0, 0.15, 0.045) * uAppearance.z * (0.2 + 0.6 * vStyle.z);
       lit += vec3(0.06, 0.47, 0.67) * uAppearance.w;
-      OUTPUT = vec4(sqrt(lit / (1.0 + lit)), uAppearance.y);
+      OUTPUT = vec4(displayColor(lit * mix(1.12, 0.92, theme)), uAppearance.y);
     }
   `;
 
@@ -1128,6 +1241,7 @@
       const board = makeBatch();
       const markers = makeBatch();
       const shadows = makeBatch();
+      const glows = makeBatch();
       const combat = makeBatch();
       upload(board, buildBoard(), gl.STATIC_DRAW);
       const models = Object.fromEntries(Object.keys(UNIT_SPECS).map((kind) => [kind, Object.fromEntries(
@@ -1167,7 +1281,17 @@
         theme = tokens;
         requestDraw();
       };
-      const readTheme = () => setTheme(options.getThemeTokens?.() || { isLight: Boolean(scheme?.matches) });
+      const readTheme = () => {
+        const tokens = options.getThemeTokens?.();
+        if (tokens) {
+          setTheme(tokens);
+          return;
+        }
+        const lightClass = [doc.documentElement, doc.body].some((el) => el?.matches?.(
+          ".light, [data-ci-theme='light'], [data-theme='light'], [data-work-theme='light']"
+        ));
+        setTheme({ isLight: Boolean(scheme?.matches || lightClass) });
+      };
       const rgb = (color, fallback) => color ? [color.r / 255, color.g / 255, color.b / 255] : fallback;
 
       function setModel(x = 0, y = 0, z = 0, scale = 1, yaw = 0) {
@@ -1217,7 +1341,7 @@
 
       function renderFrame(time) {
         frame = null;
-        if (doc.hidden || !camera) return;
+        if (doc.hidden || !camera || !cssWidth || !cssHeight) return;
         if (gl.isContextLost()) {
           fail("context_lost");
           return;
@@ -1232,11 +1356,18 @@
           const poses = new Map(units.map((unit) => [unit.key, poseFor(unit, time, ambient)]));
           const shadowMesh = new Mesh();
           const fxMesh = new Mesh();
+          const glowMesh = new Mesh();
           const lights = [];
+          const compact = isCompact();
+          const hp = Number(exam.vault_hp ?? 10);
           for (const pose of poses.values()) addShadow(shadowMesh, pose.unit, pose);
-          for (const fx of effects) drawCombatFx(fxMesh, fx, clamp((time - fx.start) / fx.duration), lights, isCompact());
+          addAmbientGlow(glowMesh, camera, poses, hp, ambient);
+          for (const fx of effects) {
+            drawCombatFx(fxMesh, glowMesh, fx, clamp((time - fx.start) / fx.duration), lights, compact, camera.eye);
+          }
           upload(shadows, shadowMesh, gl.DYNAMIC_DRAW);
           upload(combat, fxMesh, gl.DYNAMIC_DRAW);
+          upload(glows, glowMesh, gl.DYNAMIC_DRAW);
           const light = Boolean(theme.isLight);
           const clear = light ? [0.74, 0.78, 0.83] : [0.065, 0.085, 0.13];
           gl.clearColor(...clear, 1);
@@ -1245,7 +1376,7 @@
           gl.uniform3fv(uniforms.uEye, camera.eye);
           gl.uniform3fv(uniforms.uGold, rgb(theme.gold, [0.87, 0.72, 0.42]));
           gl.uniform3fv(uniforms.uPanel, rgb(theme.panel, light ? [0.85, 0.89, 0.95] : [0.15, 0.21, 0.34]));
-          const damaged = Number(exam.vault_hp) <= Number(exam.max_vault_hp || 10) * 0.3;
+          const damaged = hp <= Number(exam.max_vault_hp || 10) * 0.3;
           gl.uniform3fv(uniforms.uVaultLight, damaged ? [1.0, 0.31, 0.17] : [0.51, 0.95, 0.54]);
           lightPositions.fill(0);
           lightColors.fill(0);
@@ -1274,6 +1405,10 @@
           setAppearance();
           gl.disable(gl.CULL_FACE);
           draw(combat);
+          // Screen-add the premultiplied halo while keeping bright pixels below clipping.
+          gl.blendFunc(gl.ONE_MINUS_DST_COLOR, gl.ONE);
+          draw(glows);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           gl.enable(gl.CULL_FACE);
           gl.depthMask(true);
           gl.disable(gl.BLEND);
@@ -1285,16 +1420,21 @@
       }
 
       function requestDraw() {
-        if (!destroyed && !doc.hidden && camera && frame === null) frame = view.requestAnimationFrame(renderFrame);
+        if (!destroyed && !doc.hidden && camera && cssWidth && cssHeight && frame === null) {
+          frame = view.requestAnimationFrame(renderFrame);
+        }
       }
 
       function resize() {
         if (destroyed) return;
         const rect = canvas.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
         cssWidth = rect.width;
         cssHeight = rect.height;
-        const dpr = Math.min(view.devicePixelRatio || 1, 2);
+        if (!cssWidth || !cssHeight) {
+          cancelFrame();
+          return;
+        }
+        const dpr = adaptiveDpr(view.devicePixelRatio, isCompact());
         const width = Math.max(1, Math.round(rect.width * dpr));
         const height = Math.max(1, Math.round(rect.height * dpr));
         if (canvas.width !== width) canvas.width = width;
@@ -1361,6 +1501,12 @@
         requestDraw();
       };
 
+      const settleMotion = () => {
+        ambientStart = -Infinity;
+        for (const unit of units) unit.previous = null;
+        clearFx();
+      };
+
       const playFx = (events, phase = {}) => {
         if (destroyed || doc.hidden || reducedMotion?.matches) return;
         clearFx();
@@ -1381,8 +1527,7 @@
       listen(doc, "visibilitychange", () => {
         if (doc.hidden) {
           hover(null);
-          clearFx();
-          ambientStart = -Infinity;
+          settleMotion();
           cancelFrame();
         } else {
           resize();
@@ -1396,8 +1541,9 @@
         observer.observe(canvas);
       }
       watch(scheme, readTheme);
-      watch(reducedMotion, clearFx);
-      if (options.getThemeTokens && view.MutationObserver) {
+      watch(compactScreen, resize);
+      watch(reducedMotion, settleMotion);
+      if (view.MutationObserver) {
         const observer = new view.MutationObserver(readTheme);
         cleanup.push(() => observer.disconnect());
         const settings = { attributes: true, attributeFilter: ["class", "style", "data-ci-theme", "data-theme", "data-work-theme"] };
