@@ -38,6 +38,7 @@
 30. [Tahap 3D-4 — Lima Gaya Tema Ringan Celeste Work Hub](#tahap-3d-4--lima-gaya-tema-ringan-celeste-work-hub)
 31. [Tahap 2B — Tab "Simulasi & Kalkulator" di `/bank`](#tahap-2b--tab-simulasi--kalkulator-di-bank-2026-12-29-wib)
 32. [Tahap 2C — Grafik Tren Saldo Nasabah & Kas Bank di `/bank`](#tahap-2c--grafik-tren-saldo-nasabah--kas-bank-di-bank-2026-12-29-wib)
+33. [Perapian Isolasi 5 File Tes `/bank` Lama (2026-12-29, WIB)](#perapian-isolasi-5-file-tes-bank-lama-2026-12-29-wib)
 
 ---
 
@@ -1183,3 +1184,14 @@ Sebanyak **82 tes dari enam suite lulus** pada Python 3.10.6 dengan `-B`, `GRADI
 - **Verifikasi (Python 3.10.6 `-B`, `GRADIO_ANALYTICS_ENABLED="False"`, isolasi `config.DATA_FOLDER` & `config.USERS_FOLDER` ke direktori sementara)**:
   - 10 suite (`tests.test_stage2c_bank_balance_trends`, `tests.test_stage2b_bank_calculators`, `tests.test_stage3d3_bank_themes`, `tests.test_stage5d1_bank_cb_ui`, `tests.test_bank_deposit_simulation_analytics`, `tests.test_bank_term_deposits`, `tests.test_bank_term_deposit_integration`, `tests.test_bank_term_deposit_ui`, `tests.test_bank_wave1_guardrails`, `tests.test_main_entrypoint`): **`Ran 52 tests in 20.690s` (`OK`, 0 gagal, 0 error)**.
   - Verifikasi metadata `D:\CelesteImperia\data\`: **51 file identik** (ukuran, `LastWriteTimeUtc`, dan SHA-256 tidak berubah).
+
+### Perapian Isolasi 5 File Tes `/bank` Lama (2026-12-29, WIB)
+
+- **Ruang lingkup**: `tests/test_stage5d1_bank_cb_ui.py`, `tests/test_bank_term_deposits.py`, `tests/test_bank_term_deposit_integration.py`, `tests/test_bank_term_deposit_ui.py`, `tests/test_bank_wave1_guardrails.py`, dan `SYSTEM_HISTORY.md`. Tidak ada file produksi/runtime, `AUTH_OUTPUT_COUNT = 71`, asersi bisnis/UI, maupun `D:\CelesteImperia\data\` yang diubah.
+- **Penyebab kebocoran sebelum perapian**: Keempat file tes yang tidak mem-patch `dev_vault` memanggil `bank_service.setup_first_bank_admin()` / `register_bank_customer()` tanpa mem-patch `bank_service._sync_to_dev_vault`, sehingga memicu `dev_vault.stage_credential("bank", ...)` yang menulis `D:\CelesteImperia\data\dev_vault_inbox.enc.json`, serta belum mengarahkan `config.DATA_FOLDER` dan `config.USERS_FOLDER` ke direktori sementara. Pada `test_bank_term_deposit_integration.py`, path individual `dev_vault` sudah di-patch, namun `dev_vault.DATA_FOLDER`, `config.DATA_FOLDER`/`config.USERS_FOLDER`, dan `bank_service._sync_to_dev_vault` belum di-patch.
+- **Pola isolasi minimal (seluruh patch terdaftar di `ExitStack` dengan `self.addCleanup(stack.close)`)**:
+  - `test_stage5d1_bank_cb_ui.py`, `test_bank_term_deposits.py`, `test_bank_term_deposit_ui.py`, `test_bank_wave1_guardrails.py`: menambahkan `import config`, membuat `self.users_dir = self.root / "users"`, mem-patch `config.DATA_FOLDER` & `config.USERS_FOLDER` ke direktori sementara, dan mem-patch `bank_service._sync_to_dev_vault` sebagai no-op (`return_value=None`).
+  - `test_bank_term_deposit_integration.py`: menambahkan `import config`, mem-patch `config.DATA_FOLDER` & `config.USERS_FOLDER` ke `self.root` / `self.users_dir` yang sudah ada, mem-patch `bank_service._sync_to_dev_vault` sebagai no-op (`return_value=None`), serta menambahkan `DATA_FOLDER=str(self.root)` pada `patch.multiple(dev_vault, ...)`.
+- **Verifikasi langsung (Python 3.10.6 `-B`, `GRADIO_ANALYTICS_ENABLED="False"`, tanpa script wrapper isolasi eksternal)**:
+  - 5 suite (`tests.test_stage5d1_bank_cb_ui`, `tests.test_bank_term_deposits`, `tests.test_bank_term_deposit_integration`, `tests.test_bank_term_deposit_ui`, `tests.test_bank_wave1_guardrails`): **`Ran 24 tests in 15.422s` (`OK`, 0 gagal, 0 error)**.
+  - Verifikasi metadata `D:\CelesteImperia\data\`: **51 entri identik** sebelum dan sesudah pengujian (`Name`, `PSIsContainer`, `Length`, `LastWriteTimeUtc.Ticks` sama persis; `dev_vault_inbox.enc.json` tidak ada sebelum maupun sesudah).
