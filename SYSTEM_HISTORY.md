@@ -35,6 +35,7 @@
 27. [Tahap 3D-1 — Delapan Mode Tema Dashboard Control Plane](#tahap-3d-1--delapan-mode-tema-dashboard-control-plane)
 28. [Tahap 3D-2 — Lima Gaya Tema Ringan Portal App](#tahap-3d-2--lima-gaya-tema-ringan-portal-app)
 29. [Tahap 3D-3 — Lima Gaya Tema Ringan Celeste Bank](#tahap-3d-3--lima-gaya-tema-ringan-celeste-bank)
+30. [Tahap 3D-4 — Lima Gaya Tema Ringan Celeste Work Hub](#tahap-3d-4--lima-gaya-tema-ringan-celeste-work-hub)
 
 ---
 
@@ -1142,3 +1143,15 @@ Topbar `/bank` menambahkan pemilih **Gaya tampilan** yang membungkus di layar hi
 Angka saldo, mutasi, dan kartu Bank Sentral memakai angka tabular. Gaya lokal menggunakan gradien CSS dan font sistem serta mengikuti preferensi pengurangan gerak. Pemilih bekerja di DOM. `AUTH_OUTPUT_COUNT` tetap 71 dengan urutan `auth_transition_outputs` yang sama.
 
 Sebanyak **32 tes lulus** pada Python 3.10.6 dengan `-B`, `GRADIO_ANALYTICS_ENABLED=False`, dan direktori data sementara. Tujuh suite mencakup tema Bank, UI Bank Sentral, entrypoint, simulasi deposit wallet, serta deposito engine, integrasi, dan UI. Konfigurasi mount utama memuat tema Bank hanya di `/bank/config`. Dari 52 entri data produksi, perbedaan metadata terbatas pada waktu akses direktori induk saat pemeriksaan.
+
+### Tahap 3D-4 — Lima Gaya Tema Ringan Celeste Work Hub
+
+Topbar `/work` menambahkan pemilih **Gaya tampilan** yang membungkus di layar hingga 900 px. Komponen Gradio topbar memuat CSS lokal dan menetapkan `data-work-theme` saat pertama dirender. Jika Admin menyimpan pengaturan visual dan memperbarui HTML topbar, pemilih menampilkan kembali gaya yang aktif.
+
+- **Bawaan portal** memakai palet amber terang atau gelap bersama. Tombol tema tetap menyinkronkan `celeste_theme_mode` dengan `/app` dan `/bank`.
+- **Sistem** mengikuti preferensi perangkat khusus di `/work` melalui `celeste_work_follow_system`. Tombol terang atau gelap mengakhiri pilihan Sistem.
+- **Modern** memakai navy dan biru es. **Old** memakai warna arsip, bingkai kuningan, dan judul serif. **Cyberpunk** memakai karbon, sian, dan sudut tegas. **Steampunk** memakai besi tempa, tembaga, kuningan, dan patina. **Solarpunk** memakai zamrud gelap dengan tepi emas dan aksen teal.
+
+`celeste_work_theme_style` menyimpan gaya dan kembali ke Bawaan portal jika nilainya kosong, tidak valid, atau gagal dibaca. Lima gaya memakai palet gelap lokal dengan token kontras untuk kartu dan audit pool, peringatan Slot Mini, dialog Coin, dan Inbox. Angka saldo, mutasi, kuota, dan statistik memakai angka tabular. CSS mengikuti preferensi pengurangan gerak. Preferensi suara `celeste_work_slot_sound`, aksen kabinet `--cw-cab-accent`, dan logika akuntansi pool tetap utuh.
+
+Sebanyak **82 tes dari enam suite lulus** pada Python 3.10.6 dengan `-B`, `GRADIO_ANALYTICS_ENABLED=False`, dan data sementara untuk proses utama serta subprocess. Pemeriksaan konfigurasi mount utama menemukan fitur hanya di `/work/config`. Snapshot awal mencatat satu entri baru `CONTROL_BRIDGE_LOST` di log audit Vault. Pada pengulangan dengan akses proses tes ke data produksi diblokir, perbandingan 52 entri hanya menunjukkan perubahan waktu akses direktori induk setelah pemeriksaan metadata.
