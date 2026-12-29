@@ -34,6 +34,7 @@
 26. [Lima Tema Panel Control Plane Access](#lima-tema-panel-control-plane-access)
 27. [Tahap 3D-1 — Delapan Mode Tema Dashboard Control Plane](#tahap-3d-1--delapan-mode-tema-dashboard-control-plane)
 28. [Tahap 3D-2 — Lima Gaya Tema Ringan Portal App](#tahap-3d-2--lima-gaya-tema-ringan-portal-app)
+29. [Tahap 3D-3 — Lima Gaya Tema Ringan Celeste Bank](#tahap-3d-3--lima-gaya-tema-ringan-celeste-bank)
 
 ---
 
@@ -1129,3 +1130,15 @@ Topbar `/app` menambahkan pemilih **Gaya tampilan** dengan Bawaan portal, Sistem
 Sebanyak **80 tes lulus** pada Python 3.10.6 dengan `-B`, `GRADIO_ANALYTICS_ENABLED=False`, dan direktori data sementara. Pengujian mencakup pemilih dan penyimpanan gaya, mode Sistem, akses dan Freeze `/app`, override, serta entrypoint. Pemeriksaan konfigurasi mount utama menemukan gaya hanya di `/app/config`.
 
 Perbandingan 52 entri di `D:\CelesteImperia\data\` menunjukkan metadata file identik. Waktu akses direktori induk tercatat berubah setelah pemeriksaan direktori.
+
+### Tahap 3D-3 — Lima Gaya Tema Ringan Celeste Bank
+
+Topbar `/bank` menambahkan pemilih **Gaya tampilan** yang membungkus di layar hingga 900 px. Komponen topbar memuat CSS lokal dan menetapkan `data-bank-theme` saat pertama dirender. `celeste_bank_theme_style` menyimpan pilihan gaya, dengan Bawaan portal sebagai fallback ketika nilainya kosong, tidak valid, atau gagal dibaca.
+
+- **Bawaan portal** mengikuti terang atau gelap bersama dan memakai aksen teal Tahap 3B serta biru `#38bdf8` pada grafik transfer. Tombol tema tetap menyinkronkan `celeste_theme_mode` dengan `/app` dan `/work`.
+- **Sistem** mengikuti preferensi perangkat khusus di `/bank` melalui `celeste_bank_follow_system`. Tombol terang atau gelap mengakhiri pilihan Sistem.
+- **Modern** memakai navy dan biru es. **Old** memakai warna arsip, bingkai kuningan, dan judul serif. **Cyberpunk** memakai karbon, sian, dan sudut tajam. **Steampunk** memakai besi tempa, tembaga, kuningan, dan patina. **Solarpunk** memakai zamrud gelap dengan tepi emas dan aksen teal.
+
+Angka saldo, mutasi, dan kartu Bank Sentral memakai angka tabular. Gaya lokal menggunakan gradien CSS dan font sistem serta mengikuti preferensi pengurangan gerak. Pemilih bekerja di DOM. `AUTH_OUTPUT_COUNT` tetap 71 dengan urutan `auth_transition_outputs` yang sama.
+
+Sebanyak **32 tes lulus** pada Python 3.10.6 dengan `-B`, `GRADIO_ANALYTICS_ENABLED=False`, dan direktori data sementara. Tujuh suite mencakup tema Bank, UI Bank Sentral, entrypoint, simulasi deposit wallet, serta deposito engine, integrasi, dan UI. Konfigurasi mount utama memuat tema Bank hanya di `/bank/config`. Dari 52 entri data produksi, perbedaan metadata terbatas pada waktu akses direktori induk saat pemeriksaan.
