@@ -337,7 +337,7 @@ class WorkPortalV2Tests(unittest.TestCase):
         tabs = p.work_worker_view.children[-1]
         self.assertEqual([tab.label for tab in tabs.children], [
             "Slot Mini", "Tugas Cepat", "Kurasi Prompt AI", "Kuis Kreatif",
-            "Verifikasi Kode Batch", "Profil & Riwayat", "Shop",
+            "Verifikasi Kode Batch", "Profil & Riwayat", "Shop", "Simulasi & Target",
         ])
         self.assertIn(p.worker_inbox_html, p.work_header_md.parent.children)
         self.assertEqual(p.adm_inbox_tab.label, "Inbox")

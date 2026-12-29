@@ -1181,6 +1181,24 @@ def get_office_config(*, data_folder: Optional[os.PathLike | str] = None) -> Dic
         return copy.deepcopy(state["config"])
 
 
+def get_office_config_readonly(*, data_folder: Optional[os.PathLike | str] = None) -> Dict[str, Any]:
+    """Ambil salinan konfigurasi `/work/office` secara murni baca-saja (O(1), tanpa lock, tanpa tulis).
+
+    Membaca `work_office.json` hanya bila file sudah ada; jika belum ada, rusak,
+    atau gagal dibaca, langsung fallback ke `copy.deepcopy(DEFAULT_OFFICE_CONFIG)`
+    tanpa pernah membuat `work_office.json` maupun `work_office.json.lock`.
+    """
+    path = _resolve_office_path(data_folder)
+    try:
+        state = _load_unlocked(path)
+    except (FileNotFoundError, WorkOfficeStorageError, OSError, ValueError, TypeError, KeyError, RecursionError):
+        return copy.deepcopy(DEFAULT_OFFICE_CONFIG)
+    cfg = state.get("config")
+    if not isinstance(cfg, dict):
+        return copy.deepcopy(DEFAULT_OFFICE_CONFIG)
+    return copy.deepcopy(cfg)
+
+
 def get_quota_status(*, data_folder: Optional[os.PathLike | str] = None) -> Dict[str, Dict[str, int]]:
     """Ambil status pemakaian kuota karyawan umum dan HRD."""
     path = _resolve_office_path(data_folder)

@@ -18,6 +18,8 @@ import base64
 import html
 import inspect
 import json
+import logging
+import math
 import os
 import re
 import secrets
@@ -30,7 +32,9 @@ from typing import List, Optional
 import gradio as gr
 
 import central_bank_service
+import shop_service
 import work_coin_pool
+import work_office_service
 import work_service
 from config import ENABLE_LAN
 from numeric_input import parse_whole_number
@@ -3020,6 +3024,1045 @@ def handle_admin_unsuspend(token: str, target_user: str, audit_kw: str):
 
 
 # ═══════════════════════════════════════════════════════════════
+# HELPERS & HANDLERS SIMULASI & TARGET (TAHAP 2W-B, 100% READ-ONLY)
+# ═══════════════════════════════════════════════════════════════
+
+_logger = logging.getLogger(__name__)
+
+_SIM_MAX_GOAL_AMOUNT = 100_000_000
+_SIM_MAX_OFFICE_SHIFTS = 30
+_SIM_OFFICE_ACCURACY_CHOICES = [
+    ("0 / 3 Benar (0%)", 0),
+    ("1 / 3 Benar (33%)", 1),
+    ("2 / 3 Benar (67%)", 2),
+    ("3 / 3 Benar (100%)", 3),
+]
+
+
+def _format_int_id(value: int) -> str:
+    return f"{int(value):,}".replace(",", ".")
+
+
+def _format_decimal_id(value: float, digits: int = 2) -> str:
+    formatted = f"{float(value):,.{digits}f}"
+    if "." in formatted:
+        whole, frac = formatted.split(".", 1)
+        frac = frac.rstrip("0")
+        whole_id = whole.replace(",", ".")
+        return f"{whole_id},{frac}" if frac else whole_id
+    return formatted.replace(",", ".")
+
+
+_SIM_GOAL_RANK_CHOICES = [
+    (f"Level {lvl} — {title} ({_format_int_id(min_xp)} XP)", lvl)
+    for lvl, title, min_xp, _ in work_service.CAREER_RANKS
+    if lvl >= 2
+]
+
+_SIM_DEFAULT_MISSION_XP = {
+    "tugas_cepat": max(work_service.QUICK_JOB_XP.values()),
+    "kurasi_prompt": int(work_service.DEFAULT_WORK_SETTINGS["curate_xp"]),
+    "kuis_kreatif": int(work_service.DEFAULT_WORK_SETTINGS["quiz_xp"]),
+    "verifikasi_batch": int(work_service.DEFAULT_WORK_SETTINGS["batch_xp"]),
+}
+
+
+def _coerce_ui_whole_int_for_shop(raw):
+    """Ubah float bulat terbatas dari gr.Number menjadi int; nilai lain diteruskan apa adanya."""
+    if type(raw) is float and math.isfinite(raw) and raw.is_integer():
+        return int(raw)
+    return raw
+
+
+def _parse_sim_whole_int(
+    raw,
+    *,
+    field_label: str,
+    allow_empty_as_zero: bool = False,
+    allow_empty_as_none: bool = False,
+    min_value: int = 0,
+    max_value: int = _SIM_MAX_GOAL_AMOUNT,
+) -> tuple[bool, str, Optional[int]]:
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        if allow_empty_as_none:
+            return True, "", None
+        if allow_empty_as_zero:
+            return True, "", 0
+        return False, f"{field_label} wajib diisi.", None
+    if isinstance(raw, bool):
+        return False, f"{field_label} harus berupa angka bulat yang valid.", None
+    if isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            return False, f"{field_label} harus berupa angka bulat terbatas.", None
+        candidate = int(raw)
+    elif isinstance(raw, int):
+        candidate = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if len(text) > 64:
+            return False, f"{field_label} terlalu panjang atau tidak valid.", None
+        if not text.isascii():
+            return False, f"{field_label} hanya boleh berisi digit angka bulat.", None
+        digits = text[1:] if text.startswith("-") else text
+        if not digits or not digits.isdecimal():
+            return False, f"{field_label} harus berupa bilangan bulat tanpa desimal/simbol.", None
+        candidate = text
+    else:
+        return False, f"{field_label} harus berupa angka bulat yang valid.", None
+
+    try:
+        value = parse_whole_number(candidate)
+    except ValueError:
+        return False, f"{field_label} harus berupa bilangan bulat yang valid.", None
+
+    if value < 0:
+        return False, f"{field_label} tidak boleh bernilai negatif.", None
+    if value < min_value:
+        return False, f"{field_label} harus minimal {_format_int_id(min_value)}.", None
+    if value > max_value:
+        return False, f"{field_label} terlalu besar (maksimal {_format_int_id(max_value)}).", None
+    return True, "", value
+
+
+def _load_active_work_economy_readonly() -> dict:
+    """Baca kebijakan aktif ekonomi Work/Shop (cached, tanpa lock/write)."""
+    return work_service.get_active_work_economy_config()
+
+
+def _load_office_config_readonly() -> dict:
+    """Baca konfigurasi /work/office secara murni read-only tanpa membuat file/lock."""
+    if work_office_service.WORK_OFFICE_PATH != work_office_service._DEFAULT_WORK_OFFICE_PATH:
+        return work_office_service.get_office_config_readonly()
+    return work_office_service.get_office_config_readonly(data_folder=_work_data_dir())
+
+
+def _office_tier_choices(cfg: Optional[dict] = None) -> list:
+    tiers = (cfg or work_office_service.DEFAULT_OFFICE_CONFIG).get("tiers", {})
+    return [
+        (
+            f"{tcfg['label']} ({_shop_rp(tcfg['min_salary_rp'])} – {_shop_rp(tcfg['max_salary_rp'])})",
+            tid,
+        )
+        for tid, tcfg in tiers.items()
+    ]
+
+
+def _office_salary_field_props(cfg: Optional[dict], tier_id: Optional[str]) -> tuple[str, str]:
+    tiers = (cfg or work_office_service.DEFAULT_OFFICE_CONFIG).get("tiers", {})
+    tier_cfg = tiers.get(tier_id) if isinstance(tier_id, str) else None
+    if not isinstance(tier_cfg, dict) and tiers:
+        tier_cfg = next(iter(tiers.values()))
+    if not isinstance(tier_cfg, dict):
+        return "Gaji Harian (Rp, opsional)", "Kosongkan untuk nilai bawaan tier"
+    min_s = int(tier_cfg["min_salary_rp"])
+    max_s = int(tier_cfg["max_salary_rp"])
+    def_s = int(tier_cfg.get("daily_salary_rp", min_s))
+    label = f"Gaji Harian (Rp, opsional • rentang {_shop_rp(min_s)} – {_shop_rp(max_s)})"
+    placeholder = f"Kosongkan = default {_shop_rp(def_s)}"
+    return label, placeholder
+
+
+_WORK_SIM_CSS = """
+.cw-sim-panel, .cw-sim-num, .cw-sim-kpi-val, .cw-sim-row-val, .cw-sim-table td {
+    font-variant-numeric: tabular-nums;
+}
+.cw-sim-panel {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-md, 10px);
+    padding: 14px 16px;
+    color: var(--ci-text, var(--body-text-color));
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.cw-sim-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.cw-sim-title {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+}
+.cw-sim-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+    color: var(--ci-accent-text, var(--body-text-color));
+    border: 1px solid var(--ci-accent-border, var(--border-color-primary));
+}
+.cw-sim-badge-ok {
+    background: var(--ci-success-bg, var(--background-fill-secondary));
+    color: var(--ci-success-text, var(--body-text-color));
+    border-color: var(--ci-success-border, var(--border-color-primary));
+}
+.cw-sim-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+}
+.cw-sim-kpi-card {
+    background: var(--ci-surface, var(--background-fill-primary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 10px 12px;
+    min-width: 0;
+}
+.cw-sim-kpi-card-accent {
+    border-color: var(--ci-accent-border, var(--border-color-primary));
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+}
+.cw-sim-kpi-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-bottom: 4px;
+}
+.cw-sim-kpi-val {
+    font-size: 1.06rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+    overflow-wrap: anywhere;
+}
+.cw-sim-kpi-sub {
+    font-size: 0.74rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-top: 3px;
+}
+.cw-sim-progress-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.cw-sim-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8rem;
+    color: var(--ci-text-secondary, var(--body-text-color));
+    flex-wrap: wrap;
+}
+.cw-sim-progress-track {
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--ci-track-bg, var(--background-fill-secondary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    overflow: hidden;
+}
+.cw-sim-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--ci-accent, var(--color-accent));
+}
+.cw-sim-progress-fill-done {
+    background: var(--ci-success-text, var(--color-accent));
+}
+.cw-sim-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.cw-sim-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--ci-border, var(--border-color-primary));
+    font-size: 0.84rem;
+    color: var(--ci-text-secondary, var(--body-text-color));
+    flex-wrap: wrap;
+}
+.cw-sim-row:last-child {
+    border-bottom: 0;
+}
+.cw-sim-row-val {
+    font-weight: 700;
+    color: var(--ci-text-heading, var(--body-text-color));
+    text-align: right;
+}
+.cw-sim-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    background: var(--ci-surface, var(--background-fill-primary));
+}
+.cw-sim-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+    color: var(--ci-text, var(--body-text-color));
+}
+.cw-sim-table th,
+.cw-sim-table td {
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--ci-border, var(--border-color-primary));
+    text-align: left;
+}
+.cw-sim-table th {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    color: var(--ci-text-heading, var(--body-text-color));
+    font-weight: 700;
+    white-space: nowrap;
+}
+.cw-sim-table .cw-sim-col-num {
+    text-align: right;
+    white-space: nowrap;
+}
+.cw-sim-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.cw-sim-table tr.cw-sim-row-total td {
+    font-weight: 800;
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+    color: var(--ci-text-heading, var(--body-text-color));
+}
+.cw-sim-notes {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 0.8rem;
+    color: var(--ci-text-secondary, var(--body-text-color));
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.cw-sim-alert {
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 9px 12px;
+    font-size: 0.83rem;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    color: var(--ci-text, var(--body-text-color));
+    background: var(--ci-surface, var(--background-fill-primary));
+}
+.cw-sim-alert-warn {
+    background: var(--ci-warn-bg, var(--background-fill-secondary));
+    color: var(--ci-warn-text, var(--body-text-color));
+    border-color: var(--ci-warn-border, var(--border-color-primary));
+}
+.cw-sim-alert-danger {
+    background: var(--ci-danger-bg, var(--background-fill-secondary));
+    color: var(--ci-danger-text, var(--body-text-color));
+    border-color: var(--ci-danger-border, var(--border-color-primary));
+}
+.cw-sim-alert-success {
+    background: var(--ci-success-bg, var(--background-fill-secondary));
+    color: var(--ci-success-text, var(--body-text-color));
+    border-color: var(--ci-success-border, var(--border-color-primary));
+}
+.cw-sim-disclaimer {
+    font-size: 0.78rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    line-height: 1.45;
+}
+@media (max-width: 900px) {
+    .cw-sim-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .cw-sim-row {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+    }
+    .cw-sim-row-val {
+        text-align: left;
+    }
+}
+@media (max-width: 520px) {
+    .cw-sim-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+}
+"""
+
+
+# ─── Bagian A: Estimasi Konversi Coin <-> Rupiah (Indikatif) ───
+
+def _render_sim_fx_placeholder_html() -> str:
+    return (
+        '<div class="cw-sim-panel">'
+        '<div class="cw-sim-head">'
+        '<div class="cw-sim-title">Estimasi Konversi Coin &harr; Rupiah</div>'
+        '<span class="cw-sim-badge">Read-Only</span>'
+        '</div>'
+        '<div class="cw-sim-disclaimer">'
+        'Pilih arah konversi, masukkan nominal bilangan bulat positif, lalu klik '
+        '<strong>Hitung Estimasi</strong> atau <strong>Perbarui Kebijakan</strong> untuk membaca kurs dan biaya aktif.'
+        '</div>'
+        '</div>'
+    )
+
+
+def _render_sim_fx_estimate_html(ok: bool, msg: str, estimate: Optional[dict]) -> str:
+    esc = lambda v: html.escape(str(v), quote=True)
+    if not ok or not isinstance(estimate, dict):
+        return (
+            '<div class="cw-sim-panel">'
+            f'<div class="cw-sim-alert cw-sim-alert-danger">{esc(msg or "Estimasi konversi tidak dapat dihitung.")}</div>'
+            '</div>'
+        )
+
+    is_topup = estimate["kind"] == "topup"
+    policy_ver = int(estimate.get("policy_version", 0))
+    policy_label = f"Kebijakan v{policy_ver}" if policy_ver > 0 else "Kebijakan Bawaan v0"
+    dir_title = "Top-Up: Rupiah -> Celeste Coin" if is_topup else "Cashout: Celeste Coin -> Rupiah"
+    rate_str = esc(_shop_rp(estimate["idr_per_coin"]))
+    gross_str = esc(_shop_rp(estimate["gross_rp"]))
+    fee_pct = int(estimate["fee_pct"])
+    fee_rp_str = esc(_shop_rp(estimate["fee_rp"]))
+    net_rp_str = esc(_shop_rp(estimate["net_rp"]))
+    coin_str = esc(_format_int_id(estimate["coin"]))
+    eff_rate_str = esc(f"Rp {_format_decimal_id(estimate['effective_rate_rp_per_coin'], 2)}")
+    fee_label = "Spread Top-Up" if is_topup else "Biaya Cashout"
+    fee_sign = "+" if is_topup else "-"
+    round_label = "ke atas (ceil)" if estimate.get("rounding_mode") == "ceil" else "ke bawah (floor)"
+
+    warn_html = ""
+    if is_topup and estimate.get("rate_adjusted"):
+        warn_html = (
+            '<div class="cw-sim-alert cw-sim-alert-warn">'
+            f'<strong>Penyesuaian Kelipatan Kurs:</strong> Input <span class="cw-sim-num">{esc(_shop_rp(estimate["input_amount"]))}</span> '
+            f'disesuaikan ke kelipatan bawah <span class="cw-sim-num">{esc(_shop_rp(estimate["adjusted_amount"]))}</span> '
+            f'(sisa <span class="cw-sim-num">{esc(_shop_rp(estimate["remainder_rp"]))}</span>, '
+            f'kelipatan atas <span class="cw-sim-num">{esc(_shop_rp(estimate["nearest_upper_rp"]))}</span>). '
+            'Transaksi nyata di Shop wajib tepat kelipatan kurs aktif.'
+            '</div>'
+        )
+    elif (not is_topup) and (not estimate.get("meets_min_cashout", True)):
+        warn_html = (
+            '<div class="cw-sim-alert cw-sim-alert-warn">'
+            f'<strong>Di Bawah Minimum Cashout:</strong> Batas minimum Shop adalah '
+            f'<span class="cw-sim-num">{esc(_format_int_id(estimate["min_cashout_coin"]))} Coin</span> '
+            f'(kurang <span class="cw-sim-num">{esc(_format_int_id(estimate["shortfall_coin"]))} Coin</span> lagi). '
+            'Angka di bawah ini bersifat indikatif.'
+            '</div>'
+        )
+
+    if is_topup:
+        net_kpi_label = "Coin Neto Diterima"
+        net_kpi_val = f"{coin_str} Coin"
+        net_row = (
+            f'<div class="cw-sim-row"><span>Total debit Rupiah (bruto + spread)</span>'
+            f'<span class="cw-sim-row-val">{net_rp_str}</span></div>'
+        )
+    else:
+        net_kpi_label = "Rupiah Neto Diterima"
+        net_kpi_val = net_rp_str
+        net_row = (
+            f'<div class="cw-sim-row"><span>Celeste Coin dicairkan</span>'
+            f'<span class="cw-sim-row-val">{coin_str} Coin</span></div>'
+        )
+
+    daily_cap = int(estimate.get("daily_cashout_cap_coin", 0))
+    daily_cap_row = (
+        f'<div class="cw-sim-row"><span>Plafon Cashout harian aktif</span>'
+        f'<span class="cw-sim-row-val">{esc(_format_int_id(daily_cap))} Coin / rekening</span></div>'
+        if daily_cap > 0
+        else ""
+    )
+    notes_items = "".join(f"<li>{esc(note)}</li>" for note in (estimate.get("rule_notes") or ()))
+
+    return (
+        '<div class="cw-sim-panel">'
+        '<div class="cw-sim-head">'
+        f'<div class="cw-sim-title">{esc(dir_title)}</div>'
+        f'<span class="cw-sim-badge">{esc(policy_label)}</span>'
+        '</div>'
+        f'{warn_html}'
+        '<div class="cw-sim-kpi-grid">'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">Kurs Aktif</div><div class="cw-sim-kpi-val">{rate_str} / Coin</div></div>'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">Nominal Bruto</div><div class="cw-sim-kpi-val">{gross_str}</div></div>'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">{esc(fee_label)} ({esc(fee_pct)}%)</div><div class="cw-sim-kpi-val">{esc(fee_sign)}{fee_rp_str}</div></div>'
+        f'<div class="cw-sim-kpi-card cw-sim-kpi-card-accent"><div class="cw-sim-kpi-label">{esc(net_kpi_label)}</div><div class="cw-sim-kpi-val">{net_kpi_val}</div></div>'
+        '</div>'
+        '<div class="cw-sim-rows">'
+        f'{net_row}'
+        f'<div class="cw-sim-row"><span>Kurs efektif (termasuk biaya)</span><span class="cw-sim-row-val">{eff_rate_str} / Coin</span></div>'
+        f'<div class="cw-sim-row"><span>Arah pembulatan biaya</span><span class="cw-sim-row-val">{esc(round_label)}</span></div>'
+        f'<div class="cw-sim-row"><span>Batas minimum Cashout</span><span class="cw-sim-row-val">{esc(_format_int_id(estimate["min_cashout_coin"]))} Coin</span></div>'
+        f'{daily_cap_row}'
+        '</div>'
+        f'<ul class="cw-sim-notes">{notes_items}</ul>'
+        '<div class="cw-sim-disclaimer">'
+        'Ini adalah <strong>estimasi kebijakan read-only (indikatif)</strong>. Saldo rekening/Coin, likuiditas pool '
+        'dan Kas Bank, serta kuota harian tetap divalidasi saat transaksi nyata di tab <strong>Shop</strong>.'
+        '</div>'
+        '</div>'
+    )
+
+
+def handle_sim_fx_direction_change(direction: str):
+    if direction == "cashout":
+        return gr.update(label="Nominal Celeste Coin (bilangan bulat)")
+    return gr.update(label="Nominal Rupiah (Rp, kelipatan kurs aktif)")
+
+
+def handle_sim_fx_estimate(direction: str, raw_amount) -> str:
+    try:
+        config = _load_active_work_economy_readonly()
+    except Exception:
+        _logger.warning("Gagal membaca kebijakan ekonomi aktif untuk simulator konversi.")
+        return _render_sim_fx_estimate_html(
+            False,
+            "Kebijakan ekonomi aktif sementara tidak dapat dibaca. Silakan coba lagi.",
+            None,
+        )
+    try:
+        ok, msg, est = shop_service.quote_shop_policy_estimate(
+            direction,
+            _coerce_ui_whole_int_for_shop(raw_amount),
+            config,
+        )
+    except Exception:
+        _logger.warning("Gagal menghitung estimasi konversi Shop pada simulator /work.")
+        return _render_sim_fx_estimate_html(
+            False,
+            "Estimasi konversi tidak dapat diproses saat ini.",
+            None,
+        )
+    return _render_sim_fx_estimate_html(ok, msg, est)
+
+
+# ─── Bagian B: Perencana Target Coin & Pangkat/XP Harian ───
+
+def calculate_work_goal_plan(
+    mode: str,
+    current_raw,
+    target_coin_raw=None,
+    target_level_raw=None,
+    daily_rate_raw=None,
+    economy_config: Optional[dict] = None,
+) -> tuple[bool, str, Optional[dict]]:
+    """Kalkulator murni target Coin & pangkat/XP harian (integer ceil, tanpa lock/I/O)."""
+    if not isinstance(mode, str) or mode not in ("coin", "rank"):
+        return False, "Mode perencana tidak valid. Pilih Target Celeste Coin atau Target Pangkat/Level Karier.", None
+
+    if not isinstance(economy_config, dict):
+        return False, "Konfigurasi ekonomi misi aktif tidak valid.", None
+    daily_cap_coin = economy_config.get("daily_cap_coin")
+    tab_rules = economy_config.get("tab_rules")
+    if type(daily_cap_coin) is not int or daily_cap_coin < 1 or not isinstance(tab_rules, dict):
+        return False, "Konfigurasi plafon harian aktif tidak valid.", None
+
+    mission_breakdown = []
+    for tab_key, tab_title in MISSION_TABS.items():
+        rule = tab_rules.get(tab_key)
+        if not isinstance(rule, dict):
+            return False, "Aturan misi harian aktif tidak lengkap.", None
+        reward_coin = rule.get("reward_coin")
+        max_per_day = rule.get("max_per_day")
+        if type(reward_coin) is not int or reward_coin < 1 or type(max_per_day) is not int or max_per_day < 1:
+            return False, "Aturan hadiah/kuota misi harian aktif tidak valid.", None
+        xp_per_task = _SIM_DEFAULT_MISSION_XP[tab_key]
+        mission_breakdown.append({
+            "tab": tab_key,
+            "title": tab_title,
+            "reward_coin": reward_coin,
+            "max_per_day": max_per_day,
+            "max_coin_per_day": reward_coin * max_per_day,
+            "xp_per_task": xp_per_task,
+            "max_xp_per_day": xp_per_task * max_per_day,
+        })
+
+    mission_coin_capacity = sum(item["max_coin_per_day"] for item in mission_breakdown)
+    auto_daily_coin = min(daily_cap_coin, mission_coin_capacity) if mission_coin_capacity > 0 else daily_cap_coin
+    auto_daily_xp = sum(item["max_xp_per_day"] for item in mission_breakdown)
+    if auto_daily_coin < 1 or auto_daily_xp < 1:
+        return False, "Kapasitas misi harian aktif tidak valid.", None
+
+    current_label = "Coin Saat Ini" if mode == "coin" else "XP Saat Ini"
+    ok_cur, msg_cur, current_value = _parse_sim_whole_int(
+        current_raw,
+        field_label=current_label,
+        allow_empty_as_zero=True,
+        min_value=0,
+        max_value=_SIM_MAX_GOAL_AMOUNT,
+    )
+    if not ok_cur:
+        return False, msg_cur, None
+
+    target_level = None
+    target_rank_title = None
+    current_rank = None
+    if mode == "coin":
+        ok_tgt, msg_tgt, target_value = _parse_sim_whole_int(
+            target_coin_raw,
+            field_label="Target Celeste Coin",
+            allow_empty_as_zero=False,
+            min_value=1,
+            max_value=_SIM_MAX_GOAL_AMOUNT,
+        )
+        if not ok_tgt:
+            return False, msg_tgt, None
+        auto_rate = auto_daily_coin
+        unit = "Coin"
+        rate_label = "Estimasi Pendapatan Coin Harian"
+    else:
+        ok_lvl, msg_lvl, target_level = _parse_sim_whole_int(
+            target_level_raw,
+            field_label="Target Level Karier",
+            allow_empty_as_zero=False,
+            min_value=2,
+            max_value=6,
+        )
+        if not ok_lvl:
+            return False, msg_lvl, None
+        rank_entry = next((entry for entry in work_service.CAREER_RANKS if entry[0] == target_level), None)
+        if rank_entry is None:
+            return False, "Target Level Karier tidak ditemukan.", None
+        target_rank_title = str(rank_entry[1])
+        target_value = int(rank_entry[2])
+        current_rank = work_service.compute_rank_info(current_value)
+        auto_rate = auto_daily_xp
+        unit = "XP"
+        rate_label = "Estimasi XP Harian"
+
+    # Selalu validasi input laju harian eksplisit secara fail-closed (termasuk saat target sudah tercapai).
+    ok_rate, msg_rate, explicit_rate = _parse_sim_whole_int(
+        daily_rate_raw,
+        field_label=rate_label,
+        allow_empty_as_none=True,
+        min_value=1,
+        max_value=_SIM_MAX_GOAL_AMOUNT,
+    )
+    if not ok_rate:
+        return False, msg_rate, None
+
+    if explicit_rate is None:
+        daily_rate = auto_rate
+        used_auto_rate = True
+    else:
+        daily_rate = explicit_rate
+        used_auto_rate = False
+
+    already_reached = current_value >= target_value
+    shortfall = max(0, target_value - current_value)
+    surplus = max(0, current_value - target_value)
+    days_needed = 0 if already_reached else (shortfall + daily_rate - 1) // daily_rate
+    progress_tenths = 1000 if already_reached else min(1000, (current_value * 1000) // target_value)
+    progress_pct = progress_tenths / 10.0
+
+    return True, "", {
+        "mode": mode,
+        "unit": unit,
+        "current_value": current_value,
+        "target_value": target_value,
+        "target_level": target_level,
+        "target_rank_title": target_rank_title,
+        "current_rank": current_rank,
+        "already_reached": already_reached,
+        "shortfall": shortfall,
+        "surplus": surplus,
+        "daily_rate": daily_rate,
+        "used_auto_rate": used_auto_rate,
+        "days_needed": days_needed,
+        "progress_pct": progress_pct,
+        "daily_cap_coin": daily_cap_coin,
+        "mission_coin_capacity": mission_coin_capacity,
+        "auto_daily_coin": auto_daily_coin,
+        "auto_daily_xp": auto_daily_xp,
+        "mission_breakdown": mission_breakdown,
+    }
+
+
+def _render_sim_goal_placeholder_html() -> str:
+    return (
+        '<div class="cw-sim-panel">'
+        '<div class="cw-sim-head">'
+        '<div class="cw-sim-title">Perencana Target Coin &amp; Pangkat/XP Harian</div>'
+        '<span class="cw-sim-badge">Simulasi Lokal</span>'
+        '</div>'
+        '<div class="cw-sim-disclaimer">'
+        'Pilih mode target, isi posisi saat ini serta target, lalu klik <strong>Hitung Target Harian</strong>. '
+        'Kosongkan estimasi harian untuk memakai plafon/kapasitas misi aktif secara otomatis.'
+        '</div>'
+        '</div>'
+    )
+
+
+def _render_sim_goal_plan_html(ok: bool, msg: str, result: Optional[dict]) -> str:
+    esc = lambda v: html.escape(str(v), quote=True)
+    if not ok or not isinstance(result, dict):
+        return (
+            '<div class="cw-sim-panel">'
+            f'<div class="cw-sim-alert cw-sim-alert-danger">{esc(msg or "Input perencana target tidak valid.")}</div>'
+            '</div>'
+        )
+
+    is_coin = result["mode"] == "coin"
+    unit = str(result["unit"])
+    cur_str = esc(f"{_format_int_id(result['current_value'])} {unit}")
+    tgt_str = esc(f"{_format_int_id(result['target_value'])} {unit}")
+    rate_str = esc(f"{_format_int_id(result['daily_rate'])} {unit}/hari")
+    rate_src = "Otomatis dari kapasitas misi aktif" if result["used_auto_rate"] else "Input manual"
+    pct = max(0.0, min(100.0, float(result.get("progress_pct", 0.0))))
+    pct_label = esc(_format_decimal_id(pct, 1))
+    already = bool(result.get("already_reached"))
+    shortfall_str = esc(f"{_format_int_id(result['shortfall'])} {unit}")
+    days_str = esc(f"{_format_int_id(result['days_needed'])} hari")
+
+    if is_coin:
+        title_txt = "Hasil Perencanaan Target Celeste Coin"
+        rank_card = ""
+    else:
+        cur_rank = result["current_rank"]
+        title_txt = f"Hasil Perencanaan Target Level {result['target_level']} ({result['target_rank_title']})"
+        rank_card = (
+            '<div class="cw-sim-kpi-card">'
+            '<div class="cw-sim-kpi-label">Pangkat Saat Ini &rarr; Target</div>'
+            f'<div class="cw-sim-kpi-val">Lv.{esc(cur_rank["level"])} &rarr; Lv.{esc(result["target_level"])}</div>'
+            f'<div class="cw-sim-kpi-sub">{esc(cur_rank["title"])} &rarr; {esc(result["target_rank_title"])}</div>'
+            '</div>'
+        )
+
+    if already:
+        surplus = int(result.get("surplus", 0))
+        surplus_note = (
+            f' Melebihi target sebesar <strong class="cw-sim-num">{esc(_format_int_id(surplus))} {esc(unit)}</strong>.'
+            if surplus > 0
+            else " Posisi saat ini tepat memenuhi target."
+        )
+        badge_html = '<span class="cw-sim-badge cw-sim-badge-ok">Target Tercapai</span>'
+        alert_html = f'<div class="cw-sim-alert cw-sim-alert-success"><strong>Target sudah tercapai!</strong>{surplus_note}</div>'
+        fill_cls = "cw-sim-progress-fill cw-sim-progress-fill-done"
+    else:
+        badge_html = '<span class="cw-sim-badge">Dalam Rencana</span>'
+        alert_html = ""
+        fill_cls = "cw-sim-progress-fill"
+
+    mission_rows = "".join(
+        "<tr>"
+        f"<td>{esc(item['title'])}</td>"
+        f'<td class="cw-sim-col-num">{esc(_format_int_id(item["max_per_day"]))}&times;</td>'
+        f'<td class="cw-sim-col-num">{esc(_format_int_id(item["reward_coin"]))} Coin</td>'
+        f'<td class="cw-sim-col-num">{esc(_format_int_id(item["max_coin_per_day"]))} Coin</td>'
+        f'<td class="cw-sim-col-num">{esc(_format_int_id(item["max_xp_per_day"]))} XP</td>'
+        "</tr>"
+        for item in result["mission_breakdown"]
+    )
+    cap_note = (
+        f"Plafon harian Coin aktif: {_format_int_id(result['daily_cap_coin'])} Coin &bull; "
+        f"Kapasitas gabungan misi: {_format_int_id(result['mission_coin_capacity'])} Coin / hari &bull; "
+        f"Referensi XP misi bawaan: {_format_int_id(result['auto_daily_xp'])} XP / hari"
+    )
+
+    return (
+        '<div class="cw-sim-panel">'
+        '<div class="cw-sim-head">'
+        f'<div class="cw-sim-title">{esc(title_txt)}</div>'
+        f'{badge_html}'
+        '</div>'
+        f'{alert_html}'
+        '<div class="cw-sim-progress-wrap">'
+        f'<div class="cw-sim-progress-meta"><span>Progres ({cur_str} / {tgt_str})</span><span class="cw-sim-num">{pct_label}%</span></div>'
+        f'<div class="cw-sim-progress-track"><div class="{fill_cls}" style="width: {pct:.1f}%;"></div></div>'
+        '</div>'
+        '<div class="cw-sim-kpi-grid">'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">Kekurangan {esc(unit)}</div><div class="cw-sim-kpi-val">{shortfall_str}</div></div>'
+        f'<div class="cw-sim-kpi-card cw-sim-kpi-card-accent"><div class="cw-sim-kpi-label">Estimasi Waktu (ceil)</div><div class="cw-sim-kpi-val">{days_str}</div></div>'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">Laju Harian Dipakai</div><div class="cw-sim-kpi-val">{rate_str}</div><div class="cw-sim-kpi-sub">{esc(rate_src)}</div></div>'
+        f'{rank_card}'
+        '</div>'
+        '<div class="cw-sim-table-wrap">'
+        '<table class="cw-sim-table">'
+        '<thead><tr>'
+        '<th>Misi Harian</th>'
+        '<th class="cw-sim-col-num">Kuota</th>'
+        '<th class="cw-sim-col-num">Hadiah/Tugas</th>'
+        '<th class="cw-sim-col-num">Maks Coin/Hari</th>'
+        '<th class="cw-sim-col-num">Ref XP/Hari</th>'
+        '</tr></thead>'
+        f'<tbody>{mission_rows}</tbody>'
+        '</table></div>'
+        f'<div class="cw-sim-disclaimer">{cap_note}. '
+        'Aritmetika integer murni (pembulatan ke atas). Referensi XP memakai nilai bawaan misi tanpa membaca '
+        '<code>work_settings.json</code>. Tidak mencakup hadiah acak Slot Mini maupun transaksi Shop.</div>'
+        '</div>'
+    )
+
+
+def handle_sim_goal_mode_change(mode: str):
+    is_rank = mode == "rank"
+    if is_rank:
+        return (
+            gr.update(label="XP Saat Ini (opsional >= 0)"),
+            gr.update(visible=False),
+            gr.update(visible=True),
+            gr.update(label="Estimasi XP Harian (opsional; kosongkan = otomatis)"),
+        )
+    return (
+        gr.update(label="Saldo Celeste Coin Saat Ini (opsional >= 0)"),
+        gr.update(visible=True),
+        gr.update(visible=False),
+        gr.update(label="Estimasi Pendapatan Coin Harian (opsional; kosongkan = otomatis)"),
+    )
+
+
+def handle_sim_goal_plan(mode: str, current_raw, target_coin_raw, target_level_raw, daily_rate_raw) -> str:
+    try:
+        economy_cfg = _load_active_work_economy_readonly()
+    except Exception:
+        _logger.warning("Gagal membaca kebijakan ekonomi aktif untuk perencana target /work.")
+        return _render_sim_goal_plan_html(
+            False,
+            "Konfigurasi plafon harian aktif sementara tidak dapat dibaca. Silakan coba lagi.",
+            None,
+        )
+    ok, msg, res = calculate_work_goal_plan(
+        mode,
+        current_raw,
+        target_coin_raw=target_coin_raw,
+        target_level_raw=target_level_raw,
+        daily_rate_raw=daily_rate_raw,
+        economy_config=economy_cfg,
+    )
+    return _render_sim_goal_plan_html(ok, msg, res)
+
+
+# ─── Bagian C: Simulasi Gaji Shift Kantor (/work/office) ───
+
+def calculate_office_payroll_simulation(
+    tier_id,
+    accuracy_score_raw,
+    shift_count_raw,
+    daily_salary_raw=None,
+    office_config: Optional[dict] = None,
+) -> tuple[bool, str, Optional[dict]]:
+    """Simulasi murni gaji shift /work/office menggunakan _calculate_payroll_estimate (integer murni)."""
+    if not isinstance(office_config, dict):
+        return False, "Konfigurasi Kantor sementara tidak valid.", None
+    tiers = office_config.get("tiers")
+    payroll_tax_pct = office_config.get("payroll_tax_pct")
+    max_bonus_pct = office_config.get("max_accuracy_bonus_pct")
+    pay_period_mode = str(office_config.get("pay_period_mode") or "daily")
+    if (
+        not isinstance(tiers, dict)
+        or not tiers
+        or type(payroll_tax_pct) is not int
+        or not 0 <= payroll_tax_pct <= work_office_service.MAX_TAX_PCT
+        or type(max_bonus_pct) is not int
+        or not 0 <= max_bonus_pct <= work_office_service.MAX_ACCURACY_BONUS_PCT
+    ):
+        return False, "Konfigurasi payroll Kantor tidak valid.", None
+
+    if not isinstance(tier_id, str) or tier_id not in tiers:
+        return False, "Tier karyawan tidak valid. Pilih salah satu tier yang tersedia.", None
+    tier_cfg = tiers[tier_id]
+    if not isinstance(tier_cfg, dict):
+        return False, "Data tier karyawan tidak valid.", None
+    min_salary_rp = tier_cfg.get("min_salary_rp")
+    max_salary_rp = tier_cfg.get("max_salary_rp")
+    default_salary_rp = tier_cfg.get("daily_salary_rp", min_salary_rp)
+    if (
+        type(min_salary_rp) is not int
+        or type(max_salary_rp) is not int
+        or type(default_salary_rp) is not int
+        or not (1 <= min_salary_rp <= default_salary_rp <= max_salary_rp)
+    ):
+        return False, "Rentang gaji tier tidak valid.", None
+
+    total_tasks = work_office_service.DAILY_SHIFT_TASK_COUNT
+    ok_acc, msg_acc, accuracy_score = _parse_sim_whole_int(
+        accuracy_score_raw,
+        field_label="Skor Akurasi",
+        allow_empty_as_zero=False,
+        min_value=0,
+        max_value=total_tasks,
+    )
+    if not ok_acc:
+        return False, msg_acc, None
+
+    ok_cnt, msg_cnt, shift_count = _parse_sim_whole_int(
+        shift_count_raw,
+        field_label="Jumlah Shift",
+        allow_empty_as_zero=False,
+        min_value=1,
+        max_value=_SIM_MAX_OFFICE_SHIFTS,
+    )
+    if not ok_cnt:
+        return False, msg_cnt, None
+
+    is_salary_empty = daily_salary_raw is None or (isinstance(daily_salary_raw, str) and daily_salary_raw.strip() == "")
+    if is_salary_empty:
+        daily_salary_rp = default_salary_rp
+        used_default_salary = True
+    else:
+        ok_sal, msg_sal, parsed_sal = _parse_sim_whole_int(
+            daily_salary_raw,
+            field_label="Gaji Harian",
+            allow_empty_as_none=False,
+            min_value=1,
+            max_value=1_000_000_000,
+        )
+        if not ok_sal:
+            return False, msg_sal, None
+        if parsed_sal < min_salary_rp or parsed_sal > max_salary_rp:
+            return (
+                False,
+                f"Gaji Harian untuk tier {tier_cfg.get('label', tier_id)} harus berada di rentang "
+                f"{_shop_rp(min_salary_rp)} – {_shop_rp(max_salary_rp)}.",
+                None,
+            )
+        daily_salary_rp = parsed_sal
+        used_default_salary = False
+
+    per_shift = work_office_service._calculate_payroll_estimate(
+        base_salary_rp=daily_salary_rp,
+        correct_count=accuracy_score,
+        total_tasks=total_tasks,
+        max_accuracy_bonus_pct=max_bonus_pct,
+        payroll_tax_pct=payroll_tax_pct,
+        pay_period_mode=pay_period_mode,
+    )
+    totals = {
+        "base_salary_rp": per_shift["base_salary_rp"] * shift_count,
+        "bonus_rp": per_shift["bonus_rp"] * shift_count,
+        "gross_rp": per_shift["gross_rp"] * shift_count,
+        "tax_rp": per_shift["tax_rp"] * shift_count,
+        "net_rp": per_shift["net_rp"] * shift_count,
+    }
+
+    role_group = str(tier_cfg.get("role_group") or work_office_service.ROLE_GROUP_REGULAR)
+    return True, "", {
+        "tier_id": tier_id,
+        "tier_label": str(tier_cfg.get("label") or tier_id),
+        "role_group": role_group,
+        "min_salary_rp": min_salary_rp,
+        "max_salary_rp": max_salary_rp,
+        "daily_salary_rp": daily_salary_rp,
+        "used_default_salary": used_default_salary,
+        "accuracy_score": accuracy_score,
+        "total_tasks": total_tasks,
+        "shift_count": shift_count,
+        "payroll_tax_pct": payroll_tax_pct,
+        "max_accuracy_bonus_pct": max_bonus_pct,
+        "pay_period_mode": pay_period_mode,
+        "per_shift": per_shift,
+        "totals": totals,
+    }
+
+
+def _render_sim_office_placeholder_html() -> str:
+    return (
+        '<div class="cw-sim-panel">'
+        '<div class="cw-sim-head">'
+        '<div class="cw-sim-title">Simulasi Gaji Shift Kantor (/work/office)</div>'
+        '<span class="cw-sim-badge">Read-Only</span>'
+        '</div>'
+        '<div class="cw-sim-disclaimer">'
+        'Pilih tier karyawan, skor akurasi, dan jumlah shift, lalu klik <strong>Hitung Simulasi Gaji</strong> '
+        'untuk melihat rincian gaji pokok, bonus akurasi, pajak payroll, dan gaji bersih diterima.'
+        '</div>'
+        '</div>'
+    )
+
+
+def _render_sim_office_payroll_html(ok: bool, msg: str, result: Optional[dict]) -> str:
+    esc = lambda v: html.escape(str(v), quote=True)
+    if not ok or not isinstance(result, dict):
+        return (
+            '<div class="cw-sim-panel">'
+            f'<div class="cw-sim-alert cw-sim-alert-danger">{esc(msg or "Input simulasi gaji kantor tidak valid.")}</div>'
+            '</div>'
+        )
+
+    per = result["per_shift"]
+    tot = result["totals"]
+    n_shift = int(result["shift_count"])
+    role_txt = "HRD" if result["role_group"] == work_office_service.ROLE_GROUP_HRD else "Karyawan Umum"
+    sal_src = "Default tier aktif" if result["used_default_salary"] else "Input kustom dalam rentang tier"
+    acc_txt = f"{result['accuracy_score']}/{result['total_tasks']}"
+    bonus_pct = int(result["max_accuracy_bonus_pct"])
+    tax_pct = int(result["payroll_tax_pct"])
+
+    return (
+        '<div class="cw-sim-panel">'
+        '<div class="cw-sim-head">'
+        f'<div class="cw-sim-title">Simulasi Gaji &mdash; {esc(result["tier_label"])} ({esc(n_shift)} Shift)</div>'
+        f'<span class="cw-sim-badge">{esc(role_txt)}</span>'
+        '</div>'
+        '<div class="cw-sim-kpi-grid">'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">Gaji Bersih / Shift</div><div class="cw-sim-kpi-val">{esc(_shop_rp(per["net_rp"]))}</div><div class="cw-sim-kpi-sub">{esc(sal_src)}</div></div>'
+        f'<div class="cw-sim-kpi-card cw-sim-kpi-card-accent"><div class="cw-sim-kpi-label">Total Gaji Bersih ({esc(n_shift)} Shift)</div><div class="cw-sim-kpi-val">{esc(_shop_rp(tot["net_rp"]))}</div></div>'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">Bonus Akurasi / Shift</div><div class="cw-sim-kpi-val">{esc(_shop_rp(per["bonus_rp"]))}</div><div class="cw-sim-kpi-sub">Skor {esc(acc_txt)} &bull; maks {esc(bonus_pct)}%</div></div>'
+        f'<div class="cw-sim-kpi-card"><div class="cw-sim-kpi-label">Potongan Pajak / Shift</div><div class="cw-sim-kpi-val">{esc(_shop_rp(per["tax_rp"]))}</div><div class="cw-sim-kpi-sub">Tarif pajak {esc(tax_pct)}%</div></div>'
+        '</div>'
+        '<div class="cw-sim-table-wrap">'
+        '<table class="cw-sim-table">'
+        '<thead><tr>'
+        '<th>Komponen Gaji</th>'
+        '<th class="cw-sim-col-num">Per 1 Shift</th>'
+        f'<th class="cw-sim-col-num">Total {esc(n_shift)} Shift</th>'
+        '</tr></thead>'
+        '<tbody>'
+        f'<tr><td>Gaji Pokok</td><td class="cw-sim-col-num">{esc(_shop_rp(per["base_salary_rp"]))}</td><td class="cw-sim-col-num">{esc(_shop_rp(tot["base_salary_rp"]))}</td></tr>'
+        f'<tr><td>Bonus Akurasi ({esc(acc_txt)})</td><td class="cw-sim-col-num">{esc(_shop_rp(per["bonus_rp"]))}</td><td class="cw-sim-col-num">{esc(_shop_rp(tot["bonus_rp"]))}</td></tr>'
+        f'<tr><td>Gaji Bruto</td><td class="cw-sim-col-num">{esc(_shop_rp(per["gross_rp"]))}</td><td class="cw-sim-col-num">{esc(_shop_rp(tot["gross_rp"]))}</td></tr>'
+        f'<tr><td>Potongan Pajak ({esc(tax_pct)}%)</td><td class="cw-sim-col-num">-{esc(_shop_rp(per["tax_rp"]))}</td><td class="cw-sim-col-num">-{esc(_shop_rp(tot["tax_rp"]))}</td></tr>'
+        f'<tr class="cw-sim-row-total"><td>Gaji Bersih Diterima</td><td class="cw-sim-col-num">{esc(_shop_rp(per["net_rp"]))}</td><td class="cw-sim-col-num">{esc(_shop_rp(tot["net_rp"]))}</td></tr>'
+        '</tbody>'
+        '</table></div>'
+        '<div class="cw-sim-rows">'
+        f'<div class="cw-sim-row"><span>Rentang gaji tier {esc(result["tier_label"])}</span><span class="cw-sim-row-val">{esc(_shop_rp(result["min_salary_rp"]))} &ndash; {esc(_shop_rp(result["max_salary_rp"]))}</span></div>'
+        f'<div class="cw-sim-row"><span>Aturan payroll aktif</span><span class="cw-sim-row-val">Bonus maks {esc(bonus_pct)}% &middot; Pajak {esc(tax_pct)}%</span></div>'
+        '</div>'
+        '<div class="cw-sim-disclaimer">'
+        'Ini adalah <strong>simulasi indikatif read-only</strong> (aritmetika integer murni). Pembayaran nyata tetap '
+        'tunduk pada anggaran kas perusahaan (<code>company_cash</code>), kuota, dan status kepegawaian aktif di '
+        '<code>/work/office</code>.'
+        '</div>'
+        '</div>'
+    )
+
+
+def handle_sim_office_tier_change(tier_id):
+    cfg = _load_office_config_readonly()
+    label, placeholder = _office_salary_field_props(cfg, tier_id)
+    return gr.update(label=label, placeholder=placeholder)
+
+
+def handle_sim_office_payroll(tier_id, accuracy_score_raw, shift_count_raw, daily_salary_raw) -> str:
+    cfg = _load_office_config_readonly()
+    ok, msg, res = calculate_office_payroll_simulation(
+        tier_id,
+        accuracy_score_raw,
+        shift_count_raw,
+        daily_salary_raw=daily_salary_raw,
+        office_config=cfg,
+    )
+    return _render_sim_office_payroll_html(ok, msg, res)
+
+
+def handle_sim_office_refresh(tier_id, accuracy_score_raw, shift_count_raw, daily_salary_raw):
+    cfg = _load_office_config_readonly()
+    choices = _office_tier_choices(cfg)
+    tiers = cfg.get("tiers", {})
+    selected = tier_id if isinstance(tier_id, str) and tier_id in tiers else (next(iter(tiers.keys()), None))
+    label, placeholder = _office_salary_field_props(cfg, selected)
+    ok, msg, res = calculate_office_payroll_simulation(
+        selected,
+        accuracy_score_raw,
+        shift_count_raw,
+        daily_salary_raw=daily_salary_raw,
+        office_config=cfg,
+    )
+    return (
+        gr.update(choices=choices, value=selected),
+        gr.update(label=label, placeholder=placeholder),
+        _render_sim_office_payroll_html(ok, msg, res),
+    )
+
+
+# ═══════════════════════════════════════════════════════════════
 # ANTARMUKA CELESTE WORK HUB
 # ═══════════════════════════════════════════════════════════════
 
@@ -3484,6 +4527,134 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                 value=[], headers=["Waktu", "Transaksi", "Perubahan Coin", "Kotor", "Potongan", "Bersih"],
                                 datatype=["str"] * 6, interactive=False, label="10 Transaksi Shop Terakhir",
                                 wrap=True, elem_classes=["ci-wide-table"],
+                            )
+
+                    # TAB 8: SIMULASI & TARGET (Tahap 2W-B — 100% read-only, di luar TRANSITION_OUTPUT_COUNT)
+                    with gr.TabItem("Simulasi & Target") as worker_sim_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown(
+                                "### A. Estimasi Konversi Coin \u2194 Rupiah (Indikatif)\n"
+                                "Pratinjau estimasi Top-Up dan Cashout memakai kebijakan aktif tanpa lock maupun penulisan file."
+                            )
+                            with gr.Row():
+                                sim_fx_direction_radio = gr.Radio(
+                                    choices=[
+                                        ("Top-Up: Rupiah -> Coin", "topup"),
+                                        ("Cashout: Coin -> Rupiah", "cashout"),
+                                    ],
+                                    value="topup",
+                                    label="Arah Konversi",
+                                    scale=2,
+                                )
+                                sim_fx_amount_input = gr.Number(
+                                    value=100_000,
+                                    minimum=1,
+                                    precision=0,
+                                    label="Nominal Rupiah (Rp, kelipatan kurs aktif)",
+                                    scale=2,
+                                    min_width=220,
+                                )
+                            with gr.Row():
+                                sim_fx_submit_btn = gr.Button("Hitung Estimasi", variant="primary", scale=2)
+                                sim_fx_refresh_btn = gr.Button("Perbarui Kebijakan", variant="secondary", scale=1)
+                            sim_fx_result_html = gr.HTML(
+                                _render_sim_fx_placeholder_html(),
+                                css_template=_WORK_SIM_CSS,
+                            )
+
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown(
+                                "### B. Perencana Target Coin & Pangkat/XP Harian\n"
+                                "Hitung kebutuhan hari (pembulatan ke atas integer murni) berdasarkan plafon dan kapasitas misi harian aktif."
+                            )
+                            sim_goal_mode_radio = gr.Radio(
+                                choices=[
+                                    ("Target Celeste Coin", "coin"),
+                                    ("Target Pangkat/Level Karier", "rank"),
+                                ],
+                                value="coin",
+                                label="Mode Target",
+                            )
+                            with gr.Row():
+                                sim_goal_current_input = gr.Number(
+                                    value=0,
+                                    minimum=0,
+                                    precision=0,
+                                    label="Saldo Celeste Coin Saat Ini (opsional >= 0)",
+                                    min_width=220,
+                                )
+                                sim_goal_target_coin_input = gr.Number(
+                                    value=500,
+                                    minimum=1,
+                                    precision=0,
+                                    label="Target Celeste Coin (> 0)",
+                                    visible=True,
+                                    min_width=220,
+                                )
+                                sim_goal_target_level_dd = gr.Dropdown(
+                                    choices=_SIM_GOAL_RANK_CHOICES,
+                                    value=2,
+                                    label="Target Level Karier (Level 2–6)",
+                                    visible=False,
+                                    min_width=220,
+                                )
+                            sim_goal_daily_input = gr.Textbox(
+                                value="",
+                                label="Estimasi Pendapatan Coin Harian (opsional; kosongkan = otomatis)",
+                                placeholder="Kosongkan untuk pakai plafon/kapasitas misi harian aktif",
+                            )
+                            sim_goal_submit_btn = gr.Button("Hitung Target Harian", variant="primary")
+                            sim_goal_result_html = gr.HTML(
+                                _render_sim_goal_placeholder_html(),
+                                css_template=_WORK_SIM_CSS,
+                            )
+
+                        _init_office_sal_label, _init_office_sal_ph = _office_salary_field_props(
+                            work_office_service.DEFAULT_OFFICE_CONFIG,
+                            "junior_1",
+                        )
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown(
+                                "### C. Simulasi Gaji Shift Kantor (`/work/office`)\n"
+                                "Estimasi gaji pokok, bonus akurasi, potongan pajak, dan gaji bersih diterima tanpa menyentuh file maupun lock Kantor."
+                            )
+                            with gr.Row():
+                                sim_office_tier_dd = gr.Dropdown(
+                                    choices=_office_tier_choices(work_office_service.DEFAULT_OFFICE_CONFIG),
+                                    value="junior_1",
+                                    label="Tier Karyawan",
+                                    scale=2,
+                                    min_width=240,
+                                )
+                                sim_office_shifts_input = gr.Number(
+                                    value=1,
+                                    minimum=1,
+                                    maximum=_SIM_MAX_OFFICE_SHIFTS,
+                                    precision=0,
+                                    label="Jumlah Shift (1–30)",
+                                    scale=1,
+                                    min_width=160,
+                                )
+                            with gr.Row():
+                                sim_office_accuracy_radio = gr.Radio(
+                                    choices=_SIM_OFFICE_ACCURACY_CHOICES,
+                                    value=3,
+                                    label="Skor Akurasi Shift (dari 3 soal)",
+                                    scale=2,
+                                )
+                                sim_office_salary_input = gr.Textbox(
+                                    value="",
+                                    label=_init_office_sal_label,
+                                    placeholder=_init_office_sal_ph,
+                                    scale=2,
+                                    min_width=240,
+                                )
+                            with gr.Row():
+                                sim_office_submit_btn = gr.Button("Hitung Simulasi Gaji", variant="primary", scale=2)
+                                sim_office_refresh_btn = gr.Button("Perbarui Konfigurasi Kantor", variant="secondary", scale=1)
+                            sim_office_result_html = gr.HTML(
+                                _render_sim_office_placeholder_html(),
+                                css_template=_WORK_SIM_CSS,
                             )
 
             # ───────────────────────────────────────────────────
@@ -4027,6 +5198,64 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         (adm_suspend_confirm_cb, adm_suspend_btn),
     ):
         confirm.change(fn=lambda checked: gr.update(interactive=bool(checked)), inputs=[confirm], outputs=[button], show_progress="hidden")
+
+    # Wiring Tahap 2W-B: Tab "Simulasi & Target" (mandiri, 100% read-only, di luar TRANSITION_OUTPUT_COUNT)
+    sim_fx_direction_radio.change(
+        fn=handle_sim_fx_direction_change,
+        inputs=[sim_fx_direction_radio],
+        outputs=[sim_fx_amount_input],
+        api_visibility="private",
+        show_progress="hidden",
+    )
+    sim_fx_submit_btn.click(
+        fn=handle_sim_fx_estimate,
+        inputs=[sim_fx_direction_radio, sim_fx_amount_input],
+        outputs=[sim_fx_result_html],
+        api_visibility="private",
+        show_progress="minimal",
+    )
+    sim_fx_refresh_btn.click(
+        fn=handle_sim_fx_estimate,
+        inputs=[sim_fx_direction_radio, sim_fx_amount_input],
+        outputs=[sim_fx_result_html],
+        api_visibility="private",
+        show_progress="minimal",
+    )
+    sim_goal_mode_radio.change(
+        fn=handle_sim_goal_mode_change,
+        inputs=[sim_goal_mode_radio],
+        outputs=[sim_goal_current_input, sim_goal_target_coin_input, sim_goal_target_level_dd, sim_goal_daily_input],
+        api_visibility="private",
+        show_progress="hidden",
+    )
+    sim_goal_submit_btn.click(
+        fn=handle_sim_goal_plan,
+        inputs=[sim_goal_mode_radio, sim_goal_current_input, sim_goal_target_coin_input, sim_goal_target_level_dd, sim_goal_daily_input],
+        outputs=[sim_goal_result_html],
+        api_visibility="private",
+        show_progress="minimal",
+    )
+    sim_office_tier_dd.change(
+        fn=handle_sim_office_tier_change,
+        inputs=[sim_office_tier_dd],
+        outputs=[sim_office_salary_input],
+        api_visibility="private",
+        show_progress="hidden",
+    )
+    sim_office_submit_btn.click(
+        fn=handle_sim_office_payroll,
+        inputs=[sim_office_tier_dd, sim_office_accuracy_radio, sim_office_shifts_input, sim_office_salary_input],
+        outputs=[sim_office_result_html],
+        api_visibility="private",
+        show_progress="minimal",
+    )
+    sim_office_refresh_btn.click(
+        fn=handle_sim_office_refresh,
+        inputs=[sim_office_tier_dd, sim_office_accuracy_radio, sim_office_shifts_input, sim_office_salary_input],
+        outputs=[sim_office_tier_dd, sim_office_salary_input, sim_office_result_html],
+        api_visibility="private",
+        show_progress="minimal",
+    )
 
 
 if __name__ == "__main__":
