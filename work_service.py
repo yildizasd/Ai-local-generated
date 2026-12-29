@@ -2164,6 +2164,7 @@ def get_worker_snapshot(worker_token: str):
             )},
             **{key: profile.get(key, 0) for key in (
                 "streak_days", "total_reward_coin", "celeste_coin", "slot_spins", "slot_jackpots",
+                "slot_bet_total_coin", "slot_payout_total_coin",
                 "quick_completed", "curate_completed", "quiz_completed", "batch_completed",
             )},
             **{key: settings[key] for key in (

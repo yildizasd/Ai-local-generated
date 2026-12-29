@@ -24,7 +24,7 @@ import os
 import re
 import secrets
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional
@@ -34,6 +34,7 @@ import gradio as gr
 import central_bank_service
 import shop_service
 import work_coin_pool
+import work_economy_history
 import work_office_service
 import work_service
 from config import ENABLE_LAN
@@ -1721,23 +1722,1324 @@ def _render_batch_html(snap: dict) -> str:
     """
 
 
+_WORK_ANALYTICS_CSS = """
+.cw-ana-panel, .cw-ana-num, .cw-ana-kpi-val, .cw-ana-badge, .cw-ana-axis, .cw-badge-summary, .cw-badge-prog-meta {
+    font-variant-numeric: tabular-nums;
+}
+.cw-ana-panel {
+    margin-top: 12px;
+    background: var(--ci-surface, var(--background-fill-primary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-md, 10px);
+    padding: 14px 16px;
+    color: var(--ci-text, var(--body-text-color));
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.cw-ana-panel.cw-ana-empty {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border-style: dashed;
+    gap: 6px;
+}
+.cw-ana-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.cw-ana-title {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+    line-height: 1.25;
+}
+.cw-ana-sub {
+    font-size: 0.78rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-top: 2px;
+}
+.cw-ana-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    background: var(--ci-surface-muted, var(--background-fill-secondary));
+    color: var(--ci-text-secondary, var(--body-text-color));
+}
+.cw-ana-badge-pos {
+    background: var(--ci-success-bg, var(--background-fill-secondary));
+    color: var(--ci-success-text, var(--body-text-color));
+    border-color: var(--ci-success-border, var(--border-color-primary));
+}
+.cw-ana-badge-neg {
+    background: var(--ci-danger-bg, var(--background-fill-secondary));
+    color: var(--ci-danger-text, var(--body-text-color));
+    border-color: var(--ci-danger-border, var(--border-color-primary));
+}
+.cw-ana-badge-flat {
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+    color: var(--ci-accent-text, var(--body-text-color));
+    border-color: var(--ci-accent-border, var(--border-color-primary));
+}
+.cw-ana-section-label {
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+}
+.cw-ana-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+.cw-ana-kpi-grid-5 {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+}
+.cw-ana-kpi-card {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 10px 12px;
+    min-width: 0;
+}
+.cw-ana-kpi-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-bottom: 4px;
+}
+.cw-ana-kpi-val {
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+    overflow-wrap: anywhere;
+}
+.cw-ana-pos { color: var(--ci-success-text, var(--body-text-color)); }
+.cw-ana-neg { color: var(--ci-danger-text, var(--body-text-color)); }
+.cw-ana-flat { color: var(--ci-accent-text, var(--body-text-color)); }
+.cw-ana-flow-up { --cw-flow-stroke: var(--ci-success-text, var(--color-accent)); }
+.cw-ana-flow-down { --cw-flow-stroke: var(--ci-danger-text, var(--color-accent)); }
+.cw-ana-flow-flat { --cw-flow-stroke: var(--ci-accent, var(--color-accent)); }
+.cw-flow-chart-wrap {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 10px 12px 8px;
+}
+.cw-flow-svg {
+    display: block;
+    width: 100%;
+    height: 160px;
+    overflow: visible;
+}
+.cw-flow-grid-line {
+    stroke: var(--ci-border, var(--border-color-primary));
+    stroke-width: 1;
+    stroke-opacity: 0.65;
+}
+.cw-flow-zero-line {
+    stroke: var(--ci-text-muted, var(--body-text-color-subdued));
+    stroke-width: 1.1;
+    stroke-dasharray: 4 4;
+    stroke-opacity: 0.85;
+}
+.cw-flow-area {
+    fill: var(--cw-flow-stroke, var(--ci-accent, var(--color-accent)));
+    fill-opacity: 0.14;
+}
+.cw-flow-line {
+    fill: none;
+    stroke: var(--cw-flow-stroke, var(--ci-accent, var(--color-accent)));
+    stroke-width: 2.25;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.cw-flow-line-single, .cw-flow-flat {
+    stroke-dasharray: 5 4;
+}
+.cw-flow-dot {
+    fill: var(--cw-flow-stroke, var(--ci-accent, var(--color-accent)));
+}
+.cw-flow-dot-start {
+    fill: var(--ci-surface, var(--background-fill-primary));
+    stroke: var(--cw-flow-stroke, var(--ci-accent, var(--color-accent)));
+    stroke-width: 2;
+}
+.cw-flow-dot-halo {
+    fill: var(--cw-flow-stroke, var(--ci-accent, var(--color-accent)));
+    fill-opacity: 0.2;
+}
+.cw-ana-axis {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.74rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+.cw-ana-note {
+    font-size: 0.76rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    line-height: 1.45;
+}
+.cw-badge-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--ci-text-secondary, var(--body-text-color));
+    margin-bottom: 8px;
+}
+.cw-badge-card.cw-badge-locked {
+    opacity: 0.88;
+}
+.cw-badge-prog {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+.cw-badge-prog-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--ci-text-secondary, var(--body-text-color));
+}
+.cw-badge-prog-meta-done {
+    color: var(--ci-success-text, var(--body-text-color));
+}
+.cw-badge-prog-svg {
+    display: block;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+}
+.cw-badge-prog-track {
+    fill: var(--ci-track-bg, var(--background-fill-secondary));
+}
+.cw-badge-prog-fill {
+    fill: var(--ci-accent, var(--color-accent));
+}
+.cw-badge-prog-fill-done {
+    fill: var(--ci-success-text, var(--color-accent));
+}
+@media (max-width: 900px) {
+    .cw-ana-kpi-grid, .cw-ana-kpi-grid-5 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 520px) {
+    .cw-ana-kpi-grid, .cw-ana-kpi-grid-5 {
+        grid-template-columns: 1fr;
+    }
+}
+"""
+
+_WORK_MACRO_TREND_CSS = """
+.cw-macro-panel, .cw-macro-kpi-val, .cw-macro-table td, .cw-macro-badge, .cw-macro-axis {
+    font-variant-numeric: tabular-nums;
+}
+.cw-macro-panel {
+    margin-top: 12px;
+    background: var(--ci-surface, var(--background-fill-primary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-md, 10px);
+    padding: 14px 16px;
+    color: var(--ci-text, var(--body-text-color));
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.cw-macro-panel.cw-macro-empty {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border-style: dashed;
+    gap: 6px;
+}
+.cw-macro-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.cw-macro-title {
+    margin: 0;
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+    line-height: 1.25;
+}
+.cw-macro-sub {
+    margin: 2px 0 0;
+    font-size: 0.78rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+}
+.cw-macro-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 0.73rem;
+    font-weight: 700;
+    white-space: nowrap;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    background: var(--ci-surface-muted, var(--background-fill-secondary));
+    color: var(--ci-text-secondary, var(--body-text-color));
+}
+.cw-macro-risk-rendah {
+    background: var(--ci-success-bg, var(--background-fill-secondary));
+    color: var(--ci-success-text, var(--body-text-color));
+    border-color: var(--ci-success-border, var(--border-color-primary));
+}
+.cw-macro-risk-moderat {
+    background: var(--ci-warn-bg, var(--background-fill-secondary));
+    color: var(--ci-warn-text, var(--body-text-color));
+    border-color: var(--ci-warn-border, var(--border-color-primary));
+}
+.cw-macro-risk-tinggi {
+    background: var(--ci-accent-soft, var(--background-fill-secondary));
+    color: var(--ci-accent-text, var(--body-text-color));
+    border-color: var(--ci-accent-border, var(--border-color-primary));
+}
+.cw-macro-risk-kritis {
+    background: var(--ci-danger-bg, var(--background-fill-secondary));
+    color: var(--ci-danger-text, var(--body-text-color));
+    border-color: var(--ci-danger-border, var(--border-color-primary));
+}
+.cw-macro-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+.cw-macro-kpi-card {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 10px 12px;
+    min-width: 0;
+}
+.cw-macro-kpi-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-bottom: 4px;
+}
+.cw-macro-kpi-val {
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+    overflow-wrap: anywhere;
+}
+.cw-macro-kpi-sub {
+    font-size: 0.73rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-top: 3px;
+}
+.cw-macro-charts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+.cw-macro-chart-card {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    padding: 10px 12px;
+    min-width: 0;
+}
+.cw-macro-chart-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+}
+.cw-macro-chart-title {
+    font-size: 0.82rem;
+    font-weight: 800;
+    color: var(--ci-text-heading, var(--body-text-color));
+}
+.cw-macro-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.72rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    flex-wrap: wrap;
+}
+.cw-macro-svg {
+    display: block;
+    width: 100%;
+    height: 150px;
+    overflow: visible;
+}
+.cw-macro-grid-line {
+    stroke: var(--ci-border, var(--border-color-primary));
+    stroke-width: 1;
+    stroke-opacity: 0.65;
+}
+.cw-macro-ref-100 {
+    stroke: var(--ci-success-text, var(--color-accent));
+    stroke-width: 1.1;
+    stroke-dasharray: 4 4;
+    stroke-opacity: 0.85;
+}
+.cw-macro-supply-area {
+    fill: var(--ci-accent, var(--color-accent));
+    fill-opacity: 0.14;
+}
+.cw-macro-supply-line {
+    fill: none;
+    stroke: var(--ci-accent, var(--color-accent));
+    stroke-width: 2.2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.cw-macro-liab-line {
+    fill: none;
+    stroke: var(--ci-warn-text, var(--color-accent));
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.cw-macro-cov-line {
+    fill: none;
+    stroke: var(--ci-success-text, var(--color-accent));
+    stroke-width: 2.2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+.cw-macro-line-single, .cw-macro-flat {
+    stroke-dasharray: 5 4;
+}
+.cw-macro-dot {
+    fill: var(--ci-accent, var(--color-accent));
+}
+.cw-macro-dot-liab {
+    fill: var(--ci-warn-text, var(--color-accent));
+}
+.cw-macro-dot-cov {
+    fill: var(--ci-success-text, var(--color-accent));
+}
+.cw-macro-dot-rendah { fill: var(--ci-success-text, var(--color-accent)); }
+.cw-macro-dot-moderat { fill: var(--ci-warn-text, var(--color-accent)); }
+.cw-macro-dot-tinggi { fill: var(--ci-accent-text, var(--color-accent)); }
+.cw-macro-dot-kritis { fill: var(--ci-danger-text, var(--color-accent)); }
+.cw-macro-na-marker {
+    fill: var(--ci-surface, var(--background-fill-primary));
+    stroke: var(--ci-text-muted, var(--body-text-color-subdued));
+    stroke-width: 1.5;
+}
+.cw-macro-axis {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.72rem;
+    color: var(--ci-text-muted, var(--body-text-color-subdued));
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+.cw-macro-table-wrap {
+    overflow-x: auto;
+    max-height: 240px;
+    overflow-y: auto;
+    border: 1px solid var(--ci-border, var(--border-color-primary));
+    border-radius: var(--ci-radius-sm, 8px);
+    background: var(--ci-surface, var(--background-fill-primary));
+}
+.cw-macro-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+    color: var(--ci-text, var(--body-text-color));
+}
+.cw-macro-table th, .cw-macro-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--ci-border, var(--border-color-primary));
+    text-align: left;
+}
+.cw-macro-table th {
+    background: var(--ci-surface-subtle, var(--background-fill-secondary));
+    color: var(--ci-text-heading, var(--body-text-color));
+    font-weight: 700;
+    white-space: nowrap;
+}
+.cw-macro-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+.cw-macro-nowrap {
+    white-space: nowrap;
+}
+.cw-macro-num {
+    text-align: right;
+    white-space: nowrap;
+}
+.cw-macro-more summary {
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--ci-accent-text, var(--body-text-color));
+    margin-bottom: 8px;
+}
+@media (max-width: 900px) {
+    .cw-macro-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .cw-macro-charts {
+        grid-template-columns: 1fr;
+    }
+}
+@media (max-width: 520px) {
+    .cw-macro-kpi-grid {
+        grid-template-columns: 1fr;
+    }
+}
+"""
+
+
+def _parse_strict_int(value) -> Optional[int]:
+    return value if type(value) is int else None
+
+
+def _parse_strict_nonneg_int(value, default: int = 0) -> int:
+    return value if type(value) is int and value >= 0 else default
+
+
+def _parse_activity_timestamp(raw) -> Optional[datetime]:
+    if type(raw) is not str:
+        return None
+    text = raw.strip()
+    if not text or len(text) > 48:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def compute_worker_analytics_summary(snap: Optional[dict]) -> dict:
+    """Ringkas performa misi & Slot Mini pribadi murni di memori (tanpa lock/I/O)."""
+    src = snap if isinstance(snap, dict) else {}
+    quick_completed = _parse_strict_nonneg_int(src.get("quick_completed"))
+    curate_completed = _parse_strict_nonneg_int(src.get("curate_completed"))
+    quiz_completed = _parse_strict_nonneg_int(src.get("quiz_completed"))
+    batch_completed = _parse_strict_nonneg_int(src.get("batch_completed"))
+    slot_spins = _parse_strict_nonneg_int(src.get("slot_spins"))
+    slot_jackpots = _parse_strict_nonneg_int(src.get("slot_jackpots"))
+    slot_bet_total_coin = _parse_strict_nonneg_int(src.get("slot_bet_total_coin"))
+    slot_payout_total_coin = _parse_strict_nonneg_int(src.get("slot_payout_total_coin"))
+    return {
+        "quick_completed": quick_completed,
+        "curate_completed": curate_completed,
+        "quiz_completed": quiz_completed,
+        "batch_completed": batch_completed,
+        "total_missions_completed": quick_completed + curate_completed + quiz_completed + batch_completed,
+        "slot_spins": slot_spins,
+        "slot_jackpots": slot_jackpots,
+        "slot_bet_total_coin": slot_bet_total_coin,
+        "slot_payout_total_coin": slot_payout_total_coin,
+        "slot_net_coin": slot_payout_total_coin - slot_bet_total_coin,
+    }
+
+
+def _render_worker_performance_html(snap: Optional[dict]) -> str:
+    stats = compute_worker_analytics_summary(snap)
+    net = stats["slot_net_coin"]
+    net_cls = "cw-ana-pos" if net > 0 else ("cw-ana-neg" if net < 0 else "cw-ana-flat")
+    mission_cards = (
+        ("Tugas Cepat", _format_int_id(stats["quick_completed"])),
+        ("Kurasi Prompt AI", _format_int_id(stats["curate_completed"])),
+        ("Kuis Kreatif", _format_int_id(stats["quiz_completed"])),
+        ("Verifikasi Kode Batch", _format_int_id(stats["batch_completed"])),
+    )
+    missions_html = "".join(
+        '<div class="cw-ana-kpi-card">'
+        f'<div class="cw-ana-kpi-label">{html.escape(label, quote=True)}</div>'
+        f'<div class="cw-ana-kpi-val">{html.escape(val, quote=True)}</div>'
+        '</div>'
+        for label, val in mission_cards
+    )
+    slot_cards = (
+        ("Total Spin", _format_int_id(stats["slot_spins"]), ""),
+        ("Jackpot", _format_int_id(stats["slot_jackpots"]), ""),
+        ("Total Taruhan", _coin(stats["slot_bet_total_coin"]), ""),
+        ("Total Hadiah", _coin(stats["slot_payout_total_coin"]), ""),
+        ("Net Win/Loss", _signed_coin(net), f" {net_cls}"),
+    )
+    slot_html = "".join(
+        '<div class="cw-ana-kpi-card">'
+        f'<div class="cw-ana-kpi-label">{html.escape(label, quote=True)}</div>'
+        f'<div class="cw-ana-kpi-val{cls}">{html.escape(val, quote=True)}</div>'
+        '</div>'
+        for label, val, cls in slot_cards
+    )
+    total_badge = html.escape(f"Total Misi: {_format_int_id(stats['total_missions_completed'])}", quote=True)
+    return (
+        '<section class="cw-ana-panel" aria-label="Ringkasan performa kerja dan Slot pribadi">'
+        '<div class="cw-ana-head">'
+        '<div>'
+        '<div class="cw-ana-title">Ringkasan Performa Kerja &amp; Slot Pribadi</div>'
+        '<div class="cw-ana-sub">Akumulasi sepanjang karier pekerja (read-only dari profil aktif).</div>'
+        '</div>'
+        f'<span class="cw-ana-badge cw-ana-badge-flat">{total_badge}</span>'
+        '</div>'
+        '<div class="cw-ana-section-label">Misi Selesai per Kategori</div>'
+        f'<div class="cw-ana-kpi-grid">{missions_html}</div>'
+        '<div class="cw-ana-section-label">Statistik Slot Mini Pribadi</div>'
+        f'<div class="cw-ana-kpi-grid-5">{slot_html}</div>'
+        '</section>'
+    )
+
+
+def build_worker_coin_flow_series(recent_activity, *, max_items: int = 30) -> dict:
+    """Bangun seri kumulatif arus Coin bersih kronologis dari maks. 30 aktivitas terbaru."""
+    limit = max(1, int(max_items))
+    if not isinstance(recent_activity, list):
+        recent_activity = []
+    window = recent_activity[:limit]
+    valid_records = []
+    skipped_count = 0
+    for orig_idx, item in enumerate(window):
+        if not isinstance(item, dict):
+            skipped_count += 1
+            continue
+        net_coin = _parse_strict_int(item.get("net_coin"))
+        if net_coin is None:
+            skipped_count += 1
+            continue
+        dt = _parse_activity_timestamp(item.get("time"))
+        category = str(item.get("category") or "Aktivitas")
+        title = str(item.get("title") or "")
+        time_raw = str(item.get("time") or "")
+        valid_records.append((orig_idx, dt, time_raw, category, title, net_coin))
+
+    if not valid_records:
+        return {
+            "valid_count": 0,
+            "skipped_count": skipped_count,
+            "points": [],
+            "total_net_coin": 0,
+            "total_inflow_coin": 0,
+            "total_outflow_coin": 0,
+            "min_cumulative_coin": 0,
+            "max_cumulative_coin": 0,
+        }
+
+    parsed_dts = [rec[1] for rec in valid_records if rec[1] is not None]
+    all_aware = bool(parsed_dts) and all(dt.tzinfo is not None for dt in parsed_dts)
+
+    def _sort_key(rec):
+        orig_idx, dt = rec[0], rec[1]
+        if dt is not None:
+            dt_key = dt.astimezone(timezone.utc) if all_aware else dt.replace(tzinfo=None)
+            return (1, dt_key, -orig_idx)
+        return (0, datetime.min, -orig_idx)
+
+    ordered = sorted(valid_records, key=_sort_key)
+    running = 0
+    total_inflow = 0
+    total_outflow = 0
+    points = []
+    for idx, (_orig_idx, _dt, time_raw, category, title, net_coin) in enumerate(ordered, start=1):
+        running += net_coin
+        if net_coin > 0:
+            total_inflow += net_coin
+        elif net_coin < 0:
+            total_outflow += -net_coin
+        points.append({
+            "index": idx,
+            "time": time_raw,
+            "category": category,
+            "title": title,
+            "net_coin": net_coin,
+            "cumulative_coin": running,
+        })
+
+    cum_vals = [p["cumulative_coin"] for p in points]
+    return {
+        "valid_count": len(points),
+        "skipped_count": skipped_count,
+        "points": points,
+        "total_net_coin": running,
+        "total_inflow_coin": total_inflow,
+        "total_outflow_coin": total_outflow,
+        "min_cumulative_coin": min(cum_vals),
+        "max_cumulative_coin": max(cum_vals),
+    }
+
+
+def _render_worker_coin_flow_svg(points: list, *, aria_label: str) -> str:
+    w, h = 640.0, 160.0
+    pad_x, pad_top, pad_bot = 18.0, 18.0, 18.0
+    plot_w = w - pad_x * 2.0
+    plot_h = h - pad_top - pad_bot
+    mid_y = pad_top + plot_h * 0.5
+    base_y = pad_top + plot_h
+    safe_aria = html.escape(str(aria_label or "Grafik arus Coin bersih"), quote=True)
+
+    grid_svg = (
+        f'<line class="cw-flow-grid-line" x1="{pad_x:.1f}" y1="{pad_top:.1f}" x2="{w - pad_x:.1f}" y2="{pad_top:.1f}"/>'
+        f'<line class="cw-flow-grid-line" x1="{pad_x:.1f}" y1="{mid_y:.1f}" x2="{w - pad_x:.1f}" y2="{mid_y:.1f}"/>'
+        f'<line class="cw-flow-grid-line" x1="{pad_x:.1f}" y1="{base_y:.1f}" x2="{w - pad_x:.1f}" y2="{base_y:.1f}"/>'
+    )
+
+    if len(points) == 1:
+        p = points[0]
+        cx = w * 0.5
+        val = p["cumulative_coin"]
+        zero_svg = ""
+        if val != 0:
+            y_zero = base_y if val > 0 else pad_top
+            zero_svg = (
+                f'<line class="cw-flow-zero-line" x1="{pad_x:.1f}" y1="{y_zero:.1f}" '
+                f'x2="{w - pad_x:.1f}" y2="{y_zero:.1f}"/>'
+            )
+        tip = html.escape(
+            f"#{p['index']} • {p['category']} • {_signed_coin(p['net_coin'])} • Kumulatif {_signed_coin(val)}",
+            quote=True,
+        )
+        body_svg = (
+            f"{zero_svg}"
+            f'<line class="cw-flow-line cw-flow-line-single" x1="{pad_x:.1f}" y1="{mid_y:.1f}" x2="{w - pad_x:.1f}" y2="{mid_y:.1f}"/>'
+            f'<circle class="cw-flow-dot-halo" cx="{cx:.1f}" cy="{mid_y:.1f}" r="9"/>'
+            f'<circle class="cw-flow-dot" cx="{cx:.1f}" cy="{mid_y:.1f}" r="4.5"><title>{tip}</title></circle>'
+        )
+    else:
+        vals = [p["cumulative_coin"] for p in points]
+        lo = min(vals)
+        hi = max(vals)
+        span = hi - lo
+        count = len(points)
+        zero_svg = ""
+        anchor_y = base_y
+        if lo < 0 < hi:
+            y_zero = pad_top + (1.0 - (0 - lo) / span) * plot_h
+            anchor_y = y_zero
+            zero_svg = (
+                f'<line class="cw-flow-zero-line" x1="{pad_x:.1f}" y1="{y_zero:.1f}" '
+                f'x2="{w - pad_x:.1f}" y2="{y_zero:.1f}"/>'
+            )
+        elif hi == 0 and lo < 0:
+            anchor_y = pad_top
+            zero_svg = (
+                f'<line class="cw-flow-zero-line" x1="{pad_x:.1f}" y1="{pad_top:.1f}" '
+                f'x2="{w - pad_x:.1f}" y2="{pad_top:.1f}"/>'
+            )
+        elif lo == 0 and hi > 0:
+            zero_svg = (
+                f'<line class="cw-flow-zero-line" x1="{pad_x:.1f}" y1="{base_y:.1f}" '
+                f'x2="{w - pad_x:.1f}" y2="{base_y:.1f}"/>'
+            )
+
+        coords = []
+        for idx, val in enumerate(vals):
+            x = pad_x + (idx / float(count - 1)) * plot_w
+            y = mid_y if span == 0 else pad_top + (1.0 - (val - lo) / span) * plot_h
+            coords.append((x, y))
+
+        line_cls = "cw-flow-line cw-flow-flat" if span == 0 else "cw-flow-line"
+        line_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+        first_x, first_y = coords[0]
+        last_x, last_y = coords[-1]
+        area_d = (
+            f"M {first_x:.1f},{anchor_y:.1f} L "
+            + " L ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+            + f" L {last_x:.1f},{anchor_y:.1f} Z"
+        )
+        dots_parts = []
+        for p, (x, y) in zip(points, coords):
+            tip = html.escape(
+                f"#{p['index']} • {p['category']} • {_signed_coin(p['net_coin'])} "
+                f"• Kumulatif {_signed_coin(p['cumulative_coin'])}",
+                quote=True,
+            )
+            dots_parts.append(
+                f'<circle class="cw-flow-dot" cx="{x:.1f}" cy="{y:.1f}" r="2.8"><title>{tip}</title></circle>'
+            )
+        dots_svg = "".join(dots_parts)
+        body_svg = (
+            f"{zero_svg}"
+            f'<path class="cw-flow-area" d="{area_d}"/>'
+            f'<polyline class="{line_cls}" points="{line_pts}"/>'
+            f'{dots_svg}'
+            f'<circle class="cw-flow-dot-start" cx="{first_x:.1f}" cy="{first_y:.1f}" r="3.6"/>'
+            f'<circle class="cw-flow-dot-halo" cx="{last_x:.1f}" cy="{last_y:.1f}" r="8"/>'
+            f'<circle class="cw-flow-dot" cx="{last_x:.1f}" cy="{last_y:.1f}" r="4.2"/>'
+        )
+
+    return (
+        f'<svg class="cw-flow-svg" viewBox="0 0 {int(w)} {int(h)}" role="img" '
+        f'aria-label="{safe_aria}" preserveAspectRatio="xMidYMid meet">'
+        f"{grid_svg}{body_svg}</svg>"
+    )
+
+
+def _render_worker_coin_flow_html(snap: Optional[dict]) -> str:
+    activities = snap.get("recent_activity") if isinstance(snap, dict) else []
+    series = build_worker_coin_flow_series(activities, max_items=30)
+    if series["valid_count"] == 0:
+        return (
+            '<section class="cw-ana-panel cw-ana-empty" aria-label="Grafik arus Coin bersih">'
+            '<div class="cw-ana-title">Grafik Arus Coin Bersih (30 Aktivitas Terbaru)</div>'
+            '<div class="cw-ana-note">Belum ada aktivitas Coin yang tercatat untuk digambar. '
+            'Selesaikan misi atau putar Slot Mini untuk melihat grafik arus Coin Anda.</div>'
+            '</section>'
+        )
+
+    total_net = series["total_net_coin"]
+    if total_net > 0:
+        tone_cls, badge_cls, badge_txt = "cw-ana-flow-up", "cw-ana-badge-pos", f"Surplus {_signed_coin(total_net)}"
+    elif total_net < 0:
+        tone_cls, badge_cls, badge_txt = "cw-ana-flow-down", "cw-ana-badge-neg", f"Defisit {_signed_coin(total_net)}"
+    else:
+        tone_cls, badge_cls, badge_txt = "cw-ana-flow-flat", "cw-ana-badge-flat", "Imbang (0 Coin)"
+
+    points = series["points"]
+    first_t = _fmt_time(points[0]["time"])
+    last_t = _fmt_time(points[-1]["time"])
+    range_txt = f"{_format_int_id(series['valid_count'])} aktivitas valid"
+    if series["skipped_count"]:
+        range_txt += f" • {_format_int_id(series['skipped_count'])} entri dilewati"
+    aria_label = (
+        f"Grafik kumulatif arus Coin bersih dari {series['valid_count']} aktivitas terbaru, "
+        f"total bersih {_signed_coin(total_net)}"
+    )
+    svg_html = _render_worker_coin_flow_svg(points, aria_label=aria_label)
+    range_cum = f"{_signed_coin(series['min_cumulative_coin'])} s/d {_signed_coin(series['max_cumulative_coin'])}"
+
+    return (
+        f'<section class="cw-ana-panel {tone_cls}" aria-label="Grafik arus Coin bersih">'
+        '<div class="cw-ana-head">'
+        '<div>'
+        '<div class="cw-ana-title">Grafik Arus Coin Bersih (30 Aktivitas Terbaru)</div>'
+        f'<div class="cw-ana-sub">Akumulasi kronologis ({html.escape(range_txt, quote=True)})</div>'
+        '</div>'
+        f'<span class="cw-ana-badge {badge_cls}">{html.escape(badge_txt, quote=True)}</span>'
+        '</div>'
+        '<div class="cw-ana-kpi-grid">'
+        f'<div class="cw-ana-kpi-card"><div class="cw-ana-kpi-label">Arus Bersih</div><div class="cw-ana-kpi-val">{html.escape(_signed_coin(total_net), quote=True)}</div></div>'
+        f'<div class="cw-ana-kpi-card"><div class="cw-ana-kpi-label">Total Masuk</div><div class="cw-ana-kpi-val cw-ana-pos">{html.escape(_signed_coin(series["total_inflow_coin"]), quote=True)}</div></div>'
+        f'<div class="cw-ana-kpi-card"><div class="cw-ana-kpi-label">Total Keluar</div><div class="cw-ana-kpi-val cw-ana-neg">{html.escape(_signed_coin(-series["total_outflow_coin"]), quote=True)}</div></div>'
+        f'<div class="cw-ana-kpi-card"><div class="cw-ana-kpi-label">Rentang Kumulatif</div><div class="cw-ana-kpi-val">{html.escape(range_cum, quote=True)}</div></div>'
+        '</div>'
+        f'<div class="cw-flow-chart-wrap">{svg_html}'
+        '<div class="cw-ana-axis">'
+        f'<span>Awal: {html.escape(first_t, quote=True)}</span>'
+        f'<span>Akhir: {html.escape(last_t, quote=True)}</span>'
+        '</div></div>'
+        '</section>'
+    )
+
+
+def compute_badge_progress(badge_id: str, snap: Optional[dict], *, unlocked: bool = False) -> Optional[dict]:
+    """Hitung progres kuantitatif untuk satu lencana karier dari snapshot pekerja."""
+    src = snap if isinstance(snap, dict) else {}
+    quick_done = _parse_strict_nonneg_int(src.get("quick_completed"))
+    curate_done = _parse_strict_nonneg_int(src.get("curate_completed"))
+    quiz_done = _parse_strict_nonneg_int(src.get("quiz_completed"))
+    batch_done = _parse_strict_nonneg_int(src.get("batch_completed"))
+    slot_spins = _parse_strict_nonneg_int(src.get("slot_spins"))
+    slot_jackpots = _parse_strict_nonneg_int(src.get("slot_jackpots"))
+    streak_days = _parse_strict_nonneg_int(src.get("streak_days"))
+    rank = src.get("rank") if isinstance(src.get("rank"), dict) else {}
+    rank_level = _parse_strict_nonneg_int(rank.get("level"), 1)
+    if rank_level < 1:
+        rank_level = 1
+
+    specs = {
+        "first_paycheck": (quick_done + curate_done + quiz_done + batch_done + slot_spins, 1, "Aktivitas"),
+        "curate_pro": (curate_done, 5, "Kurasi"),
+        "quiz_whiz": (quiz_done, 5, "Kuis"),
+        "batch_sniper": (batch_done, 5, "Batch"),
+        "slot_enthusiast": (slot_spins, 10, "Spin"),
+        "jackpot_hunter": (slot_jackpots, 1, "Jackpot"),
+        "streak_3": (streak_days, 3, "Hari Streak"),
+        "senior_rank": (rank_level, 4, "Level"),
+    }
+    spec = specs.get(str(badge_id or ""))
+    if spec is None:
+        return None
+    raw_current, target, unit = spec
+    clamped = target if unlocked else min(raw_current, target)
+    pct_tenths = 1000 if unlocked else min(1000, (clamped * 1000) // target)
+    pct = pct_tenths / 10.0
+    label = f"{_format_int_id(clamped)}/{_format_int_id(target)} {unit}"
+    return {
+        "current": clamped,
+        "raw_current": raw_current,
+        "target": target,
+        "unit": unit,
+        "pct": pct,
+        "label": label,
+    }
+
+
 def _render_badges_html(snap: dict) -> str:
+    badges = snap.get("badges", []) if isinstance(snap, dict) else []
+    unlocked_count = sum(1 for b in badges if isinstance(b, dict) and b.get("unlocked"))
     cards = []
-    for b in snap.get("badges", []):
+    for b in badges:
+        if not isinstance(b, dict):
+            continue
         unlocked = bool(b.get("unlocked"))
         card_cls = "cw-badge-card" if unlocked else "cw-badge-card cw-badge-locked"
         pill_cls = "cw-badge-pill" if unlocked else "cw-badge-pill cw-badge-pill-locked"
         pill_txt = "TERBUKA" if unlocked else "TERKUNCI"
+        title_raw = str(b.get("title") or "")
+        desc_raw = str(b.get("desc") or "")
+        prog = compute_badge_progress(str(b.get("id") or ""), snap, unlocked=unlocked)
+        prog_html = ""
+        if prog is not None:
+            fill_cls = "cw-badge-prog-fill cw-badge-prog-fill-done" if unlocked else "cw-badge-prog-fill"
+            meta_cls = "cw-badge-prog-meta cw-badge-prog-meta-done" if unlocked else "cw-badge-prog-meta"
+            right_txt = "100%" if unlocked else f"{_format_decimal_id(prog['pct'], 1)}%"
+            left_txt = f"Tercapai · {prog['label']}" if unlocked else prog["label"]
+            aria_lbl = html.escape(f"Progres {title_raw}: {prog['label']} ({right_txt})", quote=True)
+            prog_html = (
+                '<div class="cw-badge-prog">'
+                f'<div class="{meta_cls}">'
+                f'<span>{html.escape(left_txt, quote=True)}</span>'
+                f'<span>{html.escape(right_txt, quote=True)}</span>'
+                '</div>'
+                f'<svg class="cw-badge-prog-svg" viewBox="0 0 100 6" preserveAspectRatio="none" '
+                f'role="progressbar" aria-label="{aria_lbl}" aria-valuemin="0" '
+                f'aria-valuemax="{prog["target"]}" aria-valuenow="{prog["current"]}">'
+                '<rect class="cw-badge-prog-track" x="0" y="0" width="100" height="6" rx="3"/>'
+                f'<rect class="{fill_cls}" x="0" y="0" width="{prog["pct"]:.1f}" height="6" rx="3"/>'
+                '</svg>'
+                '</div>'
+            )
         cards.append(
             f'<div class="{card_cls}">'
             f'<div class="cw-badge-top">'
-            f'<span class="cw-badge-title">{html.escape(b["title"])}</span>'
+            f'<span class="cw-badge-title">{html.escape(title_raw, quote=True)}</span>'
             f'<span class="{pill_cls}">{pill_txt}</span>'
             f'</div>'
-            f'<div class="cw-badge-desc">{html.escape(b["desc"])}</div>'
+            f'<div class="cw-badge-desc">{html.escape(desc_raw, quote=True)}</div>'
+            f'{prog_html}'
             f'</div>'
         )
-    return f'<div class="cw-badge-grid">{"".join(cards)}</div>'
+    summary = (
+        '<div class="cw-badge-summary">'
+        f'<span>Terbuka: {unlocked_count} / {len(cards)} Lencana</span>'
+        '</div>'
+        if cards
+        else ""
+    )
+    return f'{summary}<div class="cw-badge-grid">{"".join(cards)}</div>'
+
+
+_UNSET = object()
+
+
+def _load_work_economy_history_readonly(data_dir: Optional[str] = None) -> Optional[List[dict]]:
+    target_dir = data_dir if data_dir is not None else _work_data_dir()
+    return work_economy_history.collect_work_economy_history(data_folder=target_dir)
+
+
+def _macro_risk_slug(risk_level: str) -> str:
+    low = str(risk_level or "").strip().lower()
+    return low if low in ("rendah", "moderat", "tinggi", "kritis") else "tinggi"
+
+
+def build_work_economy_trend_series(records, *, days: Optional[int] = 30) -> dict:
+    """Validasi & bentuk jendela tren ekonomi makro /work (read-only, tanpa lock/I/O)."""
+    if records is None:
+        return {"status": "corrupt", "records": [], "all_records": [], "total_available": 0, "shown_count": 0}
+    if not isinstance(records, list):
+        return {"status": "corrupt", "records": [], "all_records": [], "total_available": 0, "shown_count": 0}
+    if len(records) == 0:
+        return {"status": "empty", "records": [], "all_records": [], "total_available": 0, "shown_count": 0}
+
+    max_days = work_economy_history.MAX_HISTORY_DAYS
+    valid_by_date = {}
+    for entry in records:
+        if not isinstance(entry, dict):
+            continue
+        date_str = entry.get("date")
+        coin_supply = _parse_strict_int(entry.get("coin_supply"))
+        liability_rp = _parse_strict_int(entry.get("liability_rp"))
+        idr_per_coin = _parse_strict_int(entry.get("idr_per_coin"))
+        treasury_rp = _parse_strict_int(entry.get("treasury_rp"))
+        risk_level = entry.get("risk_level")
+        raw_cov = entry.get("coverage_ratio_pct")
+        if (
+            type(date_str) is not str
+            or not date_str.strip()
+            or coin_supply is None or coin_supply < 0
+            or liability_rp is None or liability_rp < 0
+            or idr_per_coin is None or idr_per_coin <= 0
+            or treasury_rp is None
+            or type(risk_level) is not str or not risk_level.strip()
+        ):
+            continue
+        if raw_cov is None:
+            cov_val = None
+        elif type(raw_cov) in (int, float) and not isinstance(raw_cov, bool) and math.isfinite(raw_cov):
+            cov_val = round(float(raw_cov), 2)
+        else:
+            continue
+        valid_by_date[date_str.strip()] = {
+            "date": date_str.strip(),
+            "coin_supply": coin_supply,
+            "liability_rp": liability_rp,
+            "coverage_ratio_pct": cov_val,
+            "risk_level": risk_level.strip(),
+            "idr_per_coin": idr_per_coin,
+            "treasury_rp": treasury_rp,
+        }
+
+    if not valid_by_date:
+        return {"status": "corrupt", "records": [], "all_records": [], "total_available": 0, "shown_count": 0}
+
+    ordered = [valid_by_date[k] for k in sorted(valid_by_date)]
+    if len(ordered) > max_days:
+        ordered = ordered[-max_days:]
+    if type(days) is int and days > 0:
+        window = ordered[-days:]
+    else:
+        window = list(ordered)
+
+    first = window[0]
+    latest = window[-1]
+    cov_vals = [r["coverage_ratio_pct"] for r in window if r["coverage_ratio_pct"] is not None]
+    return {
+        "status": "ok",
+        "records": window,
+        "all_records": ordered,
+        "total_available": len(ordered),
+        "shown_count": len(window),
+        "start_date": first["date"],
+        "end_date": latest["date"],
+        "first": first,
+        "latest": latest,
+        "coin_supply_delta": latest["coin_supply"] - first["coin_supply"],
+        "liability_delta_rp": latest["liability_rp"] - first["liability_rp"],
+        "min_supply": min(r["coin_supply"] for r in window),
+        "max_supply": max(r["coin_supply"] for r in window),
+        "min_liability_rp": min(r["liability_rp"] for r in window),
+        "max_liability_rp": max(r["liability_rp"] for r in window),
+        "min_coverage_pct": min(cov_vals) if cov_vals else None,
+        "max_coverage_pct": max(cov_vals) if cov_vals else None,
+    }
+
+
+def _render_admin_economy_trend_svg(window_records: list) -> str:
+    w, h = 520.0, 150.0
+    pad_x, pad_top, pad_bot = 16.0, 18.0, 18.0
+    plot_w = w - pad_x * 2.0
+    plot_h = h - pad_top - pad_bot
+    mid_y = pad_top + plot_h * 0.5
+    base_y = pad_top + plot_h
+    count = len(window_records)
+
+    def _x_at(idx: int) -> float:
+        return w * 0.5 if count == 1 else pad_x + (idx / float(count - 1)) * plot_w
+
+    grid_svg = (
+        f'<line class="cw-macro-grid-line" x1="{pad_x:.1f}" y1="{pad_top:.1f}" x2="{w - pad_x:.1f}" y2="{pad_top:.1f}"/>'
+        f'<line class="cw-macro-grid-line" x1="{pad_x:.1f}" y1="{mid_y:.1f}" x2="{w - pad_x:.1f}" y2="{mid_y:.1f}"/>'
+        f'<line class="cw-macro-grid-line" x1="{pad_x:.1f}" y1="{base_y:.1f}" x2="{w - pad_x:.1f}" y2="{base_y:.1f}"/>'
+    )
+
+    # Chart 1: coin_supply & liability_rp (masing-masing diskalakan independen ke tinggi plot)
+    supplies = [r["coin_supply"] for r in window_records]
+    liabs = [r["liability_rp"] for r in window_records]
+    s_lo, s_hi = min(supplies), max(supplies)
+    l_lo, l_hi = min(liabs), max(liabs)
+    s_span = s_hi - s_lo
+    l_span = l_hi - l_lo
+
+    s_coords = [
+        (_x_at(i), mid_y if s_span == 0 else pad_top + (1.0 - (v - s_lo) / s_span) * plot_h)
+        for i, v in enumerate(supplies)
+    ]
+    l_coords = [
+        (_x_at(i), mid_y if l_span == 0 else pad_top + (1.0 - (v - l_lo) / l_span) * plot_h)
+        for i, v in enumerate(liabs)
+    ]
+
+    if count == 1:
+        r0 = window_records[0]
+        tip_s = html.escape(f"{r0['date']} • Suplai: {_coin(r0['coin_supply'])}", quote=True)
+        tip_l = html.escape(f"{r0['date']} • Liabilitas: {_shop_rp(r0['liability_rp'])}", quote=True)
+        c1_body = (
+            f'<line class="cw-macro-supply-line cw-macro-line-single" x1="{pad_x:.1f}" y1="{mid_y:.1f}" x2="{w - pad_x:.1f}" y2="{mid_y:.1f}"/>'
+            f'<circle class="cw-macro-dot" cx="{s_coords[0][0]:.1f}" cy="{s_coords[0][1]:.1f}" r="4.2"><title>{tip_s}</title></circle>'
+            f'<circle class="cw-macro-dot-liab" cx="{l_coords[0][0]:.1f}" cy="{l_coords[0][1]:.1f}" r="3.4"><title>{tip_l}</title></circle>'
+        )
+    else:
+        s_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in s_coords)
+        l_pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in l_coords)
+        s_area = (
+            f"M {s_coords[0][0]:.1f},{base_y:.1f} L "
+            + " L ".join(f"{x:.1f},{y:.1f}" for x, y in s_coords)
+            + f" L {s_coords[-1][0]:.1f},{base_y:.1f} Z"
+        )
+        s_cls = "cw-macro-supply-line cw-macro-flat" if s_span == 0 else "cw-macro-supply-line"
+        s_dot_parts = []
+        l_dot_parts = []
+        for r, (sx, sy), (lx, ly) in zip(window_records, s_coords, l_coords):
+            s_tip = html.escape(f"{r['date']} • Suplai: {_coin(r['coin_supply'])}", quote=True)
+            l_tip = html.escape(f"{r['date']} • Liabilitas: {_shop_rp(r['liability_rp'])}", quote=True)
+            s_dot_parts.append(
+                f'<circle class="cw-macro-dot" cx="{sx:.1f}" cy="{sy:.1f}" r="2.6"><title>{s_tip}</title></circle>'
+            )
+            l_dot_parts.append(
+                f'<circle class="cw-macro-dot-liab" cx="{lx:.1f}" cy="{ly:.1f}" r="2.3"><title>{l_tip}</title></circle>'
+            )
+        s_dots = "".join(s_dot_parts)
+        l_dots = "".join(l_dot_parts)
+        c1_body = (
+            f'<path class="cw-macro-supply-area" d="{s_area}"/>'
+            f'<polyline class="{s_cls}" points="{s_pts}"/>'
+            f'<polyline class="cw-macro-liab-line" points="{l_pts}"/>'
+            f"{s_dots}{l_dots}"
+        )
+
+    c1_aria = html.escape(
+        f"Grafik tren suplai Coin dan estimasi liabilitas Rupiah selama {count} hari snapshot",
+        quote=True,
+    )
+    c1_svg = (
+        f'<svg class="cw-macro-svg" viewBox="0 0 {int(w)} {int(h)}" role="img" '
+        f'aria-label="{c1_aria}" preserveAspectRatio="xMidYMid meet">{grid_svg}{c1_body}</svg>'
+    )
+
+    # Chart 2: coverage_ratio_pct & penanda N/A saat None + titik risiko
+    cov_vals = [r["coverage_ratio_pct"] for r in window_records if r["coverage_ratio_pct"] is not None]
+    ref_svg = ""
+    if cov_vals:
+        c_lo = min(cov_vals)
+        c_hi = max(cov_vals)
+        c_span = c_hi - c_lo
+        if c_lo <= 100.0 <= c_hi and c_span > 0:
+            y_100 = pad_top + (1.0 - (100.0 - c_lo) / c_span) * plot_h
+            ref_svg = (
+                f'<line class="cw-macro-ref-100" x1="{pad_x:.1f}" y1="{y_100:.1f}" '
+                f'x2="{w - pad_x:.1f}" y2="{y_100:.1f}"/>'
+            )
+    else:
+        c_lo, c_hi, c_span = 0.0, 0.0, 0.0
+
+    segments = []
+    current_seg = []
+    cov_dots = []
+    for i, r in enumerate(window_records):
+        x = _x_at(i)
+        cov = r["coverage_ratio_pct"]
+        risk_slug = _macro_risk_slug(r["risk_level"])
+        if cov is None:
+            if current_seg:
+                segments.append(current_seg)
+                current_seg = []
+            d = 4.2
+            na_tip = html.escape(
+                f"{r['date']} • Cakupan: N/A (liabilitas 0) • Risiko: {r['risk_level']}", quote=True,
+            )
+            cov_dots.append(
+                f'<polygon class="cw-macro-na-marker" '
+                f'points="{x:.1f},{mid_y - d:.1f} {x + d:.1f},{mid_y:.1f} {x:.1f},{mid_y + d:.1f} {x - d:.1f},{mid_y:.1f}">'
+                f'<title>{na_tip}</title></polygon>'
+            )
+        else:
+            y = mid_y if c_span == 0 else pad_top + (1.0 - (cov - c_lo) / c_span) * plot_h
+            current_seg.append((x, y))
+            cov_txt = f"{_format_decimal_id(cov, 2)}%"
+            c_tip = html.escape(
+                f"{r['date']} • Cakupan: {cov_txt} • Risiko: {r['risk_level']}", quote=True,
+            )
+            cov_dots.append(
+                f'<circle class="cw-macro-dot-{risk_slug}" cx="{x:.1f}" cy="{y:.1f}" r="3.4">'
+                f'<title>{c_tip}</title></circle>'
+            )
+    if current_seg:
+        segments.append(current_seg)
+
+    seg_svgs = []
+    for seg in segments:
+        if len(seg) >= 2:
+            pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in seg)
+            seg_cls = "cw-macro-cov-line cw-macro-flat" if c_span == 0 else "cw-macro-cov-line"
+            seg_svgs.append(f'<polyline class="{seg_cls}" points="{pts}"/>')
+        elif len(seg) == 1 and count == 1:
+            seg_svgs.append(
+                f'<line class="cw-macro-cov-line cw-macro-line-single" x1="{pad_x:.1f}" y1="{seg[0][1]:.1f}" '
+                f'x2="{w - pad_x:.1f}" y2="{seg[0][1]:.1f}"/>'
+            )
+
+    c2_aria = html.escape(
+        f"Grafik tren rasio cakupan kas terhadap liabilitas dan tingkat risiko selama {count} hari snapshot",
+        quote=True,
+    )
+    c2_svg = (
+        f'<svg class="cw-macro-svg" viewBox="0 0 {int(w)} {int(h)}" role="img" '
+        f'aria-label="{c2_aria}" preserveAspectRatio="xMidYMid meet">{grid_svg}{ref_svg}'
+        f'{"".join(seg_svgs)}{"".join(cov_dots)}</svg>'
+    )
+
+    first_date = html.escape(window_records[0]["date"], quote=True)
+    last_date = html.escape(window_records[-1]["date"], quote=True)
+    return (
+        '<div class="cw-macro-charts">'
+        '<div class="cw-macro-chart-card">'
+        '<div class="cw-macro-chart-head">'
+        '<span class="cw-macro-chart-title">Suplai Coin &amp; Estimasi Liabilitas</span>'
+        '<span class="cw-macro-legend"><span>&mdash; Suplai Coin</span><span>-- Liabilitas Rp</span></span>'
+        '</div>'
+        f'{c1_svg}'
+        f'<div class="cw-macro-axis"><span>{first_date}</span><span>Skala independen</span><span>{last_date}</span></div>'
+        '</div>'
+        '<div class="cw-macro-chart-card">'
+        '<div class="cw-macro-chart-head">'
+        '<span class="cw-macro-chart-title">Rasio Cakupan (%) &amp; Risiko</span>'
+        '<span class="cw-macro-legend"><span>&mdash; Cakupan %</span><span>&loz; N/A</span></span>'
+        '</div>'
+        f'{c2_svg}'
+        f'<div class="cw-macro-axis"><span>{first_date}</span><span>Garis 100% bila rentang mencakup</span><span>{last_date}</span></div>'
+        '</div>'
+        '</div>'
+    )
+
+
+def _render_macro_history_table(records_desc: list) -> str:
+    rows = []
+    for rec in records_desc:
+        cov = rec["coverage_ratio_pct"]
+        cov_txt = "N/A" if cov is None else f"{_format_decimal_id(cov, 2)}%"
+        risk_lbl = str(rec["risk_level"])
+        risk_cls = f"cw-macro-badge cw-macro-risk-{_macro_risk_slug(risk_lbl)}"
+        rows.append(
+            "<tr>"
+            f'<td class="cw-macro-nowrap">{html.escape(rec["date"], quote=True)}</td>'
+            f'<td class="cw-macro-num">{html.escape(_coin(rec["coin_supply"]), quote=True)}</td>'
+            f'<td class="cw-macro-num">{html.escape(_shop_rp(rec["liability_rp"]), quote=True)}</td>'
+            f'<td class="cw-macro-num">{html.escape(cov_txt, quote=True)}</td>'
+            f'<td class="cw-macro-nowrap"><span class="{risk_cls}">{html.escape(risk_lbl, quote=True)}</span></td>'
+            "</tr>"
+        )
+    return (
+        '<div class="cw-macro-table-wrap">'
+        '<table class="cw-macro-table">'
+        '<thead><tr>'
+        '<th scope="col">Tanggal</th>'
+        '<th scope="col" class="cw-macro-num">Suplai Coin</th>'
+        '<th scope="col" class="cw-macro-num">Liabilitas (Rp)</th>'
+        '<th scope="col" class="cw-macro-num">Cakupan (%)</th>'
+        '<th scope="col">Risiko</th>'
+        '</tr></thead>'
+        f'<tbody>{"".join(rows)}</tbody>'
+        '</table></div>'
+    )
+
+
+def _render_admin_economy_trend_html(records: Optional[List[dict]], *, days: Optional[int] = 30) -> str:
+    trend = build_work_economy_trend_series(records, days=days)
+    status = trend["status"]
+    if status == "empty":
+        return (
+            '<section class="ci-card cw-macro-panel cw-macro-empty" id="cw-admin-economy-trend" '
+            'aria-labelledby="cw-admin-economy-trend-title">'
+            '<h3 class="cw-macro-title" id="cw-admin-economy-trend-title">Tren Ekonomi Makro /work (Read-Only)</h3>'
+            '<p class="cw-macro-sub">Belum ada snapshot riwayat ekonomi harian di '
+            '<code>work_economy_history.json</code>. Snapshot disimpan dari Control Plane (<code>/control/</code>).</p>'
+            '</section>'
+        )
+    if status == "corrupt":
+        return (
+            '<section class="ci-card cw-macro-panel cw-macro-empty" id="cw-admin-economy-trend" '
+            'aria-labelledby="cw-admin-economy-trend-title">'
+            '<h3 class="cw-macro-title" id="cw-admin-economy-trend-title">Tren Ekonomi Makro /work (Read-Only)</h3>'
+            '<p class="cw-macro-sub">Data riwayat tren ekonomi makro sementara tidak tersedia atau rusak. '
+            'Panel ini bersifat baca-saja dan tidak memodifikasi file apa pun.</p>'
+            '</section>'
+        )
+
+    window = trend["records"]
+    all_records = trend["all_records"]
+    latest = trend["latest"]
+    cov_latest = latest["coverage_ratio_pct"]
+    cov_latest_txt = "N/A (Liabilitas 0)" if cov_latest is None else f"{_format_decimal_id(cov_latest, 2)}%"
+    risk_latest = str(latest["risk_level"])
+    risk_cls = f"cw-macro-badge cw-macro-risk-{_macro_risk_slug(risk_latest)}"
+    shown = trend["shown_count"]
+    total = trend["total_available"]
+    if type(days) is int and days > 0 and total > shown:
+        scope_badge = f"{shown} hari terakhir dari {total} tersimpan · Read-Only"
+    else:
+        scope_badge = f"{shown} hari snapshot · Read-Only"
+
+    supply_delta = trend["coin_supply_delta"]
+    liab_delta = trend["liability_delta_rp"]
+    liab_delta_txt = ("+" if liab_delta > 0 else ("-" if liab_delta < 0 else "")) + _shop_rp(abs(liab_delta))
+    more_html = ""
+    if total > shown:
+        more_html = (
+            '<details class="cw-macro-more">'
+            f'<summary>Lihat seluruh riwayat tersimpan ({total} hari, maks. {work_economy_history.MAX_HISTORY_DAYS} hari)</summary>'
+            f'{_render_macro_history_table(list(reversed(all_records)))}'
+            '</details>'
+        )
+
+    return (
+        '<section class="ci-card cw-macro-panel" id="cw-admin-economy-trend" '
+        'aria-labelledby="cw-admin-economy-trend-title">'
+        '<div class="cw-macro-head">'
+        '<div>'
+        '<h3 class="cw-macro-title" id="cw-admin-economy-trend-title">Tren Ekonomi Makro /work (Read-Only)</h3>'
+        f'<p class="cw-macro-sub">Sumber: <code>work_economy_history.json</code> ({html.escape(trend["start_date"], quote=True)} s/d {html.escape(trend["end_date"], quote=True)})</p>'
+        '</div>'
+        f'<span class="cw-macro-badge">{html.escape(scope_badge, quote=True)}</span>'
+        '</div>'
+        '<div class="cw-macro-kpi-grid">'
+        '<div class="cw-macro-kpi-card">'
+        '<div class="cw-macro-kpi-label">Suplai Coin Terbaru</div>'
+        f'<div class="cw-macro-kpi-val">{html.escape(_coin(latest["coin_supply"]), quote=True)}</div>'
+        f'<div class="cw-macro-kpi-sub">Perubahan rentang: {html.escape(_signed_coin(supply_delta), quote=True)}</div>'
+        '</div>'
+        '<div class="cw-macro-kpi-card">'
+        '<div class="cw-macro-kpi-label">Liabilitas Terbaru</div>'
+        f'<div class="cw-macro-kpi-val">{html.escape(_shop_rp(latest["liability_rp"]), quote=True)}</div>'
+        f'<div class="cw-macro-kpi-sub">Perubahan rentang: {html.escape(liab_delta_txt, quote=True)}</div>'
+        '</div>'
+        '<div class="cw-macro-kpi-card">'
+        '<div class="cw-macro-kpi-label">Rasio Cakupan</div>'
+        f'<div class="cw-macro-kpi-val">{html.escape(cov_latest_txt, quote=True)}</div>'
+        f'<div class="cw-macro-kpi-sub">Kurs: {html.escape(_shop_rp(latest["idr_per_coin"]), quote=True)} / Coin</div>'
+        '</div>'
+        '<div class="cw-macro-kpi-card">'
+        '<div class="cw-macro-kpi-label">Tingkat Risiko</div>'
+        f'<div class="cw-macro-kpi-val"><span class="{risk_cls}">{html.escape(risk_latest, quote=True)}</span></div>'
+        f'<div class="cw-macro-kpi-sub">Kas Bank: {html.escape(_shop_rp(latest["treasury_rp"]), quote=True)}</div>'
+        '</div>'
+        '</div>'
+        f'{_render_admin_economy_trend_svg(window)}'
+        f'{_render_macro_history_table(list(reversed(window)))}'
+        f'{more_html}'
+        '</section>'
+    )
 
 
 
@@ -1789,13 +3091,15 @@ def _render_coin_issuance_html(issuance: dict) -> str:
     """
 
 
-def _render_admin_stats_html(data: dict, pool_snap: Optional[dict] = None) -> str:
+def _render_admin_stats_html(data: dict, pool_snap: Optional[dict] = None, economy_history=_UNSET) -> str:
     stats = data["stats"]
     workers = data["workers"]
     balance = sum(worker["celeste_coin"] for worker in workers)
     today = sum(worker["earned_today_coin"] for worker in workers)
     if pool_snap is None:
         pool_snap = _get_admin_work_coin_pool_snapshot(data.get("settings"))
+    if economy_history is _UNSET:
+        economy_history = _load_work_economy_history_readonly()
     net_slot = int(stats["slot_net_house_coin"])
     if pool_snap and pool_snap.get("available"):
         pool_balance_txt = _coin(int(pool_snap["pool"]["balance_coin"]))
@@ -1833,6 +3137,7 @@ def _render_admin_stats_html(data: dict, pool_snap: Optional[dict] = None) -> st
         </div>
     </div>
     {_render_coin_issuance_html(data.get("coin_issuance"))}
+    {_render_admin_economy_trend_html(economy_history)}
     """
 
 
@@ -1926,7 +3231,11 @@ def _worker_values(snap: Optional[dict], bet=None, package_id=None) -> tuple:
         account_choices_update([(option["label"], option["label"]) for option in curate["options"]]),
         _render_choice_mission(snap, "quiz", "kuis_kreatif", quiz["category"], quiz["question"]),
         account_choices_update([(option["label"], option["label"]) for option in quiz["options"]]),
-        _render_batch_html(snap), _render_worker_quotas(snap), _render_badges_html(snap), empty, rows,
+        _render_batch_html(snap),
+        _render_worker_quotas(snap) + _render_worker_performance_html(snap) + _render_worker_coin_flow_html(snap),
+        _render_badges_html(snap),
+        empty,
+        rows,
     )
 
 
@@ -4480,9 +5789,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                     with gr.TabItem("Profil & Riwayat"):
                         with gr.Column(elem_classes=["ci-card"]):
                             gr.Markdown("### Kuota dan Cooldown")
-                            work_quotas_html = gr.HTML("")
+                            work_quotas_html = gr.HTML("", css_template=_WORK_ANALYTICS_CSS)
                             gr.Markdown("### Lencana Karier")
-                            work_badges_html = gr.HTML("")
+                            work_badges_html = gr.HTML("", css_template=_WORK_ANALYTICS_CSS)
                             gr.Markdown("### 30 Aktivitas Kerja & Slot Terbaru")
                             work_history_empty_html = gr.HTML("")
                             work_history_table = gr.Dataframe(
@@ -4661,7 +5970,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
             #  TAMPILAN ADMIN WORK HUB
             # ───────────────────────────────────────────────────
             with gr.Column(visible=False) as work_admin_view:
-                work_admin_stats_html = gr.HTML("")
+                work_admin_stats_html = gr.HTML("", css_template=_WORK_MACRO_TREND_CSS)
 
                 with gr.Tabs():
 
