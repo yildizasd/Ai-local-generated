@@ -1328,3 +1328,8 @@ Sebanyak **82 tes dari enam suite lulus** pada Python 3.10.6 dengan `-B`, `GRADI
 - Tes DOM memeriksa urutan tab, letak panel, dan pintasan per peran. Tes JavaScript memeriksa navigasi, pemulihan tab, dan kelima tema gelap. Cakupan tema Control Plane berada di `test_stage5d3_control_cb_ui.py`.
 - Chromium headless memeriksa 90 kombinasi dari tiga tab, lima tema, dan enam viewport (320–900 px) tanpa overflow horizontal halaman. Tab Bank Sentral tetap aktif setelah simulasi submit, pembaruan snapshot, dan reload.
 - **Verifikasi**: 424 tes lulus pada Python 3.10.6 `-B` dengan `GRADIO_ANALYTICS_ENABLED=False` dan direktori data sementara. Suite mencakup Control Plane, tema yang tersedia, dan `test_main_entrypoint`. Metadata direktori data produksi dan 51 entri di dalamnya identik sebelum dan sesudah pengujian.
+
+### Visibilitas input Perencana Target di `/work` (2026-12-29, WIB)
+
+- Bagian B pada tab **Simulasi & Target** dibuka dalam mode Coin. Radio **Mode Target** menampilkan saldo, target, dan estimasi Coin atau XP saat ini, level karier, dan estimasi XP sesuai pilihan.
+- Callback `.change()` memperbarui visibilitas kedua kelompok input di luar `transition_outputs`. Form menyimpan isian tiap mode selama pergantian dan kalkulator hanya menerima isian dari mode aktif. Tes regresi memeriksa keadaan awal, pergantian dua arah, dan pengiriman isian.
