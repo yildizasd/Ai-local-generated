@@ -20,6 +20,7 @@ SHOP_RATE_ERROR = "Terlalu banyak permintaan Shop. Coba lagi sebentar."
 SHOP_POLICY_ERROR = "Kebijakan Shop telah berubah. Buat pratinjau baru sebelum konfirmasi."
 SHOP_CASHOUT_CAP_ERROR = "Plafon cashout harian Celeste Coin terlampaui."
 MAX_SHOP_TOPUP_COIN = 100_000
+MAX_ESTIMATE_CASHOUT_COIN = 100_000_000
 SHOP_TOPUP_CAP_ERROR = "Batas Top-up adalah 100.000 Celeste Coin per transaksi."
 SHOP_TREASURY_ERROR = "Kas Bank belum mencukupi untuk mencairkan jumlah ini. Silakan coba lagi nanti."
 SHOP_WINDOW_SECONDS = 60
@@ -167,6 +168,192 @@ def _quote_terms(kind, amount, config):
     return {
         "kind": kind, "amount": amount, "coin": coin, "idr_per_coin": rate,
         "gross_rp": gross, "fee_pct": fee_pct, "fee_rp": fee, "net_rp": net,
+    }
+
+
+def _validate_estimate_config(config):
+    """Validasi kebijakan ekonomi Shop untuk kalkulasi murni tanpa I/O."""
+    if not isinstance(config, dict):
+        raise ValueError("Invalid config")
+    idr_per_coin = config.get("idr_per_coin")
+    topup_spread_pct = config.get("topup_spread_pct")
+    cashout_fee_pct = config.get("cashout_fee_pct")
+    min_cashout_coin = config.get("min_cashout_coin")
+    policy_version = config.get("policy_version", 0)
+    daily_cashout_cap_coin = config.get("daily_cashout_cap_coin", 0)
+    updated_at = config.get("updated_at")
+
+    if type(idr_per_coin) is not int or idr_per_coin <= 0:
+        raise ValueError("Invalid idr_per_coin")
+    if type(topup_spread_pct) is not int or not 0 <= topup_spread_pct <= 100:
+        raise ValueError("Invalid topup_spread_pct")
+    if type(cashout_fee_pct) is not int or not 0 <= cashout_fee_pct <= 100:
+        raise ValueError("Invalid cashout_fee_pct")
+    if type(min_cashout_coin) is not int or min_cashout_coin < 1:
+        raise ValueError("Invalid min_cashout_coin")
+    if type(policy_version) is not int or policy_version < 0:
+        raise ValueError("Invalid policy_version")
+    if type(daily_cashout_cap_coin) is not int or daily_cashout_cap_coin < 0:
+        raise ValueError("Invalid daily_cashout_cap_coin")
+    if updated_at is not None and not isinstance(updated_at, str):
+        raise ValueError("Invalid updated_at")
+
+    return {
+        "idr_per_coin": idr_per_coin,
+        "topup_spread_pct": topup_spread_pct,
+        "cashout_fee_pct": cashout_fee_pct,
+        "min_cashout_coin": min_cashout_coin,
+        "policy_version": policy_version,
+        "daily_cashout_cap_coin": daily_cashout_cap_coin,
+        "updated_at": updated_at,
+    }
+
+
+def _fmt_rp_plain(amount: int) -> str:
+    return f"Rp {amount:,}".replace(",", ".")
+
+
+def _fmt_int_plain(amount: int) -> str:
+    return f"{amount:,}".replace(",", ".")
+
+
+def quote_shop_policy_estimate(kind, raw_amount, config):
+    """Hitung estimasi konversi Rupiah <-> Celeste Coin secara murni (O(1), tanpa lock/I/O).
+
+    Mengembalikan tuple `(ok, message, estimate_dict_or_none)`.
+    """
+    if not isinstance(kind, str) or kind not in ("topup", "cashout"):
+        return False, "Arah konversi tidak valid. Pilih Top-Up atau Cashout.", None
+    try:
+        cfg = _validate_estimate_config(config)
+    except ValueError:
+        return False, "Konfigurasi kebijakan ekonomi Shop tidak valid.", None
+    try:
+        amount = _parse_amount(raw_amount, topup=True)
+    except ShopRejected:
+        return False, "Nominal harus berupa bilangan bulat positif yang valid.", None
+
+    rate = cfg["idr_per_coin"]
+    policy_version = cfg["policy_version"]
+    daily_cap = cfg["daily_cashout_cap_coin"]
+    min_coin = cfg["min_cashout_coin"]
+
+    if kind == "topup":
+        coin_floor, remainder = divmod(amount, rate)
+        if coin_floor < 1:
+            return (
+                False,
+                f"Nominal Top-Up minimal {_fmt_rp_plain(rate)} (1× kurs aktif) untuk memperoleh minimal 1 Celeste Coin.",
+                None,
+            )
+        if coin_floor > MAX_SHOP_TOPUP_COIN:
+            return False, SHOP_TOPUP_CAP_ERROR, None
+        adjusted_amount = coin_floor * rate
+        terms = _quote_terms("topup", adjusted_amount, cfg)
+        rate_adjusted = remainder > 0
+        nearest_upper_rp = adjusted_amount + rate if rate_adjusted else adjusted_amount
+        effective_rate = terms["net_rp"] / terms["coin"]
+        rule_notes = []
+        if rate_adjusted:
+            rule_notes.append(
+                f"Transaksi nyata Top-Up di Shop wajib kelipatan tepat kurs aktif ({_fmt_rp_plain(rate)} / Coin). "
+                f"Input {_fmt_rp_plain(amount)} disesuaikan ke kelipatan bawah {_fmt_rp_plain(adjusted_amount)} "
+                f"(sisa {_fmt_rp_plain(remainder)}; kelipatan atas {_fmt_rp_plain(nearest_upper_rp)})."
+            )
+        else:
+            rule_notes.append(
+                f"Nominal sesuai kelipatan kurs aktif ({_fmt_rp_plain(rate)} / Coin)."
+            )
+        rule_notes.append(
+            f"Spread/biaya Top-Up ({terms['fee_pct']}%) dibulatkan ke atas (ceil) ke Rupiah bulat terdekat. "
+            f"Batas maksimal {_fmt_int_plain(MAX_SHOP_TOPUP_COIN)} Coin per transaksi."
+        )
+        rule_notes.append(f"Versi kebijakan aktif: v{policy_version}.")
+        return True, "", {
+            "kind": "topup",
+            "input_amount": amount,
+            "adjusted_amount": adjusted_amount,
+            "rate_adjusted": rate_adjusted,
+            "remainder_rp": remainder,
+            "nearest_upper_rp": nearest_upper_rp,
+            "coin": terms["coin"],
+            "idr_per_coin": rate,
+            "gross_rp": terms["gross_rp"],
+            "fee_pct": terms["fee_pct"],
+            "fee_rp": terms["fee_rp"],
+            "net_rp": terms["net_rp"],
+            "effective_rate_rp_per_coin": effective_rate,
+            "rounding_mode": "ceil",
+            "min_cashout_coin": min_coin,
+            "max_topup_coin": MAX_SHOP_TOPUP_COIN,
+            "daily_cashout_cap_coin": daily_cap,
+            "meets_min_cashout": True,
+            "shortfall_coin": 0,
+            "eligible_in_shop": not rate_adjusted,
+            "policy_version": policy_version,
+            "updated_at": cfg["updated_at"],
+            "rule_notes": rule_notes,
+        }
+
+    # kind == "cashout"
+    if amount > MAX_ESTIMATE_CASHOUT_COIN:
+        return False, "Nominal estimasi Cashout melebihi batas simulasi.", None
+    meets_min = amount >= min_coin
+    if meets_min:
+        terms = _quote_terms("cashout", amount, cfg)
+    else:
+        fee_pct = cfg["cashout_fee_pct"]
+        gross = amount * rate
+        fee = gross * fee_pct // 100
+        net = gross - fee
+        terms = {
+            "kind": "cashout", "amount": amount, "coin": amount, "idr_per_coin": rate,
+            "gross_rp": gross, "fee_pct": fee_pct, "fee_rp": fee, "net_rp": net,
+        }
+    shortfall_coin = max(0, min_coin - amount)
+    effective_rate = terms["net_rp"] / terms["coin"]
+    rule_notes = []
+    if meets_min:
+        rule_notes.append(
+            f"Nominal memenuhi batas minimum Cashout ({_fmt_int_plain(min_coin)} Coin)."
+        )
+    else:
+        rule_notes.append(
+            f"Batas minimum Cashout di Shop adalah {_fmt_int_plain(min_coin)} Coin "
+            f"(kurang {_fmt_int_plain(shortfall_coin)} Coin lagi). Angka di bawah bersifat indikatif."
+        )
+    rule_notes.append(
+        f"Biaya Cashout ({terms['fee_pct']}%) dibulatkan ke bawah (floor) ke Rupiah bulat terdekat."
+    )
+    if daily_cap > 0:
+        rule_notes.append(
+            f"Plafon Cashout harian aktif: {_fmt_int_plain(daily_cap)} Coin per rekening."
+        )
+    rule_notes.append(f"Versi kebijakan aktif: v{policy_version}.")
+    return True, "", {
+        "kind": "cashout",
+        "input_amount": amount,
+        "adjusted_amount": amount,
+        "rate_adjusted": False,
+        "remainder_rp": 0,
+        "nearest_upper_rp": amount,
+        "coin": terms["coin"],
+        "idr_per_coin": rate,
+        "gross_rp": terms["gross_rp"],
+        "fee_pct": terms["fee_pct"],
+        "fee_rp": terms["fee_rp"],
+        "net_rp": terms["net_rp"],
+        "effective_rate_rp_per_coin": effective_rate,
+        "rounding_mode": "floor",
+        "min_cashout_coin": min_coin,
+        "max_topup_coin": MAX_SHOP_TOPUP_COIN,
+        "daily_cashout_cap_coin": daily_cap,
+        "meets_min_cashout": meets_min,
+        "shortfall_coin": shortfall_coin,
+        "eligible_in_shop": meets_min,
+        "policy_version": policy_version,
+        "updated_at": cfg["updated_at"],
+        "rule_notes": rule_notes,
     }
 
 

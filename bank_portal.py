@@ -7,6 +7,7 @@ bank_portal.py: Antarmuka web independen Celeste Bank & Payment Gateway (mode si
 import html
 import inspect
 import logging
+import math
 import uuid
 from datetime import datetime
 from typing import List
@@ -3326,6 +3327,476 @@ def _sync_bank_extras(session_token: str):
     )
 
 
+# ─── Helpers & Handlers Simulasi & Kalkulator (Tahap 2B, read-only & di luar AUTH_OUTPUT_COUNT = 71) ───
+
+_CALC_MAX_RP = 1_000_000_000_000_000
+_CALC_MAX_PERIODS = 1_200
+_CALC_WEEKS_PER_MONTH = 4
+
+
+def _format_int_id(value: int) -> str:
+    return f"{int(value):,}".replace(",", ".")
+
+
+def _format_decimal_id(value: float, digits: int = 2) -> str:
+    formatted = f"{float(value):,.{digits}f}"
+    if "." in formatted:
+        whole, frac = formatted.split(".", 1)
+        frac = frac.rstrip("0")
+        whole_id = whole.replace(",", ".")
+        return f"{whole_id},{frac}" if frac else whole_id
+    return formatted.replace(",", ".")
+
+
+def _parse_calc_whole_int(
+    raw,
+    *,
+    field_label: str,
+    allow_empty_as_zero: bool = False,
+    min_value: int = 0,
+    max_value: int = _CALC_MAX_RP,
+) -> tuple[bool, str, int | None]:
+    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
+        if allow_empty_as_zero:
+            return True, "", 0
+        return False, f"{field_label} wajib diisi.", None
+    if isinstance(raw, bool):
+        return False, f"{field_label} harus berupa angka bulat yang valid.", None
+    if isinstance(raw, float):
+        if not math.isfinite(raw) or not raw.is_integer():
+            return False, f"{field_label} harus berupa angka bulat terbatas.", None
+        candidate = int(raw)
+    elif isinstance(raw, int):
+        candidate = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if len(text) > 64:
+            return False, f"{field_label} terlalu panjang atau tidak valid.", None
+        if not text.isascii():
+            return False, f"{field_label} hanya boleh berisi digit angka bulat.", None
+        digits = text[1:] if text.startswith("-") else text
+        if not digits or not digits.isdecimal():
+            return False, f"{field_label} harus berupa bilangan bulat tanpa desimal/simbol.", None
+        candidate = text
+    else:
+        return False, f"{field_label} harus berupa angka bulat yang valid.", None
+
+    try:
+        value = parse_whole_number(candidate)
+    except ValueError:
+        return False, f"{field_label} harus berupa bilangan bulat yang valid.", None
+
+    if value < 0:
+        return False, f"{field_label} tidak boleh bernilai negatif.", None
+    if value < min_value:
+        return False, f"{field_label} harus minimal {_format_int_id(min_value)}.", None
+    if value > max_value:
+        return False, f"{field_label} terlalu besar (maksimal {_format_int_id(max_value)}).", None
+    return True, "", value
+
+
+def _coerce_ui_whole_int_for_shop(raw):
+    """Ubah float bulat terbatas dari gr.Number menjadi int; nilai lain diteruskan apa adanya."""
+    if type(raw) is float and math.isfinite(raw) and raw.is_integer():
+        return int(raw)
+    return raw
+
+
+def calculate_periodic_deposit_plan(
+    initial_raw,
+    target_raw,
+    mode: str,
+    period_unit: str,
+    period_count_raw=None,
+    routine_amount_raw=None,
+) -> tuple[bool, str, dict | None]:
+    """Kalkulator murni setoran berkala (tanpa I/O, tanpa lock)."""
+    if not isinstance(mode, str) or mode not in ("target_period", "estimate_time"):
+        return False, "Mode perhitungan tidak valid.", None
+    if not isinstance(period_unit, str) or period_unit not in ("minggu", "bulan"):
+        return False, "Satuan periode tidak valid. Pilih minggu atau bulan.", None
+
+    ok_init, msg_init, initial_rp = _parse_calc_whole_int(
+        initial_raw,
+        field_label="Saldo Awal",
+        allow_empty_as_zero=True,
+        min_value=0,
+        max_value=_CALC_MAX_RP,
+    )
+    if not ok_init:
+        return False, msg_init, None
+
+    ok_target, msg_target, target_rp = _parse_calc_whole_int(
+        target_raw,
+        field_label="Target Nominal",
+        allow_empty_as_zero=False,
+        min_value=1,
+        max_value=_CALC_MAX_RP,
+    )
+    if not ok_target:
+        return False, msg_target, None
+
+    already_reached = initial_rp >= target_rp
+    shortfall_rp = max(0, target_rp - initial_rp)
+    surplus_rp = max(0, initial_rp - target_rp)
+    progress_pct = 100.0 if already_reached else min(100.0, (initial_rp / target_rp) * 100.0)
+
+    if already_reached:
+        return True, "", {
+            "mode": mode,
+            "period_unit": period_unit,
+            "initial_rp": initial_rp,
+            "target_rp": target_rp,
+            "shortfall_rp": 0,
+            "surplus_rp": surplus_rp,
+            "already_reached": True,
+            "progress_pct": 100.0,
+            "period_count": 0,
+            "routine_rp": 0,
+            "weekly_deposit_rp": 0,
+            "monthly_deposit_rp": 0,
+            "estimated_weeks": 0,
+            "estimated_months_exact": 0.0,
+            "estimated_months_ceil": 0,
+        }
+
+    period_count = 0
+    routine_rp = 0
+    if mode == "target_period":
+        ok_p, msg_p, period_count = _parse_calc_whole_int(
+            period_count_raw,
+            field_label="Jumlah Periode",
+            allow_empty_as_zero=False,
+            min_value=1,
+            max_value=_CALC_MAX_PERIODS,
+        )
+        if not ok_p:
+            return False, msg_p, None
+        if period_unit == "bulan":
+            total_months = period_count
+            total_weeks = period_count * _CALC_WEEKS_PER_MONTH
+            monthly_deposit_rp = (shortfall_rp + total_months - 1) // total_months
+            weekly_deposit_rp = (shortfall_rp + total_weeks - 1) // total_weeks
+            estimated_months_exact = float(total_months)
+            estimated_months_ceil = total_months
+        else:
+            total_weeks = period_count
+            weekly_deposit_rp = (shortfall_rp + total_weeks - 1) // total_weeks
+            monthly_deposit_rp = min(
+                shortfall_rp,
+                (shortfall_rp * _CALC_WEEKS_PER_MONTH + total_weeks - 1) // total_weeks,
+            )
+            estimated_months_exact = round(total_weeks / _CALC_WEEKS_PER_MONTH, 2)
+            estimated_months_ceil = (total_weeks + _CALC_WEEKS_PER_MONTH - 1) // _CALC_WEEKS_PER_MONTH
+    else:
+        ok_r, msg_r, routine_rp = _parse_calc_whole_int(
+            routine_amount_raw,
+            field_label="Setoran Rutin",
+            allow_empty_as_zero=False,
+            min_value=1,
+            max_value=_CALC_MAX_RP,
+        )
+        if not ok_r:
+            return False, msg_r, None
+        if period_unit == "minggu":
+            weekly_deposit_rp = routine_rp
+            monthly_deposit_rp = routine_rp * _CALC_WEEKS_PER_MONTH
+            total_weeks = (shortfall_rp + routine_rp - 1) // routine_rp
+            estimated_months_exact = round(total_weeks / _CALC_WEEKS_PER_MONTH, 2)
+            estimated_months_ceil = (total_weeks + _CALC_WEEKS_PER_MONTH - 1) // _CALC_WEEKS_PER_MONTH
+        else:
+            monthly_deposit_rp = routine_rp
+            weekly_deposit_rp = (routine_rp + _CALC_WEEKS_PER_MONTH - 1) // _CALC_WEEKS_PER_MONTH
+            estimated_months_ceil = (shortfall_rp + routine_rp - 1) // routine_rp
+            estimated_months_exact = float(estimated_months_ceil)
+            total_weeks = estimated_months_ceil * _CALC_WEEKS_PER_MONTH
+
+    return True, "", {
+        "mode": mode,
+        "period_unit": period_unit,
+        "initial_rp": initial_rp,
+        "target_rp": target_rp,
+        "shortfall_rp": shortfall_rp,
+        "surplus_rp": 0,
+        "already_reached": False,
+        "progress_pct": progress_pct,
+        "period_count": period_count,
+        "routine_rp": routine_rp,
+        "weekly_deposit_rp": weekly_deposit_rp,
+        "monthly_deposit_rp": monthly_deposit_rp,
+        "estimated_weeks": total_weeks,
+        "estimated_months_exact": estimated_months_exact,
+        "estimated_months_ceil": estimated_months_ceil,
+    }
+
+
+def _render_periodic_deposit_html(ok: bool, msg: str, result: dict | None) -> str:
+    esc = lambda v: html.escape(str(v), quote=True)
+    if not ok or not isinstance(result, dict):
+        return (
+            '<div class="cb-calc-panel">'
+            f'<div class="cb-calc-alert cb-calc-alert-danger">{esc(msg or "Input kalkulator tidak valid.")}</div>'
+            '</div>'
+        )
+
+    pct = max(0.0, min(100.0, float(result.get("progress_pct", 0.0))))
+    pct_label = esc(_format_decimal_id(pct, 1))
+    init_str = esc(format_rupiah(result["initial_rp"]))
+    target_str = esc(format_rupiah(result["target_rp"]))
+
+    if result.get("already_reached"):
+        surplus_rp = int(result.get("surplus_rp", 0))
+        surplus_note = (
+            f" Saldo awal melebihi target sebesar <strong class=\"cb-calc-num\">{esc(format_rupiah(surplus_rp))}</strong>."
+            if surplus_rp > 0
+            else " Saldo awal tepat memenuhi nominal target."
+        )
+        return (
+            '<div class="cb-calc-panel">'
+            '<div class="cb-calc-head">'
+            '<div class="cb-calc-title">Hasil Kalkulasi Setoran Berkala</div>'
+            '<span class="cb-calc-badge cb-calc-badge-ok">Target Tercapai</span>'
+            '</div>'
+            f'<div class="cb-calc-alert cb-calc-alert-success"><strong>Target sudah tercapai!</strong>{surplus_note}</div>'
+            '<div class="cb-calc-progress-wrap">'
+            f'<div class="cb-calc-progress-meta"><span>Progres Saldo Awal terhadap Target</span><span class="cb-calc-num">{pct_label}%</span></div>'
+            '<div class="cb-calc-progress-track"><div class="cb-calc-progress-fill cb-calc-progress-fill-done" style="width: 100.0%;"></div></div>'
+            '</div>'
+            '<div class="cb-calc-kpi-grid">'
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Kekurangan Dana</div><div class="cb-calc-kpi-val">{esc(format_rupiah(0))}</div></div>'
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Saldo Awal</div><div class="cb-calc-kpi-val">{init_str}</div></div>'
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Target Nominal</div><div class="cb-calc-kpi-val">{target_str}</div></div>'
+            '</div>'
+            '</div>'
+        )
+
+    shortfall_str = esc(format_rupiah(result["shortfall_rp"]))
+    weekly_str = esc(format_rupiah(result["weekly_deposit_rp"]))
+    monthly_str = esc(format_rupiah(result["monthly_deposit_rp"]))
+    est_weeks = int(result["estimated_weeks"])
+    est_months_exact = float(result["estimated_months_exact"])
+    est_months_ceil = int(result["estimated_months_ceil"])
+    mode = result["mode"]
+    unit_label = "minggu" if result["period_unit"] == "minggu" else "bulan"
+
+    if mode == "target_period":
+        mode_badge = "Hitung Setoran per Periode"
+        period_str = esc(_format_int_id(result["period_count"]))
+        sub_note = f"Target dikejar dalam {period_str} {esc(unit_label)}."
+        kpi_cards = (
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Kekurangan Dana</div><div class="cb-calc-kpi-val">{shortfall_str}</div></div>'
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Setoran / Minggu</div><div class="cb-calc-kpi-val">{weekly_str}</div></div>'
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Setoran / Bulan</div><div class="cb-calc-kpi-val">{monthly_str}</div></div>'
+        )
+    else:
+        mode_badge = "Hitung Estimasi Waktu Capai"
+        routine_str = esc(format_rupiah(result["routine_rp"]))
+        sub_note = f"Setoran rutin {routine_str} per {esc(unit_label)}."
+        months_disp = _format_decimal_id(est_months_exact, 2)
+        year_note = ""
+        if est_months_ceil >= 12:
+            years = est_months_ceil // 12
+            rem_m = est_months_ceil % 12
+            year_note = f" (~{years} thn {rem_m} bln)" if rem_m else f" (~{years} thn)"
+        kpi_cards = (
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Kekurangan Dana</div><div class="cb-calc-kpi-val">{shortfall_str}</div></div>'
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Estimasi Minggu</div><div class="cb-calc-kpi-val">{esc(_format_int_id(est_weeks))} minggu</div></div>'
+            f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Estimasi Bulan</div><div class="cb-calc-kpi-val">{esc(months_disp)} bulan{esc(year_note)}</div></div>'
+        )
+
+    return (
+        '<div class="cb-calc-panel">'
+        '<div class="cb-calc-head">'
+        '<div class="cb-calc-title">Hasil Kalkulasi Setoran Berkala</div>'
+        f'<span class="cb-calc-badge">{esc(mode_badge)}</span>'
+        '</div>'
+        '<div class="cb-calc-progress-wrap">'
+        f'<div class="cb-calc-progress-meta"><span>Progres Saldo Awal ({init_str} dari {target_str})</span><span class="cb-calc-num">{pct_label}%</span></div>'
+        f'<div class="cb-calc-progress-track"><div class="cb-calc-progress-fill" style="width: {pct:.1f}%;"></div></div>'
+        '</div>'
+        f'<div class="cb-calc-kpi-grid">{kpi_cards}</div>'
+        '<div class="cb-calc-rows">'
+        f'<div class="cb-calc-row"><span>Ringkasan rencana</span><span class="cb-calc-row-val">{sub_note}</span></div>'
+        f'<div class="cb-calc-row"><span>Setoran ekuivalen mingguan / bulanan</span><span class="cb-calc-row-val">{weekly_str} / minggu &middot; {monthly_str} / bulan</span></div>'
+        f'<div class="cb-calc-row"><span>Durasi hingga tercapai (pembulatan ke atas)</span><span class="cb-calc-row-val">{esc(_format_int_id(est_weeks))} minggu &middot; {esc(_format_int_id(est_months_ceil))} bulan penuh</span></div>'
+        '</div>'
+        '<div class="cb-calc-disclaimer">'
+        'Asumsi simulasi: 1 bulan = 4 minggu, tanpa bunga/imbal hasil, dan nominal setoran maupun durasi dibulatkan ke atas agar target tetap tercapai.'
+        '</div>'
+        '</div>'
+    )
+
+
+def handle_calc_deposit_mode_change(mode: str):
+    is_target = (mode != "estimate_time")
+    return gr.update(visible=is_target), gr.update(visible=not is_target)
+
+
+def handle_calc_periodic_deposit(
+    initial_raw,
+    target_raw,
+    mode: str,
+    period_unit: str,
+    period_count_raw,
+    routine_amount_raw,
+) -> str:
+    ok, msg, res = calculate_periodic_deposit_plan(
+        initial_raw,
+        target_raw,
+        mode,
+        period_unit,
+        period_count_raw=period_count_raw,
+        routine_amount_raw=routine_amount_raw,
+    )
+    return _render_periodic_deposit_html(ok, msg, res)
+
+
+def _load_active_shop_economy_config() -> dict:
+    """Lazy read kebijakan aktif ekonomi Work/Shop (bercache, tanpa lock/tulis)."""
+    import work_service
+
+    return work_service.get_active_work_economy_config()
+
+
+def _render_shop_fx_placeholder_html() -> str:
+    return (
+        '<div class="cb-calc-panel">'
+        '<div class="cb-calc-head">'
+        '<div class="cb-calc-title">Estimasi Kurs Rupiah &harr; Celeste Coin</div>'
+        '<span class="cb-calc-badge">Read-Only</span>'
+        '</div>'
+        '<div class="cb-calc-disclaimer">'
+        'Pilih arah konversi, masukkan nominal bulat positif, lalu klik <strong>Hitung Estimasi</strong> atau '
+        '<strong>Perbarui Kebijakan</strong> untuk membaca kurs dan aturan biaya aktif.'
+        '</div>'
+        '</div>'
+    )
+
+
+def _render_shop_fx_estimate_html(ok: bool, msg: str, estimate: dict | None) -> str:
+    esc = lambda v: html.escape(str(v), quote=True)
+    if not ok or not isinstance(estimate, dict):
+        return (
+            '<div class="cb-calc-panel">'
+            f'<div class="cb-calc-alert cb-calc-alert-danger">{esc(msg or "Estimasi kurs tidak dapat dihitung.")}</div>'
+            '</div>'
+        )
+
+    is_topup = (estimate["kind"] == "topup")
+    policy_ver = int(estimate.get("policy_version", 0))
+    policy_label = f"Kebijakan v{policy_ver}" if policy_ver > 0 else "Kebijakan Bawaan v0"
+    dir_title = "Top-Up: Rupiah -> Celeste Coin" if is_topup else "Cashout: Celeste Coin -> Rupiah"
+    rate_str = esc(format_rupiah(estimate["idr_per_coin"]))
+    gross_str = esc(format_rupiah(estimate["gross_rp"]))
+    fee_pct = int(estimate["fee_pct"])
+    fee_rp_str = esc(format_rupiah(estimate["fee_rp"]))
+    net_rp_str = esc(format_rupiah(estimate["net_rp"]))
+    coin_str = esc(_format_int_id(estimate["coin"]))
+    eff_rate_str = esc(f"Rp {_format_decimal_id(estimate['effective_rate_rp_per_coin'], 2)}")
+    fee_label = "Spread Top-Up" if is_topup else "Biaya Cashout"
+    fee_sign = "+" if is_topup else "-"
+    round_label = "ke atas (ceil)" if estimate.get("rounding_mode") == "ceil" else "ke bawah (floor)"
+
+    warn_html = ""
+    if is_topup and estimate.get("rate_adjusted"):
+        warn_html = (
+            '<div class="cb-calc-alert cb-calc-alert-warn">'
+            f'<strong>Penyesuaian Kelipatan Kurs:</strong> Input <span class="cb-calc-num">{esc(format_rupiah(estimate["input_amount"]))}</span> '
+            f'disesuaikan ke kelipatan bawah <span class="cb-calc-num">{esc(format_rupiah(estimate["adjusted_amount"]))}</span> '
+            f'(sisa <span class="cb-calc-num">{esc(format_rupiah(estimate["remainder_rp"]))}</span>, '
+            f'kelipatan atas <span class="cb-calc-num">{esc(format_rupiah(estimate["nearest_upper_rp"]))}</span>). '
+            'Transaksi nyata di Shop wajib tepat kelipatan kurs.'
+            '</div>'
+        )
+    elif (not is_topup) and (not estimate.get("meets_min_cashout", True)):
+        warn_html = (
+            '<div class="cb-calc-alert cb-calc-alert-warn">'
+            f'<strong>Di Bawah Minimum Cashout:</strong> Batas minimum Shop adalah '
+            f'<span class="cb-calc-num">{esc(_format_int_id(estimate["min_cashout_coin"]))} Coin</span> '
+            f'(kurang <span class="cb-calc-num">{esc(_format_int_id(estimate["shortfall_coin"]))} Coin</span> lagi). '
+            'Angka di bawah ini hanya simulasi indikatif.'
+            '</div>'
+        )
+
+    if is_topup:
+        net_kpi_label = "Neto Diterima / Total Bayar"
+        net_kpi_val = f"{coin_str} Coin"
+        net_row = (
+            f'<div class="cb-calc-row"><span>Total debit Rupiah (bruto + spread)</span>'
+            f'<span class="cb-calc-row-val">{net_rp_str}</span></div>'
+        )
+    else:
+        net_kpi_label = "Rupiah Neto Diterima"
+        net_kpi_val = net_rp_str
+        net_row = (
+            f'<div class="cb-calc-row"><span>Celeste Coin dicairkan</span>'
+            f'<span class="cb-calc-row-val">{coin_str} Coin</span></div>'
+        )
+
+    notes_items = "".join(f"<li>{esc(note)}</li>" for note in (estimate.get("rule_notes") or ()))
+
+    return (
+        '<div class="cb-calc-panel">'
+        '<div class="cb-calc-head">'
+        f'<div class="cb-calc-title">{esc(dir_title)}</div>'
+        f'<span class="cb-calc-badge">{esc(policy_label)}</span>'
+        '</div>'
+        f'{warn_html}'
+        '<div class="cb-calc-kpi-grid">'
+        f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Kurs Aktif</div><div class="cb-calc-kpi-val">{rate_str} / Coin</div></div>'
+        f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">Nominal Bruto</div><div class="cb-calc-kpi-val">{gross_str}</div></div>'
+        f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">{esc(fee_label)} ({esc(fee_pct)}%)</div><div class="cb-calc-kpi-val">{esc(fee_sign)}{fee_rp_str}</div></div>'
+        f'<div class="cb-calc-kpi-card"><div class="cb-calc-kpi-label">{esc(net_kpi_label)}</div><div class="cb-calc-kpi-val">{net_kpi_val}</div></div>'
+        '</div>'
+        '<div class="cb-calc-rows">'
+        f'{net_row}'
+        f'<div class="cb-calc-row"><span>Kurs efektif (termasuk biaya)</span><span class="cb-calc-row-val">{eff_rate_str} / Coin</span></div>'
+        f'<div class="cb-calc-row"><span>Pembulatan biaya</span><span class="cb-calc-row-val">{esc(round_label)}</span></div>'
+        f'<div class="cb-calc-row"><span>Batas minimum Cashout</span><span class="cb-calc-row-val">{esc(_format_int_id(estimate["min_cashout_coin"]))} Coin</span></div>'
+        '</div>'
+        f'<ul class="cb-calc-notes">{notes_items}</ul>'
+        '<div class="cb-calc-disclaimer">'
+        'Ini adalah <strong>estimasi kebijakan read-only</strong>. Saldo rekening/Coin, likuiditas pool dan Kas Bank, '
+        'serta kuota harian tetap divalidasi saat transaksi nyata di Shop (<code>/work/</code>).'
+        '</div>'
+        '</div>'
+    )
+
+
+def handle_calc_fx_direction_change(direction: str):
+    if direction == "cashout":
+        return gr.update(label="Nominal Celeste Coin (bilangan bulat)")
+    return gr.update(label="Nominal Rupiah (Rp, kelipatan kurs aktif)")
+
+
+def handle_calc_shop_fx_estimate(direction: str, raw_amount) -> str:
+    try:
+        config = _load_active_shop_economy_config()
+    except Exception:
+        _logger.warning("Gagal membaca kebijakan ekonomi aktif untuk kalkulator kurs.")
+        return _render_shop_fx_estimate_html(
+            False,
+            "Kebijakan ekonomi aktif sementara tidak dapat dibaca. Silakan coba lagi.",
+            None,
+        )
+    try:
+        import shop_service
+
+        ok, msg, est = shop_service.quote_shop_policy_estimate(
+            direction,
+            _coerce_ui_whole_int_for_shop(raw_amount),
+            config,
+        )
+    except Exception:
+        _logger.warning("Gagal menghitung estimasi kurs Shop.")
+        return _render_shop_fx_estimate_html(
+            False,
+            "Estimasi kurs tidak dapat diproses saat ini.",
+            None,
+        )
+    return _render_shop_fx_estimate_html(ok, msg, est)
+
+
 # ═══════════════════════════════════════════════════════════════
 # ANTARMUKA CELESTE BANK
 # ═══════════════════════════════════════════════════════════════
@@ -3342,6 +3813,172 @@ html[data-bank-theme] #bank-theme-select {
 }
 @media (max-width: 900px) {
     html[data-bank-theme] .ci-topbar .ci-nav-actions { flex: 1 1 100%; min-width: 0; gap: .5rem; }
+}
+
+/* Tahap 2B: Simulasi & Kalkulator (token --ci-*, tabular-nums di semua mode, responsif <= 900px) */
+.cb-calc-panel, .cb-calc-num, .cb-calc-kpi-val, .cb-calc-row-val {
+    font-variant-numeric: tabular-nums;
+}
+.cb-calc-panel {
+    background: var(--ci-surface-subtle);
+    border: 1px solid var(--ci-border);
+    border-radius: var(--ci-radius-md);
+    padding: 14px 16px;
+    color: var(--ci-text);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.cb-calc-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.cb-calc-title {
+    font-size: 0.96rem;
+    font-weight: 800;
+    color: var(--ci-text-heading);
+}
+.cb-calc-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    background: var(--ci-accent-soft);
+    color: var(--ci-accent-text);
+    border: 1px solid var(--ci-accent-border);
+}
+.cb-calc-badge-ok {
+    background: var(--ci-success-bg);
+    color: var(--ci-success-text);
+    border-color: var(--ci-success-border);
+}
+.cb-calc-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+}
+.cb-calc-kpi-card {
+    background: var(--ci-surface);
+    border: 1px solid var(--ci-border);
+    border-radius: var(--ci-radius-sm);
+    padding: 10px 12px;
+    min-width: 0;
+}
+.cb-calc-kpi-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--ci-text-muted);
+    margin-bottom: 4px;
+}
+.cb-calc-kpi-val {
+    font-size: 1.08rem;
+    font-weight: 800;
+    color: var(--ci-text-heading);
+    overflow-wrap: anywhere;
+}
+.cb-calc-progress-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.cb-calc-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ci-text-secondary);
+    flex-wrap: wrap;
+}
+.cb-calc-progress-track {
+    width: 100%;
+    height: 10px;
+    border-radius: 999px;
+    background: var(--ci-track-bg);
+    overflow: hidden;
+    border: 1px solid var(--ci-border);
+}
+.cb-calc-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--ci-accent);
+}
+.cb-calc-progress-fill-done {
+    background: var(--ci-success-text);
+}
+.cb-calc-rows {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--ci-border);
+    padding-top: 8px;
+    gap: 6px;
+}
+.cb-calc-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 0.83rem;
+    color: var(--ci-text-secondary);
+}
+.cb-calc-row-val {
+    font-weight: 700;
+    color: var(--ci-text-heading);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+.cb-calc-alert {
+    padding: 9px 12px;
+    border-radius: var(--ci-radius-sm);
+    border: 1px solid var(--ci-border);
+    font-size: 0.83rem;
+    line-height: 1.45;
+}
+.cb-calc-alert-danger {
+    background: var(--ci-danger-bg);
+    color: var(--ci-danger-text);
+    border-color: var(--ci-danger-border);
+}
+.cb-calc-alert-warn {
+    background: var(--ci-warn-bg);
+    color: var(--ci-warn-text);
+    border-color: var(--ci-warn-border);
+}
+.cb-calc-alert-success {
+    background: var(--ci-success-bg);
+    color: var(--ci-success-text);
+    border-color: var(--ci-success-border);
+}
+.cb-calc-notes {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 0.79rem;
+    color: var(--ci-text-secondary);
+    line-height: 1.5;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.cb-calc-disclaimer {
+    font-size: 0.78rem;
+    color: var(--ci-text-muted);
+    background: var(--ci-surface-muted);
+    border: 1px solid var(--ci-border);
+    border-radius: var(--ci-radius-sm);
+    padding: 8px 10px;
+    line-height: 1.45;
+}
+@media (max-width: 900px) {
+    .cb-calc-kpi-grid { grid-template-columns: 1fr; }
+    .cb-calc-head { flex-direction: column; align-items: flex-start; }
+    .cb-calc-row { flex-direction: column; align-items: flex-start; gap: 2px; }
+    .cb-calc-row-val { text-align: left; }
 }
 
 html[data-bank-theme="modern"] {
@@ -3432,11 +4069,13 @@ html[data-bank-theme]:not([data-bank-theme="default"]) .cb-shell {
     font-variant-numeric: tabular-nums;
 }
 html[data-bank-theme]:not([data-bank-theme="default"]) .cb-shell :is(.cb-stat-card, .cb-analytics-card,
-    .cb-chart-box, .cb-fx-card, .cb-inv-card, .cb-trf-preview, .cb-otp-card, .cb-mkt-card) {
+    .cb-chart-box, .cb-fx-card, .cb-inv-card, .cb-trf-preview, .cb-otp-card, .cb-mkt-card,
+    .cb-calc-panel, .cb-calc-kpi-card, .cb-calc-alert, .cb-calc-disclaimer) {
     border-radius: var(--bank-radius);
 }
 html[data-bank-theme="old"] :is(.ci-brand-name, .ci-auth-title, .cb-stat-label, .cb-adm-sec-title,
-    .cb-chart-title, .cb-analytics-lbl, .prose h1, .prose h2, .prose h3, .prose h4,
+    .cb-chart-title, .cb-analytics-lbl, .cb-calc-title, .cb-calc-kpi-label,
+    .prose h1, .prose h2, .prose h3, .prose h4,
     .gradio-container label > span, .label-wrap span) {
     font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
 }
@@ -3911,6 +4550,108 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                                 with gr.Row():
                                     cust_td_settle_btn = gr.Button("Cairkan (Jatuh Tempo)", variant="primary")
                                     cust_td_break_btn = gr.Button("Cairkan Dini", variant="stop")
+
+                    # TAB SIMULASI & KALKULATOR (SEMUA TIER — Tahap 2B, read-only & di luar AUTH_OUTPUT_COUNT = 71)
+                    with gr.TabItem("Simulasi & Kalkulator") as customer_calc_tab:
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown(
+                                "### A. Kalkulator Setoran Berkala\n"
+                                "Rencanakan setoran rutin untuk mencapai target tabungan Anda. "
+                                "Kalkulasi bersifat simulasi lokal dan tidak memodifikasi saldo maupun ledger."
+                            )
+                            with gr.Row():
+                                calc_dep_initial_input = gr.Number(
+                                    value=0,
+                                    minimum=0,
+                                    precision=0,
+                                    label="Saldo Awal (Rp, opsional >= 0)",
+                                    min_width=220,
+                                )
+                                calc_dep_target_input = gr.Number(
+                                    value=1_000_000,
+                                    minimum=1,
+                                    precision=0,
+                                    label="Target Nominal (Rp, > 0)",
+                                    min_width=220,
+                                )
+                            with gr.Row():
+                                calc_dep_mode_radio = gr.Radio(
+                                    choices=[
+                                        ("Hitung Setoran per Periode", "target_period"),
+                                        ("Hitung Estimasi Waktu Capai", "estimate_time"),
+                                    ],
+                                    value="target_period",
+                                    label="Mode Perhitungan",
+                                    scale=2,
+                                )
+                                calc_dep_unit_radio = gr.Radio(
+                                    choices=[
+                                        ("Minggu", "minggu"),
+                                        ("Bulan", "bulan"),
+                                    ],
+                                    value="bulan",
+                                    label="Satuan Periode",
+                                    scale=1,
+                                )
+                            with gr.Row():
+                                calc_dep_period_input = gr.Number(
+                                    value=6,
+                                    minimum=1,
+                                    precision=0,
+                                    label="Tenggat Waktu (jumlah minggu/bulan)",
+                                    visible=True,
+                                    min_width=220,
+                                )
+                                calc_dep_routine_input = gr.Number(
+                                    value=200_000,
+                                    minimum=1,
+                                    precision=0,
+                                    label="Setoran Rutin per Periode (Rp)",
+                                    visible=False,
+                                    min_width=220,
+                                )
+                            calc_dep_submit_btn = gr.Button("Hitung Setoran Berkala", variant="primary")
+                            calc_dep_result_html = gr.HTML(
+                                '<div class="cb-calc-panel">'
+                                '<div class="cb-calc-head">'
+                                '<div class="cb-calc-title">Hasil Kalkulasi Setoran Berkala</div>'
+                                '<span class="cb-calc-badge">Simulasi Lokal</span>'
+                                '</div>'
+                                '<div class="cb-calc-disclaimer">'
+                                'Isi saldo awal, target nominal, dan parameter periode, lalu klik '
+                                '<strong>Hitung Setoran Berkala</strong>.'
+                                '</div>'
+                                '</div>'
+                            )
+
+                        with gr.Column(elem_classes=["ci-card"]):
+                            gr.Markdown(
+                                "### B. Estimasi Kurs Rupiah \u2194 Celeste Coin (Read-Only)\n"
+                                "Pratinjau estimasi konversi berdasarkan kebijakan aktif ekonomi Shop "
+                                "tanpa mengambil lock atau menyentuh ledger."
+                            )
+                            with gr.Row():
+                                calc_fx_direction_radio = gr.Radio(
+                                    choices=[
+                                        ("Top-Up: Rupiah -> Coin", "topup"),
+                                        ("Cashout: Coin -> Rupiah", "cashout"),
+                                    ],
+                                    value="topup",
+                                    label="Arah Konversi",
+                                    scale=2,
+                                )
+                                calc_fx_amount_input = gr.Number(
+                                    value=100_000,
+                                    minimum=1,
+                                    precision=0,
+                                    label="Nominal Rupiah (Rp, kelipatan kurs aktif)",
+                                    scale=2,
+                                    min_width=220,
+                                )
+                            with gr.Row():
+                                calc_fx_submit_btn = gr.Button("Hitung Estimasi", variant="primary", scale=2)
+                                calc_fx_refresh_btn = gr.Button("Perbarui Kebijakan", variant="secondary", scale=1)
+                            calc_fx_result_html = gr.HTML(_render_shop_fx_placeholder_html())
 
                     # TAB 6: ANALITIK KEUANGAN (PREMIUM & PRIORITY)
                     with gr.TabItem("Analitik Keuangan"):
@@ -5668,4 +6409,40 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
             cust_td_tenor_dd,
         ],
         outputs=_cust_td_action_outputs,
+    )
+
+    # Wiring Tahap 2B: Simulasi & Kalkulator (mandiri, read-only, di luar AUTH_OUTPUT_COUNT = 71)
+    calc_dep_mode_radio.change(
+        fn=handle_calc_deposit_mode_change,
+        inputs=[calc_dep_mode_radio],
+        outputs=[calc_dep_period_input, calc_dep_routine_input],
+        show_progress="hidden",
+    )
+    calc_dep_submit_btn.click(
+        fn=handle_calc_periodic_deposit,
+        inputs=[
+            calc_dep_initial_input,
+            calc_dep_target_input,
+            calc_dep_mode_radio,
+            calc_dep_unit_radio,
+            calc_dep_period_input,
+            calc_dep_routine_input,
+        ],
+        outputs=[calc_dep_result_html],
+    )
+    calc_fx_direction_radio.change(
+        fn=handle_calc_fx_direction_change,
+        inputs=[calc_fx_direction_radio],
+        outputs=[calc_fx_amount_input],
+        show_progress="hidden",
+    )
+    calc_fx_submit_btn.click(
+        fn=handle_calc_shop_fx_estimate,
+        inputs=[calc_fx_direction_radio, calc_fx_amount_input],
+        outputs=[calc_fx_result_html],
+    )
+    calc_fx_refresh_btn.click(
+        fn=handle_calc_shop_fx_estimate,
+        inputs=[calc_fx_direction_radio, calc_fx_amount_input],
+        outputs=[calc_fx_result_html],
     )
