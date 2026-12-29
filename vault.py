@@ -60,7 +60,7 @@ VAULT_PORT = 7861
 _control_authority = None
 
 VAULT_EXTRA_CSS = """
-.cv-shell { max-width: 1220px; margin: 0 auto; padding: 14px 18px 40px 18px; }
+.cv-shell { width: 100%; max-width: 1220px; min-width: 0; margin: 0 auto; padding: 14px 18px 40px 18px; box-sizing: border-box; }
 .cv-stats-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -98,6 +98,9 @@ VAULT_EXTRA_CSS = """
 }
 .cv-table-wrap {
     width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     overflow-x: auto;
     border: 1px solid var(--ci-border, rgba(148, 163, 184, 0.25));
     border-radius: 12px;
@@ -660,11 +663,23 @@ html[data-ci-theme="dark"] .cv-del-alert-warn { color: #fde68a !important; }
     color: var(--ci-text-muted) !important;
     margin-top: 3px;
 }
+@media (max-width: 900px) {
+    .cv-shell { width: 100% !important; max-width: 100% !important; min-width: 0 !important; box-sizing: border-box !important; padding: 8px 6px 28px 6px; }
+    .cv-shell > div, .cv-stats-grid, .cv-sess-stats-grid, .cv-stat-card, .cv-recovery-banner, .cv-table-wrap { min-width: 0 !important; max-width: 100% !important; box-sizing: border-box !important; }
+    .cv-stats-grid, .cv-sess-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cv-filter-row { flex-wrap: wrap !important; align-items: flex-end !important; gap: 10px !important; }
+    .cv-filter-row > .block { flex: 1 1 220px !important; min-width: 0 !important; }
+    .cv-filter-row > button { flex: 0 0 auto !important; width: auto !important; min-width: max-content !important; white-space: nowrap !important; word-break: normal !important; overflow-wrap: normal !important; }
+}
 @media (max-width: 768px) {
     .cv-mod-detail-item { grid-template-columns: 1fr; }
 }
 .cv-recovery-actions { margin: 6px 0 8px 0; }
 @media (max-width: 640px) {
+    .cv-shell { padding: 6px 2px 24px 2px; }
+    .cv-stats-grid, .cv-sess-stats-grid { grid-template-columns: 1fr !important; }
+    .cv-filter-row > .block { flex: 1 1 100% !important; width: 100% !important; }
+    .cv-filter-row > button { flex: 1 0 auto !important; min-width: max-content !important; }
     .cv-modal-backdrop { padding: 8px !important; }
     .cv-modal-card { max-height: calc(100vh - 16px) !important; }
     .cv-modal-header { padding: 12px 14px !important; }
@@ -672,6 +687,12 @@ html[data-ci-theme="dark"] .cv-del-alert-warn { color: #fde68a !important; }
     .cv-modal-footer { padding: 10px 14px !important; flex-wrap: wrap !important; }
     .cv-recovery-code { font-size: 0.98rem; word-break: break-all; padding: 8px 10px; }
     .cv-table th, .cv-table td { padding: 8px 9px; font-size: 0.82rem; }
+}
+@media (max-width: 520px) {
+    .cv-shell { padding: 4px 0 24px 0; }
+    .cv-stats-grid, .cv-sess-stats-grid { grid-template-columns: 1fr !important; }
+    .cv-lock-card { padding: 18px 14px !important; }
+    .cv-recovery-banner { padding: 12px 12px; }
 }
 @media (max-width: 420px) {
     .cv-lock-card { padding: 18px 14px !important; }
@@ -2383,7 +2404,7 @@ with gr.Blocks(**_blocks_kwargs) as vault_demo:
                 # TAB 1: DIREKTORI SELURUH AKUN
                 with gr.TabItem("Direktori Seluruh Akun"):
                     with gr.Column(elem_classes=["ci-card"]):
-                        with gr.Row():
+                        with gr.Row(elem_classes=["cv-filter-row"]):
                             vault_portal_filter = gr.Radio(
                                 choices=["Semua", "AI Studio (/app)", "Celeste Bank (/bank)", "Work Hub (/work)"],
                                 value="Semua",

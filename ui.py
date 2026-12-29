@@ -2260,6 +2260,10 @@ html[data-app-theme] #app-theme-select {
 @media (max-width: 900px) {
     html[data-app-theme] .ci-topbar .ci-nav-actions { flex: 1 1 100%; min-width: 0; gap: .5rem; }
 }
+@media (max-width: 520px) {
+    html[data-app-theme] #app-theme-choice { flex: 1 1 100%; width: 100%; justify-content: space-between; }
+    html[data-app-theme] #app-theme-select { flex: 1 1 140px; min-width: 0; }
+}
 
 html[data-app-theme="modern"] {
     --app-bg: #090e1a; --app-card: #101828; --app-raised: #172238;
@@ -2647,7 +2651,7 @@ with gr.Blocks(**_app_blocks_kwargs) as demo:
             #  TAB 1: STUDIO GENERATE
             # ═══════════════════════════════════════════════════
             with gr.TabItem("Studio Generate", id="tab_generate"):
-                with gr.Row():
+                with gr.Row(elem_classes=["ci-app-two-col"]):
                     with gr.Column(scale=1, min_width=280, elem_classes=["ci-card"]):
                         with gr.Column(elem_classes=["ci-subtle-box"]):
                             balance_display = gr.Markdown("")
@@ -2843,7 +2847,7 @@ with gr.Blocks(**_app_blocks_kwargs) as demo:
             #  TAB 3: IMAGE TO IMAGE (Ultra & Admin)
             # ═══════════════════════════════════════════════════
             with gr.TabItem("Image to Image", id="tab_img2img", visible=False) as tab_img2img:
-                with gr.Row():
+                with gr.Row(elem_classes=["ci-app-two-col"]):
                     with gr.Column(scale=1, min_width=280, elem_classes=["ci-card"]):
                         gr.Markdown("### Transformasi Gambar ke Gambar")
                         gr.Markdown("Ubah gaya visual gambar sumber menggunakan panduan prompt baru.")

@@ -4208,6 +4208,10 @@ html[data-bank-theme] #bank-theme-select {
 @media (max-width: 900px) {
     html[data-bank-theme] .ci-topbar .ci-nav-actions { flex: 1 1 100%; min-width: 0; gap: .5rem; }
 }
+@media (max-width: 520px) {
+    html[data-bank-theme] #bank-theme-choice { flex: 1 1 100%; width: 100%; justify-content: space-between; }
+    html[data-bank-theme] #bank-theme-select { flex: 1 1 140px; min-width: 0; }
+}
 
 /* Tahap 2B: Simulasi & Kalkulator (token --ci-*, tabular-nums di semua mode, responsif <= 900px) */
 .cb-calc-panel, .cb-calc-num, .cb-calc-kpi-val, .cb-calc-row-val {
@@ -4369,10 +4373,13 @@ html[data-bank-theme] #bank-theme-select {
     line-height: 1.45;
 }
 @media (max-width: 900px) {
-    .cb-calc-kpi-grid { grid-template-columns: 1fr; }
+    .cb-calc-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cb-calc-head { flex-direction: column; align-items: flex-start; }
     .cb-calc-row { flex-direction: column; align-items: flex-start; gap: 2px; }
     .cb-calc-row-val { text-align: left; }
+}
+@media (max-width: 640px) {
+    .cb-calc-kpi-grid { grid-template-columns: 1fr; }
 }
 
 /* Tahap 2C: Grafik Tren Saldo Nasabah & Kas Bank (token --ci-*, tabular-nums, responsif <= 900px) */
@@ -4550,6 +4557,10 @@ html[data-bank-theme] #bank-theme-select {
     .cb-trend-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cb-trend-head { flex-direction: column; align-items: flex-start; }
     .cb-trend-svg { height: 132px; }
+}
+@media (max-width: 640px) {
+    .cb-trend-kpi-grid { grid-template-columns: 1fr; }
+    .cb-trend-axis { flex-wrap: wrap; }
 }
 @media (max-width: 520px) {
     .cb-trend-kpi-grid { grid-template-columns: 1fr; }
@@ -4920,7 +4931,7 @@ with gr.Blocks(**_blocks_kwargs) as bank_demo:
                 with gr.Tabs():
                     # TAB 1: KARTU & RINGKASAN
                     with gr.TabItem("Kartu & Ringkasan"):
-                        with gr.Row():
+                        with gr.Row(elem_classes=["cb-card-summary-row"]):
                             with gr.Column(scale=1, min_width=340, elem_classes=["ci-card"]):
                                 bank_card_html = gr.HTML("")
                                 with gr.Row(elem_classes=["cb-card-toggle-wrap"]):
