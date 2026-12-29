@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import bank_admin_features
 import bank_service
+import config
 
 
 _WIB = timezone(timedelta(hours=7))
@@ -34,12 +35,21 @@ class Stage5D1BankCentralBankUiTests(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         self.root = Path(stack.enter_context(TemporaryDirectory(prefix="celeste-5d1-bank-cb-ui-")))
+        self.users_dir = self.root / "users"
+        self.users_dir.mkdir(parents=True, exist_ok=True)
         self.users_path = self.root / "bank_users.json"
         self.sessions_path = self.root / "bank_sessions.json"
         self.secret_path = self.root / ".bank_browser_secret"
         self.ledger_path = self.root / "bank_ledger.json"
         self.key_path = self.root / ".billing_card_key"
 
+        stack.enter_context(
+            patch.multiple(
+                config,
+                DATA_FOLDER=str(self.root),
+                USERS_FOLDER=str(self.users_dir),
+            )
+        )
         stack.enter_context(
             patch.multiple(
                 bank_service,
@@ -51,6 +61,7 @@ class Stage5D1BankCentralBankUiTests(unittest.TestCase):
                 BILLING_KEY_PATH=str(self.key_path),
             )
         )
+        stack.enter_context(patch.object(bank_service, "_sync_to_dev_vault", return_value=None))
         bank_service.set_control_plane_client(None)
 
         ok, msg, self.admin_token = bank_service.setup_first_bank_admin(

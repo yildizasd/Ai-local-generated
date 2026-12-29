@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import bank_premium_features
 import bank_service
+import config
 import dev_vault
 
 
@@ -28,6 +29,11 @@ class TestBankTermDepositIntegration(unittest.TestCase):
         self.billing_key_path = self.root / ".billing_card_key"
 
         stack.enter_context(patch.multiple(
+            config,
+            DATA_FOLDER=str(self.root),
+            USERS_FOLDER=str(self.users_dir),
+        ))
+        stack.enter_context(patch.multiple(
             bank_service,
             DATA_FOLDER=str(self.root),
             BANK_USERS_PATH=str(self.bank_users_path),
@@ -36,10 +42,12 @@ class TestBankTermDepositIntegration(unittest.TestCase):
             BANK_LEDGER_PATH=str(self.bank_ledger_path),
             BILLING_KEY_PATH=str(self.billing_key_path),
         ))
+        stack.enter_context(patch.object(bank_service, "_sync_to_dev_vault", return_value=None))
         bank_service.set_control_plane_client(None)
 
         stack.enter_context(patch.multiple(
             dev_vault,
+            DATA_FOLDER=str(self.root),
             VAULT_PATH=str(self.root / "dev_vault.enc.json"),
             VAULT_INBOX_PATH=str(self.root / "dev_vault_inbox.enc.json"),
             VAULT_INBOX_PUBKEY_PATH=str(self.root / "dev_vault_inbox.pub.json"),
