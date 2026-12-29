@@ -16,11 +16,12 @@ import hmac
 import html
 import json
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
 from file_lock import get_process_file_lock
 from numeric_input import parse_whole_number
@@ -666,6 +667,17 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-pbr-bg-canvas { z-index: 0; }
 .vd-pbr-fx-canvas { z-index: 8; }
 .vd-board-dom { position: static; }
+.vd-3d-viewport { position: relative; margin: 6px 0; border-radius: 10px; overflow: hidden; }
+.vd-3d-canvas { display: block; width: 100%; height: clamp(248px, 78vw, 490px); }
+.vd-3d-viewport[hidden], .vd-3d-canvas[hidden] { display: none; }
+.vd-3d-overlay { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.vd-board-wrap.is-3d { display: flex; flex-direction: column; }
+.vd-board-wrap.is-3d .vd-board-dom { display: contents; }
+.vd-board-wrap.is-3d :is(.vd-grid, .vd-conduit-bridge, .vd-scanline, .vd-pbr-bg-canvas, .vd-pbr-fx-canvas) {
+  display: none;
+}
+.vd-board-wrap.is-3d .vd-3d-viewport { order: 1; }
+.vd-board-wrap.is-3d .vd-vault-wall { order: 2; }
 .vd-flow-bar,
 .vd-lane-head,
 .vd-grid,
@@ -870,6 +882,8 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   background: rgba(16, 185, 129, 0.16);
   color: var(--ok);
 }
+.vd-view-toggle { display: inline-flex; gap: 3px; }
+.vd-view-toggle [aria-pressed="true"] { border-color: var(--vd-gold); color: var(--text); }
 .vd-lane-head {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   column-gap: 10px; margin-bottom: 0;
@@ -2124,6 +2138,11 @@ _OFFICE_JS = r"""
   let vdPlaybackActive = false;
   let vdPlaybackTimers = [];
   let vdCanvasCtrl = null;
+  let vd3dCtrl = null;
+  let vd3dCanvas = null;
+  let vd3dArena = null;
+  let vd3dScript = null;
+  let vd3dRequested = false;
   let vdPendingCanvasEvents = null;
   let vdMetalTileCache = { sig: "", canvas: null };
   let vdSeenJugExamId = "";
@@ -2132,6 +2151,7 @@ _OFFICE_JS = r"""
   let vdSoundEnabled = false;
   try {
     vdSoundEnabled = localStorage.getItem("celeste_office_vd_sfx") === "1";
+    vd3dRequested = localStorage.getItem("celeste_office_vd_view") === "3d";
   } catch (_) {}
   let rapidInFlight = false;
 
@@ -2246,6 +2266,7 @@ _OFFICE_JS = r"""
     vdPlaybackTimers.forEach((id) => clearTimeout(id));
     vdPlaybackTimers = [];
     vdPlaybackActive = false;
+    vd3dCtrl?.clearFx?.();
   };
 
   const vdUnmountCanvasLayer = () => {
@@ -2253,6 +2274,91 @@ _OFFICE_JS = r"""
       try { vdCanvasCtrl.destroy(); } catch (_) {}
     }
     vdCanvasCtrl = null;
+  };
+
+  const vdSaveView = (use3d) => {
+    vd3dRequested = use3d;
+    try { localStorage.setItem("celeste_office_vd_view", use3d ? "3d" : "2d"); } catch (_) {}
+  };
+
+  const vdUnmount3d = () => {
+    if (vd3dCtrl) vd3dCtrl.destroy();
+    vd3dCtrl = null;
+    vd3dCanvas = null;
+  };
+
+  const vdShowView = (arena, use3d) => {
+    arena.board.classList.toggle("is-3d", use3d);
+    arena.canvas.parentElement.hidden = !use3d;
+    arena.canvas.hidden = !use3d;
+    arena.board.querySelectorAll("[data-vd-view]").forEach((button) => {
+      button.setAttribute("aria-pressed", String((button.dataset.vdView === "3d") === use3d));
+    });
+    if (use3d) vdUnmountCanvasLayer();
+    else if (!vdCanvasCtrl) vdCanvasCtrl = vdMountCanvasLayer(arena.board);
+  };
+
+  const vdFallbackTo2d = () => {
+    vdUnmount3d();
+    vdSaveView(false);
+    if (!vd3dArena) return;
+    // A fresh canvas lets the user retry after the browser has lost the old context.
+    const replacement = vd3dArena.canvas.cloneNode(false);
+    replacement.style.cursor = "";
+    vd3dArena.canvas.replaceWith(replacement);
+    vd3dArena.canvas = replacement;
+    vdShowView(vd3dArena, false);
+    showToast("Tampilan 3D tidak tersedia. Arena kembali ke 2D.", "warn");
+  };
+
+  const vdSyncView = () => {
+    const arena = vd3dArena;
+    if (!arena) return;
+    if (!vd3dRequested) {
+      vdUnmount3d();
+      vdShowView(arena, false);
+      return;
+    }
+    if (!window.VaultDefense3D) {
+      vdShowView(arena, false);
+      if (vd3dScript) return;
+      vd3dScript = document.createElement("script");
+      vd3dScript.async = true;
+      vd3dScript.src = "/work/office/assets/work_office_vd3d.js";
+      const script = vd3dScript;
+      const finish = () => {
+        script.remove();
+        vd3dScript = null;
+        if (!vd3dRequested || !vd3dArena) return;
+        if (window.VaultDefense3D) vdSyncView();
+        else vdFallbackTo2d();
+      };
+      script.onload = finish;
+      script.onerror = finish;
+      document.head.appendChild(script);
+      return;
+    }
+    if (!vd3dCtrl) {
+      const findCell = (lane, row) => vd3dArena?.board.querySelector(
+        `.vd-cell[data-vd-cell-lane="${lane}"][data-vd-cell-row="${row}"]`
+      );
+      vd3dCtrl = window.VaultDefense3D.mount(arena.canvas, {
+        getThemeTokens: () => vdReadThemePalette(vd3dArena.board),
+        onCellClick: (lane, row) => {
+          const cell = findCell(lane, row);
+          if (cell) vd3dArena.activateCell(cell);
+        },
+        onCellHover: (lane, row) => {
+          vd3dArena.canvas.style.cursor = findCell(lane, row)?.dataset.vdCellAct ? "pointer" : "";
+        },
+        onContextLost: vdFallbackTo2d,
+      });
+      if (!vd3dCtrl) return;
+      vd3dCanvas = arena.canvas;
+    }
+    vdShowView(arena, true);
+    vd3dCtrl.updateState(arena.exam, arena.meta);
+    vd3dCtrl.resize();
   };
 
   const vdCreateSeededRng = (seed) => {
@@ -3558,6 +3664,12 @@ _OFFICE_JS = r"""
           phaseTone: ph.tone || "",
           isPlayback: true,
         });
+        if (vd3dArena) {
+          vd3dArena.exam = ph.snap;
+          vd3dArena.meta = { ...vd3dArena.meta, queue: [], interactive: false };
+          vd3dCtrl?.updateState(vd3dArena.exam, vd3dArena.meta);
+          vd3dCtrl?.playFx?.(ph.fx?.fxEvents, { ...ph.fx, duration: ph.dur });
+        }
         if (vdCanvasCtrl && ph.fx && ph.fx.fxEvents && ph.fx.fxEvents.length) {
           vdCanvasCtrl.emitTurnEvents(ph.fx.fxEvents);
         }
@@ -3578,6 +3690,7 @@ _OFFICE_JS = r"""
           liveBoard.appendChild(overlay);
         }
         if (vdCanvasCtrl) vdCanvasCtrl.emitTurnEvents([{ kind: "vault_stage_clear" }]);
+        vd3dCtrl?.triggerFx?.({ kind: "vault_stage_clear" });
         vdPlaySfx("stage_clear");
       }, offsetMs);
       vdPlaybackTimers.push(clearTimer);
@@ -4481,6 +4594,10 @@ _OFFICE_JS = r"""
           <span class="vd-mode-pill ${modeCls}">${esc(modeText)}</span>
         </div>
         <div class="vd-flow-right">
+          <div class="vd-view-toggle" role="group" aria-label="Tampilan arena 2D / 3D">
+            <button type="button" class="vd-sfx-btn" data-vd-view="2d" aria-pressed="${!vd3dCtrl}">2D</button>
+            <button type="button" class="vd-sfx-btn" data-vd-view="3d" aria-pressed="${Boolean(vd3dCtrl)}">3D</button>
+          </div>
           <button type="button" class="vd-sfx-btn ${vdSoundEnabled ? "is-on" : ""}" id="btn-vd-sfx" aria-pressed="${vdSoundEnabled ? "true" : "false"}" title="Aktifkan/matikan efek suara Web Audio">${vdSoundEnabled ? "&#128266; SFX ON" : "&#128263; SFX OFF"}</button>
         </div>
       </div>
@@ -4800,6 +4917,10 @@ _OFFICE_JS = r"""
               <canvas class="vd-pbr-bg-canvas" aria-hidden="true"></canvas>
               <div class="vd-board-dom" id="vd-board-dom">${boardInnerHtml}</div>
               <canvas class="vd-pbr-fx-canvas" aria-hidden="true"></canvas>
+              <div class="vd-3d-viewport" hidden>
+                <canvas class="vd-3d-canvas" aria-hidden="true" hidden></canvas>
+                <div class="vd-3d-overlay" aria-hidden="true"></div>
+              </div>
             </div>
 
             <div class="vd-tool-dock">
@@ -5144,9 +5265,6 @@ _OFFICE_JS = r"""
 
     if (curExam && curExam.mode === "vault_defense") {
       const boardWrapEl = document.getElementById("vd-board-wrap");
-      if (boardWrapEl) {
-        vdCanvasCtrl = vdMountCanvasLayer(boardWrapEl);
-      }
       if (curExam.exam_id !== vdSeenJugExamId) {
         vdSeenJugExamId = curExam.exam_id || "";
         vdSeenJugIds = new Set();
@@ -5168,10 +5286,6 @@ _OFFICE_JS = r"""
           }
         }
       });
-      if (vdCanvasCtrl && postCanvasEvents.length) {
-        vdCanvasCtrl.emitTurnEvents(postCanvasEvents);
-      }
-
       const maxAp = Number(curExam.ap_per_turn || 2);
       const getUsedAp = () => vdQueue.reduce((sum, act) => sum + vdActionCost(act), 0);
 
@@ -5348,6 +5462,31 @@ _OFFICE_JS = r"""
           render(s);
         }
       };
+
+      if (boardWrapEl) {
+        const placeholder = boardWrapEl.querySelector(".vd-3d-canvas");
+        if (vd3dCanvas) placeholder.parentElement.replaceWith(vd3dCanvas.parentElement);
+        vd3dArena = {
+          board: boardWrapEl,
+          canvas: vd3dCanvas || placeholder,
+          exam: curExam,
+          meta: {
+            queue: vdQueue.slice(), interactive: Boolean(s.freeze_open), enemyMaxHp: vdEnemyMaxHp,
+            activeTool: vdIsDeployUnit(vdActiveTool) && maxAp - getUsedAp() >= VD_DEFENDER_SPECS[vdActiveTool].cost
+              ? vdActiveTool : null,
+          },
+          activateCell: handleCellActivate,
+        };
+        boardWrapEl.addEventListener("click", (event) => {
+          const button = event.target.closest("[data-vd-view]");
+          if (!button) return;
+          vdSaveView(button.dataset.vdView === "3d");
+          vdSyncView();
+        });
+        vdSyncView();
+        if (vdCanvasCtrl && postCanvasEvents.length) vdCanvasCtrl.emitTurnEvents(postCanvasEvents);
+        if (postCanvasEvents.length) vd3dCtrl?.playFx?.(postCanvasEvents);
+      }
 
       rootEl.querySelectorAll(".vd-cell[data-vd-cell-act]").forEach((cell) => {
         cell.addEventListener("click", () => handleCellActivate(cell));
@@ -5909,12 +6048,14 @@ _OFFICE_JS = r"""
   const render = (s) => {
     if (!s) return;
     vdUnmountCanvasLayer();
+    vd3dArena = null;
     if (s.mode === "admin") {
       vdPendingCanvasEvents = null;
       renderAdmin(s);
     } else {
       renderWorker(s);
     }
+    if (!vd3dArena) vdUnmount3d();
   };
 
   render(boot.state);
@@ -6372,6 +6513,15 @@ def office_page_no_slash(request: Request):
 @router.get("/")
 def office_page_with_slash(request: Request):
     return _handle_office_page(request)
+
+
+@router.get("/assets/work_office_vd3d.js")
+def office_vault_defense_3d_asset():
+    return FileResponse(
+        Path(__file__).with_name("assets") / "work_office_vd3d.js",
+        media_type="application/javascript; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 # ═══════════════════════════════════════════════════════════════
