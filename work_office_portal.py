@@ -2010,6 +2010,124 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-log-deploy .vd-log-tag { color: var(--accent); border-color: rgba(56, 189, 248, 0.52); }
 .vd-log-def .vd-log-tag { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
 .vd-log-wave .vd-log-tag { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
+.aq-promotion {
+  color-scheme: light dark;
+  --aq-text: light-dark(#172841, #e7eefb);
+  --aq-muted: light-dark(#475973, #aabbd3);
+  --aq-surface: light-dark(#f0f5fc, #111a2e);
+  --aq-tile: light-dark(#f8fbff, #17263d);
+  --aq-accent: light-dark(#14638d, #7dd3fc);
+  --aq-accent-bg: light-dark(#dff2ff, #143550);
+  --aq-ok: light-dark(#086449, #a7f3d0);
+  --aq-ok-bg: light-dark(#d8f5e9, #123b36);
+  --aq-warn: light-dark(#8b4a05, #fcd888);
+  --aq-warn-bg: light-dark(#fff1d2, #402d19);
+  --aq-critical: light-dark(#a11943, #fda4b7);
+  --aq-critical-bg: light-dark(#ffe4eb, #471e31);
+  background: var(--aq-surface); border-color: var(--vd-glass-border); color: var(--aq-text);
+}
+html:is([data-ci-theme="light"], .light) .aq-promotion { color-scheme: light; }
+html:is([data-ci-theme="dark"], .dark) .aq-promotion { color-scheme: dark; }
+.aq-promotion > .promo-head h2 { color: var(--aq-text); }
+.aq-promotion > .promo-head .brand-sub, .aq-promotion > .grid .kpi-lbl { color: var(--aq-muted); }
+.aq-promotion > .promo-head .badge-info {
+  color: var(--aq-accent); background: var(--aq-accent-bg); border-color: var(--aq-accent);
+}
+.aq-promotion > .grid .kpi { background: var(--aq-tile); }
+.aq-form { max-width: 760px; margin-inline: auto; }
+.aq-header, .aq-question {
+  padding: clamp(10px, 2vw, 18px); border: 1px solid var(--vd-glass-border); border-radius: 13px;
+  background: var(--vd-glass-bg); box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
+}
+.aq-header {
+  border-top-color: var(--aq-accent);
+  background: radial-gradient(ellipse at top, var(--aq-accent-bg), transparent 85%), var(--vd-glass-bg);
+}
+.aq-promotion .aq-header h3 { margin: 0 0 10px; color: var(--aq-text); font-size: 1.08rem; }
+.aq-hud { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.aq-stat {
+  display: grid; align-content: start; gap: 4px; min-height: 68px; padding: 8px 9px;
+  border: 1px solid var(--vd-glass-border); border-radius: 9px; background: var(--aq-tile);
+}
+.aq-stat-label { font-size: 0.74rem; font-weight: 700; color: var(--aq-muted); }
+.aq-stat strong { font-size: 1.05rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.aq-clock { --aq-clock-ink: var(--aq-accent); --aq-clock-bg: var(--aq-accent-bg); }
+.aq-clock[data-time="warning"] { --aq-clock-ink: var(--aq-warn); --aq-clock-bg: var(--aq-warn-bg); }
+.aq-clock[data-time="critical"] { --aq-clock-ink: var(--aq-critical); --aq-clock-bg: var(--aq-critical-bg); }
+.aq-clock {
+  background: var(--aq-clock-bg); border-color: var(--aq-clock-ink); color: var(--aq-clock-ink);
+}
+.aq-clock .aq-stat-label { color: inherit; }
+.aq-time-bar {
+  appearance: none; display: block; width: 100%; height: 4px; margin: 0;
+  border: 0; border-radius: 999px; overflow: hidden; background: var(--aq-tile);
+}
+.aq-time-bar::-webkit-progress-bar { background: var(--aq-tile); }
+.aq-time-bar::-webkit-progress-value { background: var(--aq-clock-ink); border-radius: 999px; }
+.aq-time-bar::-moz-progress-bar { background: var(--aq-clock-ink); border-radius: 999px; }
+.aq-progress { display: grid; gap: 6px; margin-top: 10px; }
+.aq-progress output { font-size: 0.82rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.aq-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.aq-chip {
+  display: inline-flex; justify-content: center; align-items: center; gap: 4px;
+  min-height: 44px; min-width: 46px; padding: 0 7px; border-radius: 8px;
+  border: 1px dashed var(--vd-glass-border); background: var(--aq-tile);
+  color: var(--aq-text); font: inherit; font-size: 0.8rem; font-weight: 800; cursor: pointer;
+}
+.aq-chip-mark { display: inline-block; width: 1em; text-align: center; color: var(--aq-muted); }
+.aq-chip[data-answered="true"] { border: 1px solid var(--aq-ok); background: var(--aq-ok-bg); color: var(--aq-ok); }
+.aq-chip[data-answered="true"] .aq-chip-mark { color: inherit; }
+.aq-feedback {
+  display: flex; align-items: center; height: 38px; margin: 6px 0 0; padding: 0 7px;
+  border: 1px solid transparent; border-radius: 7px; font-size: 0.76rem; line-height: 1.2;
+}
+.aq-form[data-incomplete="true"] .aq-feedback,
+.aq-chip[data-missing="true"] { color: var(--aq-warn); border-color: var(--aq-warn); background: var(--aq-warn-bg); }
+.aq-questions { display: grid; gap: 10px; margin-block: 10px; }
+.aq-question { min-width: 0; scroll-margin-block-start: 14px; }
+.aq-question[data-missing="true"] {
+  border-color: var(--aq-warn); box-shadow: inset 3px 0 0 var(--aq-warn), var(--vd-glass-shadow);
+}
+.aq-question h4 {
+  margin: 0 0 5px; color: var(--aq-accent); font-size: 0.78rem; letter-spacing: 0.045em;
+}
+.aq-question h4:focus-visible, .aq-chip:focus-visible, .aq-submit:focus-visible {
+  outline: 2px solid var(--aq-accent); outline-offset: 2px;
+}
+.aq-prompt {
+  margin: 0 0 11px; font-size: 0.94rem; line-height: 1.5; font-weight: 650;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.aq-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.aq-option {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 9px;
+  min-height: 44px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--vd-glass-border);
+  background: var(--aq-tile); color: var(--aq-text); cursor: pointer;
+  font-size: 0.86rem; line-height: 1.35; overflow-wrap: anywhere;
+}
+.aq-option input { margin: 0; accent-color: var(--aq-accent); }
+.aq-option strong { margin-inline-end: 4px; color: var(--aq-muted); }
+.aq-option:has(:checked) { border-color: var(--aq-accent); background: var(--aq-accent-bg); }
+.aq-option:has(:focus-visible) { outline: 2px solid var(--aq-accent); outline-offset: -3px; }
+@media (hover: hover) {
+  .aq-chip:hover, .aq-option:hover { border-color: var(--aq-accent); }
+}
+.aq-submit.btn {
+  min-height: 44px; background: var(--aq-tile); color: var(--aq-text); border-color: var(--aq-accent);
+  transition: none;
+}
+.aq-submit.btn:hover:not(:disabled) { background: var(--aq-accent-bg); color: var(--aq-accent); border-color: var(--aq-accent); }
+.aq-form[data-ready="true"] .aq-submit:not(:disabled) {
+  background: var(--aq-ok-bg); border-color: var(--aq-ok); color: var(--aq-ok);
+  box-shadow: inset 0 0 0 1px var(--aq-ok);
+}
+@media (max-width: 600px) {
+  .aq-promotion > .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .aq-promotion > .grid .kpi { padding: 7px 8px; }
+  .aq-promotion > .grid .kpi-val { font-size: 0.9rem; }
+  .aq-options { grid-template-columns: minmax(0, 1fr); }
+  .aq-submit.btn { width: 100%; justify-content: center; }
+}
 .rv-promotion {
   color-scheme: light dark;
   --rv-text: light-dark(#14243b, #e2e8f0);
@@ -6135,12 +6253,20 @@ _OFFICE_JS = r"""
     if (!el || !deadlineIso) return;
     const deadlineMs = Date.parse(deadlineIso);
     if (Number.isNaN(deadlineMs)) return;
+    const quizClock = el.closest(".aq-clock");
+    const timeBar = quizClock?.querySelector(".aq-time-bar");
     const tick = () => {
       const remainSec = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
       const mm = String(Math.floor(remainSec / 60)).padStart(2, "0");
       const ss = String(remainSec % 60).padStart(2, "0");
-      el.textContent = `Sisa waktu: ${mm}:${ss}`;
-      el.classList.toggle("urgent", remainSec <= 15);
+      if (quizClock) {
+        el.textContent = `${mm}:${ss}`;
+        quizClock.dataset.time = remainSec <= 15 ? "critical" : (remainSec <= 30 ? "warning" : "normal");
+        timeBar.value = remainSec;
+      } else {
+        el.textContent = `Sisa waktu: ${mm}:${ss}`;
+        el.classList.toggle("urgent", remainSec <= 15);
+      }
       if (remainSec <= 0) stopTimer();
     };
     tick();
@@ -6156,6 +6282,124 @@ _OFFICE_JS = r"""
         : (sub === "number_sequence" ? "Rapid Validation · Urutan Angka" : "Rapid Validation");
     }
     return String(mode || "-");
+  };
+
+  const renderAdvancedQuiz = (cur) => {
+    const questions = cur.questions || [];
+    const chips = questions.map((_, idx) => `
+      <button type="button" class="aq-chip" data-aq-index="${idx}" aria-controls="aq-question-${idx}"
+        aria-label="Soal ${idx + 1}, belum dijawab">
+        ${idx + 1}<span class="aq-chip-mark" aria-hidden="true">&middot;</span>
+      </button>`).join("");
+    const cards = questions.map((q, idx) => `
+      <section class="aq-question" id="aq-question-${idx}" role="group" aria-labelledby="aq-title-${idx}">
+        <h4 tabindex="-1" id="aq-title-${idx}" aria-describedby="aq-prompt-${idx}">Soal ${idx + 1}</h4>
+        <p class="aq-prompt" id="aq-prompt-${idx}">${esc(q.prompt)}</p>
+        <div class="aq-options">
+          ${(q.options || []).map((option) => `
+            <label class="aq-option">
+              <input type="radio" name="q_${esc(q.id)}" value="${esc(option.key)}" required />
+              <span><strong>${esc(option.key)}.</strong> ${esc(option.label)}</span>
+            </label>`).join("")}
+        </div>
+      </section>`).join("");
+    return `<form id="promo-quiz-form" class="aq-form" novalidate>
+      <section class="aq-header" aria-labelledby="aq-heading">
+        <h3 id="aq-heading">${modeLabel(cur.mode)}</h3>
+        <div class="aq-hud">
+          ${cur.deadline_at_wib ? `<div class="aq-stat aq-clock">
+            <span class="aq-stat-label" id="aq-clock-label">Sisa waktu</span>
+            <strong id="promo-timer" role="timer" aria-labelledby="aq-clock-label">--:--</strong>
+            <progress class="aq-time-bar" max="${Number(cur.time_limit_seconds) || 1}" value="0" aria-hidden="true"></progress>
+          </div>` : ""}
+          <div class="aq-stat">
+            <span class="aq-stat-label">Ambang lulus</span>
+            <strong>${esc(cur.pass_min)} / ${esc(cur.total_questions)} benar</strong>
+          </div>
+        </div>
+        <div class="aq-progress">
+          <output class="aq-count">0 / ${questions.length} terjawab</output>
+          <div class="aq-chips" role="group" aria-label="Navigasi soal">${chips}</div>
+        </div>
+        <p class="aq-feedback" role="status"></p>
+      </section>
+      <div class="aq-questions">${cards}</div>
+      <button type="submit" class="btn aq-submit">Kirim Jawaban Ujian</button>
+    </form>`;
+  };
+
+  const bindAdvancedQuiz = (form, cur) => {
+    const questions = [...form.querySelectorAll(".aq-question")];
+    const chips = [...form.querySelectorAll(".aq-chip")];
+    const counter = form.querySelector(".aq-count");
+    const feedback = form.querySelector(".aq-feedback");
+    const submit = form.querySelector(".aq-submit");
+    let flagMissing = false;
+
+    const focusQuestion = (question) => {
+      const heading = question.querySelector("h4");
+      heading.focus({ preventScroll: true });
+      question.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        block: "start",
+      });
+    };
+    const updateProgress = () => {
+      const missing = [];
+      questions.forEach((question, idx) => {
+        const answered = Boolean(question.querySelector(":checked"));
+        if (!answered) missing.push(question);
+        const markMissing = flagMissing && !answered;
+        const chip = chips[idx];
+        chip.dataset.answered = answered;
+        chip.dataset.missing = markMissing;
+        chip.setAttribute("aria-label", `Soal ${idx + 1}, ${answered ? "terjawab" : "belum dijawab"}`);
+        chip.querySelector(".aq-chip-mark").textContent = answered ? "✓" : "·";
+        question.dataset.missing = markMissing;
+      });
+      const ready = questions.length > 0 && missing.length === 0;
+      const summary = `${questions.length - missing.length} / ${questions.length} terjawab`;
+      if (counter.textContent !== summary) counter.textContent = summary;
+      form.dataset.ready = ready;
+      form.dataset.incomplete = flagMissing && !ready;
+      const message = flagMissing && !ready ? "Lengkapi soal yang disorot." : "";
+      if (feedback.textContent !== message) feedback.textContent = message;
+      return missing;
+    };
+
+    form.querySelector(".aq-chips").addEventListener("click", (event) => {
+      const chip = event.target.closest(".aq-chip");
+      if (chip) focusQuestion(questions[Number(chip.dataset.aqIndex)]);
+    });
+    form.addEventListener("change", updateProgress);
+    updateProgress();
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const nonce = cur.nonce;
+      if (typeof nonce !== "string" || !nonce) {
+        showToast("Sesi ujian tidak valid. Muat ulang halaman.", "warn");
+        return;
+      }
+      const answers = collectAnswers(form, cur.questions || []);
+      if (!answers) {
+        flagMissing = true;
+        const [firstMissing] = updateProgress();
+        if (firstMissing) focusQuestion(firstMissing);
+        return;
+      }
+      submit.disabled = true;
+      try {
+        const data = await api("/work/office/api/promotion/exam/quiz/submit", "POST", { answers, nonce });
+        showToast(data.message || "Jawaban ujian terkirim.", data.result && data.result.passed ? "ok" : "warn");
+        render(data.state);
+      } catch (err) {
+        showToast(err.message, "bad");
+        if (err.state) render(err.state);
+      } finally {
+        submit.disabled = false;
+      }
+    });
   };
 
   const renderRapidExam = (cur, canAct) => {
@@ -6314,6 +6558,8 @@ _OFFICE_JS = r"""
     const rapid = pStatus === "EXAM_IN_PROGRESS" && cur && !pExam.awaiting_next_exam
       && cur.mode === "rapid_validation"
       && (cur.subvariant === "moving_target" || cur.subvariant === "number_sequence");
+    const advancedQuiz = pStatus === "EXAM_IN_PROGRESS" && cur && !pExam.awaiting_next_exam
+      && cur.mode === "advanced_quiz";
 
     let body = "";
     if (promo.manual_admin_only) {
@@ -6358,18 +6604,16 @@ _OFFICE_JS = r"""
         const doneCount = (pExam.completed_modes || []).length;
         const headerMeta = `
           <div class="promo-head">
-            <div class="brand-sub">Progres ujian: <strong>${esc(doneCount)} / ${esc(pExam.required_exams)}</strong> selesai${cur && !rapid ? ` &bull; Mode: <strong>${esc(modeLabel(cur.mode, cur.subvariant))}</strong>` : ""}</div>
-            ${cur && cur.deadline_at_wib && !rapid ? `<span class="timer-pill" id="promo-timer">Sisa waktu: --:--</span>` : ""}
+            <div class="brand-sub">Progres ujian: <strong>${esc(doneCount)} / ${esc(pExam.required_exams)}</strong> selesai${cur && !rapid && !advancedQuiz ? ` &bull; Mode: <strong>${esc(modeLabel(cur.mode, cur.subvariant))}</strong>` : ""}</div>
+            ${cur && cur.deadline_at_wib && !rapid && !advancedQuiz ? `<span class="timer-pill" id="promo-timer">Sisa waktu: --:--</span>` : ""}
           </div>`;
 
         if (pExam.awaiting_next_exam || !cur) {
           body = progGrid + headerMeta + `
             <div class="notice notice-ok">Ujian tahap sebelumnya lulus! Lanjutkan ke ujian mode berikutnya.</div>
             <button type="button" class="btn btn-primary" id="btn-promo-start" ${s.freeze_open ? "" : "disabled"}>Mulai Ujian Berikutnya</button>`;
-        } else if (cur.mode === "advanced_quiz") {
-          body = progGrid + headerMeta +
-            `<p class="brand-sub" style="margin-bottom:10px;">Lulus jika menjawab benar minimal <strong>${esc(cur.pass_min)} / ${esc(cur.total_questions)}</strong> soal sebelum waktu habis.</p>` +
-            renderQuestions(cur.questions || [], "promo-quiz-form", "Kirim Jawaban Ujian");
+        } else if (advancedQuiz) {
+          body = progGrid + headerMeta + renderAdvancedQuiz(cur);
         } else if (cur.mode === "vault_defense") {
           const nextVdKey = `${cur.exam_id || ""}:${cur.step_index ?? 0}`;
           if (nextVdKey !== vdStateKey) {
@@ -6686,7 +6930,7 @@ _OFFICE_JS = r"""
     }
 
     return `
-      <div class="card${rapid ? " rv-promotion" : ""}">
+      <div class="card${rapid ? " rv-promotion" : ""}${advancedQuiz ? " aq-promotion" : ""}">
         <div class="promo-head">
           <h2 style="margin:0;">Promosi Tier ${statusBadge(pStatus)}</h2>
         </div>
@@ -6897,27 +7141,7 @@ _OFFICE_JS = r"""
 
     const promoQuizForm = document.getElementById("promo-quiz-form");
     if (promoQuizForm && curExam && curExam.mode === "advanced_quiz") {
-      promoQuizForm.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const nonce = curExam.nonce;
-        if (typeof nonce !== "string" || !nonce) {
-          showToast("Sesi ujian tidak valid. Muat ulang halaman.", "warn");
-          return;
-        }
-        const answers = collectAnswers(promoQuizForm, curExam.questions);
-        if (!answers) { showToast("Jawab semua soal ujian terlebih dahulu.", "warn"); return; }
-        try {
-          const data = await api("/work/office/api/promotion/exam/quiz/submit", "POST", {
-            answers,
-            nonce,
-          });
-          showToast(data.message || "Jawaban ujian terkirim.", data.result && data.result.passed ? "ok" : "warn");
-          render(data.state);
-        } catch (err) {
-          showToast(err.message, "bad");
-          if (err.state) render(err.state);
-        }
-      });
+      bindAdvancedQuiz(promoQuizForm, curExam);
     }
 
     if (curExam && curExam.mode === "vault_defense") {
