@@ -1426,3 +1426,19 @@ Rangkaian 12 commit setelah audit `8f23e24`, diurutkan sesuai Git. Pemeriksaan s
 - **Commit** `6a785a4`. `#vd-turn-preview` mendapat slot 60 px (78 px pada viewport `≤ 640 px`), petunjuk saat kosong, dan daftar yang bisa digulir. `Repair` sejajar dengan alat lain pada desktop. Form deploy manual memberi ruang lebih untuk `Unit` dan `Baris` dan memakai satu kolom pada ponsel.
 - **File** `work_office_portal.py`.
 - **Verifikasi audit** — Parse Python dan sintaks JS inline lulus. CSS mengonfirmasi kedua tinggi dan aturan responsif.
+
+## Riwayat Antarmuka Promosi Rapid Validation dan Kuis Analisis Parametrik
+
+### Polesan `rapid_validation` (2026-12-30, WIB)
+
+- **Commit** `1bb9627`. `moving_target` mendapat kilatan hijau saat benar, sorotan merah saat meleset atau mengenai Anomali, serta penghitung langkah dan kesalahan. `number_sequence` mendapat penanda **Next**, progres, dan centang pada ubin selesai. Kedua subvarian mendapat tema gelap/terang, slot feedback tetap, dan dukungan `prefers-reduced-motion`.
+- **File** `work_office_portal.py`.
+- **Verifikasi implementasi** — `node --check` lulus pada seluruh blok JS inline. Pemeriksaan sumber mencatat 0 atribut `id=` pada tag `<svg>` dan 0 `data:image/svg+xml`. Chrome headless mencakup kedua subvarian pada desktop 1280×900 dan mobile 375 px serta 360 px dalam tema gelap dan terang. Kondisi idle, benar, meleset, dan Anomali didokumentasikan dalam 42 tangkapan layar. Hasilnya 0 error konsol, overflow horizontal, teks terpotong, dan layout shift saat timer atau feedback berubah. Tinggi tombol mobile 48 px. Empat suite terisolasi di bawah lulus **33/33**.
+
+### Polesan `advanced_quiz` (2026-12-30, WIB)
+
+- **Commit** `d77a1b3`. Kuis Analisis Parametrik mendapat chip navigasi dan status jawaban, progres terjawab, ambang lulus, serta timer tiga tingkat. Kirim sebelum lengkap menyorot soal kosong dan memfokuskan soal kosong pertama. Aksen hijau menandai tombol siap kirim. Render dan interaksi kuis promosi dipisahkan dari tes masuk dan shift.
+- **File** `work_office_portal.py`.
+- **Verifikasi implementasi** — `node --check` lulus pada seluruh blok JS inline, dengan 0 atribut `id=` pada tag `<svg>` dan 0 `data:image/svg+xml`. Chrome headless mencakup desktop 1280×900 dan mobile 375 px serta 360 px dalam tema gelap dan terang, dengan 32 tangkapan layar termasuk pemeriksaan tes masuk dan shift. Kontrol kuis minimal 44 px pada mobile. Tercatat 0 error konsol, overflow horizontal, teks terpotong, dan layout shift saat timer atau pilihan berubah. Pemeriksaan `prefers-reduced-motion` juga lulus. Empat suite terisolasi di bawah lulus **33/33**.
+
+Kedua verifikasi menjalankan `tests.test_work_office_stage3_ui`, `tests.test_work_office_stage4_promotion`, `tests.test_work_office_debug_tools`, dan `tests.test_stage3d4_work_themes` dengan data dan audit pengujian di direktori sementara. Penilaian tetap di backend.
