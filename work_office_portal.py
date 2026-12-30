@@ -2047,9 +2047,10 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-palette-row { flex-direction: column; align-items: stretch; }
   .vd-tool-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
   .vd-tool-btn { flex-direction: column; justify-content: center; gap: 2px; padding: 5px 4px; font-size: 0.7rem; min-height: 44px; text-align: center; }
-  .vd-cam-bar { display: flex; flex-wrap: wrap; gap: 5px; }
-  .vd-cam-group { flex: 1 1 135px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
-  .vd-cam-btn { min-height: 40px; padding: 4px 4px; font-size: 0.7rem; justify-content: center; }
+  .vd-cam-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .vd-cam-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; min-width: 0; }
+  .vd-cam-group.vd-zoom-group { grid-column: 1 / -1; }
+  .vd-cam-btn { min-height: 40px; min-width: 0; padding: 4px 2px; font-size: 0.64rem; white-space: nowrap; justify-content: center; }
   .vd-palette-exec { margin-left: 0; width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
   .vd-palette-exec .btn { min-height: 44px; padding: 6px 8px; }
   .vd-palette-exec #btn-vd-submit { grid-column: 1 / -1; }
@@ -2251,6 +2252,8 @@ _OFFICE_JS = r"""
   let vd3dArena = null;
   let vd3dScript = null;
   let vd3dRequested = false;
+  let vd3dMap = "vault";
+  const vdNormalize3dMap = (id) => (id === "lava" || id === "ocean" ? id : "vault");
   let vdPendingCanvasEvents = null;
   let vdMetalTileCache = { sig: "", canvas: null };
   let vdSeenJugExamId = "";
@@ -2260,6 +2263,7 @@ _OFFICE_JS = r"""
   try {
     vdSoundEnabled = localStorage.getItem("celeste_office_vd_sfx") === "1";
     vd3dRequested = localStorage.getItem("celeste_office_vd_view") === "3d";
+    vd3dMap = vdNormalize3dMap(localStorage.getItem("celeste_office_vd_map"));
   } catch (_) {}
   let rapidInFlight = false;
 
@@ -2389,6 +2393,23 @@ _OFFICE_JS = r"""
     try { localStorage.setItem("celeste_office_vd_view", use3d ? "3d" : "2d"); } catch (_) {}
   };
 
+  const vdSave3dMap = (mapId) => {
+    vd3dMap = vdNormalize3dMap(mapId);
+    try { localStorage.setItem("celeste_office_vd_map", vd3dMap); } catch (_) {}
+    return vd3dMap;
+  };
+
+  const vdSyncMapControls = (arena, mapId = null) => {
+    const board = arena?.board;
+    if (!board) return;
+    const active = vdNormalize3dMap(mapId ?? (vd3dCtrl?.getMap ? vd3dCtrl.getMap() : vd3dMap));
+    board.querySelectorAll("[data-vd-map]").forEach((btn) => {
+      const isActive = btn.dataset.vdMap === active;
+      btn.setAttribute("aria-pressed", String(isActive));
+      btn.classList.toggle("is-active", isActive);
+    });
+  };
+
   const vdUnmount3d = () => {
     if (vd3dCtrl) vd3dCtrl.destroy();
     vd3dCtrl = null;
@@ -2447,6 +2468,7 @@ _OFFICE_JS = r"""
       button.setAttribute("aria-pressed", String((button.dataset.vdView === "3d") === use3d));
     });
     vdSyncCamControls(arena);
+    vdSyncMapControls(arena);
     if (use3d) vdUnmountCanvasLayer();
     else if (!vdCanvasCtrl) vdCanvasCtrl = vdMountCanvasLayer(arena.board);
   };
@@ -2496,6 +2518,7 @@ _OFFICE_JS = r"""
         `.vd-cell[data-vd-cell-lane="${lane}"][data-vd-cell-row="${row}"]`
       );
       vd3dCtrl = window.VaultDefense3D.mount(arena.canvas, {
+        map: vd3dMap,
         getThemeTokens: () => vdReadThemePalette(vd3dArena.board),
         onCellClick: (lane, row) => {
           const cell = findCell(lane, row);
@@ -2507,6 +2530,10 @@ _OFFICE_JS = r"""
           vd3dArena.onHoverAction?.(vdHoverActionFromCell(cell, lane, row));
         },
         onCameraChange: (st) => vdSyncCamControls(vd3dArena, st),
+        onMapChange: (m) => {
+          vd3dMap = vdNormalize3dMap(m);
+          vdSyncMapControls(vd3dArena, vd3dMap);
+        },
         onContextLost: vdFallbackTo2d,
       });
       if (!vd3dCtrl) return;
@@ -2516,6 +2543,7 @@ _OFFICE_JS = r"""
     vd3dCtrl.updateState(arena.exam, arena.meta);
     vd3dCtrl.resize();
     vdSyncCamControls(arena);
+    vdSyncMapControls(arena);
   };
 
   const vdCreateSeededRng = (seed) => {
@@ -5289,12 +5317,17 @@ _OFFICE_JS = r"""
               <div class="vd-board-dom" id="vd-board-dom">${boardInnerHtml}</div>
               <canvas class="vd-pbr-fx-canvas" aria-hidden="true"></canvas>
               <div class="vd-cam-bar" id="vd-cam-bar" hidden>
+                <div class="vd-cam-group vd-map-group" role="group" aria-label="Map arena 3D">
+                  <button type="button" class="vd-cam-btn" data-vd-map="vault" aria-pressed="true">Vault</button>
+                  <button type="button" class="vd-cam-btn" data-vd-map="lava" aria-pressed="false">Lava</button>
+                  <button type="button" class="vd-cam-btn" data-vd-map="ocean" aria-pressed="false">Ocean</button>
+                </div>
                 <div class="vd-cam-group" role="group" aria-label="Preset kamera 3D">
                   <button type="button" class="vd-cam-btn" data-vd-cam="top" aria-pressed="false">Top</button>
                   <button type="button" class="vd-cam-btn" data-vd-cam="iso" aria-pressed="true">Iso</button>
                   <button type="button" class="vd-cam-btn" data-vd-cam="pov" aria-pressed="false">POV</button>
                 </div>
-                <div class="vd-cam-group" role="group" aria-label="Zoom kamera 3D">
+                <div class="vd-cam-group vd-zoom-group" role="group" aria-label="Zoom kamera 3D">
                   <button type="button" class="vd-cam-btn" data-vd-zoom="out" aria-label="Perkecil tampilan">&minus;</button>
                   <button type="button" class="vd-cam-btn" data-vd-zoom="in" aria-label="Perbesar tampilan">+</button>
                   <button type="button" class="vd-cam-btn" data-vd-zoom="reset" aria-label="Reset zoom">Reset</button>
@@ -5879,6 +5912,14 @@ _OFFICE_JS = r"""
           if (viewBtn) {
             vdSaveView(viewBtn.dataset.vdView === "3d");
             vdSyncView();
+            return;
+          }
+          const mapBtn = event.target.closest("[data-vd-map]");
+          if (mapBtn) {
+            const nextMap = vdSave3dMap(mapBtn.dataset.vdMap);
+            vd3dCtrl?.setMap?.(nextMap);
+            vdSyncMapControls(vd3dArena, nextMap);
+            vdPlaySfx("ui");
             return;
           }
           const camBtn = event.target.closest("[data-vd-cam]");

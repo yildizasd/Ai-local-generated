@@ -9,7 +9,17 @@
   const POINT_LIGHTS = 4;
   const TAU = Math.PI * 2;
   const CAM_STORAGE_KEY = "celeste_office_vd_cam";
+  const MAP_STORAGE_KEY = "celeste_office_vd_map";
   const DEFAULT_PRESET = "iso";
+  const DEFAULT_MAP = "vault";
+  const BIOME_CYCLE_SEC = 120;
+  // Architectural map registry: Vault, Lava, and Ocean (Tahap 9B).
+  const MAP_SPECS = Object.freeze({
+    vault: Object.freeze({ id: "vault", label: "Vault", biomeId: 0, animated: false }),
+    lava: Object.freeze({ id: "lava", label: "Lava", biomeId: 1, animated: true }),
+    ocean: Object.freeze({ id: "ocean", label: "Ocean", biomeId: 2, animated: true }),
+  });
+  const normalizeMap = (id) => (Object.prototype.hasOwnProperty.call(MAP_SPECS, id) ? id : DEFAULT_MAP);
   const MIN_ZOOM = 0.78;
   const MAX_ZOOM = 1.65;
   const DEFAULT_ZOOM = 1.0;
@@ -223,6 +233,53 @@
   const AMBER = material([0.96, 0.72, 0.30], 0.48, 0.40, 0.45);
   const CYAN = material([0.29, 0.74, 0.94], 0.48, 0.40, 0.31);
   const HOVER = material([0.91, 0.79, 0.52], 0.36, 0.40, 0.29, 2);
+  const BASALT = material([0.16, 0.15, 0.17], 0.18, 0.78, 0, 0);
+  const OBSIDIAN = material([0.11, 0.11, 0.14], 0.36, 0.44, 0, 0);
+  const FORGED_IRON = material([0.24, 0.22, 0.23], 0.84, 0.44, 0, 0);
+  const MAGMA_VEIN = material([1.0, 0.38, 0.08], 0.12, 0.42, 1.35, 0);
+  const VOLCANO_ROCK = material([0.14, 0.12, 0.13], 0.14, 0.84, 0, 0);
+  const VOLCANO_ASH = material([0.22, 0.19, 0.19], 0.10, 0.88, 0, 0);
+  const ROCK_CRUST = material([0.18, 0.15, 0.15], 0.16, 0.82, 0, 0);
+  const NAVY_HULL = material([0.13, 0.18, 0.26], 0.54, 0.54, 0, 0);
+  const SEA_STONE = material([0.18, 0.23, 0.29], 0.32, 0.66, 0, 0);
+  const DECK_STEEL = material([0.23, 0.28, 0.35], 0.60, 0.48, 0, 0);
+  const BRASS = material([0.82, 0.62, 0.31], 0.90, 0.31, 0.04, 2);
+  const BRONZE_DARK = material([0.46, 0.34, 0.21], 0.80, 0.44, 0, 0);
+  const DRAGON_SCALE = material([0.07, 0.33, 0.42], 0.44, 0.42, 0.04, 0);
+  const DRAGON_BELLY = material([0.60, 0.79, 0.75], 0.24, 0.50, 0.06, 0);
+  const DRAGON_FIN = material([0.13, 0.66, 0.68], 0.36, 0.36, 0.24, 0);
+  const DRAGON_HORN = material([0.86, 0.74, 0.44], 0.74, 0.34, 0.05, 0);
+  const DRAGON_EYE = material([1.0, 0.82, 0.26], 0.20, 0.24, 1.15, 0);
+  const OCEAN_WATER_Y = -0.40;
+  const OCEAN_WAVES = Object.freeze([
+    Object.freeze({ dx: 0.8206, dz: 0.5715, k: 0.52, amp: 0.068, steep: 0.26, cycles: 28 }),
+    Object.freeze({ dx: -0.6000, dz: 0.8000, k: 0.78, amp: 0.040, steep: 0.22, cycles: 36 }),
+    Object.freeze({ dx: 0.3193, dz: -0.9476, k: 1.25, amp: 0.020, steep: 0.16, cycles: 52 }),
+    Object.freeze({ dx: -0.9204, dz: -0.3910, k: 1.65, amp: 0.012, steep: 0.12, cycles: 64 }),
+  ]);
+  const smoothstepJs = (edge0, edge1, x) => {
+    const t = clamp((x - edge0) / (edge1 - edge0));
+    return t * t * (3 - 2 * t);
+  };
+  function oceanWaveMask(x, z) {
+    const fortDist = Math.max(Math.abs(x) - 2.48, Math.abs(z) - 3.32);
+    const hullMask = smoothstepJs(0.0, 0.90, fortDist);
+    const edgeMask = smoothstepJs(32.0, 24.5, Math.abs(x))
+      * smoothstepJs(-22.0, -17.0, z)
+      * smoothstepJs(26.0, 20.0, z);
+    return hullMask * edgeMask;
+  }
+  function oceanWaveHeight(x, z, cycle = 0) {
+    const mask = oceanWaveMask(x, z);
+    if (mask <= 0) return OCEAN_WATER_Y;
+    let y = 0;
+    for (let i = 0; i < OCEAN_WAVES.length; i += 1) {
+      const w = OCEAN_WAVES[i];
+      const phase = (x * w.dx + z * w.dz) * w.k - cycle * TAU * w.cycles;
+      y += Math.sin(phase) * w.amp;
+    }
+    return OCEAN_WATER_Y + y * mask;
+  }
   const SPAWN_Z = -2.96;
   const crystalX = (index) => (index - 4.5) * 0.315;
   const STRIDE = 18;
@@ -355,6 +412,581 @@
     mesh.prism(0, 2.91, 0.43, 0.25, 0.06, 8, 0.87, GOLD);
     mesh.prism(0, 2.91, 0.49, 0.175, 0.13, 6, 0.49, GREEN);
     return mesh;
+  }
+
+  function addOpenRings(mesh, rings, surface) {
+    for (let level = 1; level < rings.length; level += 1) {
+      const lower = rings[level - 1];
+      const upper = rings[level];
+      for (let i = 0; i < lower.length; i += 1) {
+        const next = (i + 1) % lower.length;
+        mesh.face([lower[i], upper[i], upper[next], lower[next]], surface);
+      }
+    }
+  }
+
+  function addFanCap(mesh, ring, center, surface, flip = false) {
+    for (let i = 0; i < ring.length; i += 1) {
+      const next = (i + 1) % ring.length;
+      const tri = flip ? [center, ring[i], ring[next]] : [center, ring[next], ring[i]];
+      mesh.face(tri, surface);
+    }
+  }
+
+  function buildLavaBoard() {
+    const mesh = new Mesh();
+    const cliffRng = seededRandom(0x4241534c);
+    // Tapered craggy basalt cliff foundation descending into the lava lake (y = -0.58..-0.10).
+    const cliffLevels = [
+      { y: -0.58, hw: 2.88, hd: 3.72, jag: 0.12 },
+      { y: -0.40, hw: 2.74, hd: 3.58, jag: 0.09 },
+      { y: -0.24, hw: 2.61, hd: 3.45, jag: 0.05 },
+      { y: -0.10, hw: 2.52, hd: 3.36, jag: 0.0 },
+    ];
+    const cliffPerim = 28;
+    const cliffRings = cliffLevels.map(({ y, hw, hd, jag }) => {
+      const ring = [];
+      for (let i = 0; i < cliffPerim; i += 1) {
+        // Parameterize rectangle perimeter clockwise-from-above (-Z -> +X -> +Z -> -X) for outward CCW winding.
+        const u = i / cliffPerim;
+        let px;
+        let pz;
+        if (u < 0.25) {
+          const t = u / 0.25;
+          px = mix(-hw, hw, t);
+          pz = -hd;
+        } else if (u < 0.5) {
+          const t = (u - 0.25) / 0.25;
+          px = hw;
+          pz = mix(-hd, hd, t);
+        } else if (u < 0.75) {
+          const t = (u - 0.5) / 0.25;
+          px = mix(hw, -hw, t);
+          pz = hd;
+        } else {
+          const t = (u - 0.75) / 0.25;
+          px = -hw;
+          pz = mix(hd, -hd, t);
+        }
+        const bump = jag > 0 ? (cliffRng() - 0.5) * 2 * jag : 0;
+        const len = Math.hypot(px, pz) || 1;
+        ring.push([px + (px / len) * bump, y, pz + (pz / len) * bump]);
+      }
+      return ring;
+    });
+    addOpenRings(mesh, cliffRings, BASALT);
+    // Corner bastion piers anchored down into the magma moat.
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const bx = sx * 2.46;
+        const bz = sz * 3.18;
+        mesh.box(bx, bz, -0.58, 0.52, 0.54, 0.62, BASALT, 0.06);
+        mesh.box(bx, bz, 0.02, 0.44, 0.46, 0.075, FORGED_IRON, 0.03);
+        mesh.box(bx + sx * 0.23, bz, -0.44, 0.055, 0.14, 0.34, MAGMA_VEIN, 0.01);
+        mesh.box(bx, bz + sz * 0.24, -0.44, 0.14, 0.055, 0.34, MAGMA_VEIN, 0.01);
+      }
+    }
+    // Outer fortress bezel with subtle magma vein inlay.
+    mesh.box(0, 0, -0.32, 5.04, 6.72, 0.19, OBSIDIAN, 0.09);
+    mesh.box(0, 0, -0.17, 5.02, 6.70, 0.045, MAGMA_VEIN, 0.018);
+    mesh.box(0, 0, -0.105, 4.88, 6.54, 0.052, BASALT);
+    for (const side of [-1, 1]) {
+      const x = side * 2.34;
+      mesh.box(x, 0, -0.065, 0.21, 6.05, 0.12, FORGED_IRON);
+      mesh.box(x, 0, 0.055, 0.045, 5.86, 0.022, MAGMA_VEIN);
+      for (const z of [-3.03, 3.03]) mesh.box(x, z, -0.05, 0.28, 0.44, 0.16, FORGED_IRON);
+    }
+    for (let lane = 0; lane < LANES; lane += 1) {
+      const [x] = cellCenter(lane, 0);
+      for (const side of [-1, 1]) {
+        const railX = x + side * 0.66;
+        mesh.box(railX, 0, -0.055, 0.067, 6.05, 0.087, FORGED_IRON);
+        mesh.box(railX, 0, 0.032, 0.020, 5.92, 0.010, GOLD);
+      }
+      for (let row = 0; row < ROWS; row += 1) {
+        const [, z] = cellCenter(lane, row);
+        const indicator = row === 3 ? RED : row === 0 ? GREEN : GOLD;
+        // Cool-charcoal basalt keeps red enemies, defenders, and Strike highlights high-contrast.
+        const laneTint = lane === 1 ? [0.27, 0.29, 0.34] : [0.22, 0.23, 0.28];
+        const tileTint = laneTint.map((channel, i) => mix(channel, indicator.color[i], row === 0 || row === 3 ? 0.16 : 0.04));
+        mesh.box(x, z, -0.069, 1.25, 1.24, 0.069, material(tileTint, 0.26, 0.68, 0, 0), 0.032);
+        mesh.box(x, z, -0.018, 0.73, 0.67, 0.022, OBSIDIAN);
+        mesh.box(x, z + 0.49, 0, 0.47, 0.052, 0.016, indicator);
+        for (const dx of [-0.48, 0.48]) mesh.box(x + dx, z - 0.49, 0, 0.12, 0.048, 0.018, FORGED_IRON);
+      }
+      const gateZ = SPAWN_Z;
+      mesh.box(x, gateZ, -0.06, 1.31, 0.58, 0.18, BASALT);
+      for (const side of [-1, 1]) {
+        mesh.box(x + side * 0.48, gateZ, 0.11, 0.27, 0.42, 0.65, FORGED_IRON, 0.075);
+        mesh.box(x + side * 0.48, gateZ + 0.217, 0.21, 0.068, 0.043, 0.42, RED);
+      }
+      mesh.box(x, gateZ, 0.61, 1.19, 0.37, 0.19, BASALT);
+      mesh.box(x, gateZ + 0.19, 0.665, 0.85, 0.048, 0.06, RED);
+    }
+    // Preserve exact INTI BRANKAS crystal shelf & central shrine coordinates.
+    mesh.box(0, 3.04, -0.057, 4.45, 0.58, 0.29, BASALT, 0.075);
+    mesh.box(0, 3.10, 0.14, 4.11, 0.45, 0.22, FORGED_IRON);
+    mesh.box(0, 3.10, 0.35, 4.08, 0.38, 0.065, GOLD);
+    for (const x of [-1.62, -1.06, 1.06, 1.62]) {
+      mesh.box(x, 2.85, 0.11, 0.29, 0.23, 0.25, FORGED_IRON);
+      mesh.box(x, 2.80, 0.352, 0.22, 0.06, 0.02, GREEN);
+    }
+    mesh.box(0, 2.96, 0.05, 1.64, 0.66, 0.37, GOLD);
+    mesh.box(0, 2.92, 0.115, 1.47, 0.64, 0.33, OBSIDIAN);
+    mesh.prism(0, 2.91, 0.43, 0.25, 0.06, 8, 0.87, GOLD);
+    mesh.prism(0, 2.91, 0.49, 0.175, 0.13, 6, 0.49, GREEN);
+    return mesh;
+  }
+
+  function addVolcanicPeak(mesh, cx, cz, baseY, peakY, baseR, sides, levels, seed, surface) {
+    const rng = seededRandom(seed);
+    const angularJitter = Array.from({ length: sides }, (_, i) => {
+      const a = (i + 0.5) * TAU / sides;
+      return 1 + Math.sin(a * 3 + seed * 0.01) * 0.08 + (rng() - 0.5) * 0.14;
+    });
+    const rings = [];
+    for (let lv = 0; lv < levels; lv += 1) {
+      const t = lv / (levels - 1);
+      const y = mix(baseY, peakY, t ** 1.08);
+      const rBase = mix(baseR, baseR * 0.18, t ** 0.86);
+      rings.push(Array.from({ length: sides }, (_, i) => {
+        const a = (i + 0.5) * TAU / sides;
+        const ridge = 1 + (1 - t * 0.35) * (angularJitter[i] - 1) + (rng() - 0.5) * 0.05;
+        const r = Math.max(0.18, rBase * ridge);
+        const yOff = lv === 0 ? 0 : (rng() - 0.5) * 0.09 * t;
+        return [cx + Math.cos(a) * r, y + yOff, cz + Math.sin(a) * r];
+      }));
+    }
+    addOpenRings(mesh, rings, surface);
+    addFanCap(mesh, rings[rings.length - 1], [cx, peakY + 0.04, cz], surface, false);
+    addFanCap(mesh, rings[0], [cx, baseY, cz], surface, true);
+  }
+
+  const VOLCANO_CENTER = Object.freeze({ x: 0, z: -13.6, baseY: -0.45, rimY: 1.88, baseR: 5.55, rimR: 1.46 });
+
+  function buildLavaVolcano() {
+    const rockMesh = new Mesh();
+    const lavaMesh = new Mesh();
+    const rng = seededRandom(0x564f4c43);
+    const { x: cx, z: cz, baseY, rimY, baseR, rimR } = VOLCANO_CENTER;
+    const sides = 24;
+    const streamAngles = [Math.PI * 0.36, Math.PI * 0.50, Math.PI * 0.64];
+    const angleDiff = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+    const ridgeFactor = Array.from({ length: sides }, (_, i) => {
+      const a = (i + 0.5) * TAU / sides;
+      return 1 + Math.sin(a * 5 + 0.4) * 0.055 + Math.cos(a * 3 - 0.8) * 0.045 + (rng() - 0.5) * 0.06;
+    });
+    const notchDepth = (a) => streamAngles.reduce(
+      (maxD, sa) => Math.max(maxD, Math.exp(-((angleDiff(a, sa) / 0.19) ** 2)) * 0.24),
+      0
+    );
+    const slopeRadius = (t, ang) => {
+      const idx = ((ang / TAU) * sides - 0.5 + sides) % sides;
+      const i0 = Math.floor(idx) % sides;
+      const i1 = (i0 + 1) % sides;
+      const frac = idx - Math.floor(idx);
+      const rf = mix(ridgeFactor[i0], ridgeFactor[i1], frac);
+      const baseCurve = mix(baseR, rimR, t ** 0.72);
+      return baseCurve * mix(rf, 1 + (rf - 1) * 0.45, t);
+    };
+    const slopeHeight = (t, ang) => mix(baseY, rimY, t ** 1.12) - notchDepth(ang) * (t ** 2.2);
+
+    // Outer cone profile (6 rings: base -> lip) + inner concave caldera (2 rings descending inward).
+    const profile = [
+      { t: 0.00, inner: false },
+      { t: 0.18, inner: false },
+      { t: 0.38, inner: false },
+      { t: 0.60, inner: false },
+      { t: 0.82, inner: false },
+      { t: 1.00, inner: false },
+      { t: 0.00, inner: true, r: 1.12, y: 1.62 },
+      { t: 1.00, inner: true, r: 0.84, y: 1.34 },
+    ];
+    const coneRings = profile.map((step) => Array.from({ length: sides }, (_, i) => {
+      const a = (i + 0.5) * TAU / sides;
+      if (step.inner) {
+        const j = 1 + (ridgeFactor[i] - 1) * 0.35;
+        return [cx + Math.cos(a) * step.r * j, step.y - notchDepth(a) * 0.22, cz + Math.sin(a) * step.r * j];
+      }
+      const r = slopeRadius(step.t, a);
+      const y = slopeHeight(step.t, a) + (step.t > 0 && step.t < 1 ? (rng() - 0.5) * 0.08 : 0);
+      return [cx + Math.cos(a) * r, y, cz + Math.sin(a) * r];
+    }));
+    addOpenRings(rockMesh, coneRings, VOLCANO_ROCK);
+
+    // Flanking volcanic ridges & rear Iso foothills (strictly behind z = -7.1).
+    addVolcanicPeak(rockMesh, -6.3, -12.8, -0.45, 1.40, 4.00, 14, 5, 0x52494431, VOLCANO_ASH);
+    addVolcanicPeak(rockMesh, 6.4, -13.2, -0.45, 1.32, 3.90, 14, 5, 0x52494432, VOLCANO_ASH);
+    addVolcanicPeak(rockMesh, -3.8, -9.5, -0.45, 0.68, 2.00, 12, 4, 0x464f4f31, VOLCANO_ROCK);
+    addVolcanicPeak(rockMesh, 3.9, -9.7, -0.45, 0.64, 1.90, 12, 4, 0x464f4f32, VOLCANO_ROCK);
+
+    // Concave glowing caldera lava pool (facing +Y).
+    const poolY = 1.40;
+    const poolR = 0.98;
+    const poolSides = 16;
+    const poolSurf = effectSurface([1.0, 0.62, 0.18], 0.92, -7);
+    const poolCenter = [cx, poolY, cz];
+    for (let i = 0; i < poolSides; i += 1) {
+      const a0 = i * TAU / poolSides;
+      const a1 = (i + 1) * TAU / poolSides;
+      const p1 = [cx + Math.cos(a1) * poolR, poolY, cz + Math.sin(a1) * poolR];
+      const p2 = [cx + Math.cos(a0) * poolR, poolY, cz + Math.sin(a0) * poolR];
+      lavaMesh.face(
+        [poolCenter, p1, p2],
+        poolSurf,
+        [
+          [0.5, 0.5],
+          [0.5 + 0.48 * Math.cos(a1), 0.5 + 0.48 * Math.sin(a1)],
+          [0.5 + 0.48 * Math.cos(a0), 0.5 + 0.48 * Math.sin(a0)],
+        ]
+      );
+    }
+
+    // 3 downward meandering lava streams (vUv.y = 0 at rim lip -> 1 at lava lake base).
+    const streamSurf = effectSurface([1.0, 0.45, 0.08], 1.0, -7);
+    const steps = 10;
+    streamAngles.forEach((baseAngle, idx) => {
+      const sway = (idx - 1) * 0.08 + (idx === 1 ? 0.045 : 0);
+      const pts = [];
+      for (let s = 0; s <= steps; s += 1) {
+        const u = s / steps; // 0 = caldera lip (high y), 1 = lava lake (low y)
+        const t = 1 - u;     // cone param: 1 = rim, 0 = base
+        const ang = baseAngle + Math.sin(u * Math.PI * 1.35) * sway;
+        const r = slopeRadius(t, ang) + 0.095 + 0.04 * (1 - Math.abs(u - 0.5) * 2);
+        const y = Math.max(-0.37, slopeHeight(t, ang) + 0.065);
+        const hw = mix(0.18, 0.42, u ** 1.15);
+        const right = [Math.sin(ang), 0, -Math.cos(ang)];
+        const center = [cx + Math.cos(ang) * r, y, cz + Math.sin(ang) * r];
+        pts.push({
+          left: vec3.sub(center, vec3.scale(right, hw)),
+          right: vec3.add(center, vec3.scale(right, hw)),
+          u,
+        });
+      }
+      for (let s = 0; s < steps; s += 1) {
+        const top = pts[s];
+        const bot = pts[s + 1];
+        lavaMesh.face(
+          [top.left, bot.left, bot.right, top.right],
+          streamSurf,
+          [[0, top.u], [0, bot.u], [1, bot.u], [1, top.u]]
+        );
+      }
+    });
+
+    return { rockMesh, lavaMesh };
+  }
+
+  function buildLavaRock(seed, rx = 0.62, ry = 0.55, rz = 0.58) {
+    const mesh = new Mesh();
+    const rng = seededRandom(seed);
+    const sides = 8;
+    const baseOffsets = Array.from({ length: sides }, () => 0.78 + rng() * 0.42);
+    const profile = [
+      { y: -0.26 * ry, s: 0.46 },
+      { y: -0.04 * ry, s: 1.00 },
+      { y: 0.18 * ry, s: 0.86 },
+      { y: 0.34 * ry, s: 0.52 },
+    ];
+    const rings = profile.map((lv, li) => Array.from({ length: sides }, (_, i) => {
+      const a = (i + 0.5) * TAU / sides;
+      const radial = lv.s * baseOffsets[i] * (0.90 + rng() * 0.20);
+      const yJit = li === 0 || li === profile.length - 1 ? (rng() - 0.5) * 0.04 * ry : (rng() - 0.5) * 0.06 * ry;
+      return [Math.cos(a) * rx * radial, lv.y + yJit, Math.sin(a) * rz * radial];
+    }));
+    addOpenRings(mesh, rings, ROCK_CRUST);
+    addFanCap(mesh, rings[rings.length - 1], [0, 0.36 * ry, 0], ROCK_CRUST, false);
+    addFanCap(mesh, rings[0], [0, -0.28 * ry, 0], ROCK_CRUST, true);
+    return mesh;
+  }
+
+  // 16 deterministic floating volcanic rocks outside the 3x4 click area and Vault sightline.
+  const LAVA_ROCK_LAYOUT = Object.freeze([
+    // 6 left flank rocks
+    Object.freeze({ x: -3.55, y: -0.28, z: -3.55, scale: 0.62, variant: 0, phase: 0.2, bobCycles: 20, driftCycles: 10, yawCycles: 6, ampY: 0.045, ampDrift: 0.045, yawAmp: 0.20 }),
+    Object.freeze({ x: -4.45, y: -0.25, z: -2.10, scale: 0.74, variant: 1, phase: 1.1, bobCycles: 18, driftCycles: 12, yawCycles: 8, ampY: 0.052, ampDrift: 0.055, yawAmp: 0.16 }),
+    Object.freeze({ x: -3.60, y: -0.30, z: -0.55, scale: 0.44, variant: 2, phase: 2.3, bobCycles: 26, driftCycles: 14, yawCycles: 10, ampY: 0.038, ampDrift: 0.040, yawAmp: 0.26 }),
+    Object.freeze({ x: -5.15, y: -0.24, z: 0.45, scale: 0.68, variant: 0, phase: 3.4, bobCycles: 22, driftCycles: 10, yawCycles: 6, ampY: 0.050, ampDrift: 0.060, yawAmp: 0.18 }),
+    Object.freeze({ x: -3.75, y: -0.29, z: 1.65, scale: 0.48, variant: 1, phase: 4.5, bobCycles: 24, driftCycles: 12, yawCycles: 8, ampY: 0.042, ampDrift: 0.038, yawAmp: 0.22 }),
+    Object.freeze({ x: -5.45, y: -0.27, z: -4.05, scale: 0.56, variant: 2, phase: 5.2, bobCycles: 30, driftCycles: 14, yawCycles: 6, ampY: 0.046, ampDrift: 0.052, yawAmp: 0.24 }),
+    // 6 right flank rocks
+    Object.freeze({ x: 3.60, y: -0.27, z: -3.40, scale: 0.64, variant: 1, phase: 0.8, bobCycles: 22, driftCycles: 12, yawCycles: 8, ampY: 0.048, ampDrift: 0.045, yawAmp: 0.18 }),
+    Object.freeze({ x: 4.55, y: -0.24, z: -1.85, scale: 0.72, variant: 2, phase: 1.9, bobCycles: 18, driftCycles: 10, yawCycles: 6, ampY: 0.054, ampDrift: 0.058, yawAmp: 0.15 }),
+    Object.freeze({ x: 3.55, y: -0.30, z: -0.25, scale: 0.42, variant: 0, phase: 2.9, bobCycles: 28, driftCycles: 14, yawCycles: 10, ampY: 0.036, ampDrift: 0.036, yawAmp: 0.28 }),
+    Object.freeze({ x: 5.20, y: -0.25, z: 0.75, scale: 0.66, variant: 1, phase: 3.9, bobCycles: 20, driftCycles: 12, yawCycles: 6, ampY: 0.049, ampDrift: 0.055, yawAmp: 0.19 }),
+    Object.freeze({ x: 3.80, y: -0.29, z: 1.80, scale: 0.46, variant: 2, phase: 4.8, bobCycles: 26, driftCycles: 10, yawCycles: 8, ampY: 0.040, ampDrift: 0.040, yawAmp: 0.24 }),
+    Object.freeze({ x: 5.45, y: -0.26, z: -4.15, scale: 0.58, variant: 0, phase: 5.7, bobCycles: 24, driftCycles: 14, yawCycles: 10, ampY: 0.044, ampDrift: 0.050, yawAmp: 0.21 }),
+    // 4 rear moat rocks
+    Object.freeze({ x: -3.10, y: -0.25, z: -5.35, scale: 0.72, variant: 2, phase: 0.5, bobCycles: 18, driftCycles: 10, yawCycles: 6, ampY: 0.052, ampDrift: 0.048, yawAmp: 0.16 }),
+    Object.freeze({ x: -1.15, y: -0.28, z: -5.85, scale: 0.52, variant: 0, phase: 2.1, bobCycles: 24, driftCycles: 12, yawCycles: 8, ampY: 0.042, ampDrift: 0.044, yawAmp: 0.22 }),
+    Object.freeze({ x: 1.25, y: -0.27, z: -5.70, scale: 0.55, variant: 1, phase: 3.7, bobCycles: 22, driftCycles: 14, yawCycles: 10, ampY: 0.046, ampDrift: 0.046, yawAmp: 0.20 }),
+    Object.freeze({ x: 3.20, y: -0.24, z: -5.20, scale: 0.76, variant: 0, phase: 5.0, bobCycles: 20, driftCycles: 10, yawCycles: 6, ampY: 0.055, ampDrift: 0.054, yawAmp: 0.14 }),
+  ]);
+
+  function buildOceanBoard() {
+    const mesh = new Mesh();
+    // Solid submerged caisson sealing tightly over the ocean water hole skirt (|x| <= 2.48, |z| <= 3.32).
+    mesh.box(0, 0, -0.82, 5.20, 6.88, 0.65, NAVY_HULL, 0.06);
+    for (const sx of [-1, 1]) {
+      // Twin longitudinal submerged pontoon beams stabilizing the offshore platform.
+      mesh.box(sx * 2.36, 0, -0.62, 0.42, 6.46, 0.28, NAVY_HULL, 0.05);
+      // Mid-side stabilizer pilings with aged-bronze waterline collars.
+      for (const sz of [-1.12, 1.12]) {
+        mesh.prism(sx * 2.52, sz, -0.80, 0.22, 0.74, 8, 0.96, NAVY_HULL);
+        mesh.prism(sx * 2.52, sz, -0.36, 0.245, 0.18, 8, 1.0, BRONZE_DARK);
+        mesh.prism(sx * 2.52, sz, -0.06, 0.19, 0.05, 8, 0.88, BRASS);
+      }
+      // Corner octagonal pontoon pilings descending beneath the water surface.
+      for (const sz of [-1, 1]) {
+        const px = sx * 2.46;
+        const pz = sz * 3.18;
+        mesh.prism(px, pz, -0.82, 0.30, 0.86, 8, 0.96, NAVY_HULL);
+        mesh.prism(px, pz, -0.36, 0.325, 0.18, 8, 1.0, BRONZE_DARK);
+        mesh.prism(px, pz, 0.04, 0.24, 0.07, 8, 0.86, BRASS);
+      }
+    }
+    // Outer bezel & brass trim matching exact buildBoard() footprint (5.04 x 6.72).
+    mesh.box(0, 0, -0.32, 5.04, 6.72, 0.19, NAVY_HULL, 0.09);
+    mesh.box(0, 0, -0.17, 4.98, 6.65, 0.065, BRASS, 0.028);
+    mesh.box(0, 0, -0.105, 4.88, 6.54, 0.052, SEA_STONE);
+    for (const side of [-1, 1]) {
+      const x = side * 2.34;
+      mesh.box(x, 0, -0.065, 0.21, 6.05, 0.12, DECK_STEEL);
+      mesh.box(x, 0, 0.055, 0.055, 5.86, 0.022, BRASS);
+      for (const z of [-3.03, 3.03]) mesh.box(x, z, -0.05, 0.28, 0.44, 0.16, BRASS);
+    }
+    for (let lane = 0; lane < LANES; lane += 1) {
+      const [x] = cellCenter(lane, 0);
+      for (const side of [-1, 1]) {
+        const railX = x + side * 0.66;
+        mesh.box(railX, 0, -0.055, 0.067, 6.05, 0.087, DECK_STEEL);
+        mesh.box(railX, 0, 0.032, 0.022, 5.92, 0.010, BRASS);
+      }
+      for (let row = 0; row < ROWS; row += 1) {
+        const [, z] = cellCenter(lane, row);
+        const indicator = row === 3 ? RED : row === 0 ? GREEN : GOLD;
+        // Dark-warm non-slip maritime deck keeps blue defenders, red enemies, Railgun beams, and badges high-contrast.
+        const laneTint = lane === 1 ? [0.27, 0.30, 0.35] : [0.22, 0.25, 0.30];
+        const tileTint = laneTint.map((channel, i) => mix(channel, indicator.color[i], row === 0 || row === 3 ? 0.16 : 0.04));
+        mesh.box(x, z, -0.069, 1.25, 1.24, 0.069, material(tileTint, 0.34, 0.62, 0, 0), 0.032);
+        mesh.box(x, z, -0.018, 0.73, 0.67, 0.022, SEA_STONE);
+        mesh.box(x, z + 0.49, 0, 0.47, 0.052, 0.016, indicator);
+        for (const dx of [-0.48, 0.48]) mesh.box(x + dx, z - 0.49, 0, 0.12, 0.048, 0.018, BRASS);
+      }
+      const gateZ = SPAWN_Z;
+      mesh.box(x, gateZ, -0.06, 1.31, 0.58, 0.18, NAVY_HULL);
+      for (const side of [-1, 1]) {
+        mesh.box(x + side * 0.48, gateZ, 0.11, 0.27, 0.42, 0.65, DECK_STEEL, 0.075);
+        mesh.box(x + side * 0.48, gateZ + 0.217, 0.21, 0.068, 0.043, 0.42, RED);
+      }
+      mesh.box(x, gateZ, 0.61, 1.19, 0.37, 0.19, NAVY_HULL);
+      mesh.box(x, gateZ + 0.19, 0.665, 0.85, 0.048, 0.06, RED);
+    }
+    // Preserve exact INTI BRANKAS crystal shelf & central shrine coordinates.
+    mesh.box(0, 3.04, -0.057, 4.45, 0.58, 0.29, NAVY_HULL, 0.075);
+    mesh.box(0, 3.10, 0.14, 4.11, 0.45, 0.22, DECK_STEEL);
+    mesh.box(0, 3.10, 0.35, 4.08, 0.38, 0.065, BRASS);
+    for (const x of [-1.62, -1.06, 1.06, 1.62]) {
+      mesh.box(x, 2.85, 0.11, 0.29, 0.23, 0.25, DECK_STEEL);
+      mesh.box(x, 2.80, 0.352, 0.22, 0.06, 0.02, GREEN);
+    }
+    mesh.box(0, 2.96, 0.05, 1.64, 0.66, 0.37, BRASS);
+    mesh.box(0, 2.92, 0.115, 1.47, 0.64, 0.33, SEA_STONE);
+    mesh.prism(0, 2.91, 0.43, 0.25, 0.06, 8, 0.87, BRASS);
+    mesh.prism(0, 2.91, 0.49, 0.175, 0.13, 6, 0.49, GREEN);
+    return mesh;
+  }
+
+  function oceanGridAxis(count, minVal, maxVal, focusMin, focusMax) {
+    // Non-uniform spacing: dense near arena & dragon path, stretched smoothly to sky walls.
+    const vals = [];
+    for (let i = 0; i <= count; i += 1) {
+      const u = i / count;
+      const linear = mix(minVal, maxVal, u);
+      const center = (focusMin + focusMax) * 0.5;
+      const s = u * 2 - 1;
+      const warped = s < 0
+        ? mix(center, minVal, (-s) ** 1.72)
+        : mix(center, maxVal, s ** 1.72);
+      vals.push(mix(linear, warped, 0.55));
+    }
+    return vals;
+  }
+
+  function buildOceanWater() {
+    const mesh = new Mesh();
+    const xs = oceanGridAxis(68, -32, 32, -8.5, 8.5);
+    const zs = oceanGridAxis(64, -22, 26, -12.0, 5.5);
+    const surf = effectSurface([1, 1, 1], 1, -8);
+    for (let iz = 0; iz < zs.length - 1; iz += 1) {
+      const z0 = zs[iz];
+      const z1 = zs[iz + 1];
+      const cz = (z0 + z1) * 0.5;
+      for (let ix = 0; ix < xs.length - 1; ix += 1) {
+        const x0 = xs[ix];
+        const x1 = xs[ix + 1];
+        const cx = (x0 + x1) * 0.5;
+        // Cut hole strictly inside the opaque caisson hull (2.60 x 3.44 half-extents: 2.60, 3.44)
+        // where waveMask is identically 0 so no gap or deck poke-through can ever occur.
+        if (Math.abs(cx) < 2.02 && Math.abs(cz) < 2.82) continue;
+        mesh.face(
+          [[x0, OCEAN_WATER_Y, z0], [x0, OCEAN_WATER_Y, z1], [x1, OCEAN_WATER_Y, z1], [x1, OCEAN_WATER_Y, z0]],
+          surf,
+          [[0, 1], [0, 1], [0, 1], [0, 1]]
+        );
+      }
+    }
+    return mesh;
+  }
+
+  function buildSeaDragon() {
+    // Facing local -Z; pitched & yawed smoothly along breach/dive curve via uPitch + uRotation.
+    // All wedge footprints are ordered clockwise in (x, z) from +Y (-Z -> +X -> +Z -> -X) for outward CCW winding.
+    const head = new Mesh();
+    head.box(0, 0.04, -0.02, 0.44, 0.48, 0.30, DRAGON_SCALE, 0.08);
+    head.wedge(0, -0.01, -0.26, [[-0.11, -0.34], [0.11, -0.34], [0.20, 0.24], [-0.20, 0.24]], 0.20, 0.72, DRAGON_SCALE);
+    head.wedge(0, -0.11, -0.24, [[-0.09, -0.30], [0.09, -0.30], [0.17, 0.22], [-0.17, 0.22]], 0.11, 0.86, DRAGON_BELLY);
+    // Dorsal crest fin & brow ridges
+    head.wedge(0, 0.24, 0.02, [[-0.045, -0.18], [0.045, -0.18], [0.032, 0.26], [-0.032, 0.26]], 0.28, 0.35, DRAGON_FIN);
+    for (const sx of [-1, 1]) {
+      // Swept-back golden-ivory horns
+      head.tube([sx * 0.16, 0.23, 0.02], [sx * 0.34, 0.48, 0.42], 0.072, 6, 0.20, DRAGON_HORN);
+      // Cheek barbels
+      head.tube([sx * 0.17, -0.03, -0.22], [sx * 0.36, -0.14, 0.06], 0.036, 5, 0.28, DRAGON_HORN);
+      // Glowing amber-gold eyes
+      head.box(sx * 0.205, -0.16, 0.13, 0.065, 0.10, 0.075, DRAGON_EYE, 0.015);
+    }
+
+    const radii = [0.29, 0.32, 0.29, 0.24, 0.19, 0.14];
+    const segLen = 0.56;
+    const segments = radii.map((r, idx) => {
+      const mesh = new Mesh();
+      const rBack = idx < radii.length - 1 ? radii[idx + 1] * 1.03 : 0.115;
+      mesh.tube([0, 0, -segLen * 0.5], [0, 0, segLen * 0.5], r, 8, rBack / r, DRAGON_SCALE);
+      // Seafoam belly ridge
+      mesh.box(0, 0, -r * 0.88, r * 1.02, segLen * 0.86, r * 0.34, DRAGON_BELLY, 0.04);
+      // Swept dorsal fin along spine
+      const finH = (idx <= 2 ? 0.34 : 0.26) * (0.85 + (idx === 1 ? 0.22 : 0));
+      mesh.wedge(0, r * 0.72, 0,
+        [[-0.045, -segLen * 0.38], [0.045, -segLen * 0.38], [0.032, segLen * 0.42], [-0.032, segLen * 0.42]],
+        finH, 0.30, DRAGON_FIN);
+      if (idx === 1 || idx === 2) {
+        mesh.prism(0, 0, r * 0.65, 0.08, 0.10, 6, 0.5, DRAGON_HORN);
+      }
+      // Pectoral & pelvic hydrodynamic side fins (clockwise from +Y)
+      if (idx === 1 || idx === 3) {
+        const span = idx === 1 ? 0.56 : 0.38;
+        const finW = idx === 1 ? 0.22 : 0.16;
+        for (const sx of [-1, 1]) {
+          const pts = sx === 1
+            ? [[0, -finW * 0.5], [span, finW * 0.9], [span * 0.62, finW * 1.35], [0, finW * 0.7]]
+            : [[0, -finW * 0.5], [0, finW * 0.7], [-span * 0.62, finW * 1.35], [-span, finW * 0.9]];
+          mesh.wedge(sx * r * 0.75, -0.04, 0, pts, 0.065, 0.72, DRAGON_FIN);
+        }
+      }
+      return mesh;
+    });
+
+    const tail = new Mesh();
+    tail.tube([0, 0, -0.26], [0, 0, 0.34], 0.125, 6, 0.32, DRAGON_SCALE);
+    // Tall crescent vertical tail fluke (both upper & lower use positive upward ring order for CCW outward normals)
+    tail.wedge(0, 0.02, 0.36, [[-0.042, -0.18], [0.042, -0.18], [0.030, 0.32], [-0.030, 0.32]], 0.48, 0.28, DRAGON_FIN);
+    const flukeFoot = [[-0.042, -0.18], [0.042, -0.18], [0.030, 0.32], [-0.030, 0.32]];
+    const flukeRing = (y, scale) => flukeFoot.map(([dx, dz]) => [dx * scale, y, 0.36 + dz * scale]);
+    tail.rings([flukeRing(-0.36, 0.28), flukeRing(-0.02, 1.0)], DRAGON_FIN, true);
+    tail.tube([0, 0, 0.16], [0, 0, 0.62], 0.048, 5, 0.24, DRAGON_HORN);
+    return { head, segments, tail };
+  }
+
+  function buildSplashRing() {
+    // 24-segment circular disk facing +Y (CCW outward) for procedural seafoam ripple shader (mode -9).
+    const mesh = new Mesh();
+    const sides = 24;
+    const radius = 1.38;
+    const surf = effectSurface([0.92, 0.98, 1.0], 1.0, -9);
+    const center = [0, 0, 0];
+    for (let i = 0; i < sides; i += 1) {
+      const a0 = i * TAU / sides;
+      const a1 = (i + 1) * TAU / sides;
+      const p1 = [Math.cos(a1) * radius, 0, Math.sin(a1) * radius];
+      const p0 = [Math.cos(a0) * radius, 0, Math.sin(a0) * radius];
+      mesh.face([center, p1, p0], surf, [[0, 0], [Math.cos(a1), Math.sin(a1)], [Math.cos(a0), Math.sin(a0)]]);
+    }
+    return mesh;
+  }
+
+  const DRAGON_CYCLES = 6;
+  function seaDragonState(cycle = 0) {
+    const wrapped = ((Number(cycle) || 0) % 1 + 1) % 1;
+    // Offset +0.24 sub-cycles so cycle=0 shows a dramatic breach pose immediately and wraps cleanly.
+    const raw = (wrapped * DRAGON_CYCLES + 0.24) % DRAGON_CYCLES;
+    const idx = Math.floor(raw) % DRAGON_CYCLES;
+    const localT = raw - Math.floor(raw);
+    const side = idx % 2 === 0 ? -1 : 1;
+    // Tuned arc strictly outside 3x4 click grid & INTI BRANKAS, inside z=-22, and visible unclipped in mobile 360px POV.
+    const p0x = side * 4.55;
+    const p0z = -8.45;
+    const p1x = side * 3.05;
+    const p1z = -5.75;
+    const sample = (u) => {
+      const x = mix(p0x, p1x, u) + Math.sin(u * TAU) * 0.22 * side;
+      const z = mix(p0z, p1z, u) - Math.sin(u * TAU) * 0.14;
+      const y = (u >= 0 && u <= 1) ? -1.65 + 3.05 * Math.sin(u * Math.PI) : -1.65;
+      return [x, y, z];
+    };
+    const poseAt = (u) => {
+      const pos = sample(u);
+      const prev = sample(u - 0.015);
+      const next = sample(u + 0.015);
+      const dir = vec3.normalize(vec3.sub(next, prev));
+      const pitch = Math.asin(clamp(dir[1], -0.98, 0.98));
+      const yaw = Math.atan2(-dir[0], -dir[2]);
+      return { x: pos[0], y: pos[1], z: pos[2], yaw, pitch, u };
+    };
+    const s = (localT - 0.04) / 0.52;
+    const parts = [];
+    for (let k = 0; k < 8; k += 1) {
+      const u = s - k * 0.068;
+      const p = poseAt(u);
+      const visible = u > 0.02 && u < 0.98 && p.y > -1.25;
+      parts.push({ ...p, index: k, scale: 1.0, visible });
+    }
+    const uEmerge = 0.134;
+    const uDive = 0.866;
+    const breachPos = sample(uEmerge);
+    const divePos = sample(uDive);
+    const breachIn = smoothstepJs(0.08, 0.18, s);
+    const breachOut = 1 - smoothstepJs(0.56, 0.88, s);
+    const breachAlpha = breachIn * breachOut;
+    const diveIn = smoothstepJs(0.76, 0.88, s);
+    const diveOut = 1 - smoothstepJs(1.26, 1.56, s);
+    const diveAlpha = diveIn * diveOut;
+    const splashes = [];
+    if (breachAlpha > 0.01) {
+      const prog = clamp((s - 0.08) / 0.80);
+      splashes.push({
+        kind: "breach",
+        x: breachPos[0],
+        y: oceanWaveHeight(breachPos[0], breachPos[2], wrapped) + 0.042,
+        z: breachPos[2],
+        scale: 0.72 + prog * 0.78,
+        yaw: idx * 1.1,
+        alpha: breachAlpha,
+      });
+    }
+    if (diveAlpha > 0.01) {
+      const prog = clamp((s - 0.76) / 0.80);
+      splashes.push({
+        kind: "dive",
+        x: divePos[0],
+        y: oceanWaveHeight(divePos[0], divePos[2], wrapped) + 0.042,
+        z: divePos[2],
+        scale: 0.78 + prog * 0.86,
+        yaw: idx * 1.1 + 1.57,
+        alpha: diveAlpha,
+      });
+    }
+    return { idx, side, localT, s, parts, splashes };
   }
 
   // Every model faces local -Z. Enemy instances rotate by 180 degrees toward the vault.
@@ -552,7 +1184,7 @@
     return { floor, sky };
   }
 
-  function addAmbientGlow(mesh, camera, poses, hp, ambient) {
+  function addAmbientGlow(mesh, camera, poses, hp, ambient, isLava = false, pulse = 1) {
     const facing = vec3.normalize(vec3.sub(camera.eye, camera.target || [0, 0.10, 0]));
     const right = vec3.normalize(vec3.cross([0, 1, 0], facing));
     const up = vec3.cross(facing, right);
@@ -560,6 +1192,10 @@
       glowQuad(mesh, vec3.add(center, vec3.scale(facing, 0.025)),
         vec3.scale(right, width), vec3.scale(up, height), color, alpha);
     };
+    if (isLava) {
+      glow([0, 2.02, -13.6], 2.75, 1.45, [1.0, 0.36, 0.08], 0.48 * pulse);
+      glow([0, 1.72, -13.0], 1.75, 0.90, [1.0, 0.70, 0.22], 0.32 * pulse);
+    }
     for (let lane = 0; lane < LANES; lane += 1) {
       glow([cellCenter(lane, 3)[0], 0.71, SPAWN_Z + 0.22], 0.61, 0.22, RED.color, 0.32);
     }
@@ -1030,6 +1666,107 @@
     return [albedo, properties, normals];
   }
 
+  function buildLavaTextures(size) {
+    const random = seededRandom(0x4c415641);
+    const cellCount = 10;
+    const pts = Array.from({ length: cellCount }, () => [random(), random()]);
+    const height = new Float32Array(size * size);
+    const albedo = new Uint8Array(size * size * 4);
+    const properties = new Uint8Array(albedo.length);
+    const normals = new Uint8Array(albedo.length);
+    const index = (x, y) => ((y + size) % size) * size + (x + size) % size;
+    for (let y = 0; y < size; y += 1) {
+      const fy = y / size;
+      for (let x = 0; x < size; x += 1) {
+        const fx = x / size;
+        let d1 = 9;
+        let d2 = 9;
+        for (let i = 0; i < cellCount; i += 1) {
+          let dx = Math.abs(fx - pts[i][0]);
+          let dy = Math.abs(fy - pts[i][1]);
+          if (dx > 0.5) dx = 1 - dx;
+          if (dy > 0.5) dy = 1 - dy;
+          const d = Math.hypot(dx, dy);
+          if (d < d1) {
+            d2 = d1;
+            d1 = d;
+          } else if (d < d2) {
+            d2 = d;
+          }
+        }
+        const edge = clamp((d2 - d1) * 7.5);
+        const crack = 1 - edge;
+        const pore = random() < 0.08 ? 0.14 + random() * 0.12 : 0;
+        const grain = (random() - 0.5) * 0.06;
+        const h = clamp(0.62 * edge + 0.18 - pore + grain);
+        const at = index(x, y);
+        height[at] = h;
+        const lum = clamp(148 + edge * 62 - crack * 28 - pore * 90 + grain * 130, 108, 218);
+        albedo.set([lum, lum * 0.99, lum * 0.98, 255], at * 4);
+        const rough = clamp(174 + crack * 62 + pore * 120 + (random() - 0.5) * 14, 158, 248);
+        const metal = clamp(160 - crack * 44 - pore * 55, 92, 178);
+        properties.set([rough, metal, 0, 255], at * 4);
+      }
+    }
+    const sample = (x, y) => height[index(x, y)];
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const dx = sample(x + 1, y - 1) + 2 * sample(x + 1, y) + sample(x + 1, y + 1)
+          - sample(x - 1, y - 1) - 2 * sample(x - 1, y) - sample(x - 1, y + 1);
+        const dy = sample(x - 1, y + 1) + 2 * sample(x, y + 1) + sample(x + 1, y + 1)
+          - sample(x - 1, y - 1) - 2 * sample(x, y - 1) - sample(x + 1, y - 1);
+        const normal = vec3.normalize([-dx * 1.45, -dy * 1.45, 1]).map((value) => (value * 0.5 + 0.5) * 255);
+        normals.set([...normal, 255], index(x, y) * 4);
+      }
+    }
+    return [albedo, properties, normals];
+  }
+
+  function buildOceanTextures(size) {
+    const random = seededRandom(0x4f434541);
+    const height = new Float32Array(size * size);
+    const albedo = new Uint8Array(size * size * 4);
+    const properties = new Uint8Array(albedo.length);
+    const normals = new Uint8Array(albedo.length);
+    const index = (x, y) => ((y + size) % size) * size + (x + size) % size;
+    const panelSize = size / 2;
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const px = x % panelSize;
+        const py = y % panelSize;
+        const edge = Math.min(px, py, panelSize - 1 - px, panelSize - 1 - py);
+        const seam = Math.min(1, edge / 2.2);
+        // Subtle diamond anti-slip deck tread pattern.
+        const diagA = Math.abs(((x + y) % 8) - 4) / 4;
+        const diagB = Math.abs(((x - y + size) % 8) - 4) / 4;
+        const tread = (diagA > 0.72 || diagB > 0.72) ? 0.06 : 0;
+        // Corner rivets along each maritime steel plate.
+        const rEdge = (px === 3 || px === panelSize - 4) && (py === 3 || py === panelSize - 4);
+        const rivet = rEdge ? 0.14 : 0;
+        const salt = (random() - 0.5) * 0.035;
+        const at = index(x, y);
+        height[at] = clamp(0.28 + seam * 0.24 + tread + rivet + salt);
+        const lum = clamp(166 + seam * 38 + tread * 120 + rivet * 170 + salt * 190, 128, 224);
+        albedo.set([lum * 0.97, lum, lum * 1.02, 255], at * 4);
+        const rough = clamp(166 + (1 - seam) * 48 - rivet * 40 + (random() - 0.5) * 14, 134, 236);
+        const metal = clamp(148 + seam * 28 + rivet * 44 - tread * 38, 102, 206);
+        properties.set([rough, metal, 0, 255], at * 4);
+      }
+    }
+    const sample = (x, y) => height[index(x, y)];
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const dx = sample(x + 1, y - 1) + 2 * sample(x + 1, y) + sample(x + 1, y + 1)
+          - sample(x - 1, y - 1) - 2 * sample(x - 1, y) - sample(x - 1, y + 1);
+        const dy = sample(x - 1, y + 1) + 2 * sample(x, y + 1) + sample(x + 1, y + 1)
+          - sample(x - 1, y - 1) - 2 * sample(x, y - 1) - sample(x + 1, y - 1);
+        const normal = vec3.normalize([-dx * 1.25, -dy * 1.25, 1]).map((value) => (value * 0.5 + 0.5) * 255);
+        normals.set([...normal, 255], index(x, y) * 4);
+      }
+    }
+    return [albedo, properties, normals];
+  }
+
   const VERTEX_SHADER = `
     ATTRIBUTE vec3 aPosition;
     ATTRIBUTE vec3 aNormal;
@@ -1040,6 +1777,8 @@
     uniform mat4 uViewProjection;
     uniform vec4 uModel;
     uniform vec2 uRotation;
+    uniform vec2 uPitch;
+    uniform vec4 uBiome;
     VARYING vec3 vPosition;
     VARYING vec3 vNormal;
     VARYING vec3 vTangent;
@@ -1048,16 +1787,64 @@
     VARYING vec4 vStyle;
     VARYING vec4 vClip;
 
-    vec3 rotateY(vec3 point) {
-      return vec3(uRotation.x * point.x + uRotation.y * point.z, point.y,
-        uRotation.x * point.z - uRotation.y * point.x);
+    vec3 orient(vec3 point) {
+      vec3 pitched = vec3(point.x,
+        uPitch.x * point.y - uPitch.y * point.z,
+        uPitch.y * point.y + uPitch.x * point.z);
+      return vec3(uRotation.x * pitched.x + uRotation.y * pitched.z, pitched.y,
+        uRotation.x * pitched.z - uRotation.y * pitched.x);
     }
 
     void main() {
-      vPosition = rotateY(aPosition) * uModel.w + uModel.xyz;
-      vNormal = rotateY(aNormal);
-      vTangent = rotateY(aTangent);
-      vUv = aUv;
+      vec3 pos = orient(aPosition) * uModel.w + uModel.xyz;
+      vec3 norm = orient(aNormal);
+      vec3 tang = orient(aTangent);
+      vec2 uv = aUv;
+      // Only mode -8 (oceanWater) executes vertex wave displacement.
+      if (aStyle.w < -7.5 && aStyle.w > -8.5) {
+        float fortDist = max(abs(pos.x) - 2.48, abs(pos.z) - 3.32);
+        float hullMask = smoothstep(0.0, 0.90, fortDist);
+        float edgeMask = smoothstep(32.0, 24.5, abs(pos.x))
+          * smoothstep(-22.0, -17.0, pos.z)
+          * smoothstep(26.0, 20.0, pos.z);
+        float mask = hullMask * edgeMask;
+        float t = uBiome.y * 6.2831853;
+        float dispX = 0.0;
+        float dispZ = 0.0;
+        float dispY = 0.0;
+        float dydx = 0.0;
+        float dydz = 0.0;
+        vec2 d1 = vec2(0.8206, 0.5715);
+        float p1 = dot(pos.xz, d1) * 0.52 - t * 28.0;
+        float s1 = sin(p1); float c1 = cos(p1);
+        dispX += d1.x * c1 * (0.26 * 0.068); dispZ += d1.y * c1 * (0.26 * 0.068); dispY += s1 * 0.068;
+        dydx += d1.x * 0.52 * c1 * 0.068; dydz += d1.y * 0.52 * c1 * 0.068;
+        vec2 d2 = vec2(-0.6000, 0.8000);
+        float p2 = dot(pos.xz, d2) * 0.78 - t * 36.0;
+        float s2 = sin(p2); float c2 = cos(p2);
+        dispX += d2.x * c2 * (0.22 * 0.040); dispZ += d2.y * c2 * (0.22 * 0.040); dispY += s2 * 0.040;
+        dydx += d2.x * 0.78 * c2 * 0.040; dydz += d2.y * 0.78 * c2 * 0.040;
+        vec2 d3 = vec2(0.3193, -0.9476);
+        float p3 = dot(pos.xz, d3) * 1.25 - t * 52.0;
+        float s3 = sin(p3); float c3 = cos(p3);
+        dispX += d3.x * c3 * (0.16 * 0.020); dispZ += d3.y * c3 * (0.16 * 0.020); dispY += s3 * 0.020;
+        dydx += d3.x * 1.25 * c3 * 0.020; dydz += d3.y * 1.25 * c3 * 0.020;
+        vec2 d4 = vec2(-0.9204, -0.3910);
+        float p4 = dot(pos.xz, d4) * 1.65 - t * 64.0;
+        float s4 = sin(p4); float c4 = cos(p4);
+        dispX += d4.x * c4 * (0.12 * 0.012); dispZ += d4.y * c4 * (0.12 * 0.012); dispY += s4 * 0.012;
+        dydx += d4.x * 1.65 * c4 * 0.012; dydz += d4.y * 1.65 * c4 * 0.012;
+        pos.x += dispX * mask;
+        pos.z += dispZ * mask;
+        pos.y += dispY * mask;
+        vec3 wn = vec3(-dydx * mask, 1.0, -dydz * mask);
+        norm = wn * inversesqrt(max(dot(wn, wn), 0.000001));
+        uv = vec2(dispY * mask, mask);
+      }
+      vPosition = pos;
+      vNormal = norm;
+      vTangent = tang;
+      vUv = uv;
       vColor = aColor;
       vStyle = aStyle;
       gl_Position = uViewProjection * vec4(vPosition, 1.0);
@@ -1073,6 +1860,7 @@
     uniform vec3 uPanel;
     uniform vec3 uVaultLight;
     uniform vec4 uAppearance;
+    uniform vec4 uBiome;
     uniform vec4 uLightPosition[${POINT_LIGHTS}];
     uniform vec4 uLightColor[${POINT_LIGHTS}];
     VARYING vec3 vPosition;
@@ -1142,12 +1930,214 @@
       return directLight(n, v, direction, color, metallic, roughness) * radiance / (1.0 + 0.9 * dist2);
     }
 
+    // Strictly period-1 trigonometric wave so integer shifts of uBiome.y wrap seamlessly.
+    float lavaWave(vec2 p) {
+      vec2 a = p * 6.2831853;
+      float v = sin(a.x) * cos(a.y);
+      v += 0.55 * sin(a.x * 2.0 - a.y + 1.3);
+      v += 0.30 * cos(a.x + a.y * 3.0 + 2.1);
+      return v * 0.54 + 0.5;
+    }
+
+    vec3 safeNorm(vec3 v) {
+      return v * inversesqrt(max(dot(v, v), 0.000001));
+    }
+
+    // Shared sunny maritime Rayleigh + Mie sky radiance (linear space) for sky dome & sea reflections.
+    vec3 oceanSkyRadiance(vec3 dir, float theme) {
+      vec3 d = safeNorm(dir);
+      float elev = clamp(d.y, 0.0, 1.0);
+      vec3 zenith = mix(vec3(0.032, 0.19, 0.58), vec3(0.065, 0.28, 0.72), theme);
+      vec3 horizon = mix(vec3(0.30, 0.62, 0.88), vec3(0.48, 0.74, 0.94), theme);
+      vec3 col = mix(horizon, zenith, pow(max(elev, 0.0001), 0.52));
+      // Analytic Rayleigh band thickening near horizon.
+      float optDepth = 1.0 / (elev + 0.20);
+      float rAmt = clamp((1.0 - exp(-optDepth * 0.22)) * 0.75 * (1.0 + d.y * d.y), 0.0, 1.0);
+      vec3 rCol = mix(vec3(0.11, 0.34, 0.72), vec3(0.18, 0.42, 0.78), theme);
+      col += rCol * rAmt * (1.0 - smoothstep(0.42, 0.92, elev)) * 0.26;
+      // Off-center warm sun Mie glow (away from Row 3 HP/DMG badges).
+      vec3 sunDir = safeNorm(vec3(0.56, 0.34, -0.75));
+      float mu = clamp(dot(d, sunDir), -1.0, 1.0);
+      float g = 0.78;
+      float denom = max(1.0 + g * g - 2.0 * g * mu, 0.04);
+      float mie = clamp(((1.0 - g * g) / (denom * sqrt(max(denom, 0.000001)))) * 0.034, 0.0, 0.80);
+      float disc = smoothstep(0.994, 0.9992, mu);
+      col += vec3(1.18, 0.98, 0.70) * (mie * 0.38 + disc * 0.86);
+      return col;
+    }
+
+    float oceanCloud(vec2 p) {
+      vec2 a = p * 6.2831853;
+      float v = sin(a.x) * cos(a.y * 1.0 + 0.4);
+      v += 0.52 * sin(a.x * 2.0 - a.y + 1.9);
+      v += 0.28 * cos(a.x * 3.0 + a.y * 2.0 + 0.7);
+      return smoothstep(0.18, 0.92, v * 0.55 + 0.30);
+    }
+
     void main() {
       if (vStyle.w < -0.5) {
         float theme = uAppearance.x;
+        if (vStyle.w < -8.5) {
+          // Procedural splash ring foam ripples (mode -9).
+          float r = length(vUv);
+          float ang = atan(vUv.y, vUv.x);
+          float wave = 0.5 + 0.5 * sin(r * 18.0 - uBiome.y * 6.2831853 * 36.0 + sin(ang * 5.0) * 1.1);
+          float froth = 0.78 + 0.22 * sin(ang * 11.0 + r * 9.0);
+          float outer = 1.0 - smoothstep(0.55, 1.0, r);
+          float ringMask = smoothstep(0.08, 0.28, r) * outer;
+          float coreFoam = (1.0 - smoothstep(0.0, 0.42, r)) * 0.55;
+          float foam = clamp((ringMask * (0.45 + 0.55 * wave) * froth + coreFoam) * uAppearance.y, 0.0, 1.0);
+          vec3 col = displayColor(mix(vec3(0.52, 0.84, 0.95), vec3(1.18, 1.24, 1.28), smoothstep(0.28, 0.88, foam)));
+          OUTPUT = vec4(col, foam * 0.92);
+          return;
+        }
+        if (vStyle.w < -7.5) {
+          // Animated opaque ocean surface (mode -8).
+          vec3 v = safeNorm(uEye - vPosition);
+          vec2 xz = vPosition.xz;
+          float dist = length(uEye - vPosition);
+          float fineAtten = exp(-dist * 0.045) * vUv.y;
+          float t = uBiome.y * 6.2831853;
+          float rdx = (cos(xz.x * 3.1 + xz.y * 2.2 - t * 72.0) * 0.065 + cos(xz.x * 4.8 - xz.y * 3.9 - t * 96.0) * 0.042) * fineAtten;
+          float rdz = (sin(xz.y * 2.9 - xz.x * 1.8 - t * 72.0) * 0.065 + sin(xz.y * 4.5 + xz.x * 3.6 - t * 96.0) * 0.042) * fineAtten;
+          vec3 n = safeNorm(vNormal + vec3(-rdx, 0.0, -rdz));
+          float nv = max(dot(n, v), 0.001);
+          float fortDist = max(abs(xz.x) - 2.48, abs(xz.y) - 3.32);
+          // Shallow turquoise near maritime platform & rich cerulean-azure open ocean.
+          float shallow = exp(-max(0.0, fortDist) * 0.52);
+          float crest = smoothstep(0.015, 0.115, vUv.x);
+          vec3 deepCol = mix(vec3(0.010, 0.095, 0.28), vec3(0.018, 0.125, 0.34), theme);
+          vec3 shallowCol = mix(vec3(0.020, 0.38, 0.50), vec3(0.038, 0.45, 0.57), theme);
+          vec3 waterBase = mix(deepCol, shallowCol, shallow * 0.88 + crest * 0.28);
+          // Subsurface turquoise crest scatter from sunlight.
+          vec3 sunDir = safeNorm(vec3(0.56, 0.34, -0.75));
+          float sss = pow(max(dot(-v, sunDir), 0.0001), 3.0) * crest * 0.36;
+          waterBase += vec3(0.03, 0.36, 0.42) * sss;
+          // Fresnel sky reflection using shared linear oceanSkyRadiance.
+          vec3 reflDir = reflect(-v, n);
+          reflDir.y = max(reflDir.y, 0.02);
+          vec3 skyRefl = oceanSkyRadiance(reflDir, theme);
+          float fresnel = 0.03 + 0.97 * pow(max(1.0 - nv, 0.0001), 5.0);
+          vec3 col = mix(waterBase, skyRefl, clamp(fresnel * 0.62, 0.04, 0.72));
+          // Controlled crisp warm sun specular glint (no wide milky streaks in Iso/Top).
+          vec3 h = safeNorm(v + sunDir);
+          float nh = max(dot(n, h), 0.0001);
+          col += vec3(1.15, 1.02, 0.78) * (pow(nh, 128.0) * 0.56 + pow(nh, 40.0) * 0.10);
+          // Lapping shoreline seafoam ring around caisson foundation & pilings + gentle whitecaps.
+          float foamBand = exp(-max(0.0, fortDist) * 2.45);
+          float foamWave = 0.5 + 0.5 * sin(fortDist * 9.5 - t * 48.0 + sin(xz.x * 2.3 + xz.y * 1.9) * 1.4);
+          float shoreFoam = smoothstep(0.30, 0.78, foamBand * (0.65 + 0.58 * foamWave)) * (1.0 - smoothstep(1.35, 2.25, fortDist));
+          float whitecap = smoothstep(0.082, 0.130, vUv.x) * (0.5 + 0.5 * sin(xz.x * 3.8 + xz.y * 4.2 - t * 36.0)) * 0.50;
+          float foam = clamp(shoreFoam * 0.92 + whitecap, 0.0, 1.0);
+          col = mix(col, vec3(0.90, 0.96, 1.0), foam * 0.85);
+          // Seamless linear horizon blend matching oceanSkyRadiance at elev = 0.
+          float horizonFog = clamp(1.0 - exp(-max(0.0, dist - 11.2) * 0.082), 0.0, 1.0);
+          vec3 horizonDir = safeNorm(vec3(-v.x, 0.02, -v.z));
+          col = mix(col, oceanSkyRadiance(horizonDir, theme), horizonFog);
+          col = displayColor(col * mix(0.96, 1.00, theme));
+          OUTPUT = vec4(col, 1.0);
+          return;
+        }
+        if (vStyle.w < -6.5) {
+          // Volcano caldera lava pool & downward flowing streams (vUv.y increases downward).
+          float isPool = step(0.12, vColor.b);
+          float pulse = uBiome.z;
+          float s1 = lavaWave(vec2(vUv.x * 2.0, vUv.y * 2.0 - uBiome.y * 24.0));
+          float s2 = lavaWave(vec2(vUv.x + 0.22 * s1, vUv.y * 3.0 - uBiome.y * 24.0));
+          float radial = clamp(length(vUv - vec2(0.5)) * 2.1, 0.0, 1.0);
+          float edgeMask = mix(smoothstep(0.0, 0.24, vUv.x) * smoothstep(1.0, 0.76, vUv.x), 1.0 - smoothstep(0.55, 1.0, radial), isPool);
+          float heat = clamp(mix(s2 * 0.85 + 0.22, 0.65 + 0.35 * s1, isPool) * edgeMask * pulse, 0.0, 1.0);
+          vec3 crust = mix(vec3(0.24, 0.04, 0.02), vec3(0.32, 0.14, 0.10), theme);
+          vec3 molten = mix(vec3(1.12, 0.28, 0.03), vec3(1.48, 0.82, 0.18), smoothstep(0.38, 0.92, heat));
+          vec3 col = mix(crust, molten, smoothstep(0.08, 0.72, heat));
+          float dist = length(uEye - vPosition);
+          float ashFog = clamp((1.0 - exp(-max(0.0, dist - 9.0) * 0.065)) * mix(0.28, 0.32, theme), 0.0, 0.36);
+          vec3 hazeCol = mix(vec3(0.26, 0.10, 0.07), vec3(0.76, 0.62, 0.54), theme);
+          col = mix(displayColor(col * mix(1.08, 0.86, theme)), hazeCol, ashFog);
+          OUTPUT = vec4(col, 1.0);
+          return;
+        }
         if (vStyle.w < -4.5) {
           vec2 ndc = vClip.xy / max(abs(vClip.w), 0.0001);
           float vig = smoothstep(0.42, 1.48, length(ndc));
+          if (uBiome.x > 1.5) {
+            // Sunny maritime sky with analytic Rayleigh + Mie scattering and drifting clouds (vault & lava disabled).
+            vec3 viewDir = safeNorm(vPosition - uEye);
+            vec3 skyCol = oceanSkyRadiance(viewDir, theme);
+            float cloudMask = smoothstep(0.04, 0.25, viewDir.y);
+            if (cloudMask > 0.001) {
+              vec2 cp = viewDir.xz / max(viewDir.y + 0.24, 0.22);
+              float c1 = oceanCloud(cp * 0.26 + vec2(uBiome.y * 6.0, 0.0));
+              float c2 = oceanCloud(cp * 0.44 + vec2(uBiome.y * 6.0, 0.35));
+              float cloud = clamp((c1 * 0.68 + c2 * 0.40) * cloudMask, 0.0, 1.0);
+              vec3 cloudCol = mix(vec3(0.92, 0.96, 1.02), vec3(1.06, 1.04, 0.99), smoothstep(-0.2, 0.9, dot(viewDir, safeNorm(vec3(0.56, 0.34, -0.75)))));
+              skyCol = mix(skyCol, cloudCol, cloud * mix(0.62, 0.56, theme));
+            }
+            skyCol = displayColor(skyCol * mix(0.98, 1.02, theme));
+            skyCol *= mix(1.0, mix(0.90, 0.96, theme), vig);
+            OUTPUT = vec4(skyCol, 1.0);
+            return;
+          }
+          if (uBiome.x > 0.5) {
+            // Lava biome sky & flowing lava lake (vault grid/beacons fully disabled).
+            // Keep sky & floor fog in the SAME linear->displayColor space to avoid a horizon seam.
+            vec3 lZenith = mix(vec3(0.016, 0.012, 0.036), vec3(0.32, 0.31, 0.38), theme);
+            vec3 lHorizon = mix(vec3(0.18, 0.034, 0.012), vec3(0.64, 0.42, 0.30), theme);
+            vec3 lView = normalize(vPosition - uEye);
+            float lElev = clamp(lView.y, 0.0, 1.0);
+            float lDepth = 1.0 / (lElev + 0.18);
+            float lRayleigh = clamp((1.0 - exp(-lDepth * 0.22)) * 0.75 * (1.0 + lView.y * lView.y), 0.0, 1.0);
+            vec3 lRayleighCol = mix(vec3(0.12, 0.025, 0.045), vec3(0.36, 0.30, 0.34) * 0.24, theme);
+            vec3 calderaDir = normalize(vec3(0.0, 0.13, -1.0));
+            float lMu = clamp(dot(lView, calderaDir), -1.0, 1.0);
+            float lG = 0.64;
+            float lDenom = max(1.0 + lG * lG - 2.0 * lG * lMu, 0.09);
+            float lMie = clamp(((1.0 - lG * lG) / (lDenom * sqrt(lDenom))) * 0.042, 0.0, 0.68);
+            vec3 lMieTint = mix(vec3(1.15, 0.30, 0.06), vec3(0.85, 0.48, 0.28), theme) * uBiome.z;
+            if (vStyle.w < -5.5) {
+              float lh = clamp((vPosition.y + 0.42) / 5.4, 0.0, 1.0);
+              float backWall = smoothstep(-14.0, -21.5, vPosition.z);
+              vec3 skyCol = mix(lHorizon, lZenith, smoothstep(0.0, 0.72, lh));
+              skyCol += lRayleighCol * lRayleigh * (1.0 - smoothstep(0.55, 1.0, lh)) * mix(0.65, 0.26, theme);
+              // Warm caldera plume haze centered behind the volcano.
+              float plumeX = vPosition.x * 0.20;
+              float plume = exp(-plumeX * plumeX) * exp(-max(0.0, lh - 0.14) * 2.1) * smoothstep(0.02, 0.22, lh);
+              vec3 plumeCol = mix(vec3(0.34, 0.08, 0.03), vec3(0.56, 0.38, 0.30), theme);
+              skyCol += plumeCol * plume * backWall * mix(0.58, 0.24, theme) * uBiome.z;
+              skyCol += lMieTint * lMie * exp(-lh * 1.5) * backWall * mix(0.66, 0.24, theme);
+              skyCol = displayColor(skyCol * mix(1.08, 0.90, theme));
+              skyCol *= mix(1.0, mix(0.76, 0.92, theme), vig);
+              OUTPUT = vec4(skyCol, 1.0);
+              return;
+            }
+            vec2 xz = vPosition.xz;
+            float dist = length(xz);
+            float fog = 1.0 - exp(-max(0.0, dist - 5.2) * 0.088);
+            // Smooth streamline deflection around fortress foundation.
+            float fortBox = max(abs(xz.x) - 2.86, abs(xz.y) - 3.72);
+            float deflect = exp(-max(0.0, fortBox) * 0.55) * exp(-xz.y * xz.y * 0.035);
+            vec2 lp = vec2(xz.x + sign(xz.x + 0.001) * deflect * 0.55, xz.y) * 0.17;
+            float w1 = lavaWave(vec2(lp.x, lp.y - uBiome.y * 12.0));
+            float w2 = lavaWave(vec2(lp.x + 0.38 * w1, lp.y - uBiome.y * 12.0 + 0.26 * w1));
+            float magma = smoothstep(0.46, 0.88, w2);
+            float emberEdge = smoothstep(0.30, 0.60, w2) * (1.0 - magma);
+            vec3 crustCol = mix(vec3(0.024, 0.017, 0.020), vec3(0.14, 0.11, 0.11), theme);
+            vec3 edgeCol = mix(vec3(0.38, 0.045, 0.008), vec3(0.44, 0.13, 0.05), theme);
+            vec3 veinHot = mix(vec3(1.18, 0.22, 0.02), vec3(1.85, 0.95, 0.18), smoothstep(0.42, 0.96, magma));
+            vec3 lakeCol = crustCol + edgeCol * emberEdge * uBiome.z;
+            lakeCol = mix(lakeCol, veinHot * mix(1.0, 0.72, theme) * uBiome.z, magma * mix(0.98, 0.80, theme));
+            // Molten shoreline glow hugging fortress cliff base & volcano foot.
+            float shore = exp(-max(0.0, fortBox) * 1.55);
+            float volFoot = exp(-max(0.0, length(xz - vec2(0.0, -13.6)) - 5.35) * 0.72);
+            vec3 rimHot = mix(vec3(1.25, 0.28, 0.03), vec3(0.95, 0.38, 0.12), theme) * uBiome.z;
+            lakeCol += rimHot * clamp(shore * 0.72 + volFoot * 0.60, 0.0, 1.0) * mix(0.88, 0.44, theme);
+            vec3 col = mix(lakeCol, lHorizon, fog);
+            col += lMieTint * lMie * smoothstep(-3.0, -13.0, xz.y) * fog * mix(0.30, 0.10, theme);
+            col = displayColor(col * mix(1.08, 0.90, theme));
+            col *= mix(1.0, mix(0.76, 0.92, theme), vig);
+            OUTPUT = vec4(col, 1.0);
+            return;
+          }
           vec3 darkZenith = vec3(0.042, 0.060, 0.105);
           vec3 darkHorizon = vec3(0.088, 0.125, 0.195);
           vec3 lightZenith = vec3(0.73, 0.77, 0.82);
@@ -1273,14 +2263,28 @@
       vec2 maps = SAMPLE(uProperties, uv).rg;
       float metallic = vStyle.x * maps.y;
       float roughness = clamp(vStyle.y + (maps.x - 0.72) * 0.56, 0.24, 0.92);
+      float isLava = step(0.5, uBiome.x) * (1.0 - step(1.5, uBiome.x));
+      float isOcean = step(1.5, uBiome.x);
       float hemi = 0.5 + 0.5 * n.y;
-      vec3 sky = mix(vec3(0.60, 0.73, 0.94), vec3(0.72, 0.77, 0.86), theme);
-      vec3 ground = mix(vec3(0.27, 0.23, 0.27), vec3(0.42, 0.38, 0.33), theme);
+      vec3 sky = mix(
+        mix(vec3(0.60, 0.73, 0.94), vec3(0.72, 0.77, 0.86), theme),
+        mix(vec3(0.58, 0.52, 0.64), vec3(0.76, 0.72, 0.74), theme),
+        isLava
+      );
+      sky = mix(sky, mix(vec3(0.62, 0.80, 0.98), vec3(0.72, 0.86, 1.00), theme), isOcean);
+      vec3 ground = mix(
+        mix(vec3(0.27, 0.23, 0.27), vec3(0.42, 0.38, 0.33), theme),
+        mix(vec3(0.44, 0.18, 0.10), vec3(0.56, 0.38, 0.30), theme),
+        isLava
+      );
+      ground = mix(ground, mix(vec3(0.16, 0.36, 0.44), vec3(0.22, 0.44, 0.52), theme), isOcean);
       vec3 lit = mix(ground, sky, hemi) * color * mix(0.80, 0.69, theme) * (1.0 - 0.42 * metallic);
-      lit += environment(reflect(-v, n), n, v, color, metallic, roughness, theme);
-      lit += directLight(n, v, normalize(vec3(-0.48, 0.93, 0.33)), color, metallic, roughness)
-        * vec3(1.62, 1.52, 1.36);
-      lit += pointLight(vec3(0.0, 0.85, -2.63), vec3(2.5, 0.40, 0.27), n, v, color, metallic, roughness);
+      lit += environment(reflect(-v, n), n, v, color, metallic, roughness, mix(theme, 0.65, isOcean));
+      vec3 keyTint = mix(vec3(1.62, 1.52, 1.36), vec3(1.52, 1.48, 1.50), isLava);
+      keyTint = mix(keyTint, mix(vec3(1.76, 1.66, 1.46), vec3(1.68, 1.58, 1.42), theme), isOcean);
+      vec3 keyDir = normalize(mix(vec3(-0.48, 0.93, 0.33), vec3(0.48, 0.82, -0.32), isOcean));
+      lit += directLight(n, v, keyDir, color, metallic, roughness) * keyTint;
+      lit += pointLight(vec3(0.0, 0.85, -2.63), mix(vec3(2.5, 0.40, 0.27), vec3(2.8, 0.48, 0.20), isLava), n, v, color, metallic, roughness);
       lit += pointLight(vec3(0.0, 0.77, 2.73), uVaultLight * 1.65, n, v, color, metallic, roughness);
       for (int i = 0; i < ${POINT_LIGHTS}; i++) {
         vec4 source = uLightPosition[i];
@@ -1292,6 +2296,9 @@
         }
       }
       lit += color * vStyle.z;
+      // Magma under-glow on low fortress cliffs & floating rock undersides (strictly disabled on vault & ocean).
+      float lowRock = smoothstep(0.03, -0.38, vPosition.y) * clamp(0.68 - 0.65 * n.y, 0.0, 1.0) * isLava;
+      lit += vec3(1.05, 0.28, 0.04) * lowRock * uBiome.z * mix(0.68, 0.34, theme);
       lit += vec3(1.0, 0.15, 0.045) * uAppearance.z * (0.2 + 0.6 * vStyle.z);
       lit += vec3(0.06, 0.47, 0.67) * uAppearance.w;
       float camDist = length(uEye - vPosition);
@@ -1299,13 +2306,24 @@
       float grazing = 1.0 - smoothstep(0.38, 0.88, abs(v.y));
       float farDepth = 0.35 + 0.65 * smoothstep(0.8, -3.2, vPosition.z);
       float emissiveKeep = 1.0 - clamp(vStyle.z * 0.85, 0.0, 0.75);
-      float aerial = clamp(distFog * (0.28 + 0.72 * grazing) * farDepth * emissiveKeep * mix(0.32, 0.22, theme), 0.0, 0.18);
-      vec3 aerialCol = mix(
+      float vaultAerial = clamp(distFog * (0.28 + 0.72 * grazing) * farDepth * emissiveKeep * mix(0.32, 0.22, theme), 0.0, 0.18);
+      vec3 vaultAerialCol = mix(
         vec3(0.095, 0.135, 0.210) + vec3(0.06, 0.025, 0.02) * smoothstep(-0.5, -3.2, vPosition.z),
         vec3(0.84, 0.84, 0.82),
         theme
       );
-      vec3 finalRgb = mix(displayColor(lit * mix(1.12, 0.92, theme)), aerialCol, aerial);
+      float lavaFog = (1.0 - exp(-max(0.0, camDist - 7.8) * 0.072)) * smoothstep(-4.0, -14.5, vPosition.z);
+      float lavaAerial = clamp(lavaFog * emissiveKeep * mix(0.42, 0.38, theme), 0.0, 0.38);
+      vec3 lavaAerialCol = displayColor(mix(vec3(0.18, 0.034, 0.012), vec3(0.64, 0.42, 0.30), theme) * mix(1.08, 0.90, theme));
+      float oceanFog = (1.0 - exp(-max(0.0, camDist - 6.8) * 0.064)) * smoothstep(-3.8, -14.5, vPosition.z);
+      float oceanAerial = clamp(oceanFog * emissiveKeep * 0.28, 0.0, 0.28);
+      vec3 oceanAerialCol = displayColor(oceanSkyRadiance(vec3(-v.x, 0.02, -v.z), theme) * mix(0.98, 1.02, theme));
+      float aerial = mix(vaultAerial, lavaAerial, isLava);
+      aerial = mix(aerial, oceanAerial, isOcean);
+      vec3 aerialCol = mix(vaultAerialCol, lavaAerialCol, isLava);
+      aerialCol = mix(aerialCol, oceanAerialCol, isOcean);
+      float exposure = mix(mix(1.12, 0.92, theme), mix(1.06, 1.02, theme), isOcean);
+      vec3 finalRgb = mix(displayColor(lit * exposure), aerialCol, aerial);
       OUTPUT = vec4(finalRgb, uAppearance.y);
     }
   `;
@@ -1392,6 +2410,16 @@
     } catch (_) {
       camPreset = normalizePreset(options.initialPreset);
     }
+    let activeMap = DEFAULT_MAP;
+    try {
+      const savedMap = options.map ?? view.localStorage?.getItem?.(MAP_STORAGE_KEY);
+      activeMap = normalizeMap(savedMap);
+    } catch (_) {
+      activeMap = normalizeMap(options.map);
+    }
+    let lavaAssets = null;
+    let oceanAssets = null;
+    let biomeEpoch = 0;
     let camZoom = clampZoom(options.initialZoom ?? DEFAULT_ZOOM);
     let camCurrentPose = null;
     let camFromPose = null;
@@ -1521,22 +2549,88 @@
       ATTRIBUTES.forEach((_, i) => gl.enableVertexAttribArray(i));
 
       const textureSize = 64;
-      buildTextures(textureSize).forEach((pixels, i) => {
+      const uploadTextureSet = (pixelSets) => pixelSets.map((pixels) => {
         const texture = gl.createTexture();
         if (!texture) throw new Error("WebGL texture unavailable");
         textures.push(texture);
-        gl.activeTexture(gl.TEXTURE0 + i);
         gl.bindTexture(gl.TEXTURE_2D, texture);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, textureSize, textureSize, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.generateMipmap(gl.TEXTURE_2D);
-        gl.uniform1i(gl.getUniformLocation(program, ["uAlbedo", "uProperties", "uNormals"][i]), i);
+        return texture;
       });
+      const bindTextureSet = (set) => {
+        for (let i = 0; i < 3; i += 1) {
+          gl.activeTexture(gl.TEXTURE0 + i);
+          gl.bindTexture(gl.TEXTURE_2D, set[i]);
+        }
+      };
+      const vaultTextures = uploadTextureSet(buildTextures(textureSize));
+      bindTextureSet(vaultTextures);
+      gl.uniform1i(gl.getUniformLocation(program, "uAlbedo"), 0);
+      gl.uniform1i(gl.getUniformLocation(program, "uProperties"), 1);
+      gl.uniform1i(gl.getUniformLocation(program, "uNormals"), 2);
 
-      const uniforms = Object.fromEntries(["uViewProjection", "uModel", "uRotation", "uEye", "uAppearance",
-        "uGold", "uPanel", "uVaultLight", "uLightPosition[0]", "uLightColor[0]"]
+      const uniforms = Object.fromEntries(["uViewProjection", "uModel", "uRotation", "uPitch", "uEye", "uAppearance",
+        "uBiome", "uGold", "uPanel", "uVaultLight", "uLightPosition[0]", "uLightColor[0]"]
         .map((name) => [name, gl.getUniformLocation(program, name)]));
+
+      const ensureLavaAssets = () => {
+        if (lavaAssets) return lavaAssets;
+        const lavaBoard = makeBatch();
+        upload(lavaBoard, buildLavaBoard(), gl.STATIC_DRAW);
+        const volcano = buildLavaVolcano();
+        const volcanoRock = makeBatch();
+        const volcanoLava = makeBatch();
+        upload(volcanoRock, volcano.rockMesh, gl.STATIC_DRAW);
+        upload(volcanoLava, volcano.lavaMesh, gl.STATIC_DRAW);
+        const rockSeeds = [0x524f4301, 0x524f4302, 0x524f4303];
+        const rocks = rockSeeds.map((seed, idx) => {
+          const batch = makeBatch();
+          upload(batch, buildLavaRock(seed, 0.62 + idx * 0.05, 0.54 + (idx % 2) * 0.08, 0.58), gl.STATIC_DRAW);
+          return batch;
+        });
+        const lavaTextures = uploadTextureSet(buildLavaTextures(textureSize));
+        bindTextureSet(vaultTextures);
+        lavaAssets = { board: lavaBoard, volcanoRock, volcanoLava, rocks, textures: lavaTextures };
+        return lavaAssets;
+      };
+      const ensureOceanAssets = () => {
+        if (oceanAssets) return oceanAssets;
+        const oceanBoard = makeBatch();
+        upload(oceanBoard, buildOceanBoard(), gl.STATIC_DRAW);
+        const oceanWater = makeBatch();
+        upload(oceanWater, buildOceanWater(), gl.STATIC_DRAW);
+        const dragonMeshes = buildSeaDragon();
+        const dragonHead = makeBatch();
+        upload(dragonHead, dragonMeshes.head, gl.STATIC_DRAW);
+        const dragonSegs = dragonMeshes.segments.map((seg) => {
+          const batch = makeBatch();
+          upload(batch, seg, gl.STATIC_DRAW);
+          return batch;
+        });
+        const dragonTail = makeBatch();
+        upload(dragonTail, dragonMeshes.tail, gl.STATIC_DRAW);
+        const splashRing = makeBatch();
+        upload(splashRing, buildSplashRing(), gl.STATIC_DRAW);
+        const oceanTextures = uploadTextureSet(buildOceanTextures(textureSize));
+        bindTextureSet(vaultTextures);
+        oceanAssets = {
+          board: oceanBoard,
+          water: oceanWater,
+          dragonHead,
+          dragonSegs,
+          dragonTail,
+          splashRing,
+          textures: oceanTextures,
+        };
+        return oceanAssets;
+      };
+      const shouldAnimateBiome = () => Boolean(MAP_SPECS[activeMap]?.animated) && !doc.hidden && !reducedMotion?.matches;
+      biomeEpoch = now();
+      if (activeMap === "lava") ensureLavaAssets();
+      else if (activeMap === "ocean") ensureOceanAssets();
       const lightPositions = new Float32Array(POINT_LIGHTS * 4);
       const lightColors = new Float32Array(POINT_LIGHTS * 4);
       gl.enable(gl.DEPTH_TEST);
@@ -1562,9 +2656,10 @@
       };
       const rgb = (color, fallback) => color ? [color.r / 255, color.g / 255, color.b / 255] : fallback;
 
-      function setModel(x = 0, y = 0, z = 0, scale = 1, yaw = 0) {
+      function setModel(x = 0, y = 0, z = 0, scale = 1, yaw = 0, pitch = 0) {
         gl.uniform4f(uniforms.uModel, x, y, z, scale);
         gl.uniform2f(uniforms.uRotation, Math.cos(yaw), Math.sin(yaw));
+        gl.uniform2f(uniforms.uPitch, Math.cos(pitch), Math.sin(pitch));
       }
 
       function setAppearance(opacity = 1, warning = 0, ghost = 0) {
@@ -1664,6 +2759,23 @@
 
       const zoomBy = (delta) => setZoom(camZoom + Number(delta || 0));
       const resetZoom = () => setZoom(DEFAULT_ZOOM);
+      const getMap = () => activeMap;
+      const setMap = (mapId) => {
+        if (destroyed) return activeMap;
+        const next = normalizeMap(mapId);
+        activeMap = next;
+        try { view.localStorage?.setItem?.(MAP_STORAGE_KEY, activeMap); } catch (_) {}
+        if (activeMap === "lava") {
+          ensureLavaAssets();
+          biomeEpoch = now();
+        } else if (activeMap === "ocean") {
+          ensureOceanAssets();
+          biomeEpoch = now();
+        }
+        options.onMapChange?.(activeMap);
+        requestDraw();
+        return activeMap;
+      };
 
       function renderFrame(time) {
         frame = null;
@@ -1702,8 +2814,14 @@
           const lights = [];
           const compact = isCompact();
           const hp = Number(exam.vault_hp ?? 10);
+          const isLava = activeMap === "lava";
+          const isOcean = activeMap === "ocean";
+          const biomeId = MAP_SPECS[activeMap]?.biomeId ?? 0;
+          const animateBiome = shouldAnimateBiome();
+          const cycle = (isLava || isOcean) && animateBiome ? (((time - biomeEpoch) * 0.001) % BIOME_CYCLE_SEC) / BIOME_CYCLE_SEC : 0;
+          const pulse = isLava ? (0.86 + 0.14 * Math.sin(cycle * TAU * 32)) : 1;
           for (const pose of poses.values()) addShadow(shadowMesh, pose.unit, pose);
-          addAmbientGlow(glowMesh, camera, poses, hp, ambient);
+          addAmbientGlow(glowMesh, camera, poses, hp, ambient, isLava, pulse);
           for (const fx of effects) {
             drawCombatFx(fxMesh, glowMesh, fx, clamp((time - fx.start) / fx.duration), lights, compact, camera.eye);
           }
@@ -1711,11 +2829,16 @@
           upload(combat, fxMesh, gl.DYNAMIC_DRAW);
           upload(glows, glowMesh, gl.DYNAMIC_DRAW);
           const light = Boolean(theme.isLight);
-          const clear = light ? [0.73, 0.77, 0.82] : [0.042, 0.060, 0.105];
+          const clear = isOcean
+            ? (light ? [0.54, 0.76, 0.94] : [0.30, 0.56, 0.84])
+            : isLava
+              ? (light ? [0.60, 0.59, 0.65] : [0.065, 0.050, 0.105])
+              : (light ? [0.73, 0.77, 0.82] : [0.042, 0.060, 0.105]);
           gl.clearColor(...clear, 1);
           gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
           gl.uniformMatrix4fv(uniforms.uViewProjection, false, camera.viewProjection);
           gl.uniform3fv(uniforms.uEye, camera.eye);
+          gl.uniform4f(uniforms.uBiome, biomeId, cycle, pulse, 0);
           gl.uniform3fv(uniforms.uGold, rgb(theme.gold, [0.87, 0.72, 0.42]));
           gl.uniform3fv(uniforms.uPanel, rgb(theme.panel, light ? [0.85, 0.89, 0.95] : [0.15, 0.21, 0.34]));
           const damaged = hp <= Number(exam.max_vault_hp || 10) * 0.3;
@@ -1737,8 +2860,72 @@
           gl.enable(gl.DEPTH_TEST);
           gl.depthMask(true);
           gl.enable(gl.CULL_FACE);
-          draw(atmoFloor);
-          draw(board);
+          if (isOcean) {
+            const assets = ensureOceanAssets();
+            // Opaque oceanWater keeps depthMask(true) so submerged sea dragon segments occlude cleanly.
+            setModel();
+            setAppearance();
+            draw(assets.water);
+            bindTextureSet(assets.textures);
+            setModel();
+            setAppearance();
+            draw(assets.board);
+            const dragon = seaDragonState(cycle);
+            for (const part of dragon.parts) {
+              if (!part.visible) continue;
+              setModel(part.x, part.y, part.z, part.scale, part.yaw, part.pitch);
+              setAppearance();
+              if (part.index === 0) draw(assets.dragonHead);
+              else if (part.index === 7) draw(assets.dragonTail);
+              else draw(assets.dragonSegs[part.index - 1]);
+            }
+            // Reset uPitch back to (1, 0) and restore vaultTextures before splash rings, markers, and units.
+            setModel();
+            setAppearance();
+            bindTextureSet(vaultTextures);
+            if (dragon.splashes.length) {
+              gl.enable(gl.BLEND);
+              gl.depthMask(false);
+              gl.disable(gl.CULL_FACE);
+              for (const sp of dragon.splashes) {
+                setModel(sp.x, sp.y, sp.z, sp.scale, sp.yaw, 0);
+                setAppearance(sp.alpha);
+                draw(assets.splashRing);
+              }
+              gl.enable(gl.CULL_FACE);
+              gl.depthMask(true);
+              gl.disable(gl.BLEND);
+              setModel();
+              setAppearance();
+            }
+          } else {
+            draw(atmoFloor);
+            if (isLava) {
+              const assets = ensureLavaAssets();
+              bindTextureSet(assets.textures);
+              setModel();
+              setAppearance();
+              draw(assets.volcanoRock);
+              gl.disable(gl.CULL_FACE);
+              draw(assets.volcanoLava);
+              gl.enable(gl.CULL_FACE);
+              for (const rock of LAVA_ROCK_LAYOUT) {
+                const bob = Math.sin(cycle * TAU * rock.bobCycles + rock.phase) * rock.ampY;
+                const dx = Math.cos(cycle * TAU * rock.driftCycles + rock.phase) * rock.ampDrift;
+                const dz = Math.sin(cycle * TAU * rock.driftCycles + rock.phase * 1.3) * rock.ampDrift;
+                const yaw = rock.phase + Math.sin(cycle * TAU * rock.yawCycles + rock.phase) * rock.yawAmp;
+                setModel(rock.x + dx, rock.y + bob, rock.z + dz, rock.scale, yaw);
+                draw(assets.rocks[rock.variant]);
+              }
+              setModel();
+              setAppearance();
+              draw(assets.board);
+              bindTextureSet(vaultTextures);
+            } else {
+              bindTextureSet(vaultTextures);
+              draw(board);
+            }
+          }
           draw(markers);
           gl.enable(gl.BLEND);
           gl.depthMask(false);
@@ -1763,7 +2950,7 @@
           gl.depthMask(true);
           gl.disable(gl.BLEND);
           overlay.draw(poses, time, cssWidth, cssHeight);
-          if (camAnimating || effects.length || ambient < 1 || [...poses.values()].some((pose) => pose.moved < 1)) requestDraw();
+          if (shouldAnimateBiome() || camAnimating || effects.length || ambient < 1 || [...poses.values()].some((pose) => pose.moved < 1)) requestDraw();
         } catch (_) {
           fail("render_failed");
         }
@@ -1941,7 +3128,10 @@
       }
       watch(scheme, readTheme);
       watch(compactScreen, resize);
-      watch(reducedMotion, settleMotion);
+      watch(reducedMotion, () => {
+        settleMotion();
+        requestDraw();
+      });
       if (view.MutationObserver) {
         const observer = new view.MutationObserver(readTheme);
         cleanup.push(() => observer.disconnect());
@@ -1955,6 +3145,7 @@
         updateState, setTheme, resize, destroy, projectToScreen: project, playFx, clearFx,
         triggerFx: (event, phase) => playFx([event], phase),
         setPreset, setZoom, zoomBy, resetZoom, getCameraState,
+        setMap, getMap,
       };
     } catch (_) {
       fail("initialization_failed");
@@ -1965,6 +3156,10 @@
   if (typeof window !== "undefined") {
     window.VaultDefense3D = {
       isSupported, mount, CAMERA_PRESETS, MIN_ZOOM, MAX_ZOOM, DEFAULT_ZOOM, ZOOM_STEP,
+      MAPS: MAP_SPECS, DEFAULT_MAP, MAP_STORAGE_KEY, normalizeMap,
+      buildLavaBoard, buildLavaVolcano, buildLavaRock, LAVA_ROCK_LAYOUT,
+      buildOceanBoard, buildOceanWater, buildSeaDragon, buildSplashRing,
+      buildOceanTextures, seaDragonState, oceanWaveHeight, oceanWaveMask,
       cameraFor, pickCell, projectToScreen, cellCenter,
     };
   }
