@@ -538,31 +538,37 @@
     return mesh;
   }
 
-  function addVolcanicPeak(mesh, cx, cz, baseY, peakY, baseR, sides, levels, seed, surface) {
+  function addVolcanicPeak(mesh, cx, cz, baseY, peakY, baseR, sides, levels, seed, surface, opts = {}) {
+    const { aspectX = 1, aspectZ = 1, leanX = 0, leanZ = 0, slopeExp = 0.86 } = opts;
     const rng = seededRandom(seed);
     const angularJitter = Array.from({ length: sides }, (_, i) => {
       const a = (i + 0.5) * TAU / sides;
-      return 1 + Math.sin(a * 3 + seed * 0.01) * 0.08 + (rng() - 0.5) * 0.14;
+      return 1
+        + Math.sin(a * 3 + seed * 0.01) * 0.11
+        + Math.cos(a * 2 - seed * 0.02) * 0.08
+        + (rng() - 0.5) * 0.16;
     });
     const rings = [];
     for (let lv = 0; lv < levels; lv += 1) {
       const t = lv / (levels - 1);
       const y = mix(baseY, peakY, t ** 1.08);
-      const rBase = mix(baseR, baseR * 0.18, t ** 0.86);
+      const rBase = mix(baseR, baseR * 0.18, t ** slopeExp);
+      const ox = cx + leanX * t;
+      const oz = cz + leanZ * t;
       rings.push(Array.from({ length: sides }, (_, i) => {
         const a = (i + 0.5) * TAU / sides;
-        const ridge = 1 + (1 - t * 0.35) * (angularJitter[i] - 1) + (rng() - 0.5) * 0.05;
+        const ridge = 1 + (1 - t * 0.35) * (angularJitter[i] - 1) + (rng() - 0.5) * 0.06;
         const r = Math.max(0.18, rBase * ridge);
-        const yOff = lv === 0 ? 0 : (rng() - 0.5) * 0.09 * t;
-        return [cx + Math.cos(a) * r, y + yOff, cz + Math.sin(a) * r];
+        const yOff = lv === 0 ? 0 : (rng() - 0.5) * 0.10 * t;
+        return [ox + Math.cos(a) * r * aspectX, y + yOff, oz + Math.sin(a) * r * aspectZ];
       }));
     }
     addOpenRings(mesh, rings, surface);
-    addFanCap(mesh, rings[rings.length - 1], [cx, peakY + 0.04, cz], surface, false);
+    addFanCap(mesh, rings[rings.length - 1], [cx + leanX, peakY + 0.04, cz + leanZ], surface, false);
     addFanCap(mesh, rings[0], [cx, baseY, cz], surface, true);
   }
 
-  const VOLCANO_CENTER = Object.freeze({ x: 0, z: -13.6, baseY: -0.45, rimY: 1.88, baseR: 5.55, rimR: 1.46 });
+  const VOLCANO_CENTER = Object.freeze({ x: -0.35, z: -13.7, baseY: -0.45, rimY: 1.94, baseR: 5.50, rimR: 1.48 });
 
   function buildLavaVolcano() {
     const rockMesh = new Mesh();
@@ -570,16 +576,21 @@
     const rng = seededRandom(0x564f4c43);
     const { x: cx, z: cz, baseY, rimY, baseR, rimR } = VOLCANO_CENTER;
     const sides = 24;
-    const streamAngles = [Math.PI * 0.36, Math.PI * 0.50, Math.PI * 0.64];
+    const streamAngles = [Math.PI * 0.33, Math.PI * 0.48, Math.PI * 0.67];
     const angleDiff = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
     const ridgeFactor = Array.from({ length: sides }, (_, i) => {
       const a = (i + 0.5) * TAU / sides;
-      return 1 + Math.sin(a * 5 + 0.4) * 0.055 + Math.cos(a * 3 - 0.8) * 0.045 + (rng() - 0.5) * 0.06;
+      return 1
+        + Math.cos(a - 0.45) * 0.11
+        + Math.sin(a * 3 + 0.7) * 0.095
+        + Math.cos(a * 5 - 1.1) * 0.075
+        + (rng() - 0.5) * 0.08;
     });
     const notchDepth = (a) => streamAngles.reduce(
       (maxD, sa) => Math.max(maxD, Math.exp(-((angleDiff(a, sa) / 0.19) ** 2)) * 0.24),
       0
     );
+    const rimTilt = (ang) => 0.22 * Math.cos(ang + 0.65) + 0.13 * Math.sin(ang * 2 - 0.35);
     const slopeRadius = (t, ang) => {
       const idx = ((ang / TAU) * sides - 0.5 + sides) % sides;
       const i0 = Math.floor(idx) % sides;
@@ -587,9 +598,9 @@
       const frac = idx - Math.floor(idx);
       const rf = mix(ridgeFactor[i0], ridgeFactor[i1], frac);
       const baseCurve = mix(baseR, rimR, t ** 0.72);
-      return baseCurve * mix(rf, 1 + (rf - 1) * 0.45, t);
+      return baseCurve * mix(rf, 1 + (rf - 1) * 0.68, t);
     };
-    const slopeHeight = (t, ang) => mix(baseY, rimY, t ** 1.12) - notchDepth(ang) * (t ** 2.2);
+    const slopeHeight = (t, ang) => mix(baseY, rimY, t ** 1.12) + rimTilt(ang) * (t ** 1.6) - notchDepth(ang) * (t ** 2.2);
 
     // Outer cone profile (6 rings: base -> lip) + inner concave caldera (2 rings descending inward).
     const profile = [
@@ -599,14 +610,14 @@
       { t: 0.60, inner: false },
       { t: 0.82, inner: false },
       { t: 1.00, inner: false },
-      { t: 0.00, inner: true, r: 1.12, y: 1.62 },
-      { t: 1.00, inner: true, r: 0.84, y: 1.34 },
+      { t: 0.00, inner: true, r: 1.12, y: 1.64 },
+      { t: 1.00, inner: true, r: 0.84, y: 1.36 },
     ];
     const coneRings = profile.map((step) => Array.from({ length: sides }, (_, i) => {
       const a = (i + 0.5) * TAU / sides;
       if (step.inner) {
-        const j = 1 + (ridgeFactor[i] - 1) * 0.35;
-        return [cx + Math.cos(a) * step.r * j, step.y - notchDepth(a) * 0.22, cz + Math.sin(a) * step.r * j];
+        const j = 1 + (ridgeFactor[i] - 1) * 0.55;
+        return [cx + Math.cos(a) * step.r * j, step.y + rimTilt(a) * 0.25 - notchDepth(a) * 0.22, cz + Math.sin(a) * step.r * j];
       }
       const r = slopeRadius(step.t, a);
       const y = slopeHeight(step.t, a) + (step.t > 0 && step.t < 1 ? (rng() - 0.5) * 0.08 : 0);
@@ -614,15 +625,16 @@
     }));
     addOpenRings(rockMesh, coneRings, VOLCANO_ROCK);
 
-    // Flanking volcanic ridges & rear Iso foothills (strictly behind z = -7.1).
-    addVolcanicPeak(rockMesh, -6.3, -12.8, -0.45, 1.40, 4.00, 14, 5, 0x52494431, VOLCANO_ASH);
-    addVolcanicPeak(rockMesh, 6.4, -13.2, -0.45, 1.32, 3.90, 14, 5, 0x52494432, VOLCANO_ASH);
-    addVolcanicPeak(rockMesh, -3.8, -9.5, -0.45, 0.68, 2.00, 12, 4, 0x464f4f31, VOLCANO_ROCK);
-    addVolcanicPeak(rockMesh, 3.9, -9.7, -0.45, 0.64, 1.90, 12, 4, 0x464f4f32, VOLCANO_ROCK);
+    // Asymmetric flanking volcanic ridges & outcrops (strictly behind z = -7.5 and inside z > -22).
+    addVolcanicPeak(rockMesh, -5.6, -14.6, -0.45, 1.66, 3.55, 14, 5, 0x52494431, VOLCANO_ASH, { aspectX: 1.22, aspectZ: 0.90, leanX: 0.55, leanZ: 0.18, slopeExp: 0.78 });
+    addVolcanicPeak(rockMesh, -4.3, -10.4, -0.45, 0.78, 2.05, 12, 4, 0x464f4f31, VOLCANO_ROCK, { aspectX: 1.16, aspectZ: 0.84, leanX: -0.25, leanZ: 0.08, slopeExp: 0.84 });
+    addVolcanicPeak(rockMesh, 6.9, -12.6, -0.45, 1.08, 4.55, 14, 5, 0x52494432, VOLCANO_ASH, { aspectX: 1.36, aspectZ: 0.86, leanX: -0.45, leanZ: -0.14, slopeExp: 0.96 });
+    addVolcanicPeak(rockMesh, 3.6, -9.6, -0.45, 0.52, 1.75, 12, 4, 0x464f4f32, VOLCANO_ROCK, { aspectX: 1.24, aspectZ: 0.80, leanX: 0.18, leanZ: 0.05, slopeExp: 0.92 });
+    addVolcanicPeak(rockMesh, 9.8, -14.2, -0.45, 0.76, 3.10, 12, 4, 0x52494433, VOLCANO_ASH, { aspectX: 1.32, aspectZ: 0.84, leanX: -0.22, leanZ: 0.0, slopeExp: 0.94 });
 
     // Concave glowing caldera lava pool (facing +Y).
-    const poolY = 1.40;
-    const poolR = 0.98;
+    const poolY = 1.42;
+    const poolR = 0.96;
     const poolSides = 16;
     const poolSurf = effectSurface([1.0, 0.62, 0.18], 0.92, -7);
     const poolCenter = [cx, poolY, cz];
@@ -644,17 +656,20 @@
 
     // 3 downward meandering lava streams (vUv.y = 0 at rim lip -> 1 at lava lake base).
     const streamSurf = effectSurface([1.0, 0.45, 0.08], 1.0, -7);
+    const streamSways = [-0.09, 0.06, 0.08];
+    const streamWidths = [[0.17, 0.44], [0.21, 0.48], [0.15, 0.36]];
     const steps = 10;
     streamAngles.forEach((baseAngle, idx) => {
-      const sway = (idx - 1) * 0.08 + (idx === 1 ? 0.045 : 0);
+      const sway = streamSways[idx];
+      const [hwTop, hwBot] = streamWidths[idx];
       const pts = [];
       for (let s = 0; s <= steps; s += 1) {
         const u = s / steps; // 0 = caldera lip (high y), 1 = lava lake (low y)
         const t = 1 - u;     // cone param: 1 = rim, 0 = base
         const ang = baseAngle + Math.sin(u * Math.PI * 1.35) * sway;
-        const r = slopeRadius(t, ang) + 0.095 + 0.04 * (1 - Math.abs(u - 0.5) * 2);
-        const y = Math.max(-0.37, slopeHeight(t, ang) + 0.065);
-        const hw = mix(0.18, 0.42, u ** 1.15);
+        const r = slopeRadius(t, ang) + 0.105 + 0.04 * (1 - Math.abs(u - 0.5) * 2);
+        const y = Math.max(-0.37, slopeHeight(t, ang) + 0.07);
+        const hw = mix(hwTop, hwBot, u ** 1.15);
         const right = [Math.sin(ang), 0, -Math.cos(ang)];
         const center = [cx + Math.cos(ang) * r, y, cz + Math.sin(ang) * r];
         pts.push({
@@ -918,20 +933,20 @@
   const DRAGON_CYCLES = 6;
   function seaDragonState(cycle = 0) {
     const wrapped = ((Number(cycle) || 0) % 1 + 1) % 1;
-    // Offset +0.24 sub-cycles so cycle=0 shows a dramatic breach pose immediately and wraps cleanly.
-    const raw = (wrapped * DRAGON_CYCLES + 0.24) % DRAGON_CYCLES;
+    // Offset +0.41 sub-cycles so cycle=0 shows a full diagonal breach pose immediately and wraps cleanly.
+    const raw = (wrapped * DRAGON_CYCLES + 0.41) % DRAGON_CYCLES;
     const idx = Math.floor(raw) % DRAGON_CYCLES;
     const localT = raw - Math.floor(raw);
     const side = idx % 2 === 0 ? -1 : 1;
-    // Tuned arc strictly outside 3x4 click grid & INTI BRANKAS, inside z=-22, and visible unclipped in mobile 360px POV.
-    const p0x = side * 4.55;
-    const p0z = -8.45;
-    const p1x = side * 3.05;
-    const p1z = -5.75;
+    // Diagonal (~60 deg) three-quarter arc strictly outside 3x4 click grid & INTI BRANKAS, inside z=-22, unclipped on mobile 360px POV.
+    const p0x = side * 5.75;
+    const p0z = -8.85;
+    const p1x = side * 2.95;
+    const p1z = -7.25;
     const sample = (u) => {
-      const x = mix(p0x, p1x, u) + Math.sin(u * TAU) * 0.22 * side;
-      const z = mix(p0z, p1z, u) - Math.sin(u * TAU) * 0.14;
-      const y = (u >= 0 && u <= 1) ? -1.65 + 3.05 * Math.sin(u * Math.PI) : -1.65;
+      const x = mix(p0x, p1x, u) + Math.sin(u * TAU) * 0.14 * side;
+      const z = mix(p0z, p1z, u) - Math.sin(u * TAU) * 0.22;
+      const y = (u >= 0 && u <= 1) ? -1.65 + 3.15 * Math.sin(u * Math.PI) : -1.65;
       return [x, y, z];
     };
     const poseAt = (u) => {
@@ -951,8 +966,8 @@
       const visible = u > 0.02 && u < 0.98 && p.y > -1.25;
       parts.push({ ...p, index: k, scale: 1.0, visible });
     }
-    const uEmerge = 0.134;
-    const uDive = 0.866;
+    const uEmerge = 0.130;
+    const uDive = 0.870;
     const breachPos = sample(uEmerge);
     const divePos = sample(uDive);
     const breachIn = smoothstepJs(0.08, 0.18, s);
@@ -1193,8 +1208,8 @@
         vec3.scale(right, width), vec3.scale(up, height), color, alpha);
     };
     if (isLava) {
-      glow([0, 2.02, -13.6], 2.75, 1.45, [1.0, 0.36, 0.08], 0.48 * pulse);
-      glow([0, 1.72, -13.0], 1.75, 0.90, [1.0, 0.70, 0.22], 0.32 * pulse);
+      glow([-0.35, 2.08, -13.7], 2.75, 1.45, [1.0, 0.36, 0.08], 0.48 * pulse);
+      glow([-0.35, 1.76, -13.1], 1.75, 0.90, [1.0, 0.70, 0.22], 0.32 * pulse);
     }
     for (let lane = 0; lane < LANES; lane += 1) {
       glow([cellCenter(lane, 3)[0], 0.71, SPAWN_Z + 0.22], 0.61, 0.22, RED.color, 0.32);
@@ -1947,22 +1962,22 @@
     vec3 oceanSkyRadiance(vec3 dir, float theme) {
       vec3 d = safeNorm(dir);
       float elev = clamp(d.y, 0.0, 1.0);
-      vec3 zenith = mix(vec3(0.032, 0.19, 0.58), vec3(0.065, 0.28, 0.72), theme);
-      vec3 horizon = mix(vec3(0.30, 0.62, 0.88), vec3(0.48, 0.74, 0.94), theme);
-      vec3 col = mix(horizon, zenith, pow(max(elev, 0.0001), 0.52));
+      vec3 zenith = mix(vec3(0.022, 0.22, 0.72), vec3(0.036, 0.27, 0.80), theme);
+      vec3 horizon = mix(vec3(0.22, 0.64, 0.96), vec3(0.30, 0.70, 0.98), theme);
+      vec3 col = mix(horizon, zenith, pow(max(elev, 0.0001), 0.46));
       // Analytic Rayleigh band thickening near horizon.
       float optDepth = 1.0 / (elev + 0.20);
       float rAmt = clamp((1.0 - exp(-optDepth * 0.22)) * 0.75 * (1.0 + d.y * d.y), 0.0, 1.0);
-      vec3 rCol = mix(vec3(0.11, 0.34, 0.72), vec3(0.18, 0.42, 0.78), theme);
-      col += rCol * rAmt * (1.0 - smoothstep(0.42, 0.92, elev)) * 0.26;
+      vec3 rCol = mix(vec3(0.06, 0.36, 0.84), vec3(0.10, 0.42, 0.88), theme);
+      col += rCol * rAmt * (1.0 - smoothstep(0.36, 0.86, elev)) * 0.24;
       // Off-center warm sun Mie glow (away from Row 3 HP/DMG badges).
       vec3 sunDir = safeNorm(vec3(0.56, 0.34, -0.75));
       float mu = clamp(dot(d, sunDir), -1.0, 1.0);
-      float g = 0.78;
+      float g = 0.81;
       float denom = max(1.0 + g * g - 2.0 * g * mu, 0.04);
-      float mie = clamp(((1.0 - g * g) / (denom * sqrt(max(denom, 0.000001)))) * 0.034, 0.0, 0.80);
-      float disc = smoothstep(0.994, 0.9992, mu);
-      col += vec3(1.18, 0.98, 0.70) * (mie * 0.38 + disc * 0.86);
+      float mie = clamp(((1.0 - g * g) / (denom * sqrt(max(denom, 0.000001)))) * 0.036, 0.0, 0.88);
+      float disc = smoothstep(0.9945, 0.9992, mu);
+      col += vec3(1.32, 1.08, 0.74) * (mie * 0.44 + disc * 1.05);
       return col;
     }
 
@@ -1971,7 +1986,7 @@
       float v = sin(a.x) * cos(a.y * 1.0 + 0.4);
       v += 0.52 * sin(a.x * 2.0 - a.y + 1.9);
       v += 0.28 * cos(a.x * 3.0 + a.y * 2.0 + 0.7);
-      return smoothstep(0.18, 0.92, v * 0.55 + 0.30);
+      return smoothstep(0.28, 0.84, v * 0.58 + 0.28);
     }
 
     void main() {
@@ -1996,45 +2011,49 @@
           vec3 v = safeNorm(uEye - vPosition);
           vec2 xz = vPosition.xz;
           float dist = length(uEye - vPosition);
-          float fineAtten = exp(-dist * 0.045) * vUv.y;
+          float fineAtten = exp(-dist * 0.036) * vUv.y;
           float t = uBiome.y * 6.2831853;
-          float rdx = (cos(xz.x * 3.1 + xz.y * 2.2 - t * 72.0) * 0.065 + cos(xz.x * 4.8 - xz.y * 3.9 - t * 96.0) * 0.042) * fineAtten;
-          float rdz = (sin(xz.y * 2.9 - xz.x * 1.8 - t * 72.0) * 0.065 + sin(xz.y * 4.5 + xz.x * 3.6 - t * 96.0) * 0.042) * fineAtten;
+          float rdx = (cos(xz.x * 3.1 + xz.y * 2.2 - t * 72.0) * 0.095 + cos(xz.x * 4.8 - xz.y * 3.9 - t * 96.0) * 0.062) * fineAtten;
+          float rdz = (sin(xz.y * 2.9 - xz.x * 1.8 - t * 72.0) * 0.095 + sin(xz.y * 4.5 + xz.x * 3.6 - t * 96.0) * 0.062) * fineAtten;
           vec3 n = safeNorm(vNormal + vec3(-rdx, 0.0, -rdz));
           float nv = max(dot(n, v), 0.001);
           float fortDist = max(abs(xz.x) - 2.48, abs(xz.y) - 3.32);
-          // Shallow turquoise near maritime platform & rich cerulean-azure open ocean.
+          // Shallow turquoise near maritime platform & deep sapphire troughs vs bright cerulean crests.
           float shallow = exp(-max(0.0, fortDist) * 0.52);
-          float crest = smoothstep(0.015, 0.115, vUv.x);
-          vec3 deepCol = mix(vec3(0.010, 0.095, 0.28), vec3(0.018, 0.125, 0.34), theme);
-          vec3 shallowCol = mix(vec3(0.020, 0.38, 0.50), vec3(0.038, 0.45, 0.57), theme);
-          vec3 waterBase = mix(deepCol, shallowCol, shallow * 0.88 + crest * 0.28);
+          float trough = smoothstep(-0.085, 0.025, vUv.x);
+          float crest = smoothstep(0.010, 0.105, vUv.x);
+          vec3 deepCol = mix(vec3(0.008, 0.075, 0.29), vec3(0.014, 0.105, 0.36), theme);
+          vec3 midCol = mix(vec3(0.015, 0.26, 0.52), vec3(0.024, 0.32, 0.58), theme);
+          vec3 shallowCol = mix(vec3(0.022, 0.52, 0.66), vec3(0.035, 0.58, 0.72), theme);
+          vec3 waterBase = mix(deepCol, midCol, trough * 0.82);
+          waterBase = mix(waterBase, shallowCol, clamp(shallow * 0.88 + crest * 0.44, 0.0, 1.0));
           // Subsurface turquoise crest scatter from sunlight.
           vec3 sunDir = safeNorm(vec3(0.56, 0.34, -0.75));
-          float sss = pow(max(dot(-v, sunDir), 0.0001), 3.0) * crest * 0.36;
-          waterBase += vec3(0.03, 0.36, 0.42) * sss;
+          float sss = (0.28 + 0.72 * pow(max(dot(-v, sunDir), 0.0001), 2.6)) * crest * 0.48;
+          waterBase += vec3(0.03, 0.46, 0.54) * sss;
           // Fresnel sky reflection using shared linear oceanSkyRadiance.
           vec3 reflDir = reflect(-v, n);
           reflDir.y = max(reflDir.y, 0.02);
           vec3 skyRefl = oceanSkyRadiance(reflDir, theme);
           float fresnel = 0.03 + 0.97 * pow(max(1.0 - nv, 0.0001), 5.0);
-          vec3 col = mix(waterBase, skyRefl, clamp(fresnel * 0.62, 0.04, 0.72));
-          // Controlled crisp warm sun specular glint (no wide milky streaks in Iso/Top).
+          vec3 col = mix(waterBase, skyRefl, clamp(fresnel * 0.60, 0.05, 0.70));
+          // Lively crisp warm sun specular glint without blowing out Iso/Top.
           vec3 h = safeNorm(v + sunDir);
           float nh = max(dot(n, h), 0.0001);
-          col += vec3(1.15, 1.02, 0.78) * (pow(nh, 128.0) * 0.56 + pow(nh, 40.0) * 0.10);
-          // Lapping shoreline seafoam ring around caisson foundation & pilings + gentle whitecaps.
+          col += vec3(1.48, 1.24, 0.86) * (pow(nh, 180.0) * 1.15 + pow(nh, 48.0) * 0.18);
+          // Lapping shoreline seafoam ring around caisson foundation & pilings + steep crest whitecaps.
           float foamBand = exp(-max(0.0, fortDist) * 2.45);
           float foamWave = 0.5 + 0.5 * sin(fortDist * 9.5 - t * 48.0 + sin(xz.x * 2.3 + xz.y * 1.9) * 1.4);
           float shoreFoam = smoothstep(0.30, 0.78, foamBand * (0.65 + 0.58 * foamWave)) * (1.0 - smoothstep(1.35, 2.25, fortDist));
-          float whitecap = smoothstep(0.082, 0.130, vUv.x) * (0.5 + 0.5 * sin(xz.x * 3.8 + xz.y * 4.2 - t * 36.0)) * 0.50;
+          float slopeSteep = clamp(1.0 - n.y, 0.0, 1.0);
+          float whitecap = smoothstep(0.068, 0.118, vUv.x) * (0.45 + 0.55 * sin(xz.x * 3.8 + xz.y * 4.2 - t * 36.0)) * (0.42 + 0.58 * smoothstep(0.015, 0.09, slopeSteep)) * 0.68;
           float foam = clamp(shoreFoam * 0.92 + whitecap, 0.0, 1.0);
-          col = mix(col, vec3(0.90, 0.96, 1.0), foam * 0.85);
+          col = mix(col, vec3(1.08, 1.14, 1.20), foam * 0.86);
           // Seamless linear horizon blend matching oceanSkyRadiance at elev = 0.
-          float horizonFog = clamp(1.0 - exp(-max(0.0, dist - 11.2) * 0.082), 0.0, 1.0);
+          float horizonFog = clamp(1.0 - exp(-max(0.0, dist - 13.8) * 0.078), 0.0, 1.0);
           vec3 horizonDir = safeNorm(vec3(-v.x, 0.02, -v.z));
           col = mix(col, oceanSkyRadiance(horizonDir, theme), horizonFog);
-          col = displayColor(col * mix(0.96, 1.00, theme));
+          col = displayColor(col * mix(1.04, 1.06, theme));
           OUTPUT = vec4(col, 1.0);
           return;
         }
@@ -2064,17 +2083,20 @@
             // Sunny maritime sky with analytic Rayleigh + Mie scattering and drifting clouds (vault & lava disabled).
             vec3 viewDir = safeNorm(vPosition - uEye);
             vec3 skyCol = oceanSkyRadiance(viewDir, theme);
-            float cloudMask = smoothstep(0.04, 0.25, viewDir.y);
+            float cloudMask = smoothstep(0.06, 0.24, viewDir.y) * (1.0 - smoothstep(0.76, 0.98, viewDir.y) * 0.35);
             if (cloudMask > 0.001) {
               vec2 cp = viewDir.xz / max(viewDir.y + 0.24, 0.22);
-              float c1 = oceanCloud(cp * 0.26 + vec2(uBiome.y * 6.0, 0.0));
-              float c2 = oceanCloud(cp * 0.44 + vec2(uBiome.y * 6.0, 0.35));
-              float cloud = clamp((c1 * 0.68 + c2 * 0.40) * cloudMask, 0.0, 1.0);
-              vec3 cloudCol = mix(vec3(0.92, 0.96, 1.02), vec3(1.06, 1.04, 0.99), smoothstep(-0.2, 0.9, dot(viewDir, safeNorm(vec3(0.56, 0.34, -0.75)))));
-              skyCol = mix(skyCol, cloudCol, cloud * mix(0.62, 0.56, theme));
+              float c1 = oceanCloud(cp * 0.28 + vec2(uBiome.y * 6.0, 0.0));
+              float c2 = oceanCloud(cp * 0.52 + vec2(uBiome.y * 8.0, 0.35));
+              float cloud = clamp(smoothstep(0.12, 0.88, c1 * 0.72 + c2 * 0.42) * cloudMask, 0.0, 1.0);
+              float sunFace = smoothstep(-0.2, 0.85, dot(viewDir, safeNorm(vec3(0.56, 0.34, -0.75))));
+              vec3 cloudShadow = mix(vec3(0.46, 0.64, 0.86), vec3(0.54, 0.70, 0.90), theme);
+              vec3 cloudLit = mix(vec3(1.45, 1.48, 1.54), vec3(1.78, 1.70, 1.52), sunFace);
+              vec3 cloudCol = mix(cloudShadow, cloudLit, smoothstep(0.15, 0.82, c1 * 0.75 + sunFace * 0.35));
+              skyCol = mix(skyCol, cloudCol, cloud * mix(0.74, 0.68, theme));
             }
-            skyCol = displayColor(skyCol * mix(0.98, 1.02, theme));
-            skyCol *= mix(1.0, mix(0.90, 0.96, theme), vig);
+            skyCol = displayColor(skyCol * mix(1.04, 1.06, theme));
+            skyCol *= mix(1.0, mix(0.94, 0.98, theme), vig);
             OUTPUT = vec4(skyCol, 1.0);
             return;
           }
@@ -2128,7 +2150,7 @@
             lakeCol = mix(lakeCol, veinHot * mix(1.0, 0.72, theme) * uBiome.z, magma * mix(0.98, 0.80, theme));
             // Molten shoreline glow hugging fortress cliff base & volcano foot.
             float shore = exp(-max(0.0, fortBox) * 1.55);
-            float volFoot = exp(-max(0.0, length(xz - vec2(0.0, -13.6)) - 5.35) * 0.72);
+            float volFoot = exp(-max(0.0, length(xz - vec2(-0.35, -13.7)) - 5.35) * 0.72);
             vec3 rimHot = mix(vec3(1.25, 0.28, 0.03), vec3(0.95, 0.38, 0.12), theme) * uBiome.z;
             lakeCol += rimHot * clamp(shore * 0.72 + volFoot * 0.60, 0.0, 1.0) * mix(0.88, 0.44, theme);
             vec3 col = mix(lakeCol, lHorizon, fog);
@@ -2271,7 +2293,7 @@
         mix(vec3(0.58, 0.52, 0.64), vec3(0.76, 0.72, 0.74), theme),
         isLava
       );
-      sky = mix(sky, mix(vec3(0.62, 0.80, 0.98), vec3(0.72, 0.86, 1.00), theme), isOcean);
+      sky = mix(sky, mix(vec3(0.66, 0.84, 1.02), vec3(0.70, 0.86, 1.02), theme), isOcean);
       vec3 ground = mix(
         mix(vec3(0.27, 0.23, 0.27), vec3(0.42, 0.38, 0.33), theme),
         mix(vec3(0.44, 0.18, 0.10), vec3(0.56, 0.38, 0.30), theme),
@@ -2281,7 +2303,7 @@
       vec3 lit = mix(ground, sky, hemi) * color * mix(0.80, 0.69, theme) * (1.0 - 0.42 * metallic);
       lit += environment(reflect(-v, n), n, v, color, metallic, roughness, mix(theme, 0.65, isOcean));
       vec3 keyTint = mix(vec3(1.62, 1.52, 1.36), vec3(1.52, 1.48, 1.50), isLava);
-      keyTint = mix(keyTint, mix(vec3(1.76, 1.66, 1.46), vec3(1.68, 1.58, 1.42), theme), isOcean);
+      keyTint = mix(keyTint, mix(vec3(1.88, 1.76, 1.52), vec3(1.74, 1.64, 1.46), theme), isOcean);
       vec3 keyDir = normalize(mix(vec3(-0.48, 0.93, 0.33), vec3(0.48, 0.82, -0.32), isOcean));
       lit += directLight(n, v, keyDir, color, metallic, roughness) * keyTint;
       lit += pointLight(vec3(0.0, 0.85, -2.63), mix(vec3(2.5, 0.40, 0.27), vec3(2.8, 0.48, 0.20), isLava), n, v, color, metallic, roughness);
@@ -2315,14 +2337,14 @@
       float lavaFog = (1.0 - exp(-max(0.0, camDist - 7.8) * 0.072)) * smoothstep(-4.0, -14.5, vPosition.z);
       float lavaAerial = clamp(lavaFog * emissiveKeep * mix(0.42, 0.38, theme), 0.0, 0.38);
       vec3 lavaAerialCol = displayColor(mix(vec3(0.18, 0.034, 0.012), vec3(0.64, 0.42, 0.30), theme) * mix(1.08, 0.90, theme));
-      float oceanFog = (1.0 - exp(-max(0.0, camDist - 6.8) * 0.064)) * smoothstep(-3.8, -14.5, vPosition.z);
-      float oceanAerial = clamp(oceanFog * emissiveKeep * 0.28, 0.0, 0.28);
-      vec3 oceanAerialCol = displayColor(oceanSkyRadiance(vec3(-v.x, 0.02, -v.z), theme) * mix(0.98, 1.02, theme));
+      float oceanFog = (1.0 - exp(-max(0.0, camDist - 11.0) * 0.042)) * smoothstep(-5.5, -16.5, vPosition.z);
+      float oceanAerial = clamp(oceanFog * emissiveKeep * mix(0.16, 0.14, theme), 0.0, 0.16);
+      vec3 oceanAerialCol = displayColor(oceanSkyRadiance(vec3(-v.x, 0.02, -v.z), theme) * mix(1.04, 1.06, theme));
       float aerial = mix(vaultAerial, lavaAerial, isLava);
       aerial = mix(aerial, oceanAerial, isOcean);
       vec3 aerialCol = mix(vaultAerialCol, lavaAerialCol, isLava);
       aerialCol = mix(aerialCol, oceanAerialCol, isOcean);
-      float exposure = mix(mix(1.12, 0.92, theme), mix(1.06, 1.02, theme), isOcean);
+      float exposure = mix(mix(1.12, 0.92, theme), mix(1.08, 1.00, theme), isOcean);
       vec3 finalRgb = mix(displayColor(lit * exposure), aerialCol, aerial);
       OUTPUT = vec4(finalRgb, uAppearance.y);
     }
@@ -2830,7 +2852,7 @@
           upload(glows, glowMesh, gl.DYNAMIC_DRAW);
           const light = Boolean(theme.isLight);
           const clear = isOcean
-            ? (light ? [0.54, 0.76, 0.94] : [0.30, 0.56, 0.84])
+            ? (light ? [0.34, 0.68, 0.94] : [0.22, 0.56, 0.88])
             : isLava
               ? (light ? [0.60, 0.59, 0.65] : [0.065, 0.050, 0.105])
               : (light ? [0.73, 0.77, 0.82] : [0.042, 0.060, 0.105]);
