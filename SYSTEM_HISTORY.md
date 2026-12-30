@@ -43,6 +43,8 @@
 35. [Tahap 2W-D — Papan Peringkat Prestasi Pekerja Anonim di `/work` (2026-12-29, WIB)](#tahap-2w-d--papan-peringkat-prestasi-pekerja-anonim-di-work-2026-12-29-wib)
 36. [Perbaikan Horizontal Overflow Responsif Lintas Portal Gradio (`/app`, `/bank`, `/work`, `/vault`) (2026-12-29, WIB)](#perbaikan-horizontal-overflow-responsif-lintas-portal-gradio-app-bank-work-vault-2026-12-29-wib)
 37. [Perbaikan Responsif Browser Nyata 360px: Baris Akun `/work`, Clipping `/vault`, & Breakpoint Grid (2026-12-29, WIB)](#perbaikan-responsif-browser-nyata-360px-baris-akun-work-clipping-vault--breakpoint-grid-2026-12-29-wib)
+38. [Isolasi Penyimpanan Tes Legacy `/work`](#isolasi-penyimpanan-tes-legacy-work-2026-12-29-wib)
+39. [Riwayat Arena Promosi Vault Defense](#riwayat-arena-promosi-vault-defense)
 
 ---
 
@@ -1329,14 +1331,98 @@ Sebanyak **82 tes dari enam suite lulus** pada Python 3.10.6 dengan `-B`, `GRADI
 - Chromium headless memeriksa 90 kombinasi dari tiga tab, lima tema, dan enam viewport (320–900 px) tanpa overflow horizontal halaman. Tab Bank Sentral tetap aktif setelah simulasi submit, pembaruan snapshot, dan reload.
 - **Verifikasi**: 424 tes lulus pada Python 3.10.6 `-B` dengan `GRADIO_ANALYTICS_ENABLED=False` dan direktori data sementara. Suite mencakup Control Plane, tema yang tersedia, dan `test_main_entrypoint`. Metadata direktori data produksi dan 51 entri di dalamnya identik sebelum dan sesudah pengujian.
 
+### Isolasi Penyimpanan Tes Legacy `/work` (2026-12-29, WIB)
+
+- **Commit** `b8f382c`. Fixture baru `tests/work_storage_fixture.py` mengalihkan path App, pengguna, setelan, ledger kredit, serta file Bank ke direktori sementara. Patch Bank juga mengganti `_sync_to_dev_vault` dengan stub.
+- **File** `tests/work_storage_fixture.py` dan 14 modul tes di `tests/`: `test_control_plane_work_economy.py`, `test_stage2wb_work_simulator.py`, `test_stage2wc_work_analytics.py`, `test_stage2wd_work_leaderboard.py`, `test_stage3d4_work_themes.py`, `test_stage5b_work_coin_pool.py`, `test_stage5c_central_bank.py`, `test_stage5d2_work_pool_ui.py`, `test_work_office_debug_tools.py`, `test_work_office_stage2_payroll.py`, `test_work_office_stage3_ui.py`, `test_work_office_stage4_promotion.py`, `test_work_portal_v2.py`, dan `test_work_v2.py`.
+- **Verifikasi audit** — parse Python pada 15 file dan `git diff --check` pada diff commit lulus. Hasil eksekusi suite tidak tercatat pada commit.
+
 ### Visibilitas input Perencana Target di `/work` (2026-12-29, WIB)
 
+- **Commit** `10a38d8` (implementasi), `faedef7` (dokumentasi).
 - Bagian B pada tab **Simulasi & Target** dibuka dalam mode Coin. Radio **Mode Target** menampilkan saldo, target, dan estimasi Coin atau XP saat ini, level karier, dan estimasi XP sesuai pilihan.
 - Callback `.change()` memperbarui visibilitas kedua kelompok input di luar `transition_outputs`. Form menyimpan isian tiap mode selama pergantian dan kalkulator hanya menerima isian dari mode aktif. Tes regresi memeriksa keadaan awal, pergantian dua arah, dan pengiriman isian.
 
 ### Audit Coupling, Lock DAG, & Sinkronisasi SYSTEM_MAP.md (2026-12-29, WIB)
 
+- **Commit** `8f23e24`.
 - Audit arsitektur *read-only* terhadap kode produksi dan tes selesai tanpa mengubah file `*.py`, `*.js`, `*.css`, `tests/*`, maupun `D:\CelesteImperia\data\`.
 - Memetakan modul pendukung dan fixture yang sebelumnya ringkas di `SYSTEM_MAP.md`: `shop_service.py`, `shop_journal.py`, `work_economy_policy.py`, `work_economy_history.py`, dan `tests/work_storage_fixture.py`.
 - Memverifikasi perubahan UI terbaru: pemisahan tab Sovereign `/control/` (`Ringkasan Status → Kontrol Sistem → Bank Sentral`, `control_plane_web.py:4837-4844`) dan toggle radio `sim_goal_mode_radio` pada Perencana Target di `/work` (`work_portal.py:6391-6430`, di luar `TRANSITION_OUTPUT_COUNT`).
 - Memverifikasi urutan Lock DAG lintas layanan (`central_bank.json.lock` → `app_billing.json.checkout.lock` → `.bank.lock` → `work_coin_pool.json.lock` → `.work.lock` → `work_office.json.lock` → `users.json.lock` → `.credit_ledger.lock` → `.dev_vault.lock` → `.dev_vault_inbox.lock`, bebas siklus/deadlock) beserta diagram Mermaid `flowchart LR` dan tabel klasifikasi risiko coupling (Tinggi / Sedang / Rendah) di `SYSTEM_MAP.md`.
+
+## Riwayat Arena Promosi Vault Defense
+
+Rangkaian 12 commit setelah audit `8f23e24`, diurutkan sesuai Git. Pemeriksaan statis dan `git diff --check` dilakukan saat audit dokumentasi pada snapshot setiap commit. Pesan commit dan Git notes tidak memuat hasil eksekusi suite atau verifikasi browser untuk rangkaian ini.
+
+### Pembaruan HUD & papan taktis 2D (2026-12-29, WIB)
+
+- **Commit** `218d361`. Menata KPI giliran, AP dan kesehatan Vault, panduan lipat, indikator ancaman per jalur, status unit, antrean aksi, dan log taktis.
+- **File** `work_office_portal.py`, `tests/test_work_office_stage4_promotion.py`.
+- **Verifikasi audit** — Parse Python dan sintaks JS inline lulus. Tes integrasi menambah assertion penanda UI.
+
+### Arena 2D, playback sekuensial, & SFX (2026-12-29, WIB)
+
+- **Commit** `99bea87`. Memperbarui arena, dock, dan sprite SVG inline. Playback menampilkan aksi pemain, tembakan otomatis, pergerakan/tabrakan musuh, lalu hasil otoritatif server. SFX Web Audio memakai `celeste_office_vd_sfx`.
+- **File** `work_office_portal.py`.
+- **Verifikasi audit** — Parse Python dan sintaks JS inline lulus.
+
+### Sovereign Vault, unit baru, & stage Admin (2026-12-29, WIB)
+
+- **Commit** `b5db17b`. Menambahkan Railgun menembus musuh (2 AP), Aegis yang menahan dan menembak, dan Juggernaut mulai stage 3. Admin bisa mengatur stage Junior/Senior dari 1–6, dengan default 2/3 untuk konfigurasi lama dan snapshot pada ujian aktif. UI menambahkan visual Sovereign Vault.
+- **File** `work_office_portal.py`, `work_office_promotion.py`, `work_office_service.py`, `tests/test_work_office_stage4_promotion.py`.
+- **Verifikasi audit** — Parse Python dan sintaks JS inline lulus. Diff menambah lima metode tes untuk unit, stage dinamis, snapshot/default konfigurasi, akses Admin, dan SVG portal.
+
+### Canvas 2D PBR-like & partikel (2026-12-29, WIB)
+
+- **Commit** `2ac9075`. Menambahkan latar Canvas prosedural dengan tekstur metal dan pencahayaan per zona, serta lapisan Canvas efek untuk sinar dan partikel pada grid DOM.
+- **File** `work_office_portal.py`, `tests/test_work_office_stage4_promotion.py`.
+- **Verifikasi audit** — Parse Python dan sintaks JS inline lulus. Tes integrasi menambah assertion untuk dua Canvas dan `vdPlayTurnSequence`.
+
+### Tahap 8A–8B — Viewport 3D & mesh unit (2026-12-29, WIB)
+
+- **Commit** `e9049b6`. Menambahkan aset WebGL native dengan tujuh mesh unit prosedural, efek tempur, picking sel, dan proyeksi label. Portal memuat renderer sesuai permintaan dengan pilihan 2D/3D dan fallback 2D.
+- **File** `assets/work_office_vd3d.js`, `work_office_portal.py`.
+- **Verifikasi audit** — Parse Python dan sintaks kedua skrip JS lulus.
+
+### Tahap 8C — PBR, glow, & optimasi mobile (2026-12-29, WIB)
+
+- **Commit** `5f0e70e`. Memoles material dan pencahayaan, menambahkan *glow batch*, menyesuaikan tema terang/gelap, membatasi DPR adaptif, dan mengatur tabrakan label terproyeksi.
+- **File** `assets/work_office_vd3d.js`.
+- **Verifikasi audit** — Sintaks aset JS lulus.
+
+### Tahap 8D — Kamera, atmosfer dasar, & preview giliran (2026-12-30, WIB)
+
+- **Commit** `c55e940`. Menambahkan Top/Iso/POV, zoom dan transisi kamera, lantai serta langit prosedural dengan kabut, undo aksi terakhir, dan estimasi giliran/hover.
+- **File** `assets/work_office_vd3d.js`, `work_office_portal.py`.
+- **Verifikasi audit** — Parse Python dan sintaks kedua skrip JS lulus.
+
+### Tahap 8F — Rayleigh/Mie & aerial perspective (2026-12-30, WIB)
+
+- **Commit** `9161b3b`. Memperluas atmosfer dengan gradien Rayleigh, cahaya Mie ke arah horizon Spawn, siluet ruang Vault, dan *aerial perspective*. Riwayat Git yang tersedia langsung beralih dari 8D ke 8F. Label 8E tidak memiliki commit tersendiri yang bisa diatribusikan.
+- **File** `assets/work_office_vd3d.js`.
+- **Verifikasi audit** — Sintaks aset JS lulus.
+
+### Tahap 9B — Pemilih biome, Lava, & Ocean (2026-12-30, WIB)
+
+- **Commit** `5b48b8f`. Diff memperkenalkan `MAP_SPECS` untuk Vault/Lava/Ocean, pemilih map dalam `#vd-cam-bar`, dan `celeste_office_vd_map`. Lava hadir dengan gunung berapi, aliran lava, dan batu apung. Ocean hadir dengan ombak, naga laut prosedural, dan *splash ring*. Aset Lava/Ocean dibangun saat pertama dibutuhkan. Label 9A tidak memiliki commit tersendiri yang bisa diatribusikan.
+- **File** `assets/work_office_vd3d.js`, `work_office_portal.py`.
+- **Verifikasi audit** — Parse Python dan sintaks kedua skrip JS lulus.
+
+### Tahap 9C — Polesan Lava & Ocean (2026-12-30, WIB)
+
+- **Commit** `f95dad1`. Membuat profil gunung Lava asimetris, mempercerah langit Ocean dan memoles ombak/buih, serta mengubah lintasan naga laut menjadi diagonal di luar grid klik dan inti Vault.
+- **File** `assets/work_office_vd3d.js`.
+- **Verifikasi audit** — Sintaks aset JS lulus.
+
+### Tahap 10 — Glassmorphism & VFX 2D (2026-12-30, WIB)
+
+- **Commit** `db3994e`. Memoles HUD, dock, dan log dengan *glassmorphism* serta menggambar ulang ikon taktis SVG inline. Canvas 2D menambah partikel, VFX idle, *easing* gerak musuh, *floating text*, dan *hover reticle*, dengan anggaran partikel adaptif dan dukungan *reduced motion*.
+- **File** `work_office_portal.py`.
+- **Verifikasi audit** — Parse Python dan sintaks JS inline lulus. Sumber memuat 0 atribut `id=` pada 19 template SVG inline di `_OFFICE_JS`.
+
+### Perbaikan tinggi preview, baris Repair, & dropdown manual (2026-12-30, WIB)
+
+- **Commit** `6a785a4`. `#vd-turn-preview` mendapat slot 60 px (78 px pada viewport `≤ 640 px`), petunjuk saat kosong, dan daftar yang bisa digulir. `Repair` sejajar dengan alat lain pada desktop. Form deploy manual memberi ruang lebih untuk `Unit` dan `Baris` dan memakai satu kolom pada ponsel.
+- **File** `work_office_portal.py`.
+- **Verifikasi audit** — Parse Python dan sintaks JS inline lulus. CSS mengonfirmasi kedua tinggi dan aturan responsif.
