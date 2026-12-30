@@ -10,9 +10,9 @@ Arsitektur:
 - Mesin Slot Mini memakai animasi gulungan vertikal 3D berhenti berurutan (1→2→3),
   Near-Miss Suspense Reel 3, Confetti emas, audio Web Audio API dengan compressor,
   serta 2 mode Multi-Spin (Putar Otomatis berurutan + tombol Lewati vs Instan).
-- Panel Admin 5 Tab: Ekonomi Misi & Event, Visual & Branding (Live Preview),
+- Panel Admin: Ekonomi Misi & Event, Visual & Branding (Live Preview),
   Logika & Probabilitas Slot (Kalkulator RTP, CRUD Nominal & Paket Multi-Spin),
-  Monitoring & Audit, serta Inbox.
+  Balap Warna, Monitoring & Audit, serta Inbox.
 """
 import base64
 import html
@@ -40,6 +40,7 @@ import work_service
 from config import ENABLE_LAN
 from numeric_input import parse_whole_number
 from shop_service import SHOP_TITLES, confirm_shop, get_shop_snapshot, preview_shop
+from work_race_service import LANES as RACE_LANES, MODES as RACE_MODES, MAX_DENOMINATION, MAX_PAYOUT_MULTIPLIER
 from account_dropdown import AccountDropdown, account_choices_update
 from ui_theme import DARK_MODE_HEAD, UI_ENHANCE_JS, WORK_CSS, WORK_THEME, format_status_html, render_empty_state_html, render_status_html
 from work_service import (
@@ -6085,6 +6086,121 @@ window.addEventListener('storage', (event) => {
 _init_settings = get_work_settings()
 _init_economy = get_work_mission_economy(_init_settings)
 
+_RACE_ASSETS = Path(__file__).with_name("assets")
+_RACE_CSS = (_RACE_ASSETS / "work_race.css").read_text(encoding="utf-8")
+_RACE_JS = (_RACE_ASSETS / "work_race.js").read_text(encoding="utf-8")
+_RACE_BALANCE_CSS = """
+#cw-worker-stats .cw-coin-hero .cw-stat-value { position: relative; }
+#cw-worker-stats[data-race-running] .cw-coin-hero .cw-stat-value { visibility: hidden; }
+#cw-worker-stats[data-race-running] .cw-coin-hero .cw-stat-value::before {
+    position: absolute;
+    inset: 0;
+    content: var(--race-held-balance);
+    visibility: visible;
+    white-space: nowrap;
+}
+@media (max-width: 680px) {
+    .gradio-container .cw-race-tab { padding-inline: 0 !important; }
+}
+"""
+
+
+def _worker_race_html():
+    colors = "".join(
+        f'<label class="cw-race-color"><input type="radio" name="race-color" value="{color}"'
+        f'{" checked" if index == 0 else ""}><span><i data-lane="{color}"></i>{label}</span></label>'
+        for index, (color, label) in enumerate(RACE_LANES.items())
+    )
+    lanes = "".join(f'<span><i data-lane="{color}"></i>{label}</span>' for color, label in RACE_LANES.items())
+    return f"""
+        <section class="cw-race" data-race-view="worker" data-phase="idle">
+            <div class="cw-race-heading">
+                <div>
+                    <h2>Balap Warna</h2>
+                    <p>Pilih warna yang akan finis pertama.</p>
+                </div>
+                <div class="cw-race-balance">
+                    <span>Saldo Celeste Coin</span>
+                    <strong data-race-balance>—</strong>
+                </div>
+            </div>
+            <div class="cw-race-layout">
+                <div class="cw-race-track" aria-label="Lintasan balapan">
+                    <div class="cw-race-flags" aria-hidden="true"><span>START</span><span>FINISH</span></div>
+                    <div class="cw-race-lanes" aria-hidden="true">{lanes}</div>
+                    <canvas aria-hidden="true"></canvas>
+                </div>
+                <form class="cw-race-form">
+                    <fieldset disabled>
+                        <legend>Pilihan warna</legend>
+                        <div class="cw-race-colors">{colors}</div>
+                        <label class="cw-race-field">Nominal Celeste Coin
+                            <select name="amount"><option value="">Memuat…</option></select>
+                        </label>
+                        <p class="cw-race-payout" data-race-payout>Hadiah menang —</p>
+                        <button class="cw-race-primary" type="submit">Mulai Balapan</button>
+                    </fieldset>
+                </form>
+            </div>
+            <div class="cw-race-result" role="status" aria-live="polite" aria-atomic="true">
+                <strong data-race-result>Siap di garis START</strong>
+                <span data-race-detail>Pilih warna dan nominal untuk mulai.</span>
+            </div>
+        </section>
+    """
+
+
+def _admin_race_html():
+    modes = "".join(f'<option value="{mode}">{label}</option>' for mode, label in RACE_MODES.items())
+    colors = "".join(f'<option value="{color}">{label}</option>' for color, label in RACE_LANES.items())
+    return f"""
+        <section class="cw-race" data-race-view="admin">
+            <div class="cw-race-heading"><h2>Pengaturan Balap Warna</h2></div>
+            <div class="cw-race-mode" data-mode="random" role="status">
+                <span>Mode aktif</span>
+                <strong data-race-mode>Memuat…</strong>
+            </div>
+            <form class="cw-race-admin">
+                <fieldset disabled>
+                    <div class="cw-race-admin-grid">
+                        <div class="cw-race-admin-card">
+                            <h3>Nominal Celeste Coin</h3>
+                            <ul class="cw-race-options" aria-label="Daftar nominal Celeste Coin"></ul>
+                            <div class="cw-race-add">
+                                <label class="cw-race-field">Nominal baru
+                                    <input type="number" name="new_amount" min="1" max="{MAX_DENOMINATION}" step="1" inputmode="numeric">
+                                </label>
+                                <button type="button" data-race-add>Tambah</button>
+                            </div>
+                        </div>
+                        <div class="cw-race-admin-card cw-race-admin-fields">
+                            <label class="cw-race-field">Pengali hadiah
+                                <input type="number" name="multiplier" min="1" max="{MAX_PAYOUT_MULTIPLIER}" step="1" required>
+                            </label>
+                            <label class="cw-race-field">Mode pemenang
+                                <select name="mode">{modes}</select>
+                            </label>
+                            <label class="cw-race-field">Warna pemenang
+                                <select name="winner" disabled>{colors}</select>
+                            </label>
+                        </div>
+                    </div>
+                    <div class="cw-race-actions">
+                        <button class="cw-race-primary" type="submit">Simpan Pengaturan</button>
+                        <button type="button" data-race-reload>Muat Ulang</button>
+                    </div>
+                </fieldset>
+                <p class="cw-race-admin-status" role="status" aria-live="polite"></p>
+            </form>
+        </section>
+    """
+
+
+def _refresh_worker_after_race(token, bet, package_id):
+    ok, _, snapshot = get_worker_snapshot(token)
+    return _worker_values(snapshot, bet, package_id) if ok else tuple(gr.skip() for _ in worker_outputs)
+
+
 _blocks_kwargs = {"title": "Celeste Work Hub — Portal Kerja, Karier & Bonus"}
 if "theme" not in inspect.signature(gr.mount_gradio_app).parameters:
     _blocks_kwargs["theme"] = WORK_THEME
@@ -6102,7 +6218,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
 
     with gr.Column(elem_classes=["cw-shell"]):
         work_topbar_html = gr.HTML(
-            _render_topbar_html(_init_settings), head=f"<style>{_WORK_THEME_STYLE}</style>", js_on_load=_WORK_THEME_JS,
+            _render_topbar_html(_init_settings),
+            head=f"<style>{_WORK_THEME_STYLE}{_RACE_BALANCE_CSS}</style>",
+            js_on_load=_WORK_THEME_JS,
         )
 
         # ═══════════════════════════════════════════════════════
@@ -6183,7 +6301,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                 )
 
             # ───────────────────────────────────────────────────
-            #  TAMPILAN PEKERJA (6 TAB HYBRID + GAMIFIKASI)
+            #  TAMPILAN PEKERJA
             # ───────────────────────────────────────────────────
             with gr.Column(visible=False) as work_worker_view:
                 work_event_banner_html = gr.HTML("")
@@ -6219,6 +6337,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                             "Putar Paket", variant="secondary", interactive=False, elem_classes=["cw-multi-pkg-btn"],
                                         )
                                     slot_status_md = gr.HTML("")
+
+                    with gr.TabItem("Balap Warna", elem_classes=["cw-race-tab"]):
+                        worker_race_html = gr.HTML(_worker_race_html(), css_template=_RACE_CSS, js_on_load=_RACE_JS)
 
                     # TAB 2: TUGAS CEPAT (1-KLIK)
                     with gr.TabItem("Tugas Cepat"):
@@ -6631,6 +6752,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                             adm_slot_logic_status_md = gr.HTML("")
 
                     # TAB ADMIN 4: MONITORING PEKERJA & AUDIT
+                    with gr.TabItem("Balap Warna", elem_classes=["cw-race-tab"]):
+                        gr.HTML(_admin_race_html(), css_template=_RACE_CSS, js_on_load=_RACE_JS)
+
                     with gr.TabItem("Monitoring Pekerja & Audit"):
                         with gr.Column(elem_classes=["ci-card"]):
                             with gr.Row():
@@ -6829,6 +6953,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     )
     work_refresh_btn.click(
         fn=handle_refresh_all, inputs=slot_inputs + [adm_audit_search], outputs=transition_outputs, preprocess=False, show_progress="minimal",
+    )
+    worker_race_html.click(
+        fn=_refresh_worker_after_race, inputs=slot_inputs, outputs=worker_outputs,
+        api_visibility="private", show_progress="hidden",
     )
 
 
@@ -7114,16 +7242,17 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
 
 
 if __name__ == "__main__":
+    from fastapi import FastAPI
+    import uvicorn
+    from config import DATA_FOLDER
+    from work_race_portal import router as work_race_router
+
     display_host = "<IP-Laptop>" if ENABLE_LAN else "127.0.0.1"
     print(f"Celeste Work Hub : http://{display_host}:{WORK_PORT}/")
-    _launch_kwargs = {
-        "server_name": WORK_HOST,
-        "server_port": WORK_PORT,
-        "share": False,
-    }
-    if "theme" in inspect.signature(gr.Blocks.launch).parameters:
-        _launch_kwargs["theme"] = WORK_THEME
-        _launch_kwargs["css"] = WORK_CSS
-        _launch_kwargs["js"] = WORK_JS
-        _launch_kwargs["head"] = DARK_MODE_HEAD
-    work_demo.launch(**_launch_kwargs)
+    app = FastAPI(title="Celeste Work Hub")
+    app.include_router(work_race_router)
+    mount_kwargs = {"blocked_paths": [DATA_FOLDER]}
+    if "theme" in inspect.signature(gr.mount_gradio_app).parameters:
+        mount_kwargs.update(theme=WORK_THEME, css=WORK_CSS, js=WORK_JS, head=DARK_MODE_HEAD)
+    gr.mount_gradio_app(app, work_demo.queue(), path="/", **mount_kwargs)
+    uvicorn.run(app, host=WORK_HOST, port=WORK_PORT)

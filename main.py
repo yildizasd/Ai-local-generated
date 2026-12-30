@@ -19,10 +19,11 @@ import inspect
 import re
 from contextlib import asynccontextmanager
 from math import ceil
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from python_multipart.exceptions import MultipartParseError
 from starlette.concurrency import run_in_threadpool
@@ -235,6 +236,24 @@ class _LocalhostOnlyVaultMiddleware:
 @_routes.get("/", include_in_schema=False)
 def redirect_root():
     return RedirectResponse(url="/app/")
+
+
+@_routes.get("/manifest.json", include_in_schema=False)
+def browser_manifest():
+    return JSONResponse(
+        {
+            "name": "CelesteImperia",
+            "start_url": "/",
+            "display": "standalone",
+            "icons": [{"src": "/favicon.ico", "sizes": "256x256", "type": "image/webp"}],
+        },
+        media_type="application/manifest+json",
+    )
+
+
+@_routes.get("/favicon.ico", include_in_schema=False)
+def browser_favicon():
+    return FileResponse(Path(__file__).with_name("assets") / "celeste_coin_256.webp", media_type="image/webp")
 
 
 @_routes.get("/app", include_in_schema=False)
@@ -525,6 +544,7 @@ def _create_portal_app():
     from vault import VAULT_CSS, VAULT_JS, vault_demo
     from work_office_portal import install_work_office_routes
     from work_portal import WORK_JS, work_demo
+    from work_race_portal import router as work_race_router
 
     for portal in (demo, bank_demo, work_demo, vault_demo):
         portal.queue()
@@ -534,6 +554,7 @@ def _create_portal_app():
     install_control_browser(app, SERVER_PORT)
     app.include_router(_routes)
     install_work_office_routes(app)
+    app.include_router(work_race_router)
 
     mount_params = inspect.signature(gr.mount_gradio_app).parameters
     blocked_sensitive_paths = [DATA_FOLDER]

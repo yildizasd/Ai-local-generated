@@ -363,7 +363,7 @@ class Stage2WBWorkSimulatorTests(unittest.TestCase):
     def test_tab_placement_transition_output_count_and_no_transition_leak(self) -> None:
         tabs = work_portal.work_worker_view.children[-1]
         self.assertEqual([tab.label for tab in tabs.children], [
-            "Slot Mini", "Tugas Cepat", "Kurasi Prompt AI", "Kuis Kreatif",
+            "Slot Mini", "Balap Warna", "Tugas Cepat", "Kurasi Prompt AI", "Kuis Kreatif",
             "Verifikasi Kode Batch", "Profil & Riwayat", "Shop", "Simulasi & Target",
         ])
         self.assertEqual(len(work_portal.transition_outputs), work_portal.TRANSITION_OUTPUT_COUNT)
