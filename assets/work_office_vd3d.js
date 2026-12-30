@@ -18,38 +18,38 @@
   const CAMERA_PRESETS = Object.freeze({
     top: Object.freeze({
       label: "Top",
-      target: Object.freeze([0, 0.04, 0.02]),
-      back: Object.freeze([0, 3.85, 0.62]),
-      fov: Math.PI / 5.5,
-      boxX: Object.freeze([-2.42, 2.42]),
-      boxY: Object.freeze([-0.15, 0.68]),
-      boxZ: Object.freeze([-3.12, 3.16]),
-      margin: 1.02,
-      minDistance: 3.0,
+      target: Object.freeze([0, 0.02, 0.02]),
+      back: Object.freeze([0, 7.5, 0.42]),
+      fov: Math.PI / 5.8,
+      boxX: Object.freeze([-2.48, 2.48]),
+      boxY: Object.freeze([-0.20, 0.72]),
+      boxZ: Object.freeze([-3.28, 3.36]),
+      margin: 1.03,
+      minDistance: 3.2,
       povMode: false,
     }),
     iso: Object.freeze({
       label: "Iso",
-      target: Object.freeze([0, 0.08, 0.05]),
-      back: Object.freeze([0.035, 1.50, 1.0]),
-      fov: Math.PI / 5.1,
-      boxX: Object.freeze([-2.40, 2.40]),
-      boxY: Object.freeze([-0.20, 0.72]),
-      boxZ: Object.freeze([-3.10, 3.16]),
-      margin: 1.015,
-      minDistance: 2.8,
+      target: Object.freeze([0, 0.08, 0.04]),
+      back: Object.freeze([0.335, 1.05, 1.0]),
+      fov: Math.PI / 5.0,
+      boxX: Object.freeze([-2.48, 2.48]),
+      boxY: Object.freeze([-0.22, 0.80]),
+      boxZ: Object.freeze([-3.28, 3.36]),
+      margin: 1.03,
+      minDistance: 2.9,
       povMode: false,
     }),
     pov: Object.freeze({
       label: "POV",
-      target: Object.freeze([0, 0.20, -0.35]),
-      back: Object.freeze([0, 0.56, 1.0]),
-      fov: Math.PI / 3.4,
-      boxX: Object.freeze([-2.22, 2.22]),
-      boxY: Object.freeze([0.0, 0.62]),
-      boxZ: Object.freeze([-2.85, 2.52]),
+      target: Object.freeze([0, 0.16, 0.18]),
+      back: Object.freeze([0, 0.50, 1.0]),
+      fov: Math.PI / 3.6,
+      boxX: Object.freeze([-2.38, 2.38]),
+      boxY: Object.freeze([-0.08, 0.82]),
+      boxZ: Object.freeze([-3.15, 3.38]),
       margin: 1.04,
-      minDistance: 4.15,
+      minDistance: 4.5,
       povMode: true,
     }),
   });
@@ -537,7 +537,7 @@
   function buildAtmosphere() {
     const floor = new Mesh();
     floor.face(
-      [[-32, -0.38, -38], [-32, -0.38, 26], [32, -0.38, 26], [32, -0.38, -38]],
+      [[-32, -0.38, -22], [-32, -0.38, 26], [32, -0.38, 26], [32, -0.38, -22]],
       effectSurface([1, 1, 1], 1, -5),
       [[0, 0], [0, 1], [1, 1], [1, 0]]
     );
@@ -545,9 +545,9 @@
     const skySurf = effectSurface([1, 1, 1], 1, -6);
     const skyY0 = -0.42;
     const skyY1 = 24;
-    sky.face([[-32, skyY0, -36], [32, skyY0, -36], [32, skyY1, -36], [-32, skyY1, -36]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
-    sky.face([[32, skyY0, -36], [32, skyY0, 26], [32, skyY1, 26], [32, skyY1, -36]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
-    sky.face([[-32, skyY0, 26], [-32, skyY0, -36], [-32, skyY1, -36], [-32, skyY1, 26]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    sky.face([[-32, skyY0, -22], [32, skyY0, -22], [32, skyY1, -22], [-32, skyY1, -22]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    sky.face([[32, skyY0, -22], [32, skyY0, 26], [32, skyY1, 26], [32, skyY1, -22]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+    sky.face([[-32, skyY0, 26], [-32, skyY0, -22], [-32, skyY1, -22], [-32, skyY1, 26]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
     sky.face([[32, skyY0, 26], [-32, skyY0, 26], [-32, skyY1, 26], [32, skyY1, 26]], skySurf, [[0, 0], [1, 0], [1, 1], [0, 1]]);
     return { floor, sky };
   }
@@ -1154,19 +1154,59 @@
           vec3 lightHorizon = vec3(0.87, 0.85, 0.80);
           vec3 zenith = mix(darkZenith, lightZenith, theme);
           vec3 horizon = mix(darkHorizon, lightHorizon, theme);
+          // Analytic Rayleigh scattering gradient & directional Mie glow toward Spawn horizon.
+          vec3 viewRay = normalize(vPosition - uEye);
+          float elev = clamp(viewRay.y, 0.0, 1.0);
+          float opticalDepth = 1.0 / (elev + 0.16);
+          float rayleighPhase = 0.75 * (1.0 + viewRay.y * viewRay.y);
+          float rayleighAmt = clamp((1.0 - exp(-opticalDepth * 0.19)) * rayleighPhase, 0.0, 1.0);
+          vec3 rayleighCol = mix(vec3(0.055, 0.115, 0.245), vec3(0.76, 0.82, 0.90) * 0.18, theme);
+          vec3 spawnDir = normalize(vec3(0.0, 0.04, -1.0));
+          float mu = clamp(dot(viewRay, spawnDir), -1.0, 1.0);
+          float mieG = 0.66;
+          float mieDenom = max(1.0 + mieG * mieG - 2.0 * mieG * mu, 0.08);
+          float miePhase = (1.0 - mieG * mieG) / (mieDenom * sqrt(mieDenom));
+          float mieGlow = clamp(miePhase * 0.032, 0.0, 0.55);
+          vec3 mieTint = mix(vec3(0.92, 0.30, 0.20) + uGold * 0.24, vec3(0.86, 0.64, 0.54), theme);
           if (vStyle.w < -5.5) {
-            float h = clamp((vPosition.y + 0.42) / 14.0, 0.0, 1.0);
-            vec3 skyCol = mix(horizon, zenith, smoothstep(0.0, 0.65, h));
-            float bloom = exp(-h * 3.5);
-            vec3 glowTint = mix(uGold * 0.16 + vec3(0.04, 0.08, 0.14), vec3(0.92, 0.87, 0.76) * 0.12, theme);
+            float h = clamp((vPosition.y + 0.42) / 6.5, 0.0, 1.0);
+            float backWall = smoothstep(-14.0, -21.5, vPosition.z);
+            vec3 skyCol = mix(horizon, zenith, smoothstep(0.0, 0.68, h));
+            float bloom = exp(-h * 3.0);
+            vec3 glowTint = mix(uGold * 0.22 + vec3(0.06, 0.11, 0.18), vec3(0.92, 0.87, 0.76) * 0.14, theme);
             skyCol += glowTint * bloom;
+            // Analytic Rayleigh elevation gradient.
+            skyCol += rayleighCol * rayleighAmt * (1.0 - smoothstep(0.55, 1.0, h)) * mix(0.58, 0.20, theme);
+            // Soft centered horizon band behind the Spawn wall.
+            float horizonBand = exp(-vPosition.x * vPosition.x * 0.0045) * exp(-h * 2.6);
+            vec3 bandTint = mix(vec3(0.24, 0.11, 0.13) + uGold * 0.18, vec3(0.86, 0.80, 0.72) * 0.16, theme);
+            skyCol += bandTint * horizonBand * backWall * mix(0.62, 0.30, theme);
+            // Distant procedural vault chamber silhouettes: blurred pillars, arch ribs, cornice.
+            float colPhase = abs(fract(vPosition.x / 3.8 + 0.5) - 0.5) * 2.0;
+            float pillar = 1.0 - smoothstep(0.0, 0.26, colPhase);
+            float archH = 0.28 + 0.24 * sqrt(max(0.0, 1.0 - colPhase * colPhase));
+            float archBand = exp(-abs(h - archH) * 18.0) * 0.75;
+            float cornice = exp(-abs(h - 0.14) * 26.0) * 0.55;
+            float archMask = clamp(pillar * 0.58 * (1.0 - smoothstep(0.45, 0.92, h)) + archBand + cornice, 0.0, 1.0);
+            vec3 archTint = mix(vec3(0.025, 0.036, 0.065), vec3(0.62, 0.65, 0.70), theme);
+            skyCol = mix(skyCol, archTint, archMask * backWall * mix(0.26, 0.13, theme));
+            // Subtle atmospheric beacon / pillar haze aligned with the 3 Spawn gate corridors.
+            float d0 = vPosition.x + 4.5;
+            float d1 = vPosition.x;
+            float d2 = vPosition.x - 4.5;
+            float shafts = exp(-d0 * d0 * 0.22) + exp(-d1 * d1 * 0.22) + exp(-d2 * d2 * 0.22);
+            float shaftFade = exp(-h * 2.1) * smoothstep(0.0, 0.10, h + 0.04);
+            vec3 beaconTint = mix(vec3(0.86, 0.24, 0.18) + uGold * 0.20, vec3(0.78, 0.42, 0.34), theme);
+            skyCol += beaconTint * shafts * shaftFade * backWall * mix(0.24, 0.07, theme);
+            // Analytic Mie directional glow aligned with the Spawn horizon.
+            skyCol += mieTint * mieGlow * exp(-h * 2.4) * backWall * mix(0.42, 0.12, theme);
             skyCol *= mix(1.0, mix(0.68, 0.90, theme), vig);
             OUTPUT = vec4(skyCol, 1.0);
             return;
           }
           vec2 xz = vPosition.xz;
           float dist = length(xz);
-          float fog = 1.0 - exp(-max(0.0, dist - 4.0) * 0.075);
+          float fog = 1.0 - exp(-max(0.0, dist - 3.6) * 0.105);
           vec3 floorBase = mix(vec3(0.052, 0.075, 0.122), vec3(0.76, 0.77, 0.76), theme);
           vec3 col = mix(floorBase, horizon, fog);
           vec2 cell = abs(fract(xz / vec2(1.46, 1.33) + 0.5) - 0.5) * vec2(1.46, 1.33);
@@ -1184,6 +1224,17 @@
           rimCol += mix(vec3(0.26, 0.05, 0.04) * spawnBias + vec3(0.05, 0.22, 0.14) * vaultBias,
             vec3(0.10, 0.04, 0.03) * spawnBias + vec3(0.03, 0.09, 0.06) * vaultBias, theme);
           col += rimCol * rim * mix(0.24, 0.11, theme);
+          // Soft Spawn-side horizon glow & 3-lane atmospheric haze bridging floor to back wall.
+          float farSpawn = smoothstep(-3.0, -14.0, xz.y);
+          float laneGlow = exp(-(xz.x + 1.46) * (xz.x + 1.46) * 0.42)
+            + exp(-xz.x * xz.x * 0.42)
+            + exp(-(xz.x - 1.46) * (xz.x - 1.46) * 0.42);
+          vec3 farGlow = mix(vec3(0.66, 0.20, 0.16) * (0.45 + 0.55 * laneGlow * 0.5) + uGold * 0.16,
+            vec3(0.76, 0.52, 0.44), theme);
+          col += farGlow * farSpawn * (0.35 + 0.65 * fog) * mix(0.22, 0.07, theme);
+          // Rayleigh & Mie horizon bridge on the distant floor behind Spawn.
+          col += rayleighCol * rayleighAmt * fog * mix(0.24, 0.08, theme);
+          col += mieTint * mieGlow * farSpawn * fog * mix(0.28, 0.08, theme);
           col *= mix(1.0, mix(0.68, 0.90, theme), vig);
           OUTPUT = vec4(col, 1.0);
           return;
@@ -1243,7 +1294,19 @@
       lit += color * vStyle.z;
       lit += vec3(1.0, 0.15, 0.045) * uAppearance.z * (0.2 + 0.6 * vStyle.z);
       lit += vec3(0.06, 0.47, 0.67) * uAppearance.w;
-      OUTPUT = vec4(displayColor(lit * mix(1.12, 0.92, theme)), uAppearance.y);
+      float camDist = length(uEye - vPosition);
+      float distFog = 1.0 - exp(-max(0.0, camDist - 5.2) * 0.135);
+      float grazing = 1.0 - smoothstep(0.38, 0.88, abs(v.y));
+      float farDepth = 0.35 + 0.65 * smoothstep(0.8, -3.2, vPosition.z);
+      float emissiveKeep = 1.0 - clamp(vStyle.z * 0.85, 0.0, 0.75);
+      float aerial = clamp(distFog * (0.28 + 0.72 * grazing) * farDepth * emissiveKeep * mix(0.32, 0.22, theme), 0.0, 0.18);
+      vec3 aerialCol = mix(
+        vec3(0.095, 0.135, 0.210) + vec3(0.06, 0.025, 0.02) * smoothstep(-0.5, -3.2, vPosition.z),
+        vec3(0.84, 0.84, 0.82),
+        theme
+      );
+      vec3 finalRgb = mix(displayColor(lit * mix(1.12, 0.92, theme)), aerialCol, aerial);
+      OUTPUT = vec4(finalRgb, uAppearance.y);
     }
   `;
 
