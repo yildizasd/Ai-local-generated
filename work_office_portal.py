@@ -479,44 +479,18 @@ _OFFICE_CSS = """
   --vd-corridor-spot: rgba(231, 201, 122, 0.06);
   --vd-tile-mesh: rgba(231, 201, 122, 0.045);
   --vd-vault-surface: linear-gradient(90deg, rgba(16, 185, 129, 0.14) 0%, rgba(231, 201, 122, 0.08) 28%, rgba(14, 165, 233, 0.16) 50%, rgba(231, 201, 122, 0.08) 72%, rgba(16, 185, 129, 0.14) 100%);
-}
-@media (prefers-color-scheme: light) {
-  :root {
-    --vd-gold: #9a7228;
-    --vd-gold-bright: #7c5818;
-    --vd-gold-dim: rgba(154, 114, 40, 0.38);
-    --vd-gold-soft: rgba(154, 114, 40, 0.12);
-    --vd-gold-glow: rgba(154, 114, 40, 0.18);
-    --vd-bezel-bg: linear-gradient(180deg, rgba(20, 29, 50, 0.96) 0%, rgba(12, 18, 34, 0.98) 100%);
-    --vd-corridor-spot: rgba(154, 114, 40, 0.07);
-    --vd-tile-mesh: rgba(154, 114, 40, 0.05);
-  }
-  .vd-board-wrap.has-pbr-bg .vd-cell {
-    background-color: rgba(15, 23, 42, 0.10);
-  }
-  .vd-cam-btn {
-    background: rgba(241, 245, 249, 0.88);
-    color: #1e293b;
-    border-color: rgba(100, 116, 139, 0.35);
-  }
-  .vd-cam-btn.is-active,
-  .vd-cam-btn[aria-pressed="true"] {
-    background: rgba(154, 114, 40, 0.16);
-    color: #7c5818;
-    border-color: var(--vd-gold);
-  }
-  .vd-preview-box {
-    background: rgba(241, 245, 249, 0.72);
-    border-color: rgba(100, 116, 139, 0.28);
-  }
-  .vd-preview-chip {
-    background: rgba(255, 255, 255, 0.85);
-    color: #1e293b;
-  }
-  .vd-preview-chip.is-ko { color: #b91c1c; background: rgba(254, 226, 226, 0.9); border-color: rgba(220, 38, 38, 0.42); }
-  .vd-preview-chip.is-deploy { color: #0369a1; background: rgba(224, 242, 254, 0.9); border-color: rgba(2, 132, 199, 0.42); }
-  .vd-preview-chip.is-heal { color: #047857; background: rgba(209, 250, 229, 0.9); border-color: rgba(5, 150, 105, 0.42); }
-  .vd-preview-chip.is-hover { color: #92400e; background: rgba(254, 243, 199, 0.9); border-color: rgba(217, 119, 6, 0.42); }
+  --vd-glass-bg: rgba(17, 26, 46, 0.72);
+  --vd-glass-bg-solid: rgba(17, 26, 46, 0.94);
+  --vd-glass-dock-bg: rgba(15, 23, 42, 0.78);
+  --vd-glass-dock-solid: rgba(15, 23, 42, 0.96);
+  --vd-glass-border: rgba(148, 163, 184, 0.28);
+  --vd-glass-hi: rgba(248, 250, 252, 0.08);
+  --vd-glass-shadow: 0 8px 24px rgba(2, 6, 23, 0.34);
+  --vd-reticle-strike: #f87171;
+  --vd-reticle-sentinel: #34d399;
+  --vd-reticle-barrier: #38bdf8;
+  --vd-reticle-aegis: #2dd4bf;
+  --vd-reticle-railgun: #c084fc;
 }
 * { box-sizing: border-box; }
 body {
@@ -613,11 +587,34 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-kpi-grid .kpi {
   padding: 7px 11px; border-radius: 10px;
-  border-color: var(--border);
+  border-color: var(--vd-glass-border);
   border-top: 1px solid var(--vd-gold-dim);
-  background: linear-gradient(180deg, rgba(231, 201, 122, 0.045) 0%, var(--panel-soft) 100%);
-  box-shadow: inset 0 1px 0 rgba(248, 231, 181, 0.08);
+  background: linear-gradient(180deg, rgba(231, 201, 122, 0.055) 0%, var(--vd-glass-bg) 100%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
+@supports not (backdrop-filter: blur(1px)) {
+  .vd-kpi-grid .kpi { background: var(--vd-glass-bg-solid); }
+}
+@keyframes vd-kpi-hp-drop {
+  0% { box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.9), 0 0 16px rgba(239, 68, 68, 0.48); border-color: var(--bad); }
+  100% { box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow); }
+}
+@keyframes vd-kpi-hp-heal {
+  0% { box-shadow: inset 0 0 0 1.5px rgba(52, 211, 153, 0.9), 0 0 16px rgba(16, 185, 129, 0.48); border-color: var(--ok); }
+  100% { box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow); }
+}
+@keyframes vd-ap-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.13); }
+  100% { transform: scale(1); }
+}
+.vd-kpi-hp.is-hp-drop { animation: vd-kpi-hp-drop 0.46s ease-out; }
+.vd-kpi-hp.is-hp-heal { animation: vd-kpi-hp-heal 0.52s ease-out; }
+.vd-kpi-ap.is-ap-pop .kpi-val { display: inline-block; transform-origin: left center; animation: vd-ap-pop 0.24s ease-out; }
+.vd-ap-pips.is-ap-pop .vd-ap-pip { animation: vd-ap-pop 0.24s ease-out; }
 .vd-kpi-grid .kpi-lbl { font-size: 0.64rem; letter-spacing: 0.05em; }
 .vd-kpi-grid .kpi-val { font-size: 0.96rem; margin-top: 2px; }
 .vd-kpi-sub { font-size: 0.65rem; color: var(--muted); margin-top: 1px; }
@@ -688,7 +685,23 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   display: block;
 }
 .vd-pbr-bg-canvas { z-index: 0; }
-.vd-pbr-fx-canvas { z-index: 8; }
+.vd-pbr-fx-canvas { z-index: 8; pointer-events: none; }
+.vd-board-wrap.has-canvas-fx:not(.is-3d) .vd-fx-float { display: none; }
+@keyframes vd-shake-sm {
+  0%, 100% { transform: translate(0, 0); }
+  22% { transform: translate(-2px, 1px); }
+  48% { transform: translate(2px, -1px); }
+  74% { transform: translate(-1px, -1px); }
+}
+@keyframes vd-shake-md {
+  0%, 100% { transform: translate(0, 0); }
+  18% { transform: translate(-3.5px, 1.8px); }
+  36% { transform: translate(3.2px, -2px); }
+  58% { transform: translate(-2.2px, -1.4px); }
+  78% { transform: translate(1.8px, 1px); }
+}
+.vd-board-wrap.vd-shake-sm { animation: vd-shake-sm 0.22s ease-out; }
+.vd-board-wrap.vd-shake-md { animation: vd-shake-md 0.28s ease-out; }
 .vd-board-dom { position: static; }
 .vd-3d-viewport { position: relative; margin: 6px 0; border-radius: 10px; overflow: hidden; }
 .vd-3d-canvas { display: block; width: 100%; height: clamp(248px, 78vw, 490px); }
@@ -950,12 +963,17 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   border-right: 2px solid rgba(248, 113, 113, 0.42);
   border-top: 2px solid rgba(248, 113, 113, 0.72);
   border-bottom: none;
-  background: linear-gradient(180deg, rgba(239, 68, 68, 0.20) 0%, rgba(17, 26, 46, 0.92) 100%);
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.22) 0%, rgba(17, 26, 46, 0.72) 100%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   font-size: 0.72rem; font-weight: 800;
   color: var(--text); min-width: 0; overflow: hidden;
   cursor: pointer;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  box-shadow: inset 0 6px 14px -8px rgba(248, 113, 113, 0.58);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+  box-shadow: inset 0 1px 0 var(--vd-glass-hi), inset 0 6px 14px -8px rgba(248, 113, 113, 0.58);
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .vd-lane-lbl { background: linear-gradient(180deg, rgba(239, 68, 68, 0.22) 0%, var(--vd-glass-bg-solid) 100%); }
 }
 .vd-lane-lbl:hover:not(:disabled),
 .vd-lane-lbl:focus-visible:not(:disabled) {
@@ -1080,12 +1098,29 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-cell-act-deploy:hover,
 .vd-cell-act-deploy:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.78), inset 0 0 18px rgba(56, 189, 248, 0.18);
+  box-shadow: inset 0 0 0 1.5px rgba(56, 189, 248, 0.85), inset 0 0 18px rgba(56, 189, 248, 0.2);
+}
+.vd-cell-act-deploy:hover::before,
+.vd-cell-act-deploy:focus-visible::before,
+.vd-cell-act-strike:hover::before,
+.vd-cell-act-strike:focus-visible::before,
+.vd-cell.vd-strike-target::before,
+.vd-cell.vd-hover-reticle::before {
+  opacity: 0.98;
+}
+.vd-cell-act-strike:hover::before,
+.vd-cell-act-strike:focus-visible::before,
+.vd-cell.vd-strike-target::before {
+  filter: drop-shadow(0 0 4px rgba(248, 113, 113, 0.85));
+}
+.vd-cell-act-deploy:hover::before,
+.vd-cell-act-deploy:focus-visible::before {
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.85));
 }
 .vd-cell-act-strike:hover,
 .vd-cell-act-strike:focus-visible {
   outline: none;
-  box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.78), inset 0 0 16px rgba(239, 68, 68, 0.18);
+  box-shadow: inset 0 0 0 1.5px rgba(248, 113, 113, 0.84), inset 0 0 16px rgba(239, 68, 68, 0.2);
 }
 .vd-cell-act-remove:hover,
 .vd-cell-act-remove:focus-visible {
@@ -1236,6 +1271,15 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   display: flex; align-items: center; justify-content: center;
 }
 .vd-sprite-svg { width: 44px; height: 44px; display: block; position: relative; z-index: 1; }
+.vd-enemy .vd-sprite-svg,
+.vd-enemy-heavy .vd-sprite-svg,
+.vd-enemy-juggernaut .vd-sprite-svg {
+  filter: drop-shadow(0 0 5px rgba(248, 113, 113, 0.36));
+}
+.vd-defender .vd-sprite-svg { filter: drop-shadow(0 0 4px rgba(52, 211, 153, 0.32)); }
+.vd-defender-barrier .vd-sprite-svg { filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.34)); }
+.vd-defender-aegis .vd-sprite-svg { filter: drop-shadow(0 0 4px rgba(45, 212, 191, 0.34)); }
+.vd-defender-railgun .vd-sprite-svg { filter: drop-shadow(0 0 5px rgba(192, 132, 252, 0.38)); }
 .vd-contact-shadow {
   position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%);
   width: 32px; height: 7px; border-radius: 999px;
@@ -1424,9 +1468,41 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   0%, 100% { opacity: 0.55; }
   50% { opacity: 1; }
 }
+@keyframes vd-core-pulse {
+  0%, 100% { opacity: 0.62; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.16); }
+}
+@keyframes vd-idle-defender {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.8px); }
+}
+@keyframes vd-reactor-cw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes vd-reactor-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
 .vd-ambient-intruder .vd-sprite-wrap { animation: vd-idle-intruder 2.2s ease-in-out infinite; }
 .vd-ambient-breaker .vd-sprite-wrap { animation: vd-idle-breaker 1.9s ease-in-out infinite; }
 .vd-ambient-juggernaut .vd-sprite-wrap { animation: vd-idle-juggernaut 1.7s ease-in-out infinite; }
+.vd-ambient-sentinel .vd-sprite-wrap { animation: vd-idle-defender 2.8s ease-in-out infinite; }
+.vd-ambient-barrier .vd-sprite-wrap { animation: vd-idle-defender 3.1s ease-in-out infinite; }
+.vd-ambient-aegis .vd-sprite-wrap { animation: vd-idle-defender 2.6s ease-in-out infinite; }
+.vd-ambient-railgun .vd-sprite-wrap { animation: vd-idle-defender 2.4s ease-in-out infinite; }
+.vd-enemy-core-pulse {
+  transform-box: fill-box; transform-origin: center;
+  animation: vd-core-pulse 1.6s ease-in-out infinite;
+}
+.vd-reactor-ring-outer {
+  transform-box: fill-box; transform-origin: center;
+  animation: vd-reactor-cw 14s linear infinite;
+}
+.vd-reactor-ring-inner {
+  transform-box: fill-box; transform-origin: center;
+  animation: vd-reactor-ccw 9s linear infinite;
+}
 .vd-railgun-coil { animation: vd-idle-railgun-coil 1.5s ease-in-out infinite; }
 .vd-aegis-shield { animation: vd-idle-barrier 2.1s ease-in-out infinite; }
 .vd-aegis-hex-aura {
@@ -1471,7 +1547,7 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   100% { transform: translateY(0) scale(1); }
 }
 @keyframes vd-fx-advance {
-  0% { opacity: 0.45; transform: translateY(-28px); }
+  0% { opacity: 0.55; transform: translateY(var(--vd-step-y, -78px)); }
   100% { opacity: 1; transform: translateY(0); }
 }
 @keyframes vd-fx-lunge {
@@ -1520,7 +1596,7 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-fx-hit { animation: vd-fx-hit 0.34s ease-out; }
 .vd-fx-hitstop { animation: vd-fx-hitstop 0.24s ease-out; }
 .vd-fx-recoil { animation: vd-fx-recoil 0.26s ease-out; }
-.vd-fx-advance { animation: vd-fx-advance 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+.vd-fx-advance { animation: vd-fx-advance 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
 .vd-fx-lunge { animation: vd-fx-lunge 0.30s ease-out; }
 .vd-fx-spawn { animation: vd-fx-spawn 0.38s ease-out; }
 .vd-fx-deploy { animation: vd-fx-deploy 0.34s ease-out; }
@@ -1627,8 +1703,15 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-vault-wall .vd-fx-float { top: 8%; }
 .vd-vault-wall.is-warn { border-color: rgba(251, 191, 36, 0.55); border-top-color: var(--warn); }
 .vd-vault-wall.is-bad { border-color: rgba(248, 113, 113, 0.68); border-top-color: var(--bad); }
+.vd-vault-wall.is-repair-hover {
+  border-color: rgba(45, 212, 191, 0.85);
+  border-top-color: #34d399;
+  box-shadow: 0 0 0 1.5px rgba(52, 211, 153, 0.55), 0 0 20px rgba(45, 212, 191, 0.38), inset 0 0 18px rgba(16, 185, 129, 0.22);
+}
 .vd-vault-wall-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
-.vd-vault-door-svg { width: 56px; height: 32px; flex-shrink: 0; display: block; filter: drop-shadow(0 2px 6px rgba(2, 6, 23, 0.5)); }
+.vd-vault-door-svg { width: 56px; height: 40px; flex-shrink: 0; display: block; filter: drop-shadow(0 0 6px rgba(52, 211, 153, 0.42)); }
+.vd-vault-wall.is-warn .vd-vault-door-svg { filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.45)); }
+.vd-vault-wall.is-bad .vd-vault-door-svg { filter: drop-shadow(0 0 7px rgba(248, 113, 113, 0.55)); }
 .vd-vault-meta { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .vd-vault-title {
   display: inline-flex; align-items: center;
@@ -1674,9 +1757,15 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-tool-dock {
   display: flex; flex-direction: column; gap: 6px;
   padding: 8px 10px; border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--panel-soft);
+  border: 1px solid var(--vd-glass-border);
+  background: var(--vd-glass-dock-bg);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
   margin-bottom: 8px;
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .vd-tool-dock { background: var(--vd-glass-dock-solid); }
 }
 .vd-ap-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -1703,14 +1792,38 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 }
 .vd-tool-btn {
   display: inline-flex; align-items: center; gap: 5px;
-  padding: 6px 10px; border-radius: 8px;
+  padding: 6px 9px; border-radius: 8px;
   font-family: inherit; font-size: 0.74rem; font-weight: 700;
   border: 1px solid var(--border); background: var(--panel); color: var(--text);
-  cursor: pointer; white-space: nowrap;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+  cursor: pointer; white-space: nowrap; min-width: 0;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
 }
+.vd-tool-top {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0; line-height: 1.1;
+}
+.vd-tool-ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; flex-shrink: 0;
+  color: currentColor; opacity: 0.9;
+  transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+}
+.vd-tool-ico svg { width: 16px; height: 16px; display: block; }
+.vd-tool-lbl { line-height: 1.1; min-width: 0; }
 .vd-tool-btn:hover:not(:disabled) { border-color: var(--accent); }
-.vd-tool-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.vd-tool-btn.is-repair:hover:not(:disabled) {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35), inset 0 0 10px rgba(16, 185, 129, 0.12);
+}
+.vd-tool-btn:disabled { opacity: 0.42; cursor: not-allowed; filter: grayscale(0.45); }
+.vd-tool-btn.is-active .vd-tool-ico,
+.vd-tool-btn[aria-pressed="true"] .vd-tool-ico {
+  opacity: 1; transform: scale(1.06);
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.78));
+}
+.vd-tool-btn.is-active.is-strike .vd-tool-ico { filter: drop-shadow(0 0 5px rgba(248, 113, 113, 0.85)); }
+.vd-tool-btn.is-active.is-sentinel .vd-tool-ico { filter: drop-shadow(0 0 5px rgba(52, 211, 153, 0.85)); }
+.vd-tool-btn.is-active.is-aegis .vd-tool-ico { filter: drop-shadow(0 0 5px rgba(45, 212, 191, 0.85)); }
+.vd-tool-btn.is-active.is-railgun .vd-tool-ico { filter: drop-shadow(0 0 5px rgba(192, 132, 252, 0.88)); }
 .vd-tool-btn.is-active {
   border-color: var(--accent);
   background: rgba(56, 189, 248, 0.18);
@@ -1851,9 +1964,22 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-hint.warn { color: var(--warn); }
 .vd-hint.ok { color: var(--ok); }
 .vd-log {
-  background: var(--panel-soft); border: 1px solid var(--border); border-radius: 10px;
+  background: var(--vd-glass-bg);
+  border: 1px solid var(--vd-glass-border);
+  border-radius: 10px;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
   padding: 8px 10px; font-size: 0.74rem; color: var(--text); margin-top: 6px;
 }
+@supports not (backdrop-filter: blur(1px)) {
+  .vd-log { background: var(--vd-glass-bg-solid); }
+}
+@keyframes vd-log-enter {
+  0% { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.vd-log-item.is-fresh { animation: vd-log-enter 0.24s ease-out both; }
 .vd-log-head {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 6px; margin-bottom: 6px;
@@ -2033,20 +2159,28 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-cell-pos { font-size: 0.5rem; }
   .vd-strike-badge { font-size: 0.5rem; padding: 1px 4px; }
   .vd-vault-wall { padding: 5px 8px; gap: 6px; }
-  .vd-vault-door-svg { width: 42px; height: 24px; }
+  .vd-vault-door-svg { width: 42px; height: 30px; }
   .vd-vault-title { font-size: 0.68rem; }
   .vd-vault-hp-box { min-width: 96px; }
   .vd-tool-dock {
     position: sticky; bottom: 0; z-index: 25;
-    background: rgba(17, 26, 46, 0.96);
+    background: var(--vd-glass-dock-bg);
+    -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
-    box-shadow: 0 -6px 18px rgba(2, 6, 23, 0.5);
+    box-shadow: 0 -6px 18px rgba(2, 6, 23, 0.42), inset 0 1px 0 var(--vd-glass-hi);
     border-radius: 12px 12px 0 0;
     margin-bottom: 8px;
   }
+  @supports not (backdrop-filter: blur(1px)) {
+    .vd-tool-dock { background: var(--vd-glass-dock-solid); }
+  }
   .vd-palette-row { flex-direction: column; align-items: stretch; }
   .vd-tool-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
-  .vd-tool-btn { flex-direction: column; justify-content: center; gap: 2px; padding: 5px 4px; font-size: 0.7rem; min-height: 44px; text-align: center; }
+  .vd-tool-btn { flex-direction: column; justify-content: center; gap: 3px; padding: 5px 3px; font-size: 0.67rem; min-height: 44px; text-align: center; overflow: hidden; }
+  .vd-tool-top { justify-content: center; gap: 3px; max-width: 100%; }
+  .vd-tool-ico { width: 13px; height: 13px; }
+  .vd-tool-ico svg { width: 13px; height: 13px; }
+  .vd-tool-btn .vd-cost-pill { font-size: 0.58rem; padding: 1px 4px; line-height: 1.05; }
   .vd-cam-bar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
   .vd-cam-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; min-width: 0; }
   .vd-cam-group.vd-zoom-group { grid-column: 1 / -1; }
@@ -2095,6 +2229,13 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-ambient-intruder .vd-sprite-wrap,
   .vd-ambient-breaker .vd-sprite-wrap,
   .vd-ambient-juggernaut .vd-sprite-wrap,
+  .vd-ambient-sentinel .vd-sprite-wrap,
+  .vd-ambient-barrier .vd-sprite-wrap,
+  .vd-ambient-aegis .vd-sprite-wrap,
+  .vd-ambient-railgun .vd-sprite-wrap,
+  .vd-enemy-core-pulse,
+  .vd-reactor-ring-outer,
+  .vd-reactor-ring-inner,
   .vd-railgun-coil,
   .vd-aegis-shield,
   .vd-aegis-hex-aura,
@@ -2104,6 +2245,13 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-portal-pulse,
   .vd-vault-core-glow,
   .vd-vault-wall.is-full,
+  .vd-board-wrap.vd-shake-sm,
+  .vd-board-wrap.vd-shake-md,
+  .vd-kpi-hp.is-hp-drop,
+  .vd-kpi-hp.is-hp-heal,
+  .vd-kpi-ap.is-ap-pop .kpi-val,
+  .vd-ap-pips.is-ap-pop .vd-ap-pip,
+  .vd-log-item.is-fresh,
   .vd-lock-ring,
   .vd-unit-card.is-near-vault::after,
   .vd-unit-card.is-low-hp,
@@ -2132,9 +2280,243 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-fx-sparks { display: none; }
   .vd-fx-beam { opacity: 0.45; }
   .vd-fx-float { transform: translate(-50%, 0); }
-  .vd-pbr-bg-canvas { opacity: 0.78; }
-  .vd-pbr-fx-canvas { display: none !important; }
+  .vd-pbr-bg-canvas { opacity: 0.88; }
+  .vd-pbr-fx-canvas { opacity: 0.92; }
 }
+@media (prefers-color-scheme: light) {
+  :root {
+    --vd-gold: #9a7228;
+    --vd-gold-bright: #7c5818;
+    --vd-gold-dim: rgba(154, 114, 40, 0.44);
+    --vd-gold-soft: rgba(154, 114, 40, 0.14);
+    --vd-gold-glow: rgba(154, 114, 40, 0.22);
+    --vd-bezel-bg: linear-gradient(180deg, rgba(226, 232, 240, 0.96) 0%, rgba(203, 213, 225, 0.98) 100%);
+    --vd-corridor-spot: rgba(154, 114, 40, 0.08);
+    --vd-tile-mesh: rgba(154, 114, 40, 0.06);
+    --vd-vault-surface: linear-gradient(90deg, rgba(16, 185, 129, 0.2) 0%, rgba(154, 114, 40, 0.14) 28%, rgba(14, 165, 233, 0.2) 50%, rgba(154, 114, 40, 0.14) 72%, rgba(16, 185, 129, 0.2) 100%);
+    --vd-glass-bg: rgba(248, 250, 252, 0.86);
+    --vd-glass-bg-solid: rgba(248, 250, 252, 0.97);
+    --vd-glass-dock-bg: rgba(241, 245, 249, 0.90);
+    --vd-glass-dock-solid: rgba(241, 245, 249, 0.98);
+    --vd-glass-border: rgba(71, 85, 105, 0.36);
+    --vd-glass-hi: rgba(255, 255, 255, 0.85);
+    --vd-glass-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+  }
+  .vd-kpi-grid .kpi {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, var(--vd-glass-bg) 100%);
+    border-color: var(--vd-glass-border);
+    border-top-color: var(--vd-gold);
+    color: #0f172a;
+    box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
+  }
+  .vd-kpi-grid .kpi-lbl { color: #334155; }
+  .vd-kpi-grid .kpi-val { color: #0f172a; }
+  .vd-guide,
+  .vd-adv-controls {
+    background: rgba(248, 250, 252, 0.9);
+    border-color: var(--vd-glass-border);
+    color: #0f172a;
+  }
+  .vd-guide > summary,
+  .vd-adv-controls > summary { color: #0f172a; }
+  .vd-board-wrap.has-pbr-bg .vd-cell { background-color: rgba(248, 250, 252, 0.18); }
+  .vd-lane-lbl {
+    background: linear-gradient(180deg, rgba(220, 38, 38, 0.22) 0%, rgba(248, 250, 252, 0.92) 100%);
+    border-color: rgba(185, 28, 28, 0.44);
+    border-top-color: rgba(185, 28, 28, 0.78);
+    color: #0f172a;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 6px 14px -8px rgba(220, 38, 38, 0.36);
+  }
+  .vd-lane-threat {
+    background: rgba(255, 255, 255, 0.92);
+    color: #334155;
+    border-color: rgba(71, 85, 105, 0.36);
+  }
+  .vd-lane-threat.is-alert {
+    color: #b91c1c;
+    background: rgba(254, 226, 226, 0.96);
+    border-color: rgba(185, 28, 28, 0.56);
+  }
+  .vd-flow-pill,
+  .vd-mode-pill,
+  .vd-sfx-btn {
+    background: rgba(255, 255, 255, 0.92);
+    color: #0f172a;
+    border-color: rgba(71, 85, 105, 0.36);
+  }
+  .vd-flow-pill.spawn { color: #b91c1c; border-color: rgba(185, 28, 28, 0.5); }
+  .vd-flow-pill.vault { color: #047857; border-color: rgba(5, 150, 105, 0.5); }
+  .vd-sfx-btn.is-on { background: rgba(209, 250, 229, 0.96); color: #047857; border-color: rgba(5, 150, 105, 0.58); }
+  .vd-view-toggle [aria-pressed="true"] {
+    background: rgba(254, 243, 199, 0.96);
+    border-color: var(--vd-gold);
+    color: #5c4010;
+  }
+  .vd-mode-pill.is-strike { color: #b91c1c; background: rgba(254, 226, 226, 0.95); }
+  .vd-mode-pill.is-sentinel { color: #047857; background: rgba(209, 250, 229, 0.95); }
+  .vd-mode-pill.is-barrier { color: #0369a1; background: rgba(224, 242, 254, 0.95); }
+  .vd-mode-pill.is-aegis { color: #0f766e; background: rgba(204, 251, 241, 0.95); }
+  .vd-mode-pill.is-railgun { color: #6b21a8; background: rgba(243, 232, 255, 0.95); }
+  .vd-vault-wall {
+    background:
+      repeating-linear-gradient(90deg, rgba(154, 114, 40, 0.06) 0 12px, transparent 12px 24px),
+      var(--vd-vault-surface),
+      rgba(248, 250, 252, 0.94);
+    border-color: rgba(154, 114, 40, 0.54);
+    border-top-color: var(--vd-gold);
+  }
+  .vd-vault-title { color: #7c5818; }
+  .vd-vault-sub { color: #334155; }
+  .vd-vault-hp-val { color: #0f172a; }
+  .vd-cell-pos { color: #1e293b; opacity: 0.72; }
+  .vd-unit-hp-txt { color: #f8fafc; }
+  .vd-tool-dock {
+    background: var(--vd-glass-dock-bg);
+    border-color: var(--vd-glass-border);
+    box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
+    color: #0f172a;
+  }
+  .vd-ap-bar { color: #0f172a; }
+  .vd-q-chip { background: rgba(224, 242, 254, 0.94); color: #0c4a6e; border-color: rgba(2, 132, 199, 0.45); }
+  .vd-tool-btn {
+    background: rgba(255, 255, 255, 0.94);
+    color: #0f172a;
+    border-color: rgba(71, 85, 105, 0.36);
+  }
+  .vd-tool-btn:hover:not(:disabled) { background: #ffffff; border-color: #0284c7; color: #0f172a; }
+  .vd-tool-btn .vd-cost-pill { background: rgba(226, 232, 240, 0.94); color: #334155; border-color: rgba(71, 85, 105, 0.3); }
+  .vd-tool-btn.is-active { background: rgba(224, 242, 254, 0.98); color: #0c4a6e; border-color: #0284c7; }
+  .vd-tool-btn.is-active.is-strike { background: rgba(254, 226, 226, 0.98); color: #7f1d1d; border-color: #dc2626; }
+  .vd-tool-btn.is-active.is-sentinel { background: rgba(209, 250, 229, 0.98); color: #064e3b; border-color: #059669; }
+  .vd-tool-btn.is-active.is-aegis { background: rgba(204, 251, 241, 0.98); color: #134e4a; border-color: #0d9488; }
+  .vd-tool-btn.is-active.is-railgun { background: rgba(243, 232, 255, 0.98); color: #581c87; border-color: #9333ea; }
+  .vd-tool-btn.is-repair:hover:not(:disabled) { border-color: #059669; color: #065f46; }
+  .vd-tool-hint { color: #334155; }
+  .vd-log {
+    background: var(--vd-glass-bg);
+    border-color: var(--vd-glass-border);
+    color: #0f172a;
+    box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
+  }
+  .vd-log-item {
+    background: rgba(255, 255, 255, 0.92);
+    border-color: rgba(71, 85, 105, 0.26);
+    color: #0f172a;
+  }
+  .vd-log-dmg { background: rgba(254, 226, 226, 0.9); }
+  .vd-log-atk { background: rgba(224, 242, 254, 0.9); }
+  .vd-log-deploy { background: rgba(224, 242, 254, 0.94); }
+  .vd-log-def { background: rgba(209, 250, 229, 0.9); }
+  .vd-log-wave { background: rgba(254, 243, 199, 0.9); }
+  .vd-log-tag { background: rgba(241, 245, 249, 0.96); color: #334155; border-color: rgba(71, 85, 105, 0.34); }
+  .vd-log-dmg .vd-log-tag { color: #b91c1c; border-color: rgba(185, 28, 28, 0.45); background: rgba(254, 226, 226, 0.92); }
+  .vd-log-atk .vd-log-tag,
+  .vd-log-deploy .vd-log-tag { color: #0369a1; border-color: rgba(2, 132, 199, 0.45); background: rgba(224, 242, 254, 0.94); }
+  .vd-log-def .vd-log-tag { color: #047857; border-color: rgba(5, 150, 105, 0.48); background: rgba(209, 250, 229, 0.94); }
+  .vd-log-wave .vd-log-tag { color: #92400e; border-color: rgba(217, 119, 6, 0.48); background: rgba(254, 243, 199, 0.94); }
+  .vd-log .badge-info { color: #0369a1; border-color: rgba(2, 132, 199, 0.48); background: rgba(224, 242, 254, 0.94); }
+  .vd-palette-exec .btn:not(.btn-primary) {
+    background: rgba(255, 255, 255, 0.94);
+    color: #0f172a;
+    border-color: rgba(71, 85, 105, 0.38);
+  }
+  .vd-palette-exec .btn:not(.btn-primary):disabled {
+    background: rgba(226, 232, 240, 0.9);
+    color: #64748b;
+    border-color: rgba(100, 116, 139, 0.32);
+    opacity: 0.72;
+  }
+  .vd-cam-btn {
+    background: rgba(241, 245, 249, 0.94);
+    color: #1e293b;
+    border-color: rgba(100, 116, 139, 0.4);
+  }
+  .vd-cam-btn.is-active,
+  .vd-cam-btn[aria-pressed="true"] {
+    background: rgba(154, 114, 40, 0.18);
+    color: #7c5818;
+    border-color: var(--vd-gold);
+  }
+  .vd-preview-box {
+    background: rgba(241, 245, 249, 0.92);
+    border-color: rgba(71, 85, 105, 0.38);
+    color: #0f172a;
+  }
+  .vd-preview-chip {
+    background: rgba(255, 255, 255, 0.94);
+    color: #0f172a;
+    border-color: rgba(71, 85, 105, 0.3);
+  }
+  .vd-preview-chip.is-ko { color: #b91c1c; background: rgba(254, 226, 226, 0.95); border-color: rgba(220, 38, 38, 0.5); }
+  .vd-preview-chip.is-deploy { color: #0369a1; background: rgba(224, 242, 254, 0.95); border-color: rgba(2, 132, 199, 0.5); }
+  .vd-preview-chip.is-heal { color: #047857; background: rgba(209, 250, 229, 0.95); border-color: rgba(5, 150, 105, 0.5); }
+  .vd-preview-chip.is-hover { color: #92400e; background: rgba(254, 243, 199, 0.95); border-color: rgba(217, 119, 6, 0.5); }
+}
+html[data-ci-theme="light"],
+html.light {
+  color-scheme: light;
+  --vd-gold: #9a7228;
+  --vd-gold-bright: #7c5818;
+  --vd-gold-dim: rgba(154, 114, 40, 0.44);
+  --vd-gold-soft: rgba(154, 114, 40, 0.14);
+  --vd-gold-glow: rgba(154, 114, 40, 0.22);
+  --vd-glass-bg: rgba(248, 250, 252, 0.86);
+  --vd-glass-bg-solid: rgba(248, 250, 252, 0.97);
+  --vd-glass-dock-bg: rgba(241, 245, 249, 0.90);
+  --vd-glass-dock-solid: rgba(241, 245, 249, 0.98);
+  --vd-glass-border: rgba(71, 85, 105, 0.36);
+  --vd-glass-hi: rgba(255, 255, 255, 0.85);
+  --vd-glass-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+html[data-ci-theme="light"] .vd-kpi-grid .kpi,
+html.light .vd-kpi-grid .kpi {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, var(--vd-glass-bg) 100%);
+  border-color: var(--vd-glass-border);
+  border-top-color: var(--vd-gold);
+  color: #0f172a;
+}
+html[data-ci-theme="light"] .vd-tool-dock,
+html.light .vd-tool-dock,
+html[data-ci-theme="light"] .vd-log,
+html.light .vd-log {
+  background: var(--vd-glass-bg);
+  border-color: var(--vd-glass-border);
+  color: #0f172a;
+}
+html[data-ci-theme="light"] .vd-kpi-grid .kpi-lbl,
+html.light .vd-kpi-grid .kpi-lbl,
+html[data-ci-theme="light"] .vd-tool-hint,
+html.light .vd-tool-hint { color: #334155; }
+html[data-ci-theme="light"] .vd-kpi-grid .kpi-val,
+html.light .vd-kpi-grid .kpi-val,
+html[data-ci-theme="light"] .vd-ap-bar,
+html.light .vd-ap-bar { color: #0f172a; }
+html[data-ci-theme="light"] .vd-tool-btn,
+html.light .vd-tool-btn,
+html[data-ci-theme="light"] .vd-log-item,
+html.light .vd-log-item {
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  border-color: rgba(71, 85, 105, 0.34);
+}
+html[data-ci-theme="light"] .vd-lane-lbl,
+html.light .vd-lane-lbl {
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.22) 0%, rgba(248, 250, 252, 0.92) 100%);
+  color: #0f172a;
+  border-color: rgba(185, 28, 28, 0.44);
+}
+html[data-ci-theme="light"] .vd-vault-wall,
+html.light .vd-vault-wall {
+  background:
+    repeating-linear-gradient(90deg, rgba(154, 114, 40, 0.06) 0 12px, transparent 12px 24px),
+    var(--vd-vault-surface),
+    rgba(248, 250, 252, 0.94);
+  border-color: rgba(154, 114, 40, 0.54);
+}
+html[data-ci-theme="light"] .vd-vault-title,
+html.light .vd-vault-title { color: #7c5818; }
+html[data-ci-theme="light"] .vd-vault-hp-val,
+html.light .vd-vault-hp-val { color: #0f172a; }
 #toast { margin-bottom: 12px; }
 """
 
@@ -2243,7 +2625,9 @@ _OFFICE_JS = r"""
   let vdAdvControlsOpen = false;
   let vdPendingFx = null;
   let vdFxTimerId = null;
-  let vdLastCinemaKey = "";
+  let vdShakeTimerId = null;
+  let vdLastHudSnap = null;
+  let vdSeenCinemaKeys = new Set();
   let vdPlaybackActive = false;
   let vdPlaybackTimers = [];
   let vdCanvasCtrl = null;
@@ -2375,13 +2759,28 @@ _OFFICE_JS = r"""
   };
 
   const vdCancelPlayback = () => {
+    if (vdCanvasCtrl && typeof vdCanvasCtrl.setHoverTarget === "function") {
+      try { vdCanvasCtrl.setHoverTarget(null); } catch (_) {}
+    }
     vdPlaybackTimers.forEach((id) => clearTimeout(id));
     vdPlaybackTimers = [];
     vdPlaybackActive = false;
     vd3dCtrl?.clearFx?.();
   };
 
+  const vdClearBoardShake = () => {
+    if (vdShakeTimerId !== null) {
+      clearTimeout(vdShakeTimerId);
+      vdShakeTimerId = null;
+    }
+    try {
+      const b = document.getElementById("vd-board-wrap");
+      if (b && b.classList) b.classList.remove("vd-shake-sm", "vd-shake-md");
+    } catch (_) {}
+  };
+
   const vdUnmountCanvasLayer = () => {
+    vdClearBoardShake();
     if (vdCanvasCtrl && typeof vdCanvasCtrl.destroy === "function") {
       try { vdCanvasCtrl.destroy(); } catch (_) {}
     }
@@ -2833,12 +3232,86 @@ _OFFICE_JS = r"""
     };
   };
 
+  const vdGetCanvasDpr = (viewportWidth, rawDpr) => {
+    const vw = Number(viewportWidth ?? ((typeof window !== "undefined" && window.innerWidth) || 1024));
+    const dpr = Math.max(1, Number(rawDpr ?? ((typeof window !== "undefined" && window.devicePixelRatio) || 1)));
+    const cap = vw <= 640 ? 1.5 : 2;
+    return Math.min(cap, dpr);
+  };
+
+  const vdGetParticleBudgets = (viewportWidth) => {
+    const vw = Number(viewportWidth ?? ((typeof window !== "undefined" && window.innerWidth) || 1024));
+    if (vw <= 640) {
+      return { maxBurst: 42, maxDust: 10, maxRings: 20, maxBeams: 12, maxFlashes: 16, maxFloats: 16, scale: 0.55 };
+    }
+    if (vw <= 900) {
+      return { maxBurst: 84, maxDust: 16, maxRings: 26, maxBeams: 14, maxFlashes: 20, maxFloats: 20, scale: 0.8 };
+    }
+    return { maxBurst: 140, maxDust: 22, maxRings: 32, maxBeams: 16, maxFlashes: 24, maxFloats: 24, scale: 1.0 };
+  };
+
+  const vdEaseOutCubic = (t) => {
+    const k = Math.max(0, Math.min(1, Number(t) || 0));
+    return 1 - Math.pow(1 - k, 3);
+  };
+
+  const vdComputeEnemyMoveOffset = (fromRow, toRow, cellPitch, progress) => {
+    const delta = (Number(fromRow) - Number(toRow)) * Number(cellPitch || 78);
+    const val = -delta * (1 - vdEaseOutCubic(progress));
+    return val === 0 ? 0 : val;
+  };
+
+  const vdStepFloatingTexts = (floats, dt) => {
+    if (!Array.isArray(floats)) return [];
+    const step = Math.max(0, Number(dt) || 0);
+    const out = [];
+    for (let i = 0; i < floats.length; i += 1) {
+      const f = floats[i];
+      if (!f) continue;
+      f.age = (Number(f.age) || 0) + step;
+      const life = Math.max(0.05, Number(f.life) || 0.72);
+      if (f.age >= life) continue;
+      const p = f.age / life;
+      f.y = Number(f.y0 ?? f.y ?? 0) - Number(f.rise ?? 32) * vdEaseOutCubic(p);
+      if (p < 0.16) f.alpha = p / 0.16;
+      else if (p > 0.65) f.alpha = Math.max(0, (1 - p) / 0.35);
+      else f.alpha = 1;
+      out.push(f);
+    }
+    return out;
+  };
+
+  const vdShouldRun2dLoop = (state) => {
+    return Boolean(state && !state.destroyed && !state.is3d && !state.hidden && !state.reducedMotion);
+  };
+
+  const vdTriggerBoardShake = (boardEl, level = "sm") => {
+    if (!boardEl || vdPrefersReducedMotion()) return;
+    if (boardEl.classList && boardEl.classList.contains("is-3d")) return;
+    const cls = level === "md" ? "vd-shake-md" : "vd-shake-sm";
+    if (vdShakeTimerId !== null) {
+      clearTimeout(vdShakeTimerId);
+      vdShakeTimerId = null;
+    }
+    try {
+      boardEl.classList.remove("vd-shake-sm", "vd-shake-md");
+      // Force reflow so rapid consecutive hits restart shake cleanly
+      void boardEl.offsetWidth;
+      boardEl.classList.add(cls);
+      vdShakeTimerId = setTimeout(() => {
+        vdShakeTimerId = null;
+        try { boardEl.classList.remove("vd-shake-sm", "vd-shake-md"); } catch (_) {}
+      }, level === "md" ? 300 : 240);
+    } catch (_) {}
+  };
+
   const vdRenderProceduralBg = (bgCanvas, bgCtx, boardEl, palette) => {
     const layout = vdMeasureBoardLayout(boardEl);
     const w = layout.w;
     const h = layout.h;
     if (w < 4 || h < 4) return null;
-    const dpr = Math.min(2, Math.max(1, Number((typeof window !== "undefined" && window.devicePixelRatio) || 1)));
+    const vw = (typeof window !== "undefined" && window.innerWidth) || w;
+    const dpr = vdGetCanvasDpr(vw);
     const bw = Math.round(w * dpr);
     const bh = Math.round(h * dpr);
     if (bgCanvas.width !== bw) bgCanvas.width = bw;
@@ -2848,15 +3321,15 @@ _OFFICE_JS = r"""
 
     // 1. Base anodized metallic plate gradient (light from top-left)
     const deepDark = palette.isLight
-      ? vdMixRgb(palette.panel, { r: 22, g: 31, b: 48, a: 1 }, 0.62)
+      ? vdMixRgb(palette.panel, { r: 22, g: 31, b: 48, a: 1 }, 0.30)
       : vdMixRgb(palette.panel, { r: 6, g: 10, b: 22, a: 1 }, 0.56);
     const midMetal = palette.isLight
-      ? vdMixRgb(palette.panelSoft, { r: 30, g: 41, b: 59, a: 1 }, 0.48)
+      ? vdMixRgb(palette.panelSoft, { r: 203, g: 213, b: 225, a: 1 }, 0.55)
       : vdMixRgb(palette.panelSoft, palette.gold, 0.05);
     const baseGrad = bgCtx.createLinearGradient(0, 0, w, h);
     baseGrad.addColorStop(0, vdRgba(midMetal, 0.98));
-    baseGrad.addColorStop(0.45, vdRgba(deepDark, 0.99));
-    baseGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, { r: 2, g: 6, b: 16, a: 1 }, 0.35), 1));
+    baseGrad.addColorStop(0.45, vdRgba(deepDark, palette.isLight ? 0.88 : 0.99));
+    baseGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, { r: 2, g: 6, b: 16, a: 1 }, palette.isLight ? 0.08 : 0.35), 1));
     bgCtx.fillStyle = baseGrad;
     bgCtx.fillRect(0, 0, w, h);
 
@@ -2867,7 +3340,7 @@ _OFFICE_JS = r"""
         const pat = bgCtx.createPattern(tile, "repeat");
         if (pat) {
           bgCtx.save();
-          bgCtx.globalAlpha = palette.isLight ? 0.5 : 0.72;
+          bgCtx.globalAlpha = palette.isLight ? 0.22 : 0.72;
           bgCtx.fillStyle = pat;
           bgCtx.fillRect(0, 0, w, h);
           bgCtx.restore();
@@ -2875,7 +3348,24 @@ _OFFICE_JS = r"""
       } catch (_) {}
     }
 
-    // 3. Soft directional ambient lighting (spawn crimson top, sovereign gold mid, vault emerald bottom)
+    // 2b. Subtle tactical blueprint micro-grid across arena
+    const gridStep = w <= 420 ? 22 : 28;
+    bgCtx.save();
+    bgCtx.strokeStyle = vdRgba(palette.accent, palette.isLight ? 0.09 : 0.055);
+    bgCtx.lineWidth = 0.7;
+    bgCtx.beginPath();
+    for (let gx = gridStep; gx < w; gx += gridStep) {
+      bgCtx.moveTo(gx, 0);
+      bgCtx.lineTo(gx, h);
+    }
+    for (let gy = gridStep; gy < h; gy += gridStep) {
+      bgCtx.moveTo(0, gy);
+      bgCtx.lineTo(w, gy);
+    }
+    bgCtx.stroke();
+    bgCtx.restore();
+
+    // 3. Soft directional ambient lighting (spawn crimson top, sovereign gold mid, vault emerald/cyan bottom)
     const addSpot = (cx, cy, rx, color, alpha) => {
       const g = bgCtx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(24, rx));
       g.addColorStop(0, vdRgba(color, alpha));
@@ -2883,13 +3373,13 @@ _OFFICE_JS = r"""
       bgCtx.fillStyle = g;
       bgCtx.fillRect(0, 0, w, h);
     };
-    addSpot(w * 0.5, 0, w * 0.55, palette.bad, palette.isLight ? 0.10 : 0.16);
+    addSpot(w * 0.5, 0, w * 0.55, palette.bad, palette.isLight ? 0.12 : 0.18);
     addSpot(w * 0.42, h * 0.38, w * 0.48, palette.gold, palette.isLight ? 0.08 : 0.09);
-    addSpot(w * 0.5, h, w * 0.58, palette.ok, palette.isLight ? 0.10 : 0.16);
+    addSpot(w * 0.5, h, w * 0.58, palette.ok, palette.isLight ? 0.14 : 0.2);
 
     // 4. Outer chamfered sovereign bezel plate + normal-like bevel edges
     vdDrawChamferRect(bgCtx, 2.5, 2.5, w - 5, h - 5, 13);
-    bgCtx.strokeStyle = vdRgba(palette.gold, palette.isLight ? 0.28 : 0.30);
+    bgCtx.strokeStyle = vdRgba(palette.gold, palette.isLight ? 0.38 : 0.34);
     bgCtx.lineWidth = 1;
     bgCtx.stroke();
     // Top-left specular bezel rim
@@ -2898,7 +3388,7 @@ _OFFICE_JS = r"""
     bgCtx.lineTo(3, 15.5);
     bgCtx.lineTo(15.5, 3);
     bgCtx.lineTo(w - 18, 3);
-    bgCtx.strokeStyle = vdRgba(vdMixRgb(palette.gold, { r: 255, g: 248, b: 224, a: 1 }, 0.55), palette.isLight ? 0.26 : 0.34);
+    bgCtx.strokeStyle = vdRgba(vdMixRgb(palette.gold, { r: 255, g: 248, b: 224, a: 1 }, 0.55), palette.isLight ? 0.34 : 0.38);
     bgCtx.lineWidth = 1.2;
     bgCtx.stroke();
     // Bottom-right shadow bezel rim
@@ -2907,12 +3397,12 @@ _OFFICE_JS = r"""
     bgCtx.lineTo(w - 3, h - 15.5);
     bgCtx.lineTo(w - 15.5, h - 3);
     bgCtx.lineTo(18, h - 3);
-    bgCtx.strokeStyle = "rgba(0,0,0,0.48)";
+    bgCtx.strokeStyle = palette.isLight ? "rgba(15,23,42,0.22)" : "rgba(0,0,0,0.52)";
     bgCtx.lineWidth = 1.4;
     bgCtx.stroke();
 
     // Precision seam ticks along outer side rails
-    bgCtx.strokeStyle = vdRgba(palette.border, 0.35);
+    bgCtx.strokeStyle = vdRgba(palette.border, palette.isLight ? 0.42 : 0.36);
     bgCtx.lineWidth = 1;
     for (let y = 26; y < h - 22; y += 22) {
       bgCtx.beginPath();
@@ -2923,41 +3413,58 @@ _OFFICE_JS = r"""
       bgCtx.stroke();
     }
 
-    // 5. Recessed vertical energy conduit channels per lane (B3 -> vault)
+    // 5. Recessed vertical energy conduit channels per lane (B3 -> vault) + lane neon dividers
     const vaultBottom = layout.vaultBox ? layout.vaultBox.y + 8 : h - 16;
-    Object.keys(layout.lanes).forEach((laneKey) => {
+    const laneKeys = Object.keys(layout.lanes).sort((a, b) => Number(a) - Number(b));
+    laneKeys.forEach((laneKey, idx) => {
       const span = layout.lanes[laneKey];
       const railW = Math.min(18, Math.max(10, span.w * 0.1));
       const rx = span.cx - railW / 2;
       const ry = span.topY - 2;
       const rh = Math.max(12, vaultBottom - ry);
-      bgCtx.fillStyle = "rgba(2, 6, 16, 0.36)";
+      bgCtx.fillStyle = palette.isLight ? "rgba(15, 23, 42, 0.12)" : "rgba(2, 6, 16, 0.38)";
       bgCtx.fillRect(rx, ry, railW, rh);
-      bgCtx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+      bgCtx.strokeStyle = palette.isLight ? "rgba(255, 255, 255, 0.36)" : "rgba(255, 255, 255, 0.08)";
       bgCtx.lineWidth = 0.9;
       bgCtx.beginPath();
       bgCtx.moveTo(rx + railW, ry);
       bgCtx.lineTo(rx + railW, ry + rh);
       bgCtx.stroke();
-      bgCtx.strokeStyle = "rgba(0, 0, 0, 0.44)";
+      bgCtx.strokeStyle = palette.isLight ? "rgba(15, 23, 42, 0.18)" : "rgba(0, 0, 0, 0.44)";
       bgCtx.beginPath();
       bgCtx.moveTo(rx, ry);
       bgCtx.lineTo(rx, ry + rh);
       bgCtx.stroke();
       // Subtle center energy vein
       const veinGrad = bgCtx.createLinearGradient(0, ry, 0, ry + rh);
-      veinGrad.addColorStop(0, vdRgba(palette.bad, 0.24));
-      veinGrad.addColorStop(0.5, vdRgba(palette.accent, 0.20));
-      veinGrad.addColorStop(1, vdRgba(palette.ok, 0.34));
+      veinGrad.addColorStop(0, vdRgba(palette.bad, palette.isLight ? 0.32 : 0.28));
+      veinGrad.addColorStop(0.5, vdRgba(palette.accent, palette.isLight ? 0.28 : 0.24));
+      veinGrad.addColorStop(1, vdRgba(palette.ok, palette.isLight ? 0.38 : 0.38));
       bgCtx.strokeStyle = veinGrad;
-      bgCtx.lineWidth = 1.4;
+      bgCtx.lineWidth = 1.5;
       bgCtx.beginPath();
       bgCtx.moveTo(span.cx, ry);
       bgCtx.lineTo(span.cx, ry + rh);
       bgCtx.stroke();
+
+      // Subtle glowing divider strip between adjacent lanes J0|J1|J2
+      if (idx < laneKeys.length - 1) {
+        const nextSpan = layout.lanes[laneKeys[idx + 1]];
+        const divX = (span.x + span.w + nextSpan.x) / 2;
+        const divGrad = bgCtx.createLinearGradient(0, ry, 0, ry + rh);
+        divGrad.addColorStop(0, vdRgba(palette.bad, palette.isLight ? 0.35 : 0.34));
+        divGrad.addColorStop(0.5, vdRgba(palette.accent, palette.isLight ? 0.30 : 0.28));
+        divGrad.addColorStop(1, vdRgba(palette.ok, palette.isLight ? 0.38 : 0.38));
+        bgCtx.strokeStyle = divGrad;
+        bgCtx.lineWidth = 1.4;
+        bgCtx.beginPath();
+        bgCtx.moveTo(divX, ry);
+        bgCtx.lineTo(divX, ry + rh);
+        bgCtx.stroke();
+      }
     });
 
-    // 6. Per-cell chamfered armor plates & normal-like bevel strokes
+    // 6. Per-cell chamfered armor plates, tactical circuit traces & normal-like bevel strokes
     const rng = vdCreateSeededRng(0x20261229);
     Object.keys(layout.cells).forEach((key) => {
       const c = layout.cells[key];
@@ -2974,16 +3481,43 @@ _OFFICE_JS = r"""
       vdDrawChamferRect(bgCtx, px, py, pw, ph, cut);
       const pGrad = bgCtx.createLinearGradient(px, py, px + pw, py + ph);
       const toneShift = (rng() - 0.5) * 0.03;
-      pGrad.addColorStop(0, vdRgba(vdMixRgb(midMetal, hiColor, isSpawn || isVault ? 0.10 : 0.05), 0.58 + toneShift));
-      pGrad.addColorStop(0.52, vdRgba(deepDark, 0.54));
-      pGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, { r: 2, g: 6, b: 16, a: 1 }, 0.3), 0.68));
+      if (palette.isLight) {
+        pGrad.addColorStop(0, vdRgba(vdMixRgb({ r: 248, g: 250, b: 252, a: 1 }, hiColor, isSpawn || isVault ? 0.14 : 0.07), 0.72 + toneShift));
+        pGrad.addColorStop(0.55, vdRgba({ r: 226, g: 232, b: 240, a: 1 }, 0.62));
+        pGrad.addColorStop(1, vdRgba(vdMixRgb({ r: 203, g: 213, b: 225, a: 1 }, hiColor, 0.08), 0.76));
+      } else {
+        pGrad.addColorStop(0, vdRgba(vdMixRgb(midMetal, hiColor, isSpawn || isVault ? 0.12 : 0.06), 0.62 + toneShift));
+        pGrad.addColorStop(0.52, vdRgba(deepDark, 0.56));
+        pGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, { r: 2, g: 6, b: 16, a: 1 }, 0.3), 0.72));
+      }
       bgCtx.fillStyle = pGrad;
       bgCtx.fill();
 
       // Subtle panel border seam
-      bgCtx.strokeStyle = vdRgba(palette.border, 0.28);
-      bgCtx.lineWidth = 0.8;
+      bgCtx.strokeStyle = vdRgba(palette.border, palette.isLight ? 0.4 : 0.3);
+      bgCtx.lineWidth = 0.85;
       bgCtx.stroke();
+
+      // Tactical PCB circuit traces & node dots inside armor plate
+      bgCtx.strokeStyle = vdRgba(hiColor, palette.isLight ? 0.16 : 0.12);
+      bgCtx.fillStyle = vdRgba(hiColor, palette.isLight ? 0.24 : 0.22);
+      bgCtx.lineWidth = 0.8;
+      const tX = Math.round(px + 10);
+      const tR = Math.round(px + pw - 10);
+      const tY = Math.round(py + ph * 0.28);
+      const tB = Math.round(py + ph * 0.72);
+      bgCtx.beginPath();
+      bgCtx.moveTo(tX, tY);
+      bgCtx.lineTo(tX + 10, tY);
+      bgCtx.lineTo(tX + 14, tY + 4);
+      bgCtx.moveTo(tR, tB);
+      bgCtx.lineTo(tR - 10, tB);
+      bgCtx.lineTo(tR - 14, tB - 4);
+      bgCtx.stroke();
+      bgCtx.beginPath();
+      bgCtx.arc(tX + 14, tY + 4, 1.25, 0, Math.PI * 2);
+      bgCtx.arc(tR - 14, tB - 4, 1.25, 0, Math.PI * 2);
+      bgCtx.fill();
 
       // Normal-like directional bevel: top/left highlight
       bgCtx.beginPath();
@@ -2991,7 +3525,7 @@ _OFFICE_JS = r"""
       bgCtx.lineTo(px + 1, py + cut);
       bgCtx.lineTo(px + cut, py + 1);
       bgCtx.lineTo(px + pw - cut, py + 1);
-      bgCtx.strokeStyle = vdRgba(hiColor, isSpawn || isVault ? 0.30 : 0.20);
+      bgCtx.strokeStyle = vdRgba(hiColor, isSpawn || isVault ? 0.38 : 0.24);
       bgCtx.lineWidth = 1;
       bgCtx.stroke();
 
@@ -3001,12 +3535,12 @@ _OFFICE_JS = r"""
       bgCtx.lineTo(px + pw - 1, py + ph - cut);
       bgCtx.lineTo(px + pw - cut, py + ph - 1);
       bgCtx.lineTo(px + cut, py + ph - 1);
-      bgCtx.strokeStyle = "rgba(0,0,0,0.44)";
+      bgCtx.strokeStyle = palette.isLight ? "rgba(15,23,42,0.18)" : "rgba(0,0,0,0.46)";
       bgCtx.lineWidth = 1;
       bgCtx.stroke();
 
       // Precision recessed seam notches inside armor plate
-      bgCtx.strokeStyle = vdRgba(palette.goldDim, 0.18);
+      bgCtx.strokeStyle = vdRgba(palette.goldDim, 0.22);
       bgCtx.lineWidth = 0.8;
       bgCtx.beginPath();
       bgCtx.moveTo(px + 8, c.cy);
@@ -3024,11 +3558,11 @@ _OFFICE_JS = r"""
         [px + pw - rOff, py + ph - rOff],
       ];
       rivets.forEach(([rx, ry]) => {
-        bgCtx.fillStyle = "rgba(0,0,0,0.52)";
+        bgCtx.fillStyle = palette.isLight ? "rgba(15,23,42,0.28)" : "rgba(0,0,0,0.52)";
         bgCtx.beginPath();
         bgCtx.arc(rx + 0.5, ry + 0.5, 1.35, 0, Math.PI * 2);
         bgCtx.fill();
-        bgCtx.fillStyle = vdRgba(hiColor, 0.42);
+        bgCtx.fillStyle = vdRgba(hiColor, 0.48);
         bgCtx.beginPath();
         bgCtx.arc(rx, ry, 1.1, 0, Math.PI * 2);
         bgCtx.fill();
@@ -3040,22 +3574,35 @@ _OFFICE_JS = r"""
       const vb = layout.vaultBox;
       vdDrawChamferRect(bgCtx, vb.x, vb.y, vb.w, vb.h, 8);
       const vGrad = bgCtx.createLinearGradient(vb.x, vb.y, vb.x, vb.y + vb.h);
-      vGrad.addColorStop(0, vdRgba(vdMixRgb(midMetal, palette.gold, 0.14), 0.72));
-      vGrad.addColorStop(0.55, vdRgba(deepDark, 0.78));
-      vGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, palette.ok, 0.12), 0.85));
+      if (palette.isLight) {
+        vGrad.addColorStop(0, vdRgba(vdMixRgb({ r: 248, g: 250, b: 252, a: 1 }, palette.gold, 0.14), 0.88));
+        vGrad.addColorStop(1, vdRgba(vdMixRgb({ r: 226, g: 232, b: 240, a: 1 }, palette.ok, 0.18), 0.92));
+      } else {
+        vGrad.addColorStop(0, vdRgba(vdMixRgb(midMetal, palette.gold, 0.14), 0.72));
+        vGrad.addColorStop(0.55, vdRgba(deepDark, 0.78));
+        vGrad.addColorStop(1, vdRgba(vdMixRgb(deepDark, palette.ok, 0.14), 0.86));
+      }
       bgCtx.fillStyle = vGrad;
       bgCtx.fill();
-      bgCtx.strokeStyle = vdRgba(palette.gold, 0.34);
+      bgCtx.strokeStyle = vdRgba(palette.gold, palette.isLight ? 0.48 : 0.36);
       bgCtx.lineWidth = 1;
       bgCtx.stroke();
       // Top specular lip
       bgCtx.beginPath();
       bgCtx.moveTo(vb.x + 8, vb.y + 1);
       bgCtx.lineTo(vb.x + vb.w - 8, vb.y + 1);
-      bgCtx.strokeStyle = vdRgba(vdMixRgb(palette.gold, { r: 255, g: 255, b: 255, a: 1 }, 0.45), 0.42);
+      bgCtx.strokeStyle = vdRgba(vdMixRgb(palette.gold, { r: 255, g: 255, b: 255, a: 1 }, 0.45), 0.48);
       bgCtx.lineWidth = 1.1;
       bgCtx.stroke();
     }
+
+    // 8. Soft perimeter arena vignette (deeper in dark mode, gentle in light mode)
+    const vigR = Math.max(w, h) * 0.74;
+    const vig = bgCtx.createRadialGradient(w * 0.5, h * 0.46, Math.min(w, h) * 0.24, w * 0.5, h * 0.5, vigR);
+    vig.addColorStop(0, "rgba(0,0,0,0)");
+    vig.addColorStop(1, palette.isLight ? "rgba(15,23,42,0.16)" : "rgba(2,6,23,0.52)");
+    bgCtx.fillStyle = vig;
+    bgCtx.fillRect(0, 0, w, h);
 
     if (boardEl.classList && typeof boardEl.classList.add === "function") {
       boardEl.classList.add("has-pbr-bg");
@@ -3076,7 +3623,7 @@ _OFFICE_JS = r"""
   };
 
   const vdMountCanvasLayer = (boardEl) => {
-    const noop = { emitTurnEvents() {}, scheduleBgRedraw() {}, destroy() {} };
+    const noop = { emitTurnEvents() {}, setHoverTarget() {}, scheduleBgRedraw() {}, isLoopRunning: () => false, getStats: () => ({ dust: 0, particles: 0, floats: 0 }), destroy() {} };
     if (!boardEl || typeof boardEl.querySelector !== "function") return noop;
     const bgCanvas = boardEl.querySelector(".vd-pbr-bg-canvas");
     const fxCanvas = boardEl.querySelector(".vd-pbr-fx-canvas");
@@ -3099,16 +3646,31 @@ _OFFICE_JS = r"""
     let resizeTimer = null;
     let rafId = null;
     let lastTs = 0;
+    let ambientTime = 0;
+    let ambientDust = [];
     let particles = [];
     let rings = [];
     let beams = [];
     let flashes = [];
+    let floats = [];
+    let hoverState = null;
     const sheen = { x: 0, y: 0, tx: 0, ty: 0, alpha: 0, targetAlpha: 0, inside: false };
 
-    const getDpr = () => Math.min(2, Math.max(1, Number((typeof window !== "undefined" && window.devicePixelRatio) || 1)));
+    const getViewportWidth = () => (typeof window !== "undefined" && window.innerWidth) || (lastLayout && lastLayout.w) || 1024;
+    const getDpr = () => vdGetCanvasDpr(getViewportWidth());
+    const getBudget = () => vdGetParticleBudgets(getViewportWidth());
     const isHidden = () => {
       try { return Boolean(typeof document !== "undefined" && document.hidden); } catch (_) { return false; }
     };
+    const is3dActive = () => {
+      try { return Boolean(boardEl.classList && boardEl.classList.contains && boardEl.classList.contains("is-3d")); } catch (_) { return false; }
+    };
+    const canRunLoop = () => vdShouldRun2dLoop({
+      destroyed,
+      is3d: is3dActive(),
+      hidden: isHidden(),
+      reducedMotion: vdPrefersReducedMotion(),
+    });
     const isDesktopPointer = () => {
       try {
         return Boolean(typeof window !== "undefined" && window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
@@ -3116,11 +3678,38 @@ _OFFICE_JS = r"""
         return false;
       }
     };
-    const getBudget = () => {
-      const vw = (typeof window !== "undefined" && window.innerWidth) || (lastLayout && lastLayout.w) || 1024;
-      if (vw <= 640) return { max: 42, scale: 0.55 };
-      if (vw <= 900) return { max: 84, scale: 0.8 };
-      return { max: 140, scale: 1.0 };
+    const syncCanvasFxClass = () => {
+      try {
+        if (!boardEl.classList) return;
+        const active = Boolean(fxCtx && !destroyed && !is3dActive() && !vdPrefersReducedMotion());
+        boardEl.classList.toggle("has-canvas-fx", active);
+      } catch (_) {}
+    };
+    const initAmbientDust = () => {
+      if (!fxCtx || vdPrefersReducedMotion() || is3dActive()) {
+        ambientDust = [];
+        return;
+      }
+      const budget = getBudget();
+      const w = (lastLayout && lastLayout.w) || boardEl.clientWidth || 360;
+      const h = (lastLayout && lastLayout.h) || boardEl.clientHeight || 360;
+      const target = budget.maxDust;
+      if (ambientDust.length > target) {
+        ambientDust.length = target;
+      }
+      const kinds = ["accent", "ok", "gold"];
+      while (ambientDust.length < target) {
+        ambientDust.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          vx: (Math.random() - 0.5) * 9,
+          vy: -6 - Math.random() * 14,
+          r: 0.9 + Math.random() * 1.4,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.16 + Math.random() * 0.24,
+          colorKey: kinds[ambientDust.length % kinds.length],
+        });
+      }
     };
     const syncFxCanvasSize = (w, h) => {
       if (!fxCtx || w < 4 || h < 4) return false;
@@ -3152,198 +3741,425 @@ _OFFICE_JS = r"""
       rings = [];
       beams = [];
       flashes = [];
+      floats = [];
+      hoverState = null;
+      ambientDust = [];
       sheen.alpha = 0;
       sheen.targetAlpha = 0;
       sheen.inside = false;
       stopLoop();
       clearFxCanvas();
     };
-    const pushParticle = (p) => {
-      const budget = getBudget();
-      if (particles.length >= budget.max) particles.shift();
-      particles.push(p);
+    const capPush = (arr, item, maxLen) => {
+      if (arr.length >= maxLen) arr.shift();
+      arr.push(item);
+    };
+    const pushParticle = (p) => capPush(particles, p, getBudget().maxBurst);
+    const pushRing = (rg) => capPush(rings, rg, getBudget().maxRings);
+    const pushBeam = (b) => capPush(beams, b, getBudget().maxBeams);
+    const pushFlash = (f) => capPush(flashes, f, getBudget().maxFlashes);
+    const pushFloat = (x, y, text, color, bgColor, life = 0.78, rise = 34) => {
+      capPush(floats, {
+        x, y, y0: y, text: String(text || ""),
+        color, bgColor, age: 0, life, rise, alpha: 0,
+      }, getBudget().maxFloats);
     };
     const scaledCount = (base) => Math.max(2, Math.round(base * getBudget().scale));
-    const glowScale = () => (palette.isLight ? 0.68 : 1.0);
+    const glowScale = () => (palette.isLight ? 0.65 : 1.0);
     const fxBlend = () => (palette.isLight ? "source-over" : "lighter");
     const softBlend = () => (palette.isLight ? "source-over" : "screen");
     const toneColor = (darkRgb, lightRgb) => (palette.isLight ? lightRgb : darkRgb);
 
-    const drawFrame = () => {
-      if (!fxCtx || destroyed) return;
+    const drawBrackets = (ctx, x, y, w, h, len, color, lw = 2) => {
+      const l = Math.max(5, Math.min(len, w * 0.28, h * 0.28));
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lw;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x, y + l); ctx.lineTo(x, y); ctx.lineTo(x + l, y);
+      ctx.moveTo(x + w - l, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + l);
+      ctx.moveTo(x, y + h - l); ctx.lineTo(x, y + h); ctx.lineTo(x + l, y + h);
+      ctx.moveTo(x + w - l, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - l);
+      ctx.stroke();
+    };
+
+    const drawHoverReticle = (ctx, layout, gs, pulse) => {
+      if (!hoverState || !layout) return;
+      const tool = hoverState.tool;
+      const cRed = toneColor({ r: 248, g: 113, b: 113, a: 1 }, { r: 220, g: 38, b: 38, a: 1 });
+      const cGreen = toneColor({ r: 52, g: 211, b: 153, a: 1 }, { r: 5, g: 150, b: 105, a: 1 });
+      const cCyan = toneColor({ r: 56, g: 189, b: 248, a: 1 }, { r: 2, g: 132, b: 199, a: 1 });
+      const cTeal = toneColor({ r: 45, g: 212, b: 191, a: 1 }, { r: 13, g: 148, b: 136, a: 1 });
+      const cViolet = toneColor({ r: 192, g: 132, b: 252, a: 1 }, { r: 126, g: 34, b: 206, a: 1 });
+
+      ctx.save();
+      if (tool === "repair" && layout.vaultBox) {
+        const vb = layout.vaultBox;
+        ctx.strokeStyle = vdRgba(cGreen, (0.62 + pulse * 0.3) * gs);
+        ctx.lineWidth = 2.2;
+        vdDrawChamferRect(ctx, vb.x - 1, vb.y - 1, vb.w + 2, vb.h + 2, 9);
+        ctx.stroke();
+        drawBrackets(ctx, vb.x + 2, vb.y + 2, vb.w - 4, vb.h - 4, 14, vdRgba(cTeal, 0.92 * gs), 2.4);
+        ctx.restore();
+        return;
+      }
+
+      if (tool === "strike") {
+        const span = layout.laneSpan(hoverState.lane);
+        if (span) {
+          const topY = span.topY;
+          const colH = Math.max(12, span.bottomY - topY);
+          // Subtle aiming rail down the lane
+          ctx.setLineDash([6, 5]);
+          ctx.strokeStyle = vdRgba(cRed, (0.45 + pulse * 0.25) * gs);
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(span.cx, topY);
+          const tc = (hoverState.targetRow !== null && hoverState.targetRow !== undefined)
+            ? layout.cell(hoverState.lane, hoverState.targetRow)
+            : null;
+          ctx.lineTo(span.cx, tc ? tc.cy : span.bottomY);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (tc) {
+            const pad = 4 - pulse * 1.4;
+            drawBrackets(ctx, tc.x + pad, tc.y + pad, tc.w - pad * 2, tc.h - pad * 2, 13, vdRgba(cRed, 0.95), 2.3);
+            const rRing = Math.min(tc.w, tc.h) * (0.28 + pulse * 0.04);
+            ctx.strokeStyle = vdRgba(cRed, 0.8 * gs);
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(tc.cx, tc.cy, rRing, 0, Math.PI * 2);
+            ctx.stroke();
+            // Crosshair ticks
+            ctx.beginPath();
+            ctx.moveTo(tc.cx - rRing - 5, tc.cy); ctx.lineTo(tc.cx - rRing + 4, tc.cy);
+            ctx.moveTo(tc.cx + rRing - 4, tc.cy); ctx.lineTo(tc.cx + rRing + 5, tc.cy);
+            ctx.moveTo(tc.cx, tc.cy - rRing - 5); ctx.lineTo(tc.cx, tc.cy - rRing + 4);
+            ctx.moveTo(tc.cx, tc.cy + rRing - 4); ctx.lineTo(tc.cx, tc.cy + rRing + 5);
+            ctx.stroke();
+          } else {
+            drawBrackets(ctx, span.x + 3, topY + 3, span.w - 6, colH - 6, 12, vdRgba(cRed, 0.45), 1.6);
+          }
+        }
+        ctx.restore();
+        return;
+      }
+
+      // Deploy blueprint reticle
+      const cell = layout.cell(hoverState.lane, hoverState.row);
+      const span = layout.laneSpan(hoverState.lane);
+      if (cell) {
+        const dc = tool === "railgun" ? cViolet : (tool === "aegis" ? cTeal : (tool === "barrier" ? cCyan : cGreen));
+        const pad = 4 - pulse * 1.2;
+        drawBrackets(ctx, cell.x + pad, cell.y + pad, cell.w - pad * 2, cell.h - pad * 2, 13, vdRgba(dc, 0.96), 2.2);
+        if (tool === "barrier" || tool === "aegis") {
+          const hr = Math.min(cell.w, cell.h) * (0.31 + pulse * 0.03);
+          vdDrawHex(ctx, cell.cx, cell.cy, hr, 0);
+          ctx.fillStyle = vdRgba(dc, 0.10 * gs);
+          ctx.fill();
+          ctx.strokeStyle = vdRgba(dc, 0.72 * gs);
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+        if ((tool === "railgun" || tool === "sentinel" || tool === "aegis") && span) {
+          const endY = tool === "railgun"
+            ? span.topY + 2
+            : (hoverState.targetRow !== null && hoverState.targetRow !== undefined
+              ? (layout.cell(hoverState.lane, hoverState.targetRow)?.cy ?? span.topY + 6)
+              : null);
+          if (endY !== null) {
+            ctx.setLineDash(tool === "railgun" ? [8, 4] : [5, 5]);
+            ctx.strokeStyle = vdRgba(dc, 0.85 * gs);
+            ctx.lineWidth = tool === "railgun" ? 2.4 : 1.7;
+            ctx.beginPath();
+            ctx.moveTo(cell.cx, cell.y + 8);
+            ctx.lineTo(cell.cx, endY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          if (tool === "railgun" && Array.isArray(hoverState.targetRows)) {
+            hoverState.targetRows.forEach((tr) => {
+              const tc = layout.cell(hoverState.lane, tr);
+              if (!tc) return;
+              ctx.strokeStyle = vdRgba(cViolet, 0.9 * gs);
+              ctx.lineWidth = 1.8;
+              ctx.beginPath();
+              ctx.arc(tc.cx, tc.cy, Math.min(tc.w, tc.h) * 0.24, 0, Math.PI * 2);
+              ctx.stroke();
+            });
+          }
+        }
+      }
+      ctx.restore();
+    };
+
+    const drawFrame = (isStatic = false) => {
+      if (!fxCtx || destroyed || is3dActive()) return;
       const w = (lastLayout && lastLayout.w) || boardEl.clientWidth || 0;
       const h = (lastLayout && lastLayout.h) || boardEl.clientHeight || 0;
       if (w < 4 || h < 4) return;
       if (!syncFxCanvasSize(w, h)) return;
       fxCtx.clearRect(0, 0, w, h);
       const gs = glowScale();
+      const pulse = isStatic ? 0.5 : (0.5 + 0.5 * Math.sin(ambientTime * 1.4));
+      const slowPulse = isStatic ? 0.45 : (0.5 + 0.5 * Math.sin(ambientTime * 0.85));
 
-      // 1. Desktop cursor specular sheen (soft anisotropic metallic highlight)
-      if (sheen.alpha > 0.005) {
+      // 0. Subtle ambient neon zone pulse & floating energy dust (skipped in static reduced-motion frame)
+      if (!isStatic && lastLayout) {
         fxCtx.save();
         fxCtx.globalCompositeOperation = softBlend();
-        const r = Math.min(220, Math.max(115, w * 0.28));
-        const g = fxCtx.createRadialGradient(sheen.x, sheen.y, 4, sheen.x, sheen.y, r);
-        const sc = toneColor({ r: 248, g: 234, b: 190, a: 1 }, { r: 255, g: 244, b: 210, a: 1 });
-        g.addColorStop(0, vdRgba(sc, 0.14 * sheen.alpha * gs));
-        g.addColorStop(0.38, vdRgba(palette.gold, 0.065 * sheen.alpha * gs));
-        g.addColorStop(1, vdRgba(palette.gold, 0));
-        fxCtx.fillStyle = g;
-        fxCtx.fillRect(0, 0, w, h);
-        // Subtle brushed vertical specular streak
-        const streak = fxCtx.createLinearGradient(sheen.x - 16, 0, sheen.x + 16, 0);
-        streak.addColorStop(0, "rgba(255,255,255,0)");
-        streak.addColorStop(0.5, vdRgba(sc, 0.09 * sheen.alpha * gs));
-        streak.addColorStop(1, "rgba(255,255,255,0)");
-        fxCtx.fillStyle = streak;
-        fxCtx.fillRect(sheen.x - 16, Math.max(0, sheen.y - r * 0.65), 32, Math.min(h, r * 1.3));
-        fxCtx.restore();
-      }
-
-      // 2. Floor bounce light / radial flashes
-      flashes.forEach((f) => {
-        const p = Math.max(0, Math.min(1, f.age / f.life));
-        const ease = 1 - p * p;
-        fxCtx.save();
-        fxCtx.globalCompositeOperation = softBlend();
-        if (f.kind === "rect") {
-          const g = fxCtx.createLinearGradient(f.x - f.w / 2, f.y, f.x + f.w / 2, f.y);
-          g.addColorStop(0, vdRgba(f.color, 0));
-          g.addColorStop(0.5, vdRgba(f.color, f.alpha * ease * gs));
-          g.addColorStop(1, vdRgba(f.color, 0));
-          fxCtx.fillStyle = g;
-          fxCtx.fillRect(f.x - f.w / 2, f.y, f.w, f.h);
-        } else {
-          const rad = f.r0 + (f.r1 - f.r0) * p;
-          const g = fxCtx.createRadialGradient(f.x, f.y, 2, f.x, f.y, Math.max(6, rad));
-          g.addColorStop(0, vdRgba(f.color, f.alpha * ease * gs));
-          g.addColorStop(1, vdRgba(f.color, 0));
-          fxCtx.fillStyle = g;
+        // Spawn gate (top) subtle breathing crimson glow
+        const spGrad = fxCtx.createLinearGradient(0, 0, 0, Math.min(54, h * 0.16));
+        spGrad.addColorStop(0, vdRgba(palette.bad, (0.04 + slowPulse * 0.05) * gs));
+        spGrad.addColorStop(1, vdRgba(palette.bad, 0));
+        fxCtx.fillStyle = spGrad;
+        fxCtx.fillRect(0, 0, w, Math.min(54, h * 0.16));
+        // Vault Core (bottom) subtle breathing emerald-cyan glow
+        if (lastLayout.vaultBox) {
+          const vb = lastLayout.vaultBox;
+          const vGrad = fxCtx.createRadialGradient(vb.cx, vb.cy, 6, vb.cx, vb.cy, Math.max(80, vb.w * 0.55));
+          vGrad.addColorStop(0, vdRgba(palette.ok, (0.06 + slowPulse * 0.07) * gs));
+          vGrad.addColorStop(1, vdRgba(palette.ok, 0));
+          fxCtx.fillStyle = vGrad;
+          fxCtx.fillRect(0, Math.max(0, vb.y - 60), w, vb.h + 70);
+        }
+        // Subtle pulsing lane divider beacons
+        const lKeys = Object.keys(lastLayout.lanes).sort((a, b) => Number(a) - Number(b));
+        for (let i = 0; i < lKeys.length - 1; i += 1) {
+          const a = lastLayout.lanes[lKeys[i]];
+          const b = lastLayout.lanes[lKeys[i + 1]];
+          const divX = (a.x + a.w + b.x) / 2;
+          fxCtx.strokeStyle = vdRgba(palette.accent, (0.08 + slowPulse * 0.12) * gs);
+          fxCtx.lineWidth = 1.6;
           fxCtx.beginPath();
-          fxCtx.arc(f.x, f.y, Math.max(6, rad), 0, Math.PI * 2);
-          fxCtx.fill();
+          fxCtx.moveTo(divX, a.topY);
+          fxCtx.lineTo(divX, a.bottomY);
+          fxCtx.stroke();
         }
         fxCtx.restore();
-      });
 
-      // 3. Beams & fast tracers
-      beams.forEach((b) => {
-        if (b.age < 0) return;
-        const p = Math.max(0, Math.min(1, b.age / b.life));
-        const alpha = (1 - p) * (b.coreAlpha || 1) * gs;
-        fxCtx.save();
-        fxCtx.globalCompositeOperation = fxBlend();
-        const curY2 = b.travel ? b.y1 + (b.y2 - b.y1) * Math.min(1, p * 2.1) : b.y2;
-        const curY1 = b.travel ? b.y1 + (b.y2 - b.y1) * Math.max(0, p * 1.65 - 0.55) : b.y1;
-        // Outer glow
-        fxCtx.strokeStyle = vdRgba(b.glowColor, alpha * 0.62);
-        fxCtx.lineWidth = (b.width * 2.8) * (1 - p * 0.35);
-        fxCtx.lineCap = "round";
-        fxCtx.beginPath();
-        fxCtx.moveTo(b.x, curY1);
-        fxCtx.lineTo(b.x, curY2);
-        fxCtx.stroke();
-        // Mid halo
-        fxCtx.strokeStyle = vdRgba(b.midColor || b.glowColor, alpha * 0.88);
-        fxCtx.lineWidth = (b.width * 1.35) * (1 - p * 0.25);
-        fxCtx.beginPath();
-        fxCtx.moveTo(b.x, curY1);
-        fxCtx.lineTo(b.x, curY2);
-        fxCtx.stroke();
-        // Crisp inner core
-        fxCtx.strokeStyle = vdRgba(b.coreColor || { r: 255, g: 255, b: 255, a: 1 }, alpha);
-        fxCtx.lineWidth = Math.max(1.2, b.width * 0.5 * (1 - p * 0.3));
-        fxCtx.beginPath();
-        fxCtx.moveTo(b.x, curY1);
-        fxCtx.lineTo(b.x, curY2);
-        fxCtx.stroke();
-        fxCtx.restore();
-      });
-
-      // 4. Shockwave rings & geometric hex waves
-      rings.forEach((rg) => {
-        if (rg.age < 0) return;
-        const p = Math.max(0, Math.min(1, rg.age / rg.life));
-        const easeOut = 1 - Math.pow(1 - p, 2.2);
-        const rad = rg.r0 + (rg.r1 - rg.r0) * easeOut;
-        const alpha = (1 - p) * (rg.alpha || 0.9) * gs;
-        fxCtx.save();
-        fxCtx.globalCompositeOperation = fxBlend();
-        fxCtx.strokeStyle = vdRgba(rg.color, alpha);
-        fxCtx.lineWidth = Math.max(1, (rg.lineWidth || 2) * (1 - p * 0.55));
-        if (rg.shape === "hex") {
-          vdDrawHex(fxCtx, rg.x, rg.y, rad, (rg.rot || 0) + p * (rg.spin || 0));
-          if (rg.fillAlpha) {
-            fxCtx.fillStyle = vdRgba(rg.color, rg.fillAlpha * (1 - p) * gs);
+        // Ambient drifting energy dust specks
+        if (ambientDust.length) {
+          fxCtx.save();
+          fxCtx.globalCompositeOperation = palette.isLight ? "source-over" : "lighter";
+          for (let i = 0; i < ambientDust.length; i += 1) {
+            const d = ambientDust[i];
+            const tw = 0.55 + 0.45 * Math.sin(ambientTime * 1.9 + d.phase);
+            const c = d.colorKey === "ok" ? palette.ok : (d.colorKey === "gold" ? palette.gold : palette.accent);
+            fxCtx.fillStyle = vdRgba(c, d.alpha * tw * (palette.isLight ? 0.55 : 0.9));
+            fxCtx.beginPath();
+            fxCtx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
             fxCtx.fill();
           }
-          fxCtx.stroke();
-        } else if (rg.shape === "ellipse") {
-          fxCtx.beginPath();
-          fxCtx.ellipse(rg.x, rg.y, Math.max(2, rad), Math.max(1.5, rad * (rg.ratioY || 0.34)), 0, 0, Math.PI * 2);
-          fxCtx.stroke();
-        } else {
-          fxCtx.beginPath();
-          fxCtx.arc(rg.x, rg.y, Math.max(2, rad), 0, Math.PI * 2);
-          fxCtx.stroke();
+          fxCtx.restore();
         }
-        fxCtx.restore();
-      });
+      }
 
-      // 5. Particles (sparks, embers, dust, healing wisps)
-      particles.forEach((pt) => {
-        const p = Math.max(0, Math.min(1, pt.age / pt.life));
-        const alpha = (1 - p) * (pt.alpha || 1) * (pt.kind === "ember" ? 0.92 : gs);
-        if (alpha <= 0.01) return;
-        fxCtx.save();
-        fxCtx.globalCompositeOperation = pt.kind === "dust" ? "source-over" : fxBlend();
-        if (pt.kind === "spark") {
-          const tail = 0.035;
-          fxCtx.strokeStyle = vdRgba(pt.color, alpha);
-          fxCtx.lineWidth = Math.max(1, pt.size);
+      // 0b. Hover reticle & blueprint preview
+      if (hoverState) {
+        drawHoverReticle(fxCtx, lastLayout, gs, pulse);
+      }
+
+      if (!isStatic) {
+        // 1. Desktop cursor specular sheen (soft anisotropic metallic highlight)
+        if (sheen.alpha > 0.005) {
+          fxCtx.save();
+          fxCtx.globalCompositeOperation = softBlend();
+          const r = Math.min(220, Math.max(115, w * 0.28));
+          const g = fxCtx.createRadialGradient(sheen.x, sheen.y, 4, sheen.x, sheen.y, r);
+          const sc = toneColor({ r: 248, g: 234, b: 190, a: 1 }, { r: 255, g: 244, b: 210, a: 1 });
+          g.addColorStop(0, vdRgba(sc, 0.14 * sheen.alpha * gs));
+          g.addColorStop(0.38, vdRgba(palette.gold, 0.065 * sheen.alpha * gs));
+          g.addColorStop(1, vdRgba(palette.gold, 0));
+          fxCtx.fillStyle = g;
+          fxCtx.fillRect(0, 0, w, h);
+          const streak = fxCtx.createLinearGradient(sheen.x - 16, 0, sheen.x + 16, 0);
+          streak.addColorStop(0, "rgba(255,255,255,0)");
+          streak.addColorStop(0.5, vdRgba(sc, 0.09 * sheen.alpha * gs));
+          streak.addColorStop(1, "rgba(255,255,255,0)");
+          fxCtx.fillStyle = streak;
+          fxCtx.fillRect(sheen.x - 16, Math.max(0, sheen.y - r * 0.65), 32, Math.min(h, r * 1.3));
+          fxCtx.restore();
+        }
+
+        // 2. Floor bounce light / radial flashes
+        flashes.forEach((f) => {
+          const p = Math.max(0, Math.min(1, f.age / f.life));
+          const ease = 1 - p * p;
+          fxCtx.save();
+          fxCtx.globalCompositeOperation = softBlend();
+          if (f.kind === "rect") {
+            const g = fxCtx.createLinearGradient(f.x - f.w / 2, f.y, f.x + f.w / 2, f.y);
+            g.addColorStop(0, vdRgba(f.color, 0));
+            g.addColorStop(0.5, vdRgba(f.color, f.alpha * ease * gs));
+            g.addColorStop(1, vdRgba(f.color, 0));
+            fxCtx.fillStyle = g;
+            fxCtx.fillRect(f.x - f.w / 2, f.y, f.w, f.h);
+          } else {
+            const rad = f.r0 + (f.r1 - f.r0) * p;
+            const g = fxCtx.createRadialGradient(f.x, f.y, 2, f.x, f.y, Math.max(6, rad));
+            g.addColorStop(0, vdRgba(f.color, f.alpha * ease * gs));
+            g.addColorStop(1, vdRgba(f.color, 0));
+            fxCtx.fillStyle = g;
+            fxCtx.beginPath();
+            fxCtx.arc(f.x, f.y, Math.max(6, rad), 0, Math.PI * 2);
+            fxCtx.fill();
+          }
+          fxCtx.restore();
+        });
+
+        // 3. Beams & fast tracers
+        beams.forEach((b) => {
+          if (b.age < 0) return;
+          const p = Math.max(0, Math.min(1, b.age / b.life));
+          const alpha = (1 - p) * (b.coreAlpha || 1) * gs;
+          fxCtx.save();
+          fxCtx.globalCompositeOperation = fxBlend();
+          const curY2 = b.travel ? b.y1 + (b.y2 - b.y1) * Math.min(1, p * 2.1) : b.y2;
+          const curY1 = b.travel ? b.y1 + (b.y2 - b.y1) * Math.max(0, p * 1.65 - 0.55) : b.y1;
+          fxCtx.strokeStyle = vdRgba(b.glowColor, alpha * 0.62);
+          fxCtx.lineWidth = (b.width * 2.8) * (1 - p * 0.35);
           fxCtx.lineCap = "round";
           fxCtx.beginPath();
-          fxCtx.moveTo(pt.x, pt.y);
-          fxCtx.lineTo(pt.x - pt.vx * tail, pt.y - pt.vy * tail);
+          fxCtx.moveTo(b.x, curY1);
+          fxCtx.lineTo(b.x, curY2);
           fxCtx.stroke();
-          fxCtx.fillStyle = vdRgba({ r: 255, g: 252, b: 240, a: 1 }, alpha * 0.85);
+          fxCtx.strokeStyle = vdRgba(b.midColor || b.glowColor, alpha * 0.88);
+          fxCtx.lineWidth = (b.width * 1.35) * (1 - p * 0.25);
           fxCtx.beginPath();
-          fxCtx.arc(pt.x, pt.y, Math.max(0.8, pt.size * 0.5), 0, Math.PI * 2);
-          fxCtx.fill();
-        } else {
-          fxCtx.fillStyle = vdRgba(pt.color, alpha);
+          fxCtx.moveTo(b.x, curY1);
+          fxCtx.lineTo(b.x, curY2);
+          fxCtx.stroke();
+          fxCtx.strokeStyle = vdRgba(b.coreColor || { r: 255, g: 255, b: 255, a: 1 }, alpha);
+          fxCtx.lineWidth = Math.max(1.2, b.width * 0.5 * (1 - p * 0.3));
           fxCtx.beginPath();
-          fxCtx.arc(pt.x, pt.y, Math.max(0.9, pt.size * (pt.kind === "dust" ? 1 + p * 0.8 : 1 - p * 0.35)), 0, Math.PI * 2);
-          fxCtx.fill();
+          fxCtx.moveTo(b.x, curY1);
+          fxCtx.lineTo(b.x, curY2);
+          fxCtx.stroke();
+          fxCtx.restore();
+        });
+
+        // 4. Shockwave rings & geometric hex waves
+        rings.forEach((rg) => {
+          if (rg.age < 0) return;
+          const p = Math.max(0, Math.min(1, rg.age / rg.life));
+          const easeOut = vdEaseOutCubic(p);
+          const rad = rg.r0 + (rg.r1 - rg.r0) * easeOut;
+          const alpha = (1 - p) * (rg.alpha || 0.9) * gs;
+          fxCtx.save();
+          fxCtx.globalCompositeOperation = fxBlend();
+          fxCtx.strokeStyle = vdRgba(rg.color, alpha);
+          fxCtx.lineWidth = Math.max(1, (rg.lineWidth || 2) * (1 - p * 0.55));
+          if (rg.shape === "hex") {
+            vdDrawHex(fxCtx, rg.x, rg.y, rad, (rg.rot || 0) + p * (rg.spin || 0));
+            if (rg.fillAlpha) {
+              fxCtx.fillStyle = vdRgba(rg.color, rg.fillAlpha * (1 - p) * gs);
+              fxCtx.fill();
+            }
+            fxCtx.stroke();
+          } else if (rg.shape === "ellipse") {
+            fxCtx.beginPath();
+            fxCtx.ellipse(rg.x, rg.y, Math.max(2, rad), Math.max(1.5, rad * (rg.ratioY || 0.34)), 0, 0, Math.PI * 2);
+            fxCtx.stroke();
+          } else {
+            fxCtx.beginPath();
+            fxCtx.arc(rg.x, rg.y, Math.max(2, rad), 0, Math.PI * 2);
+            fxCtx.stroke();
+          }
+          fxCtx.restore();
+        });
+
+        // 5. Particles (sparks, embers, dust, healing wisps)
+        particles.forEach((pt) => {
+          const p = Math.max(0, Math.min(1, pt.age / pt.life));
+          const alpha = (1 - p) * (pt.alpha || 1) * (pt.kind === "ember" ? 0.94 : gs);
+          if (alpha <= 0.01) return;
+          fxCtx.save();
+          fxCtx.globalCompositeOperation = pt.kind === "dust" ? "source-over" : fxBlend();
+          if (pt.kind === "spark") {
+            const tail = 0.035;
+            fxCtx.strokeStyle = vdRgba(pt.color, alpha);
+            fxCtx.lineWidth = Math.max(1, pt.size);
+            fxCtx.lineCap = "round";
+            fxCtx.beginPath();
+            fxCtx.moveTo(pt.x, pt.y);
+            fxCtx.lineTo(pt.x - pt.vx * tail, pt.y - pt.vy * tail);
+            fxCtx.stroke();
+            fxCtx.fillStyle = vdRgba({ r: 255, g: 252, b: 240, a: 1 }, alpha * 0.85);
+            fxCtx.beginPath();
+            fxCtx.arc(pt.x, pt.y, Math.max(0.8, pt.size * 0.5), 0, Math.PI * 2);
+            fxCtx.fill();
+          } else {
+            fxCtx.fillStyle = vdRgba(pt.color, alpha);
+            fxCtx.beginPath();
+            fxCtx.arc(pt.x, pt.y, Math.max(0.9, pt.size * (pt.kind === "dust" ? 1 + p * 0.8 : 1 - p * 0.35)), 0, Math.PI * 2);
+            fxCtx.fill();
+          }
+          fxCtx.restore();
+        });
+
+        // 6. Floating combat/status texts (ease-out rise + fade-out)
+        if (floats.length) {
+          fxCtx.save();
+          fxCtx.font = "800 11.5px system-ui, -apple-system, sans-serif";
+          fxCtx.textAlign = "center";
+          fxCtx.textBaseline = "middle";
+          floats.forEach((ft) => {
+            if (ft.alpha <= 0.01) return;
+            fxCtx.globalAlpha = ft.alpha;
+            const tw = fxCtx.measureText ? fxCtx.measureText(ft.text).width : ft.text.length * 6.8;
+            const pw = tw + 12;
+            const ph = 18;
+            const bx = ft.x - pw / 2;
+            const by = ft.y - ph / 2;
+            fxCtx.fillStyle = ft.bgColor || "rgba(11, 17, 32, 0.92)";
+            if (typeof fxCtx.roundRect === "function") {
+              fxCtx.beginPath();
+              fxCtx.roundRect(bx, by, pw, ph, 9);
+              fxCtx.fill();
+            } else {
+              fxCtx.fillRect(bx, by, pw, ph);
+            }
+            fxCtx.strokeStyle = ft.color;
+            fxCtx.lineWidth = 1.2;
+            if (typeof fxCtx.roundRect === "function") fxCtx.stroke();
+            else fxCtx.strokeRect(bx, by, pw, ph);
+            fxCtx.fillStyle = ft.color;
+            fxCtx.fillText(ft.text, ft.x, ft.y + 0.5);
+          });
+          fxCtx.restore();
         }
-        fxCtx.restore();
-      });
+      }
     };
 
     const tick = (ts) => {
-      if (destroyed || isHidden() || vdPrefersReducedMotion()) {
-        clearFxAll();
+      if (!canRunLoop()) {
+        stopLoop();
+        if (is3dActive() || isHidden() || vdPrefersReducedMotion()) {
+          clearFxCanvas();
+        }
         return;
       }
       const dt = lastTs ? Math.min(0.05, Math.max(0.004, (ts - lastTs) / 1000)) : 0.016;
       lastTs = ts;
+      ambientTime += dt;
 
-      // Update flashes
-      flashes = flashes.filter((f) => {
-        f.age += dt;
-        return f.age < f.life;
-      });
-      // Update beams
-      beams = beams.filter((b) => {
-        b.age += dt;
-        return b.age < b.life;
-      });
-      // Update rings
-      rings = rings.filter((rg) => {
-        rg.age += dt;
-        return rg.age < rg.life;
-      });
-      // Update particles
+      // Update ambient energy dust
+      const w = (lastLayout && lastLayout.w) || boardEl.clientWidth || 360;
+      const h = (lastLayout && lastLayout.h) || boardEl.clientHeight || 360;
+      for (let i = 0; i < ambientDust.length; i += 1) {
+        const d = ambientDust[i];
+        d.x += (d.vx + Math.sin(ambientTime * 0.9 + d.phase) * 5) * dt;
+        d.y += d.vy * dt;
+        if (d.y < -4) { d.y = h + 4; d.x = Math.random() * w; }
+        if (d.x < -4) d.x = w + 4;
+        if (d.x > w + 4) d.x = -4;
+      }
+
+      // Update flashes, beams, rings, particles, floating texts
+      flashes = flashes.filter((f) => { f.age += dt; return f.age < f.life; });
+      beams = beams.filter((b) => { b.age += dt; return b.age < b.life; });
+      rings = rings.filter((rg) => { rg.age += dt; return rg.age < rg.life; });
       particles = particles.filter((pt) => {
         pt.age += dt;
         if (pt.age >= pt.life) return false;
@@ -3363,45 +4179,48 @@ _OFFICE_JS = r"""
         }
         return true;
       });
+      floats = vdStepFloatingTexts(floats, dt);
 
-      // Update desktop cursor sheen smoothly
+      // Update desktop cursor specular sheen smoothly
       const ease = Math.min(1, dt * 10);
       sheen.x += (sheen.tx - sheen.x) * ease;
       sheen.y += (sheen.ty - sheen.y) * ease;
       sheen.alpha += (sheen.targetAlpha - sheen.alpha) * Math.min(1, dt * (sheen.targetAlpha > sheen.alpha ? 8 : 5));
-
-      const sheenSettled = Math.hypot(sheen.x - sheen.tx, sheen.y - sheen.ty) < 0.35
-        && Math.abs(sheen.alpha - sheen.targetAlpha) < 0.005;
-      if (sheenSettled) {
+      if (Math.hypot(sheen.x - sheen.tx, sheen.y - sheen.ty) < 0.35 && Math.abs(sheen.alpha - sheen.targetAlpha) < 0.005) {
         sheen.x = sheen.tx;
         sheen.y = sheen.ty;
         sheen.alpha = sheen.targetAlpha;
       }
 
-      const activeFx = particles.length > 0 || rings.length > 0 || beams.length > 0 || flashes.length > 0;
-      if (!activeFx && sheenSettled && sheen.alpha <= 0.005) {
-        clearFxCanvas();
-        rafId = null;
-        lastTs = 0;
-        return;
-      }
-      drawFrame();
-      if (!activeFx && sheenSettled) {
-        // Cursor is parked on the board: stop rAF until cursor moves or an FX event arrives
-        rafId = null;
-        lastTs = 0;
-        return;
-      }
+      drawFrame(false);
       rafId = requestAnimationFrame(tick);
     };
 
     const ensureLoop = () => {
-      if (destroyed || isHidden() || vdPrefersReducedMotion() || !fxCtx) return;
+      syncCanvasFxClass();
+      if (!canRunLoop() || !fxCtx) {
+        stopLoop();
+        return;
+      }
       if (typeof requestAnimationFrame !== "function") return;
+      if (!ambientDust.length) initAmbientDust();
       if (rafId === null) {
         lastTs = 0;
         rafId = requestAnimationFrame(tick);
       }
+    };
+
+    const setHoverTarget = (info) => {
+      if (destroyed || !fxCtx || is3dActive()) return;
+      hoverState = info ? { ...info } : null;
+      if (vdPrefersReducedMotion()) {
+        // 1 crisp static highlight frame, zero continuous rAF loop
+        lastLayout = vdMeasureBoardLayout(boardEl);
+        if (hoverState) drawFrame(true);
+        else clearFxCanvas();
+        return;
+      }
+      ensureLoop();
     };
 
     const spawnBurst = (cx, cy, count, opts) => {
@@ -3432,7 +4251,7 @@ _OFFICE_JS = r"""
     };
 
     const emitTurnEvents = (events) => {
-      if (destroyed || !fxCtx || vdPrefersReducedMotion() || isHidden()) return;
+      if (destroyed || !fxCtx || vdPrefersReducedMotion() || isHidden() || is3dActive()) return;
       if (!Array.isArray(events) || !events.length) return;
       const layout = vdMeasureBoardLayout(boardEl);
       lastLayout = layout;
@@ -3442,11 +4261,16 @@ _OFFICE_JS = r"""
       const cRed = toneColor({ r: 248, g: 113, b: 113, a: 1 }, { r: 220, g: 38, b: 38, a: 1 });
       const cAmber = toneColor({ r: 251, g: 191, b: 36, a: 1 }, { r: 217, g: 119, b: 6, a: 1 });
       const cTeal = toneColor({ r: 45, g: 212, b: 191, a: 1 }, { r: 13, g: 148, b: 136, a: 1 });
-      const cGreen = toneColor({ r: 52, g: 211, b: 153, a: 1 }, { r: 16, g: 185, b: 129, a: 1 });
+      const cGreen = toneColor({ r: 52, g: 211, b: 153, a: 1 }, { r: 5, g: 150, b: 105, a: 1 });
       const cCyan = toneColor({ r: 56, g: 189, b: 248, a: 1 }, { r: 2, g: 132, b: 199, a: 1 });
       const cViolet = toneColor({ r: 192, g: 132, b: 252, a: 1 }, { r: 126, g: 34, b: 206, a: 1 });
       const cWhiteViolet = toneColor({ r: 245, g: 232, b: 255, a: 1 }, { r: 243, g: 232, b: 255, a: 1 });
       const cGold = palette.gold;
+      const floatBg = palette.isLight ? "rgba(255,255,255,0.94)" : "rgba(11,17,32,0.92)";
+      let shakeLevel = "";
+      const bumpShake = (lvl) => {
+        if (lvl === "md" || !shakeLevel) shakeLevel = lvl;
+      };
 
       events.forEach((ev) => {
         if (!ev || !ev.kind) return;
@@ -3455,90 +4279,95 @@ _OFFICE_JS = r"""
           const targetCell = (ev.targetRow !== null && ev.targetRow !== undefined) ? layout.cell(ev.lane, ev.targetRow) : null;
           if (!span) return;
           const endY = targetCell ? targetCell.cy : span.bottomY;
-          beams.push({
-            x: span.cx, y1: span.topY - 6, y2: endY,
-            width: 5.5, life: 0.38, age: 0,
+          pushBeam({
+            x: span.cx, y1: span.topY - 6, y2: endY, travel: true,
+            width: 5.5, life: 0.36, age: 0,
             glowColor: cRed, midColor: cAmber, coreColor: { r: 255, g: 245, b: 235, a: 1 },
           });
-          flashes.push({
+          pushFlash({
             kind: "rect", x: span.cx, y: span.topY, w: span.w * 1.15, h: Math.max(24, endY - span.topY + 24),
             color: cRed, alpha: 0.24, life: 0.4, age: 0,
           });
           if (targetCell) {
-            flashes.push({ kind: "circle", x: targetCell.cx, y: targetCell.cy, r0: 8, r1: targetCell.w * 0.62, color: cAmber, alpha: 0.45, life: 0.32, age: 0 });
-            spawnBurst(targetCell.cx, targetCell.cy, 16, {
+            pushFlash({ kind: "circle", x: targetCell.cx, y: targetCell.cy, r0: 8, r1: targetCell.w * 0.62, color: cAmber, alpha: 0.48, life: 0.34, age: 0 });
+            spawnBurst(targetCell.cx, targetCell.cy, ev.ko ? 22 : 16, {
               kind: "spark", color: cAmber, altColor: cRed,
-              speedMin: 65, speedMax: 210, gravity: 380,
+              speedMin: 65, speedMax: ev.ko ? 245 : 210, gravity: 380,
               bounceY: targetCell.y + targetCell.h - 4, restitution: 0.45,
-              lifeMin: 0.34, lifeMax: 0.62, sizeMin: 1.5, sizeMax: 2.8,
+              lifeMin: 0.34, lifeMax: 0.62, sizeMin: 1.5, sizeMax: 2.9,
             });
+            pushFloat(targetCell.cx, targetCell.y + targetCell.h * 0.34, ev.ko ? "KO!" : "-3", ev.ko ? vdRgba(cAmber, 1) : vdRgba(cRed, 1), floatBg, 0.78, ev.ko ? 42 : 30);
+            if (ev.ko) {
+              pushRing({ shape: "circle", x: targetCell.cx, y: targetCell.cy, r0: 10, r1: Math.min(targetCell.w, targetCell.h) * 0.72, color: cAmber, lineWidth: 2.4, life: 0.42, age: 0 });
+              bumpShake("md");
+            } else {
+              bumpShake("sm");
+            }
           }
         } else if (ev.kind === "sentinel") {
           const fromCell = layout.cell(ev.lane, ev.fromRow);
           const targetCell = layout.cell(ev.lane, ev.targetRow);
           if (!fromCell || !targetCell) return;
-          // Muzzle flash
-          flashes.push({ kind: "circle", x: fromCell.cx, y: fromCell.y + 8, r0: 4, r1: 28, color: cGreen, alpha: 0.72, life: 0.2, age: 0 });
-          beams.push({
+          pushFlash({ kind: "circle", x: fromCell.cx, y: fromCell.y + 8, r0: 4, r1: 28, color: cGreen, alpha: 0.72, life: 0.2, age: 0 });
+          pushBeam({
             x: fromCell.cx, y1: fromCell.y + 6, y2: targetCell.cy,
             width: 3.4, life: 0.26, age: 0, travel: true,
             glowColor: cTeal, midColor: cGreen, coreColor: { r: 236, g: 253, b: 245, a: 1 },
           });
-          spawnBurst(targetCell.cx, targetCell.cy, 12, {
+          spawnBurst(targetCell.cx, targetCell.cy, ev.ko ? 16 : 12, {
             kind: "spark", color: cGreen, altColor: cTeal,
             speedMin: 55, speedMax: 165, gravity: 220,
             bounceY: targetCell.y + targetCell.h - 4, restitution: 0.38,
             lifeMin: 0.25, lifeMax: 0.48, sizeMin: 1.4, sizeMax: 2.5,
           });
+          pushFloat(targetCell.cx, targetCell.y + targetCell.h * 0.34, ev.ko ? "KO!" : "-2", ev.ko ? vdRgba(cAmber, 1) : vdRgba(cGreen, 1), floatBg, 0.72, 30);
+          if (ev.ko) bumpShake("sm");
         } else if (ev.kind === "aegis") {
           const fromCell = layout.cell(ev.lane, ev.fromRow);
           const targetCell = layout.cell(ev.lane, ev.targetRow);
           if (!fromCell || !targetCell) return;
-          beams.push({
+          pushBeam({
             x: fromCell.cx, y1: fromCell.y + 6, y2: targetCell.cy,
             width: 3, life: 0.25, age: 0, travel: true,
             glowColor: cTeal, midColor: cCyan, coreColor: { r: 240, g: 253, b: 250, a: 1 },
           });
-          rings.push({
+          pushRing({
             shape: "hex", x: fromCell.cx, y: fromCell.cy,
             r0: 14, r1: Math.min(fromCell.w, fromCell.h) * 0.56,
-            color: cTeal, fillAlpha: 0.16, lineWidth: 2, life: 0.38, age: 0, rot: 0, spin: 0.18,
+            color: cTeal, fillAlpha: 0.18, lineWidth: 2.1, life: 0.4, age: 0, rot: 0, spin: 0.18,
           });
           spawnBurst(targetCell.cx, targetCell.cy, 8, {
             kind: "spark", color: cTeal, altColor: cGreen,
             speedMin: 40, speedMax: 120, lifeMin: 0.22, lifeMax: 0.42,
           });
+          pushFloat(targetCell.cx, targetCell.y + targetCell.h * 0.34, ev.ko ? "KO!" : "-1", ev.ko ? vdRgba(cAmber, 1) : vdRgba(cTeal, 1), floatBg, 0.7, 28);
         } else if (ev.kind === "railgun") {
           const fromCell = layout.cell(ev.lane, ev.fromRow);
           const span = layout.laneSpan(ev.lane);
           if (!fromCell || !span) return;
           const topY = span.topY - 8;
-          // High-intensity piercing beam
-          beams.push({
+          pushBeam({
             x: span.cx, y1: fromCell.y + 4, y2: topY,
             width: 9.5, life: 0.62, age: 0,
             glowColor: cViolet, midColor: cWhiteViolet, coreColor: { r: 255, g: 255, b: 255, a: 1 },
           });
-          // Wide metallic floor bounce light
-          flashes.push({
+          pushFlash({
             kind: "rect", x: span.cx, y: topY, w: span.w * 1.48, h: Math.max(40, fromCell.y + fromCell.h - topY),
             color: cViolet, alpha: 0.32, life: 0.64, age: 0,
           });
-          flashes.push({
+          pushFlash({
             kind: "circle", x: span.cx, y: fromCell.y + 6, r0: 8, r1: 42, color: cWhiteViolet, alpha: 0.78, life: 0.3, age: 0,
           });
-          // 4 staggered magnetic shockwave rings along the beam path
           const pathLen = Math.max(30, fromCell.y - topY);
           for (let i = 0; i < 4; i += 1) {
             const ry = fromCell.y - (pathLen * (i + 0.45)) / 4.2;
-            rings.push({
+            pushRing({
               shape: "ellipse", x: span.cx, y: ry,
               r0: 6, r1: Math.min(54, span.w * 0.42), ratioY: 0.3,
               color: i % 2 === 0 ? cWhiteViolet : cViolet,
               lineWidth: 2.3, life: 0.36, age: -i * 0.055,
             });
           }
-          // Slow-fading plasma embers along full corridor & hits
           const emberCount = scaledCount(20);
           for (let i = 0; i < emberCount; i += 1) {
             pushParticle({
@@ -3558,6 +4387,7 @@ _OFFICE_JS = r"""
               drag: 0.985,
             });
           }
+          const koRows = new Set(ev.koRows || []);
           (ev.targetRows || []).forEach((tRow) => {
             const tc = layout.cell(ev.lane, tRow);
             if (!tc) return;
@@ -3565,21 +4395,31 @@ _OFFICE_JS = r"""
               kind: "spark", color: cWhiteViolet, altColor: cViolet,
               speedMin: 60, speedMax: 195, gravity: 180, lifeMin: 0.35, lifeMax: 0.68,
             });
+            pushFloat(tc.cx, tc.y + tc.h * 0.32, koRows.has(tRow) ? "KO!" : "-2 PIERCE", vdRgba(koRows.has(tRow) ? cAmber : cViolet, 1), floatBg, 0.82, 34);
           });
+          bumpShake("md");
         } else if (ev.kind === "deploy") {
           const cell = layout.cell(ev.lane, ev.row);
           if (!cell) return;
           const dc = ev.unit === "railgun" ? cViolet : (ev.unit === "aegis" ? cTeal : (ev.unit === "barrier" ? cCyan : cGreen));
-          rings.push({
+          pushRing({
             shape: "hex", x: cell.cx, y: cell.cy,
-            r0: Math.min(cell.w, cell.h) * 0.62, r1: Math.min(cell.w, cell.h) * 0.28,
-            color: dc, fillAlpha: 0.14, lineWidth: 2, life: 0.38, age: 0, rot: 0.25, spin: -0.35,
+            r0: Math.min(cell.w, cell.h) * 0.64, r1: Math.min(cell.w, cell.h) * 0.28,
+            color: dc, fillAlpha: 0.16, lineWidth: 2.2, life: 0.42, age: 0, rot: 0.25, spin: -0.35,
           });
-          rings.push({
-            shape: "circle", x: cell.cx, y: cell.cy,
-            r0: 8, r1: Math.min(cell.w, cell.h) * 0.56,
-            color: cGold, lineWidth: 1.4, life: 0.42, age: 0.03,
-          });
+          if (ev.unit === "barrier" || ev.unit === "aegis") {
+            pushRing({
+              shape: "hex", x: cell.cx, y: cell.cy,
+              r0: Math.min(cell.w, cell.h) * 0.26, r1: Math.min(cell.w, cell.h) * 0.68,
+              color: dc, fillAlpha: 0.08, lineWidth: 1.6, life: 0.48, age: -0.05, rot: 0, spin: 0.28,
+            });
+          } else {
+            pushRing({
+              shape: "circle", x: cell.cx, y: cell.cy,
+              r0: 8, r1: Math.min(cell.w, cell.h) * 0.56,
+              color: cGold, lineWidth: 1.4, life: 0.42, age: 0.03,
+            });
+          }
           spawnBurst(cell.cx, cell.y + cell.h * 0.72, 10, {
             kind: "ember", color: dc, altColor: cGold,
             angleMin: Math.PI * 1.1, angleMax: Math.PI * 1.9,
@@ -3589,62 +4429,88 @@ _OFFICE_JS = r"""
         } else if (ev.kind === "repair") {
           const vb = layout.vaultRect();
           if (!vb) return;
-          rings.push({
+          pushRing({
             shape: "ellipse", x: vb.cx, y: vb.y + 4,
             r0: 24, r1: vb.w * 0.58, ratioY: 0.2,
             color: cGreen, lineWidth: 2.4, life: 0.58, age: 0,
           });
-          flashes.push({
+          pushFlash({
             kind: "rect", x: vb.cx, y: vb.y - 6, w: vb.w, h: vb.h + 12,
-            color: cGreen, alpha: 0.28, life: 0.5, age: 0,
+            color: cGreen, alpha: 0.3, life: 0.54, age: 0,
           });
-          spawnBurst(vb.cx, vb.y + 6, 18, {
-            kind: "ember", color: cGreen, altColor: cGold,
-            angleMin: Math.PI * 1.15, angleMax: Math.PI * 1.85,
-            speedMin: 35, speedMax: 95, jitterX: vb.w * 0.72, jitterY: 8,
-            lifeMin: 0.55, lifeMax: 0.95, sizeMin: 1.6, sizeMax: 2.8, sway: 18,
+          spawnBurst(vb.cx, vb.y + 8, 22, {
+            kind: "ember", color: cGreen, altColor: cTeal,
+            angleMin: Math.PI * 1.12, angleMax: Math.PI * 1.88,
+            speedMin: 38, speedMax: 105, jitterX: vb.w * 0.76, jitterY: 8,
+            lifeMin: 0.58, lifeMax: 1.0, sizeMin: 1.8, sizeMax: 3.1, sway: 20,
           });
+          pushFloat(vb.cx, vb.y + 6, `+${ev.diff || 3} HP`, vdRgba(cGreen, 1), floatBg, 0.9, 34);
         } else if (ev.kind === "vault_hit") {
           const vb = layout.vaultRect();
           const span = layout.laneSpan(ev.lane);
           const hx = span ? span.cx : (vb ? vb.cx : layout.w * 0.5);
           const hy = vb ? vb.y + 4 : layout.h - 28;
-          rings.push({
+          pushRing({
             shape: "ellipse", x: hx, y: hy,
             r0: 12, r1: Math.max(85, (vb ? vb.w * 0.42 : 120)), ratioY: 0.28,
             color: cRed, lineWidth: 2.8, life: 0.48, age: 0,
           });
-          flashes.push({ kind: "circle", x: hx, y: hy, r0: 10, r1: 72, color: cRed, alpha: 0.48, life: 0.36, age: 0 });
+          pushFlash({ kind: "circle", x: hx, y: hy, r0: 10, r1: 72, color: cRed, alpha: 0.5, life: 0.38, age: 0 });
           spawnBurst(hx, hy, 18, {
             kind: "spark", color: cRed, altColor: cAmber,
             angleMin: Math.PI * 1.05, angleMax: Math.PI * 1.95,
             speedMin: 80, speedMax: 240, gravity: 420, jitterX: 28,
             lifeMin: 0.32, lifeMax: 0.65, sizeMin: 1.6, sizeMax: 3,
           });
+          pushFloat(hx, hy - 8, `-${ev.dmg || 1} HP`, vdRgba(cRed, 1), floatBg, 0.85, 36);
+          bumpShake("md");
         } else if (ev.kind === "clash") {
           const cell = layout.cell(ev.lane, ev.row);
           if (!cell) return;
-          flashes.push({ kind: "circle", x: cell.cx, y: cell.cy, r0: 6, r1: 30, color: cAmber, alpha: 0.42, life: 0.24, age: 0 });
+          const isShield = ev.blockerKind === "barrier" || ev.blockerKind === "aegis";
+          if (isShield) {
+            const sc = ev.blockerKind === "aegis" ? cTeal : cCyan;
+            pushRing({
+              shape: "hex", x: cell.cx, y: cell.cy,
+              r0: Math.min(cell.w, cell.h) * 0.24, r1: Math.min(cell.w, cell.h) * 0.64,
+              color: sc, fillAlpha: 0.26, lineWidth: 2.6, life: 0.4, age: 0, rot: 0, spin: 0.14,
+            });
+            pushFloat(cell.cx, cell.y + cell.h * 0.3, ev.blocked ? "BLOCK" : `-${ev.dmg}`, vdRgba(sc, 1), floatBg, 0.72, 26);
+          } else {
+            pushFloat(cell.cx, cell.y + cell.h * 0.3, `-${ev.dmg}`, vdRgba(cAmber, 1), floatBg, 0.68, 24);
+          }
+          pushFlash({ kind: "circle", x: cell.cx, y: cell.cy, r0: 6, r1: 32, color: isShield ? cCyan : cAmber, alpha: 0.45, life: 0.26, age: 0 });
           spawnBurst(cell.cx, cell.cy, 10, {
-            kind: "spark", color: cAmber, altColor: cGold,
+            kind: "spark", color: cAmber, altColor: isShield ? cCyan : cGold,
             speedMin: 50, speedMax: 160, gravity: 320,
             bounceY: cell.y + cell.h - 4, restitution: 0.4,
             lifeMin: 0.25, lifeMax: 0.46, sizeMin: 1.4, sizeMax: 2.4,
           });
+        } else if (ev.kind === "enemy_advance") {
+          const fromC = layout.cell(ev.lane, ev.fromRow);
+          const toC = layout.cell(ev.lane, ev.toRow);
+          if (!fromC || !toC) return;
+          pushBeam({
+            x: fromC.cx, y1: fromC.cy, y2: toC.cy, travel: true,
+            width: 2.2, life: 0.32, age: 0, coreAlpha: 0.45,
+            glowColor: ev.enemyKind === "juggernaut" ? cAmber : cRed,
+            midColor: cRed,
+            coreColor: { r: 254, g: 226, b: 226, a: 1 },
+          });
         } else if (ev.kind === "juggernaut_spawn") {
           const cell = layout.cell(ev.lane, ev.row);
           if (!cell) return;
-          rings.push({
+          pushRing({
             shape: "ellipse", x: cell.cx, y: cell.y + cell.h * 0.72,
             r0: 10, r1: cell.w * 0.92, ratioY: 0.36,
             color: cRed, lineWidth: 3.2, life: 0.62, age: 0,
           });
-          rings.push({
+          pushRing({
             shape: "ellipse", x: cell.cx, y: cell.y + cell.h * 0.72,
             r0: 8, r1: cell.w * 0.72, ratioY: 0.36,
             color: cAmber, lineWidth: 2, life: 0.52, age: -0.07,
           });
-          flashes.push({ kind: "circle", x: cell.cx, y: cell.cy, r0: 12, r1: cell.w * 0.68, color: cRed, alpha: 0.36, life: 0.42, age: 0 });
+          pushFlash({ kind: "circle", x: cell.cx, y: cell.cy, r0: 12, r1: cell.w * 0.68, color: cRed, alpha: 0.36, life: 0.42, age: 0 });
           spawnBurst(cell.cx, cell.y + cell.h * 0.76, 16, {
             kind: "dust", color: toneColor({ r: 148, g: 120, b: 108, a: 1 }, { r: 120, g: 92, b: 82, a: 1 }),
             altColor: cAmber,
@@ -3657,10 +4523,11 @@ _OFFICE_JS = r"""
             angleMin: Math.PI * 1.05, angleMax: Math.PI * 1.95,
             speedMin: 60, speedMax: 165, gravity: 320, lifeMin: 0.3, lifeMax: 0.55,
           });
+          bumpShake("md");
         } else if (ev.kind === "vault_stage_clear") {
           const vb = layout.vaultRect();
           if (!vb) return;
-          rings.push({
+          pushRing({
             shape: "ellipse", x: vb.cx, y: vb.cy,
             r0: 28, r1: vb.w * 0.66, ratioY: 0.22,
             color: cGold, lineWidth: 2.2, life: 0.68, age: 0,
@@ -3672,11 +4539,12 @@ _OFFICE_JS = r"""
           });
         }
       });
+      if (shakeLevel) vdTriggerBoardShake(boardEl, shakeLevel);
       ensureLoop();
     };
 
     const redrawBg = (forceTheme) => {
-      if (destroyed) return;
+      if (destroyed || is3dActive()) return;
       if (isHidden()) {
         bgRedrawPending = true;
         return;
@@ -3687,6 +4555,7 @@ _OFFICE_JS = r"""
         palette = nextPal;
       }
       lastLayout = vdRenderProceduralBg(bgCanvas, bgCtx, boardEl, palette);
+      if (!vdPrefersReducedMotion()) initAmbientDust();
       bgRedrawPending = false;
     };
 
@@ -3727,7 +4596,13 @@ _OFFICE_JS = r"""
     let motionMql = null;
     const onSchemeChange = () => redrawBg(true);
     const onMotionChange = () => {
-      if (vdPrefersReducedMotion()) clearFxAll();
+      syncCanvasFxClass();
+      if (vdPrefersReducedMotion()) {
+        clearFxAll();
+      } else {
+        initAmbientDust();
+        ensureLoop();
+      }
     };
     const bindMql = (mql, fn) => {
       if (!mql) return;
@@ -3755,9 +4630,14 @@ _OFFICE_JS = r"""
     // visibilitychange protection
     const onVisibility = () => {
       if (isHidden()) {
+        stopLoop();
         clearFxAll();
-      } else if (bgRedrawPending) {
-        redrawBg(false);
+      } else {
+        if (bgRedrawPending) redrawBg(false);
+        if (canRunLoop()) {
+          initAmbientDust();
+          ensureLoop();
+        }
       }
     };
     try {
@@ -3769,7 +4649,7 @@ _OFFICE_JS = r"""
     // Desktop cursor specular sheen (disabled on touch)
     const sheenEnabled = isDesktopPointer();
     const onPointerMove = (e) => {
-      if (destroyed || !fxCtx || !sheenEnabled || vdPrefersReducedMotion() || isHidden()) return;
+      if (destroyed || !fxCtx || !sheenEnabled || vdPrefersReducedMotion() || isHidden() || is3dActive()) return;
       if (e && e.pointerType === "touch") return;
       const rect = boardEl.getBoundingClientRect ? boardEl.getBoundingClientRect() : null;
       if (!rect) return;
@@ -3786,10 +4666,11 @@ _OFFICE_JS = r"""
       ensureLoop();
     };
     const onPointerLeave = () => {
-      if (destroyed || !fxCtx || !sheenEnabled) return;
+      if (destroyed || !fxCtx) return;
       sheen.targetAlpha = 0;
       sheen.inside = false;
-      ensureLoop();
+      hoverState = null;
+      if (vdPrefersReducedMotion()) clearFxCanvas();
     };
     try {
       if (sheenEnabled && boardEl.addEventListener) {
@@ -3798,11 +4679,20 @@ _OFFICE_JS = r"""
       }
     } catch (_) {}
 
+    // Start low-power ambient dust & pulse loop in 2D mode when allowed
+    syncCanvasFxClass();
+    if (canRunLoop()) {
+      initAmbientDust();
+      ensureLoop();
+    }
+
     const destroy = () => {
       if (destroyed) return;
       destroyed = true;
       if (resizeTimer !== null) { clearTimeout(resizeTimer); resizeTimer = null; }
+      vdClearBoardShake();
       clearFxAll();
+      try { if (boardEl.classList) boardEl.classList.remove("has-canvas-fx"); } catch (_) {}
       if (resizeObs && typeof resizeObs.disconnect === "function") {
         try { resizeObs.disconnect(); } catch (_) {}
       } else if (typeof window !== "undefined" && window.removeEventListener) {
@@ -3824,7 +4714,21 @@ _OFFICE_JS = r"""
       } catch (_) {}
     };
 
-    return { emitTurnEvents, scheduleBgRedraw, destroy };
+    return {
+      emitTurnEvents,
+      setHoverTarget,
+      scheduleBgRedraw,
+      isLoopRunning: () => rafId !== null,
+      getStats: () => ({
+        dust: ambientDust.length,
+        particles: particles.length,
+        rings: rings.length,
+        beams: beams.length,
+        flashes: flashes.length,
+        floats: floats.length,
+      }),
+      destroy,
+    };
   };
 
   const vdPlayTurnSequence = (boardEl, phases, opts) => {
@@ -3833,6 +4737,14 @@ _OFFICE_JS = r"""
     const sameExam = Boolean(opts && opts.sameExam);
     const stageCleared = Boolean(opts && opts.stageCleared);
     const onComplete = (opts && typeof opts.onComplete === "function") ? opts.onComplete : () => {};
+    let measuredPitch = 78;
+    try {
+      const sampleCell = boardEl && boardEl.querySelector ? boardEl.querySelector(".vd-cell") : null;
+      if (sampleCell && sampleCell.getBoundingClientRect) {
+        const ch = sampleCell.getBoundingClientRect().height;
+        if (ch >= 40) measuredPitch = Math.round(ch);
+      }
+    } catch (_) {}
 
     let offsetMs = 0;
     (phases || []).forEach((ph) => {
@@ -3845,6 +4757,7 @@ _OFFICE_JS = r"""
           remAp: 0,
           canFreezeAct: false,
           turnFx: ph.fx,
+          cellPitch: measuredPitch,
           phaseLabel: ph.label,
           phaseTone: ph.tone || "",
           isPlayback: true,
@@ -4158,40 +5071,40 @@ _OFFICE_JS = r"""
   const vdSpriteSvg = (kind) => {
     if (kind === "intruder") {
       return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <ellipse cx="24" cy="41.5" rx="14" ry="3.2" fill="#2a0a10" stroke="#7f1d1d" stroke-width="0.9"/>
-        <rect x="15.5" y="5.5" width="4" height="7" rx="2" fill="#450a0a" stroke="#f87171" stroke-width="1"/>
-        <rect x="28.5" y="5.5" width="4" height="7" rx="2" fill="#450a0a" stroke="#f87171" stroke-width="1"/>
-        <circle cx="17.5" cy="5.8" r="2.2" fill="#fda4af"/>
-        <circle cx="30.5" cy="5.8" r="2.2" fill="#fda4af"/>
-        <polygon points="24,42 5,20 15,13 24,18 33,13 43,20" fill="#7f1d1d" stroke="#fca5a5" stroke-width="1.6" stroke-linejoin="round"/>
-        <polygon points="24,38 12,21.5 24,12.5 36,21.5" fill="#dc2626" stroke="#fecdd3" stroke-width="1.1" stroke-linejoin="round"/>
-        <polygon points="24,33 17.5,23.5 24,19 30.5,23.5" fill="#3b0a0a" stroke="#f87171" stroke-width="0.8"/>
-        <rect x="17.5" y="24.2" width="13" height="3.2" rx="1.6" fill="#ffe4e6"/>
-        <circle cx="24" cy="25.8" r="2" fill="#fb7185"/>
-        <line x1="9.5" y1="20.5" x2="17" y2="24.5" stroke="#fecdd3" stroke-width="1.3" stroke-linecap="round"/>
-        <line x1="38.5" y1="20.5" x2="31" y2="24.5" stroke="#fecdd3" stroke-width="1.3" stroke-linecap="round"/>
+        <polygon points="24,43 4,18 14,10 24,17 34,10 44,18" fill="#450a0a" stroke="#f87171" stroke-width="1.6" stroke-linejoin="round"/>
+        <polygon points="24,40 8,19.5 16,13.5 24,19.5 32,13.5 40,19.5" fill="#991b1b" stroke="#fca5a5" stroke-width="1.1" stroke-linejoin="round"/>
+        <polygon points="15,8 20,13 14,15" fill="#fca5a5" opacity="0.85"/>
+        <polygon points="33,8 28,13 34,15" fill="#fca5a5" opacity="0.85"/>
+        <polygon points="24,35 14,22 24,14 34,22" fill="#dc2626" stroke="#fecdd3" stroke-width="1.1" stroke-linejoin="round"/>
+        <polygon points="24,31 19,23 24,19 29,23" fill="#2a0a10" stroke="#fb7185" stroke-width="1"/>
+        <polygon class="vd-enemy-core-pulse" points="24,20.2 27.2,23.5 24,26.8 20.8,23.5" fill="#ff4d6d"/>
+        <circle cx="24" cy="23.5" r="1.4" fill="#fff1f2"/>
+        <line x1="9.5" y1="20" x2="17" y2="24" stroke="#fecdd3" stroke-width="1.2" stroke-linecap="round"/>
+        <line x1="38.5" y1="20" x2="31" y2="24" stroke="#fecdd3" stroke-width="1.2" stroke-linecap="round"/>
+        <polygon points="19,35 24,42 29,35" fill="#ef4444" opacity="0.72"/>
       </svg>`;
     }
     if (kind === "breaker") {
       return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <rect x="5" y="38.5" width="38" height="4.5" rx="2.2" fill="#271005" stroke="#b45309" stroke-width="1"/>
-        <rect x="4" y="8" width="9.5" height="29.5" rx="3" fill="#451a03" stroke="#ea580c" stroke-width="1.5"/>
-        <rect x="34.5" y="8" width="9.5" height="29.5" rx="3" fill="#451a03" stroke="#ea580c" stroke-width="1.5"/>
-        <line x1="6" y1="14" x2="12" y2="14" stroke="#fbbf24" stroke-width="1.4"/>
-        <line x1="6" y1="20" x2="12" y2="20" stroke="#fbbf24" stroke-width="1.4"/>
-        <line x1="6" y1="26" x2="12" y2="26" stroke="#fbbf24" stroke-width="1.4"/>
-        <line x1="6" y1="32" x2="12" y2="32" stroke="#fbbf24" stroke-width="1.4"/>
-        <line x1="36" y1="14" x2="42" y2="14" stroke="#fbbf24" stroke-width="1.4"/>
-        <line x1="36" y1="20" x2="42" y2="20" stroke="#fbbf24" stroke-width="1.4"/>
-        <line x1="36" y1="26" x2="42" y2="26" stroke="#fbbf24" stroke-width="1.4"/>
-        <line x1="36" y1="32" x2="42" y2="32" stroke="#fbbf24" stroke-width="1.4"/>
-        <rect x="12" y="9" width="24" height="25.5" rx="4" fill="#7c2d12" stroke="#fdba74" stroke-width="1.6"/>
-        <polygon points="9,32 39,32 34,43 24,40 14,43" fill="#991b1b" stroke="#fbbf24" stroke-width="1.5" stroke-linejoin="round"/>
-        <polygon points="17,33 24,39 31,33" fill="#ea580c"/>
-        <rect x="16" y="13.5" width="16" height="14" rx="3" fill="#431407" stroke="#fde68a" stroke-width="1.3"/>
-        <circle cx="24" cy="20.5" r="4.6" fill="#fb923c"/>
-        <circle cx="24" cy="20.5" r="2.2" fill="#fef3c7"/>
-        <rect x="22" y="26.5" width="4" height="9" rx="1.5" fill="#fbbf24" stroke="#451a03" stroke-width="0.9"/>
+        <rect x="3.5" y="9" width="9" height="29" rx="2.5" fill="#3b1208" stroke="#f87171" stroke-width="1.5"/>
+        <rect x="35.5" y="9" width="9" height="29" rx="2.5" fill="#3b1208" stroke="#f87171" stroke-width="1.5"/>
+        <line x1="5.2" y1="14.5" x2="10.8" y2="14.5" stroke="#fb923c" stroke-width="1.4"/>
+        <line x1="5.2" y1="20" x2="10.8" y2="20" stroke="#fb923c" stroke-width="1.4"/>
+        <line x1="5.2" y1="25.5" x2="10.8" y2="25.5" stroke="#fb923c" stroke-width="1.4"/>
+        <line x1="5.2" y1="31" x2="10.8" y2="31" stroke="#fb923c" stroke-width="1.4"/>
+        <line x1="37.2" y1="14.5" x2="42.8" y2="14.5" stroke="#fb923c" stroke-width="1.4"/>
+        <line x1="37.2" y1="20" x2="42.8" y2="20" stroke="#fb923c" stroke-width="1.4"/>
+        <line x1="37.2" y1="25.5" x2="42.8" y2="25.5" stroke="#fb923c" stroke-width="1.4"/>
+        <line x1="37.2" y1="31" x2="42.8" y2="31" stroke="#fb923c" stroke-width="1.4"/>
+        <polygon points="12,8 36,8 38,14 38,31 32,37 16,37 10,31 10,14" fill="#7c2d12" stroke="#fdba74" stroke-width="1.6" stroke-linejoin="round"/>
+        <polygon points="11,31 20,31 18,43 9,39" fill="#991b1b" stroke="#fbbf24" stroke-width="1.3" stroke-linejoin="round"/>
+        <polygon points="37,31 28,31 30,43 39,39" fill="#991b1b" stroke="#fbbf24" stroke-width="1.3" stroke-linejoin="round"/>
+        <polygon points="19,31 29,31 24,41" fill="#450a0a" stroke="#f87171" stroke-width="1.1"/>
+        <polygon points="15.5,13 32.5,13 34,26 14,26" fill="#431407" stroke="#fde68a" stroke-width="1.2" stroke-linejoin="round"/>
+        <circle class="vd-enemy-core-pulse" cx="24" cy="19.5" r="5" fill="#f97316"/>
+        <circle cx="24" cy="19.5" r="2.4" fill="#fef3c7"/>
+        <line x1="17" y1="19.5" x2="12" y2="19.5" stroke="#fbbf24" stroke-width="1.4"/>
+        <line x1="31" y1="19.5" x2="36" y2="19.5" stroke="#fbbf24" stroke-width="1.4"/>
       </svg>`;
     }
     if (kind === "sentinel") {
@@ -4265,18 +5178,68 @@ _OFFICE_JS = r"""
     }
     if (kind === "juggernaut") {
       return `<svg class="vd-sprite-svg" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
-        <circle class="vd-juggernaut-aura" cx="24" cy="24" r="21.5" fill="rgba(244,63,94,0.1)" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="6 4"/>
-        <rect x="4" y="39" width="40" height="4.6" rx="2.2" fill="#2e0210" stroke="#fbbf24" stroke-width="1"/>
-        <polygon points="7.5,6 16,12.5 11,17.5 3.5,12.5" fill="#881337" stroke="#fde047" stroke-width="1.3" stroke-linejoin="round"/>
-        <polygon points="40.5,6 32,12.5 37,17.5 44.5,12.5" fill="#881337" stroke="#fde047" stroke-width="1.3" stroke-linejoin="round"/>
-        <rect x="5" y="13" width="38" height="21" rx="4" fill="#4c0519" stroke="#fb7185" stroke-width="1.8"/>
-        <polygon points="7,30.5 41,30.5 35.5,44 24,40 12.5,44" fill="#9f1239" stroke="#fbbf24" stroke-width="1.7" stroke-linejoin="round"/>
-        <rect x="10.5" y="16" width="27" height="12" rx="3" fill="#881337" stroke="#fde047" stroke-width="1.3"/>
-        <polygon points="14.5,19.8 22,23 14.5,24.6" fill="#fef08a"/>
-        <polygon points="33.5,19.8 26,23 33.5,24.6" fill="#fef08a"/>
-        <polygon points="24,9 28.5,14.5 24,18 19.5,14.5" fill="#fbbf24" stroke="#450a0a" stroke-width="0.9"/>
-        <line x1="16.5" y1="35.5" x2="31.5" y2="35.5" stroke="#fef08a" stroke-width="2" stroke-linecap="round"/>
-        <line x1="19.5" y1="38.8" x2="28.5" y2="38.8" stroke="#fda4af" stroke-width="1.5" stroke-linecap="round"/>
+        <circle class="vd-juggernaut-aura" cx="24" cy="24" r="21.5" fill="rgba(244,63,94,0.12)" stroke="#fbbf24" stroke-width="1.2" stroke-dasharray="6 4"/>
+        <polygon points="7,4 16,12 10.5,17.5 3,12" fill="#881337" stroke="#fde047" stroke-width="1.4" stroke-linejoin="round"/>
+        <polygon points="41,4 32,12 37.5,17.5 45,12" fill="#881337" stroke="#fde047" stroke-width="1.4" stroke-linejoin="round"/>
+        <polygon points="18,12 24,5 30,12" fill="#fbbf24" stroke="#450a0a" stroke-width="1" stroke-linejoin="round"/>
+        <polygon points="5,13 43,13 44,30 35,44 24,40 13,44 4,30" fill="#4c0519" stroke="#fb7185" stroke-width="1.8" stroke-linejoin="round"/>
+        <polygon points="9,16 39,16 39,28 24,35 9,28" fill="#881337" stroke="#fbbf24" stroke-width="1.3" stroke-linejoin="round"/>
+        <polygon points="12.5,19 21.5,22 12.5,24.2" fill="#fef08a"/>
+        <polygon points="35.5,19 26.5,22 35.5,24.2" fill="#fef08a"/>
+        <circle class="vd-enemy-core-pulse" cx="24" cy="26.5" r="5" fill="#f43f5e" stroke="#fde047" stroke-width="1.1"/>
+        <circle cx="24" cy="26.5" r="2.2" fill="#fef08a"/>
+        <line x1="16" y1="36.5" x2="32" y2="36.5" stroke="#fef08a" stroke-width="2" stroke-linecap="round"/>
+        <line x1="19" y1="39.8" x2="29" y2="39.8" stroke="#fda4af" stroke-width="1.4" stroke-linecap="round"/>
+      </svg>`;
+    }
+    return "";
+  };
+
+  const vdToolIconSvg = (tool) => {
+    if (tool === "strike") {
+      return `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <line x1="10" y1="1.5" x2="10" y2="5.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <line x1="10" y1="14.8" x2="10" y2="18.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <line x1="1.5" y1="10" x2="5.2" y2="10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <line x1="14.8" y1="10" x2="18.5" y2="10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <polygon points="10,7 12.6,10 10,13 7.4,10" fill="currentColor"/>
+      </svg>`;
+    }
+    if (tool === "sentinel") {
+      return `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <rect x="6.5" y="2" width="2.6" height="7" rx="1" fill="currentColor"/>
+        <rect x="10.9" y="2" width="2.6" height="7" rx="1" fill="currentColor"/>
+        <polygon points="4,16 16,16 17.5,11 13.5,8.5 6.5,8.5 2.5,11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <circle cx="10" cy="12.5" r="2.2" fill="currentColor"/>
+      </svg>`;
+    }
+    if (tool === "barrier") {
+      return `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <polygon points="10,2 17,6 17,14 10,18 3,14 3,6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <path d="M6.2 11.2 L10 7.4 L13.8 11.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <line x1="6.5" y1="13.8" x2="13.5" y2="13.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+      </svg>`;
+    }
+    if (tool === "aegis") {
+      return `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <path d="M10 2 L16.8 5 L15.8 12.2 L10 17.8 L4.2 12.2 L3.2 5 Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+        <polygon points="10,5.2 12.8,9.8 10,14.2 7.2,9.8" fill="currentColor" opacity="0.88"/>
+      </svg>`;
+    }
+    if (tool === "railgun") {
+      return `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <rect x="5.2" y="2" width="2.4" height="11.5" rx="1" fill="currentColor" opacity="0.85"/>
+        <rect x="12.4" y="2" width="2.4" height="11.5" rx="1" fill="currentColor" opacity="0.85"/>
+        <line x1="10" y1="1.2" x2="10" y2="14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        <polygon points="4,17.5 16,17.5 17.5,13.8 2.5,13.8" fill="currentColor"/>
+      </svg>`;
+    }
+    if (tool === "repair") {
+      return `<svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+        <polygon points="10,1.8 17,5.8 17,14.2 10,18.2 3,14.2 3,5.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+        <rect x="8.6" y="5.6" width="2.8" height="8.8" rx="0.8" fill="currentColor"/>
+        <rect x="5.6" y="8.6" width="8.8" height="2.8" rx="0.8" fill="currentColor"/>
       </svg>`;
     }
     return "";
@@ -4329,28 +5292,31 @@ _OFFICE_JS = r"""
 
   const vdVaultDoorSvg = (statusCls) => {
     const accent = statusCls === "is-bad" ? "#f87171" : (statusCls === "is-warn" ? "#fbbf24" : "#34d399");
-    const core = statusCls === "is-bad" ? "#fecaca" : (statusCls === "is-warn" ? "#fde68a" : "#d1fae5");
-    return `<svg class="vd-vault-door-svg" viewBox="0 0 64 36" aria-hidden="true" focusable="false">
-      <rect x="1.5" y="2" width="61" height="32" rx="5" fill="#0b1120" stroke="#e7c97a" stroke-width="1.7"/>
-      <rect x="4.5" y="5" width="55" height="26" rx="3.5" fill="#17223a" stroke="${accent}" stroke-width="1.4"/>
-      <line x1="5" y1="11.5" x2="18.5" y2="11.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
-      <line x1="5" y1="24.5" x2="18.5" y2="24.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
-      <line x1="45.5" y1="11.5" x2="59" y2="11.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
-      <line x1="45.5" y1="24.5" x2="59" y2="24.5" stroke="#e7c97a" stroke-width="1.1" opacity="0.72"/>
-      <circle class="vd-vault-core-glow" cx="32" cy="18" r="11.5" fill="none" stroke="#e7c97a" stroke-width="1.1" stroke-dasharray="4 3" opacity="0.82"/>
-      <circle cx="32" cy="18" r="9.4" fill="#090e1c" stroke="${accent}" stroke-width="1.8"/>
-      <circle class="vd-vault-core-glow" cx="32" cy="18" r="4.5" fill="${accent}"/>
-      <circle cx="32" cy="18" r="2" fill="${core}"/>
-      <line x1="32" y1="8.6" x2="32" y2="13.2" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
-      <line x1="32" y1="22.8" x2="32" y2="27.4" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
-      <line x1="22.6" y1="18" x2="27.2" y2="18" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
-      <line x1="36.8" y1="18" x2="41.4" y2="18" stroke="#f8e7b5" stroke-width="1.4" stroke-linecap="round"/>
-      <line x1="25.4" y1="11.4" x2="28.6" y2="14.6" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
-      <line x1="38.6" y1="24.6" x2="35.4" y2="21.4" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
-      <line x1="38.6" y1="11.4" x2="35.4" y2="14.6" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
-      <line x1="25.4" y1="24.6" x2="28.6" y2="21.4" stroke="${core}" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
-      <rect x="8.5" y="15.5" width="4.5" height="5" rx="1" fill="#e7c97a"/>
-      <rect x="51" y="15.5" width="4.5" height="5" rx="1" fill="#e7c97a"/>
+    const ring2 = statusCls === "is-bad" ? "#fb7185" : (statusCls === "is-warn" ? "#fde047" : "#22d3ee");
+    const core = statusCls === "is-bad" ? "#fecaca" : (statusCls === "is-warn" ? "#fef3c7" : "#ecfeff");
+    const halo = statusCls === "is-bad" ? "rgba(248,113,113,0.22)" : (statusCls === "is-warn" ? "rgba(251,191,36,0.22)" : "rgba(34,211,238,0.2)");
+    return `<svg class="vd-vault-door-svg" viewBox="0 0 56 40" aria-hidden="true" focusable="false">
+      <polygon points="10,2 46,2 54,10 54,30 46,38 10,38 2,30 2,10" fill="#090f1f" stroke="#e7c97a" stroke-width="1.5" stroke-linejoin="round"/>
+      <polygon points="12,5 44,5 50.5,11.5 50.5,28.5 44,35 12,35 5.5,28.5 5.5,11.5" fill="#101b33" stroke="${accent}" stroke-width="1.2" opacity="0.92"/>
+      <rect x="6" y="17.5" width="6.5" height="5" rx="1.2" fill="#e7c97a" opacity="0.9"/>
+      <rect x="43.5" y="17.5" width="6.5" height="5" rx="1.2" fill="#e7c97a" opacity="0.9"/>
+      <line x1="7" y1="11.5" x2="13.5" y2="11.5" stroke="${ring2}" stroke-width="1.1" opacity="0.65"/>
+      <line x1="7" y1="28.5" x2="13.5" y2="28.5" stroke="${ring2}" stroke-width="1.1" opacity="0.65"/>
+      <line x1="42.5" y1="11.5" x2="49" y2="11.5" stroke="${ring2}" stroke-width="1.1" opacity="0.65"/>
+      <line x1="42.5" y1="28.5" x2="49" y2="28.5" stroke="${ring2}" stroke-width="1.1" opacity="0.65"/>
+      <circle cx="28" cy="20" r="14.5" fill="${halo}"/>
+      <g class="vd-reactor-ring-outer">
+        <circle cx="28" cy="20" r="13.6" fill="none" stroke="${accent}" stroke-width="1.7" stroke-dasharray="9 4.5" stroke-linecap="round"/>
+        <circle cx="28" cy="20" r="11.4" fill="none" stroke="#e7c97a" stroke-width="0.9" stroke-dasharray="3 6" opacity="0.82"/>
+      </g>
+      <g class="vd-reactor-ring-inner">
+        <circle cx="28" cy="20" r="9.4" fill="none" stroke="${ring2}" stroke-width="1.6" stroke-dasharray="5.5 3.5" stroke-linecap="round"/>
+        <line x1="28" y1="9.2" x2="28" y2="12.6" stroke="${core}" stroke-width="1.3" stroke-linecap="round"/>
+        <line x1="28" y1="27.4" x2="28" y2="30.8" stroke="${core}" stroke-width="1.3" stroke-linecap="round"/>
+      </g>
+      <circle cx="28" cy="20" r="6.8" fill="#071022" stroke="${accent}" stroke-width="1.2"/>
+      <circle class="vd-vault-core-glow" cx="28" cy="20" r="4.6" fill="${accent}"/>
+      <circle cx="28" cy="20" r="2.3" fill="${core}"/>
     </svg>`;
   };
 
@@ -4363,6 +5329,7 @@ _OFFICE_JS = r"""
     hitEnemyIds: new Set(),
     recoilDefenderIds: new Set(),
     advancingEnemyIds: new Set(),
+    enemyStepRows: {},
     lungingEnemyIds: new Set(),
     spawnedEnemyIds: new Set(),
     deployedDefenderIds: new Set(),
@@ -4416,19 +5383,22 @@ _OFFICE_JS = r"""
         const strikeTargetRow = candidates.length
           ? Number(candidates.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best)).row)
           : null;
-        fx1.fxEvents.push({ kind: "strike", lane, targetRow: strikeTargetRow });
+        let strikeKo = false;
         if (candidates.length) {
           const target = candidates.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
           const tRow = Number(target.row);
           target.hp = Number(target.hp) - 3;
           fx1.cellSparks[`${lane}:${tRow}`] = "strike";
-          vdPushCellFloat(fx1, lane, tRow, "-3", "dmg");
           if (target.hp <= 0) {
+            strikeKo = true;
+            vdPushCellFloat(fx1, lane, tRow, "KO!", "warn");
             simEnemies = simEnemies.filter((e) => e.id !== target.id);
           } else {
+            vdPushCellFloat(fx1, lane, tRow, "-3", "dmg");
             fx1.hitEnemyIds.add(target.id);
           }
         }
+        fx1.fxEvents.push({ kind: "strike", lane, targetRow: strikeTargetRow, ko: strikeKo });
       } else if (act.type === "deploy") {
         hasP1 = true;
         p1HasDeploy = true;
@@ -4486,11 +5456,12 @@ _OFFICE_JS = r"""
           fx2.recoilDefenderIds.add(d.id);
           const target = targets.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
           const tRow = Number(target.row);
-          fx2.fxEvents.push({ kind: "sentinel", lane: dLane, fromRow: dRow, targetRow: tRow });
           target.hp = Number(target.hp) - 2;
+          const senKo = target.hp <= 0;
+          fx2.fxEvents.push({ kind: "sentinel", lane: dLane, fromRow: dRow, targetRow: tRow, ko: senKo });
           fx2.cellSparks[`${dLane}:${tRow}`] = "sentinel";
-          vdPushCellFloat(fx2, dLane, tRow, "-2", "dmg");
-          if (target.hp <= 0) {
+          vdPushCellFloat(fx2, dLane, tRow, senKo ? "KO!" : "-2", senKo ? "warn" : "dmg");
+          if (senKo) {
             simEnemies = simEnemies.filter((e) => e.id !== target.id);
           } else {
             fx2.hitEnemyIds.add(target.id);
@@ -4506,11 +5477,12 @@ _OFFICE_JS = r"""
           fx2.recoilDefenderIds.add(d.id);
           const target = targets.reduce((best, cur) => (Number(cur.row) < Number(best.row) ? cur : best));
           const tRow = Number(target.row);
-          fx2.fxEvents.push({ kind: "aegis", lane: dLane, fromRow: dRow, targetRow: tRow });
           target.hp = Number(target.hp) - 1;
+          const aegKo = target.hp <= 0;
+          fx2.fxEvents.push({ kind: "aegis", lane: dLane, fromRow: dRow, targetRow: tRow, ko: aegKo });
           fx2.cellSparks[`${dLane}:${tRow}`] = "aegis";
-          vdPushCellFloat(fx2, dLane, tRow, "-1", "dmg");
-          if (target.hp <= 0) {
+          vdPushCellFloat(fx2, dLane, tRow, aegKo ? "KO!" : "-1", aegKo ? "warn" : "dmg");
+          if (aegKo) {
             simEnemies = simEnemies.filter((e) => e.id !== target.id);
           } else {
             fx2.hitEnemyIds.add(target.id);
@@ -4526,22 +5498,26 @@ _OFFICE_JS = r"""
           if (!p2Sfx.includes("railgun")) p2Sfx.push("railgun");
           fx2.railgunLanes.add(dLane);
           fx2.recoilDefenderIds.add(d.id);
+          const koRows = [];
+          targets.forEach((target) => {
+            const tRow = Number(target.row);
+            target.hp = Number(target.hp) - 2;
+            const rKo = target.hp <= 0;
+            fx2.cellSparks[`${dLane}:${tRow}`] = "railgun";
+            vdPushCellFloat(fx2, dLane, tRow, rKo ? "KO!" : "-2 PIERCE", rKo ? "warn" : "dmg");
+            if (rKo) {
+              koRows.push(tRow);
+              simEnemies = simEnemies.filter((e) => e.id !== target.id);
+            } else {
+              fx2.hitEnemyIds.add(target.id);
+            }
+          });
           fx2.fxEvents.push({
             kind: "railgun",
             lane: dLane,
             fromRow: dRow,
             targetRows: targets.map((t) => Number(t.row)),
-          });
-          targets.forEach((target) => {
-            const tRow = Number(target.row);
-            target.hp = Number(target.hp) - 2;
-            fx2.cellSparks[`${dLane}:${tRow}`] = "railgun";
-            vdPushCellFloat(fx2, dLane, tRow, "-2 PIERCE", "dmg");
-            if (target.hp <= 0) {
-              simEnemies = simEnemies.filter((e) => e.id !== target.id);
-            } else {
-              fx2.hitEnemyIds.add(target.id);
-            }
+            koRows,
           });
         }
       }
@@ -4586,17 +5562,21 @@ _OFFICE_JS = r"""
       if (blocker) {
         p3Hit = true;
         blocker.hp = Number(blocker.hp) - eDmg;
+        const blocked = blocker.hp > 0;
+        const isShield = blocker.kind === "barrier" || blocker.kind === "aegis";
         fx3.lungingEnemyIds.add(e.id);
-        fx3.cellSparks[`${eLane}:${nextRow}`] = "clash";
-        fx3.fxEvents.push({ kind: "clash", lane: eLane, row: nextRow, dmg: eDmg });
-        vdPushCellFloat(fx3, eLane, nextRow, `-${eDmg}`, "warn");
-        if (blocker.hp <= 0) {
+        fx3.cellSparks[`${eLane}:${nextRow}`] = isShield ? "aegis" : "clash";
+        fx3.fxEvents.push({ kind: "clash", lane: eLane, row: nextRow, dmg: eDmg, blockerKind: blocker.kind, blocked });
+        vdPushCellFloat(fx3, eLane, nextRow, isShield && blocked ? "BLOCK" : `-${eDmg}`, isShield && blocked ? "heal" : "warn");
+        if (!blocked) {
           simDefs = simDefs.filter((d) => d.id !== blocker.id);
         } else {
           fx3.hitDefenderIds.add(blocker.id);
         }
         survivors.push(e);
       } else {
+        fx3.fxEvents.push({ kind: "enemy_advance", lane: eLane, fromRow: eRow, toRow: nextRow, enemyKind: e.kind });
+        fx3.enemyStepRows[e.id] = eRow - nextRow;
         e.row = nextRow;
         fx3.advancingEnemyIds.add(e.id);
         survivors.push(e);
@@ -4786,14 +5766,18 @@ _OFFICE_JS = r"""
           const ambientCls = isPlayback ? "" : (isJug ? " vd-ambient-juggernaut" : (isHeavy ? " vd-ambient-breaker" : " vd-ambient-intruder"));
           const statusCls = `${isNearVault ? " is-near-vault" : ""}${isVaultRow ? " is-vault-row" : ""}${isLowHp ? " is-low-hp" : ""}${isQueuedStrike ? " vd-queued-strike-target" : ""}`;
           const idleDelay = `style="animation-delay:${((l * 0.27 + r * 0.19 + eIdx * 0.13) % 1.4).toFixed(2)}s;"`;
+          const isAdv = Boolean(turnFx && turnFx.advancingEnemyIds.has(e.id));
+          const stepDelta = isAdv && turnFx.enemyStepRows ? Number(turnFx.enemyStepRows[e.id] || 1) : 1;
+          const stepY = Math.round(vdComputeEnemyMoveOffset(stepDelta, 0, opts.cellPitch || 78, 0));
+          const cardStyle = isAdv ? ` style="--vd-step-y:${stepY}px;"` : "";
           const eFxCls = turnFx
             ? `${turnFx.hitEnemyIds.has(e.id) ? " vd-fx-hit vd-fx-hitstop" : ""}`
               + `${turnFx.spawnedEnemyIds.has(e.id) ? " vd-fx-spawn" : ""}`
-              + `${turnFx.advancingEnemyIds.has(e.id) ? " vd-fx-advance" : ""}`
+              + `${isAdv ? " vd-fx-advance" : ""}`
               + `${turnFx.lungingEnemyIds.has(e.id) ? " vd-fx-lunge" : ""}`
             : "";
           return `
-            <div class="vd-unit-card ${eCardCls}${ambientCls}${statusCls}${eFxCls}" title="${esc(eName)} · HP ${esc(e.hp)}/${esc(eMax)} · DMG ${esc(e.dmg)}">
+            <div class="vd-unit-card ${eCardCls}${ambientCls}${statusCls}${eFxCls}"${cardStyle} title="${esc(eName)} · HP ${esc(e.hp)}/${esc(eMax)} · DMG ${esc(e.dmg)}">
               ${queuedStrikeTag}
               ${isJug ? `<span class="vd-boss-warn" aria-label="Musuh Berat Juggernaut">&#9888; JUG</span>` : ""}
               <div class="vd-sprite-wrap" ${isPlayback ? "" : idleDelay}><span class="vd-contact-shadow" aria-hidden="true"></span>${vdSpriteSvg(eKind)}${lockHtml}</div>
@@ -4811,14 +5795,16 @@ _OFFICE_JS = r"""
           const dHp = Number(d.hp || 0);
           const dPct = Math.max(0, Math.min(100, Math.round((dHp / Math.max(1, dMax)) * 100)));
           const isLowHp = dHp > 0 && dHp / Math.max(1, dMax) <= 0.5;
+          const dAmbientCls = isPlayback ? "" : ` vd-ambient-${dKind}`;
+          const dIdleDelay = isPlayback ? "" : ` style="animation-delay:${((l * 0.21 + r * 0.17) % 1.2).toFixed(2)}s;"`;
           const dFxCls = turnFx
             ? `${turnFx.deployedDefenderIds.has(d.id) ? " vd-fx-deploy" : ""}`
               + `${turnFx.hitDefenderIds.has(d.id) ? " vd-fx-hit vd-fx-hitstop" : ""}`
               + `${turnFx.recoilDefenderIds.has(d.id) ? " vd-fx-recoil" : ""}`
             : "";
           return `
-            <div class="vd-unit-card ${dSpec.cardCls}${isLowHp ? " is-low-hp" : ""}${dFxCls}" title="${esc(dSpec.label)} · HP ${esc(d.hp)}/${esc(dMax)}${dSpec.piercing ? " · Piercing" : ""}">
-              <div class="vd-sprite-wrap"><span class="vd-contact-shadow" aria-hidden="true"></span>${vdSpriteSvg(dKind)}</div>
+            <div class="vd-unit-card ${dSpec.cardCls}${dAmbientCls}${isLowHp ? " is-low-hp" : ""}${dFxCls}" title="${esc(dSpec.label)} · HP ${esc(d.hp)}/${esc(dMax)}${dSpec.piercing ? " · Piercing" : ""}">
+              <div class="vd-sprite-wrap"${dIdleDelay}><span class="vd-contact-shadow" aria-hidden="true"></span>${vdSpriteSvg(dKind)}</div>
               <div class="vd-unit-foot">
                 <div class="vd-hp-bar"><div class="vd-hp-fill" style="width:${dPct}%;"></div></div>
                 <div class="vd-unit-meta"><span class="vd-unit-hp-txt">${esc(d.hp)}/${esc(dMax)}</span><span class="vd-role-pill">${esc(dSpec.role)}</span></div>
@@ -5158,6 +6144,15 @@ _OFFICE_JS = r"""
           const selUnitSpec = VD_DEFENDER_SPECS[selUnit];
           const selDeployCost = selUnitSpec.cost;
           const activeTool = vdIsDeployUnit(vdActiveTool) ? vdActiveTool : "strike";
+          const curStepIndex = Number(cur.step_index ?? 0);
+          const prevHud = vdLastHudSnap;
+          const hudMotionOk = !vdPrefersReducedMotion();
+          const sameExamStage = Boolean(prevHud && prevHud.examId === (cur.exam_id || "") && prevHud.stage === stageNum);
+          const hpDropCls = (hudMotionOk && sameExamStage && vaultHp < prevHud.vaultHp) ? " is-hp-drop" : "";
+          const hpHealCls = (hudMotionOk && sameExamStage && vaultHp > prevHud.vaultHp) ? " is-hp-heal" : "";
+          const apPopCls = (hudMotionOk && sameExamStage && remAp !== prevHud.remAp && (prevHud.stepIndex === curStepIndex || vdQueue.length > 0)) ? " is-ap-pop" : "";
+          const logFresh = Boolean(hudMotionOk && sameExamStage && curStepIndex > prevHud.stepIndex);
+          vdLastHudSnap = { examId: cur.exam_id || "", stage: stageNum, stepIndex: curStepIndex, vaultHp, remAp };
 
           let cinemaBanner = null;
           if (!vdPrefersReducedMotion()) {
@@ -5166,14 +6161,14 @@ _OFFICE_JS = r"""
             const stageIntroKey = `${cur.exam_id || ""}:S${stageNum}:intro`;
             const jugKey = `${cur.exam_id || ""}:S${stageNum}:jug`;
             const finalKey = `${cur.exam_id || ""}:S${stageNum}:final`;
-            if ((Number(cur.step_index || 0) === 0 || (turnFx && turnFx.stageChanged)) && vdLastCinemaKey !== stageIntroKey) {
-              vdLastCinemaKey = stageIntroKey;
+            if ((Number(cur.step_index || 0) === 0 || (turnFx && turnFx.stageChanged)) && !vdSeenCinemaKeys.has(stageIntroKey)) {
+              vdSeenCinemaKeys.add(stageIntroKey);
               cinemaBanner = { title: `STAGE ${stageNum} / ${totalStages}`, sub: "PERTAHANKAN BRANKAS", tone: "is-royal" };
-            } else if (hasJug && vdLastCinemaKey !== jugKey) {
-              vdLastCinemaKey = jugKey;
+            } else if (hasJug && !vdSeenCinemaKeys.has(jugKey)) {
+              vdSeenCinemaKeys.add(jugKey);
               cinemaBanner = { title: "ANCAMAN BERAT", sub: "JUGGERNAUT MEMASUKI ARENA", tone: "is-boss" };
-            } else if (isFinalWave && vdLastCinemaKey !== finalKey) {
-              vdLastCinemaKey = finalKey;
+            } else if (isFinalWave && !vdSeenCinemaKeys.has(finalKey)) {
+              vdSeenCinemaKeys.add(finalKey);
               cinemaBanner = { title: "GELOMBANG PUNCAK", sub: `STAGE ${stageNum} / ${totalStages} · GELOMBANG TERAKHIR`, tone: "is-boss" };
             }
           }
@@ -5271,9 +6266,11 @@ _OFFICE_JS = r"""
                 ? VD_DEFENDER_SPECS[activeTool].hintText
                 : "Alat Strike aktif: klik gerbang atau koridor musuh untuk antre serangan (3 DMG)."));
 
-          const logItems = (cur.last_turn_log || []).map((line) => {
+          const logFreshCls = logFresh ? " is-fresh" : "";
+          const logItems = (cur.last_turn_log || []).map((line, lIdx) => {
             const meta = vdLogMeta(line);
-            return `<li class="vd-log-item ${meta.cls}"><span class="vd-log-tag">${esc(meta.tag)}</span><span>${esc(line)}</span></li>`;
+            const delayAttr = logFresh ? ` style="animation-delay:${Math.min(240, lIdx * 42)}ms;"` : "";
+            return `<li class="vd-log-item ${meta.cls}${logFreshCls}"${delayAttr}><span class="vd-log-tag">${esc(meta.tag)}</span><span>${esc(line)}</span></li>`;
           }).join("");
 
           const initialPreview = vdEstimateTurnPreview(cur, vdQueue, null);
@@ -5285,7 +6282,7 @@ _OFFICE_JS = r"""
                 <div class="kpi-lbl">Stage / Giliran</div>
                 <div class="kpi-val">${esc(stageNum)}/${esc(totalStages)} &bull; T${esc(turnNum)}/${esc(maxTurns)}</div>
               </div>
-              <div class="kpi">
+              <div class="kpi vd-kpi-hp${hpDropCls}${hpHealCls}">
                 <div class="kpi-lbl">HP Brankas</div>
                 <div class="kpi-val">${esc(vaultHp)} / ${esc(maxVaultHp)}</div>
                 <div class="vd-vault-bar"><div class="vd-vault-bar-fill ${vaultBarCls}" style="width:${vaultPct}%;"></div></div>
@@ -5294,7 +6291,7 @@ _OFFICE_JS = r"""
                 <div class="kpi-lbl">Gelombang Sisa</div>
                 <div class="kpi-val">${esc(cur.remaining_waves_in_stage)} / 3</div>
               </div>
-              <div class="kpi">
+              <div class="kpi vd-kpi-ap${apPopCls}">
                 <div class="kpi-lbl">AP Tersisa</div>
                 <div class="kpi-val">${esc(remAp)} / ${esc(maxAp)} AP</div>
               </div>
@@ -5343,18 +6340,18 @@ _OFFICE_JS = r"""
               <div class="vd-ap-bar ${remAp === 0 ? "is-empty" : ""}">
                 <div class="vd-ap-left">
                   <span>AP tersisa: <strong>${esc(remAp)} / ${esc(maxAp)}</strong></span>
-                  <span class="vd-ap-pips" aria-label="Indikator AP">${apPips}</span>
+                  <span class="vd-ap-pips${apPopCls}" aria-label="Indikator AP">${apPips}</span>
                 </div>
                 <div class="vd-queue" id="vd-queue">${qHtml}</div>
               </div>
               <div class="vd-palette-row">
                 <div class="vd-tool-group" role="group" aria-label="Alat taktis Vault Defense">
-                  <button type="button" class="vd-tool-btn is-strike${activeTool === "strike" ? " is-active" : ""}" data-vd-tool="strike" aria-pressed="${activeTool === "strike" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Strike <span class="vd-cost-pill">1 AP</span></button>
-                  <button type="button" class="vd-tool-btn is-sentinel${activeTool === "sentinel" ? " is-active" : ""}" data-vd-tool="sentinel" aria-pressed="${activeTool === "sentinel" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Sentinel <span class="vd-cost-pill">1 AP</span></button>
-                  <button type="button" class="vd-tool-btn${activeTool === "barrier" ? " is-active" : ""}" data-vd-tool="barrier" aria-pressed="${activeTool === "barrier" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Barrier <span class="vd-cost-pill">1 AP</span></button>
-                  <button type="button" class="vd-tool-btn is-aegis${activeTool === "aegis" ? " is-active" : ""}" data-vd-tool="aegis" aria-pressed="${activeTool === "aegis" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Aegis <span class="vd-cost-pill">1 AP</span></button>
-                  <button type="button" class="vd-tool-btn is-railgun${activeTool === "railgun" ? " is-active" : ""}" data-vd-tool="railgun" aria-pressed="${activeTool === "railgun" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}>Railgun <span class="vd-cost-pill">2 AP</span></button>
-                  <button type="button" class="vd-tool-btn" data-vd-add='{"type":"repair"}' ${repairDisabled ? "disabled" : ""} title="${esc(repairReason)}">Repair <span class="vd-cost-pill">2 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-strike${activeTool === "strike" ? " is-active" : ""}" data-vd-tool="strike" aria-pressed="${activeTool === "strike" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}><span class="vd-tool-top"><span class="vd-tool-ico">${vdToolIconSvg("strike")}</span><span class="vd-tool-lbl">Strike</span></span><span class="vd-cost-pill">1 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-sentinel${activeTool === "sentinel" ? " is-active" : ""}" data-vd-tool="sentinel" aria-pressed="${activeTool === "sentinel" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}><span class="vd-tool-top"><span class="vd-tool-ico">${vdToolIconSvg("sentinel")}</span><span class="vd-tool-lbl">Sentinel</span></span><span class="vd-cost-pill">1 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-barrier${activeTool === "barrier" ? " is-active" : ""}" data-vd-tool="barrier" aria-pressed="${activeTool === "barrier" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}><span class="vd-tool-top"><span class="vd-tool-ico">${vdToolIconSvg("barrier")}</span><span class="vd-tool-lbl">Barrier</span></span><span class="vd-cost-pill">1 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-aegis${activeTool === "aegis" ? " is-active" : ""}" data-vd-tool="aegis" aria-pressed="${activeTool === "aegis" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}><span class="vd-tool-top"><span class="vd-tool-ico">${vdToolIconSvg("aegis")}</span><span class="vd-tool-lbl">Aegis</span></span><span class="vd-cost-pill">1 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-railgun${activeTool === "railgun" ? " is-active" : ""}" data-vd-tool="railgun" aria-pressed="${activeTool === "railgun" ? "true" : "false"}" ${canFreezeAct ? "" : "disabled"}><span class="vd-tool-top"><span class="vd-tool-ico">${vdToolIconSvg("railgun")}</span><span class="vd-tool-lbl">Railgun</span></span><span class="vd-cost-pill">2 AP</span></button>
+                  <button type="button" class="vd-tool-btn is-repair" data-vd-add='{"type":"repair"}' ${repairDisabled ? "disabled" : ""} title="${esc(repairReason)}"><span class="vd-tool-top"><span class="vd-tool-ico">${vdToolIconSvg("repair")}</span><span class="vd-tool-lbl">Repair</span></span><span class="vd-cost-pill">2 AP</span></button>
                 </div>
                 <div class="vd-palette-exec">
                   <button type="button" class="btn" id="btn-vd-undo" ${vdQueue.length && canFreezeAct ? "" : "disabled"}>Undo</button>
@@ -5682,6 +6679,11 @@ _OFFICE_JS = r"""
     }
 
     if (curExam && curExam.mode === "vault_defense") {
+      // keep vdLastHudSnap across same-exam re-renders
+    } else {
+      vdLastHudSnap = null;
+    }
+    if (curExam && curExam.mode === "vault_defense") {
       const boardWrapEl = document.getElementById("vd-board-wrap");
       if (curExam.exam_id !== vdSeenJugExamId) {
         vdSeenJugExamId = curExam.exam_id || "";
@@ -5741,6 +6743,7 @@ _OFFICE_JS = r"""
           if (vdPlaybackActive) return;
           const tool = btn.dataset.vdTool;
           if (tool === "strike" || vdIsDeployUnit(tool)) {
+            vdCanvasCtrl?.setHoverTarget?.(null);
             vdActiveTool = tool;
             if (vdIsDeployUnit(tool)) vdDeployUnit = tool;
             vdPlaySfx("ui");
@@ -5786,6 +6789,7 @@ _OFFICE_JS = r"""
       const clearStrikePreview = () => {
         rootEl.querySelectorAll(".vd-strike-target").forEach((el) => el.classList.remove("vd-strike-target"));
         rootEl.querySelectorAll(".vd-strike-lane-active").forEach((el) => el.classList.remove("vd-strike-lane-active"));
+        vdCanvasCtrl?.setHoverTarget?.(null);
       };
 
       const applyStrikePreview = (lane) => {
@@ -5794,15 +6798,22 @@ _OFFICE_JS = r"""
           el.classList.add("vd-strike-lane-active");
         });
         const laneEnemies = (curExam.active_enemies || []).filter((e) => Number(e.lane) === lane);
-        if (!laneEnemies.length) return;
-        const nearestRow = Math.min(...laneEnemies.map((e) => Number(e.row)));
-        const targetCell = rootEl.querySelector(`.vd-cell[data-vd-cell-lane="${lane}"][data-vd-cell-row="${nearestRow}"]`);
-        if (targetCell) targetCell.classList.add("vd-strike-target");
+        let nearestRow = null;
+        if (laneEnemies.length) {
+          nearestRow = Math.min(...laneEnemies.map((e) => Number(e.row)));
+          const targetCell = rootEl.querySelector(`.vd-cell[data-vd-cell-lane="${lane}"][data-vd-cell-row="${nearestRow}"]`);
+          if (targetCell) targetCell.classList.add("vd-strike-target");
+        }
+        if (s.freeze_open && getUsedAp() + 1 <= maxAp) {
+          vdCanvasCtrl?.setHoverTarget?.({ tool: "strike", lane, targetRow: nearestRow });
+        }
       };
 
       const clearGhostPreview = () => {
         rootEl.querySelectorAll(".vd-hover-ghost").forEach((el) => el.remove());
         rootEl.querySelectorAll(".vd-sight-hover").forEach((el) => el.classList.remove("vd-sight-hover", "is-pierce"));
+        rootEl.querySelectorAll(".vd-hover-reticle").forEach((el) => el.classList.remove("vd-hover-reticle"));
+        vdCanvasCtrl?.setHoverTarget?.(null);
       };
 
       const applyGhostPreview = (cell) => {
@@ -5813,27 +6824,34 @@ _OFFICE_JS = r"""
         const row = parseInt(cell.dataset.vdCellRow, 10);
         if (Number.isNaN(lane) || Number.isNaN(row)) return;
         const spec = VD_DEFENDER_SPECS[vdActiveTool];
+        cell.classList.add("vd-hover-reticle");
         const ghost = document.createElement("div");
         ghost.className = "vd-hover-ghost";
         ghost.setAttribute("aria-hidden", "true");
         ghost.innerHTML = `${vdSpriteSvg(vdActiveTool)}<span>+ ${spec.label}</span>`;
         cell.appendChild(ghost);
+        let targetRow = null;
+        const targetRows = [];
         if (vdActiveTool === "railgun") {
           const maxRow = Number(curExam.grid_rows || 4) - 1;
           for (let r = row + 1; r <= maxRow; r += 1) {
             const sc = rootEl.querySelector(`.vd-cell[data-vd-cell-lane="${lane}"][data-vd-cell-row="${r}"]`);
             if (sc) sc.classList.add("vd-sight-hover", "is-pierce");
           }
+          (curExam.active_enemies || [])
+            .filter((e) => Number(e.lane) === lane && Number(e.row) >= row)
+            .forEach((e) => targetRows.push(Number(e.row)));
         } else if (vdActiveTool === "sentinel" || vdActiveTool === "aegis") {
           const candidates = (curExam.active_enemies || []).filter((e) => Number(e.lane) === lane && Number(e.row) >= row);
           if (candidates.length) {
-            const tRow = Math.min(...candidates.map((e) => Number(e.row)));
-            for (let r = row + 1; r <= tRow; r += 1) {
+            targetRow = Math.min(...candidates.map((e) => Number(e.row)));
+            for (let r = row + 1; r <= targetRow; r += 1) {
               const sc = rootEl.querySelector(`.vd-cell[data-vd-cell-lane="${lane}"][data-vd-cell-row="${r}"]`);
               if (sc) sc.classList.add("vd-sight-hover");
             }
           }
         }
+        vdCanvasCtrl?.setHoverTarget?.({ tool: vdActiveTool, lane, row, targetRow, targetRows });
       };
 
       const handleCellActivate = (cell) => {
@@ -5842,6 +6860,7 @@ _OFFICE_JS = r"""
         const lane = parseInt(cell.dataset.vdCellLane, 10);
         const row = parseInt(cell.dataset.vdCellRow, 10);
         if (!act || Number.isNaN(lane) || Number.isNaN(row)) return;
+        vdCanvasCtrl?.setHoverTarget?.(null);
         if (act === "remove") {
           for (let idx = vdQueue.length - 1; idx >= 0; idx -= 1) {
             const a = vdQueue[idx];
@@ -5943,7 +6962,45 @@ _OFFICE_JS = r"""
         vdSyncView();
         if (vdCanvasCtrl && postCanvasEvents.length) vdCanvasCtrl.emitTurnEvents(postCanvasEvents);
         if (postCanvasEvents.length) vd3dCtrl?.playFx?.(postCanvasEvents);
+        boardWrapEl.addEventListener("touchend", () => {
+          clearGhostPreview();
+          clearStrikePreview();
+        }, { passive: true });
+        boardWrapEl.addEventListener("pointercancel", () => {
+          clearGhostPreview();
+          clearStrikePreview();
+        });
       }
+
+      const clearRepairPreview = () => {
+        const vw = rootEl.querySelector(".vd-vault-wall");
+        if (vw) vw.classList.remove("is-repair-hover");
+        vdCanvasCtrl?.setHoverTarget?.(null);
+      };
+      rootEl.querySelectorAll(".vd-tool-btn.is-repair").forEach((btn) => {
+        btn.addEventListener("mouseenter", () => {
+          if (btn.disabled || vdPlaybackActive) return;
+          const vw = rootEl.querySelector(".vd-vault-wall");
+          if (vw) vw.classList.add("is-repair-hover");
+          vdCanvasCtrl?.setHoverTarget?.({ tool: "repair" });
+          updateTurnPreview({ type: "repair" });
+        });
+        btn.addEventListener("focus", () => {
+          if (btn.disabled || vdPlaybackActive) return;
+          const vw = rootEl.querySelector(".vd-vault-wall");
+          if (vw) vw.classList.add("is-repair-hover");
+          vdCanvasCtrl?.setHoverTarget?.({ tool: "repair" });
+          updateTurnPreview({ type: "repair" });
+        });
+        btn.addEventListener("mouseleave", () => {
+          clearRepairPreview();
+          updateTurnPreview(null);
+        });
+        btn.addEventListener("blur", () => {
+          clearRepairPreview();
+          updateTurnPreview(null);
+        });
+      });
 
       rootEl.querySelectorAll(".vd-cell[data-vd-cell-act]").forEach((cell) => {
         cell.addEventListener("click", () => handleCellActivate(cell));
