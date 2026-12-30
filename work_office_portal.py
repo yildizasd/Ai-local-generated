@@ -2010,20 +2010,130 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
 .vd-log-deploy .vd-log-tag { color: var(--accent); border-color: rgba(56, 189, 248, 0.52); }
 .vd-log-def .vd-log-tag { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
 .vd-log-wave .vd-log-tag { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
-.rv-grid {
-  display: grid; gap: 8px; margin: 12px auto; max-width: 460px;
+.rv-promotion {
+  color-scheme: light dark;
+  --rv-text: light-dark(#14243b, #e2e8f0);
+  --rv-muted: light-dark(#465871, #a4b5cd);
+  --rv-tile: light-dark(#f8fbff, #17263d);
+  --rv-empty: light-dark(#e5edf6, #111c2f);
+  --rv-done-bg: light-dark(#e1e9ef, #131f2c);
+  --rv-ok: light-dark(#064e3b, #a7f3d0);
+  --rv-ok-bg: light-dark(#ccf7e8, #123b36);
+  --rv-ok-line: light-dark(#087b64, #4ee4be);
+  --rv-bad: light-dark(#861d35, #fecaca);
+  --rv-bad-bg: light-dark(#ffe0e5, #492232);
+  --rv-bad-line: light-dark(#b8254a, #fb7185);
+  --rv-next: light-dark(#103d65, #c7f1ff);
+  --rv-next-bg: light-dark(#d9effe, #123450);
+  --rv-next-line: light-dark(#126996, #57c7ee);
+  background: light-dark(#f0f5fc, var(--panel));
+  border-color: var(--vd-glass-border);
 }
+html:is([data-ci-theme="light"], .light) .rv-promotion { color-scheme: light; }
+html:is([data-ci-theme="dark"], .dark) .rv-promotion { color-scheme: dark; }
+.rv-promotion > .promo-head h2 { color: var(--rv-text); }
+.rv-promotion > .promo-head .brand-sub, .rv-promotion > .grid .kpi-lbl { color: var(--rv-muted); }
+.rv-promotion > .promo-head .badge-info {
+  color: var(--rv-next); background: var(--rv-next-bg); border-color: var(--rv-next-line);
+}
+.rv-promotion > .grid .kpi { background: var(--rv-tile); color: var(--rv-text); }
+@media (max-width: 600px) {
+  .rv-promotion > .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .rv-promotion > .grid .kpi { padding: 7px 8px; }
+  .rv-promotion > .grid .kpi-val { font-size: 0.9rem; }
+}
+.rv-panel {
+  max-width: 560px; margin-inline: auto; padding: clamp(8px, 2vw, 18px);
+  border: 1px solid var(--vd-glass-border); border-top-color: var(--rv-next-line);
+  border-radius: 14px; color: var(--rv-text);
+  background: radial-gradient(ellipse at top, var(--rv-next-bg), transparent 70%), var(--vd-glass-bg);
+  box-shadow: inset 0 1px 0 var(--vd-glass-hi), var(--vd-glass-shadow);
+}
+.rv-panel:focus { outline: none; }
+.rv-panel:focus-visible { outline: 2px solid var(--rv-next-line); outline-offset: 2px; }
+.rv-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.rv-panel .rv-heading h3 { color: var(--rv-text); margin: 0; font-size: 1rem; }
+.rv-panel .timer-pill {
+  background: var(--rv-next-bg); color: var(--rv-next); border-color: var(--rv-next-line);
+  white-space: nowrap; justify-content: center; font-variant-numeric: tabular-nums;
+}
+.rv-panel .timer-pill.urgent {
+  background: var(--rv-bad-bg); color: var(--rv-bad); border-color: var(--rv-bad-line);
+}
+.rv-guide { margin: 6px 0 10px; color: var(--rv-muted); font-size: 0.78rem; line-height: 1.45; }
+.rv-hud { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.rv-stat {
+  display: flex; flex-direction: column; justify-content: center; gap: 3px;
+  min-height: 64px; padding: 6px 9px; border-radius: 9px;
+  border: 1px solid var(--vd-glass-border); background: var(--rv-empty);
+}
+.rv-stat-label { color: var(--rv-muted); font-size: 0.72rem; font-weight: 700; }
+.rv-stat strong { font-size: 1.1rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.rv-stat-next { background: var(--rv-next-bg); border-color: var(--rv-next-line); color: var(--rv-next); }
+.rv-stat-next .rv-stat-label { color: inherit; }
+.rv-stat-next strong { font-size: 1.8rem; }
+.rv-stat-errors strong { color: var(--rv-bad); }
+.rv-progress {
+  appearance: none; display: block; width: 100%; height: 5px; margin-top: 3px;
+  border: 0; border-radius: 999px; overflow: hidden; background: var(--rv-tile);
+}
+.rv-progress::-webkit-progress-bar { background: var(--rv-tile); }
+.rv-progress::-webkit-progress-value { background: var(--rv-ok-line); border-radius: 999px; }
+.rv-progress::-moz-progress-bar { background: var(--rv-ok-line); border-radius: 999px; }
+.rv-grid { display: grid; gap: clamp(4px, 1.2vw, 8px); }
 .rv-cell {
-  min-height: 58px; border-radius: 10px; border: 1px solid var(--border);
-  background: var(--panel-soft); color: var(--text); font-weight: 700;
-  font-size: 0.88rem; cursor: pointer; transition: 0.12s ease;
-  display: flex; align-items: center; justify-content: center; padding: 6px;
+  position: relative; display: grid; place-content: center; min-width: 0;
+  height: clamp(48px, 10vw, 64px); min-height: 44px; padding: 0 1px;
+  border-radius: 8px; border: 1px solid var(--vd-glass-border);
+  background: var(--rv-tile); color: var(--rv-text); cursor: pointer;
+  font: inherit; font-size: 1.18rem; font-weight: 800; line-height: 1;
+  font-variant-numeric: tabular-nums; touch-action: manipulation;
 }
-.rv-cell:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
-.rv-cell:disabled { opacity: 0.55; cursor: not-allowed; }
-.rv-target { background: rgba(16, 185, 129, 0.22); border-color: rgba(52, 211, 153, 0.65); color: #d1fae5; }
-.rv-anomaly { background: rgba(239, 68, 68, 0.22); border-color: rgba(248, 113, 113, 0.65); color: #fee2e2; }
-.rv-done { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+.rv-grid-moving .rv-cell { font-size: clamp(0.64rem, 2.8vw, 0.86rem); }
+.rv-empty { background: var(--rv-empty); color: var(--rv-muted); }
+.rv-target {
+  background: var(--rv-ok-bg); border-color: var(--rv-ok-line); color: var(--rv-ok);
+  box-shadow: inset 0 0 0 1px var(--rv-ok-line), 0 0 12px var(--rv-ok-bg);
+}
+.rv-anomaly { background: var(--rv-bad-bg); border-color: var(--rv-bad-line); color: var(--rv-bad); }
+.rv-cell:disabled { cursor: not-allowed; }
+.rv-cell:disabled:not(.rv-done) { opacity: 0.65; }
+.rv-done { background: var(--rv-done-bg); color: var(--rv-muted); border-style: dashed; font-size: 0.94rem; }
+.rv-check { position: absolute; inset: 4px 4px auto auto; font-size: 0.7rem; color: var(--rv-ok); }
+.rv-cell:focus-visible { outline: 2px solid var(--rv-next-line); outline-offset: -4px; }
+@media (hover: hover) {
+  .rv-cell:hover:not(:disabled) { outline: 1px solid var(--rv-next-line); outline-offset: -2px; }
+  .rv-cell:focus-visible:hover { outline-width: 2px; outline-offset: -4px; }
+}
+.rv-grid[aria-busy="true"] .rv-cell:not(:disabled) { cursor: progress; }
+.rv-feedback {
+  display: flex; align-items: center; height: 38px; margin: 8px 0; padding: 0 8px;
+  border: 1px solid transparent; border-radius: 7px; font-size: 0.74rem;
+  font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; color: var(--rv-muted);
+}
+.rv-feedback[data-kind="hit"] { background: var(--rv-ok-bg); color: var(--rv-ok); }
+.rv-feedback[data-kind="miss"] { background: var(--rv-bad-bg); color: var(--rv-bad); }
+.rv-cell.is-hit { color: var(--rv-ok); animation: rv-hit 360ms ease-out; }
+.rv-target.is-next { animation: rv-hit 360ms ease-out; }
+.rv-cell.is-hit .rv-check { animation: rv-check-in 240ms ease-out; }
+.rv-cell.is-miss { animation: rv-miss 280ms ease-out; }
+@keyframes rv-hit {
+  0%, 30% { background: var(--rv-ok-bg); box-shadow: inset 0 0 0 2px var(--rv-ok-line); }
+}
+@keyframes rv-check-in {
+  from { opacity: 0; transform: scale(0.65); }
+}
+@keyframes rv-miss {
+  0%, 45% { background: var(--rv-bad-bg); box-shadow: inset 0 0 0 2px var(--rv-bad-line); }
+  18% { transform: translateX(-2px); }
+  36% { transform: translateX(2px); }
+  58% { transform: translateX(-1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rv-cell.is-hit, .rv-cell.is-hit .rv-check, .rv-target.is-next, .rv-cell.is-miss { animation: none; }
+  .rv-cell.is-hit { box-shadow: inset 0 0 0 2px var(--rv-ok-line); }
+  .rv-cell.is-miss { box-shadow: inset 0 0 0 2px var(--rv-bad-line); }
+}
 /* Panel Testing (Debug Mode) */
 .dbg-card {
   border-color: rgba(251, 191, 36, 0.38);
@@ -2193,7 +2303,6 @@ label.fld { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem;
   .vd-deploy-fields { grid-template-columns: 1fr; }
   .vd-queue { justify-content: flex-start; width: 100%; }
   .vd-strike-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .rv-cell { min-height: 48px; font-size: 0.82rem; }
   .dbg-target-row, .dbg-preset-grid, .dbg-custom-grid { grid-template-columns: 1fr; }
   .dbg-inline-form { flex-direction: column; }
 }
@@ -2655,6 +2764,7 @@ _OFFICE_JS = r"""
     vd3dMap = vdNormalize3dMap(localStorage.getItem("celeste_office_vd_map"));
   } catch (_) {}
   let rapidInFlight = false;
+  let rapidFeedbackTimer;
 
   const vdPrefersReducedMotion = () => {
     try {
@@ -6048,6 +6158,148 @@ _OFFICE_JS = r"""
     return String(mode || "-");
   };
 
+  const renderRapidExam = (cur, canAct) => {
+    const moving = cur.subvariant === "moving_target";
+    const cols = Number((moving ? cur.grid_size : cur.grid_cols) || 4);
+    const nextNum = Number(cur.step_index) + 1;
+    const title = moving ? "Target Bergerak" : "Urutan Angka";
+    const guide = moving
+      ? "Klik TARGET setiap kali berpindah. Hindari Anomali."
+      : `Ketuk angka berurutan dari 1 hingga ${esc(cur.total_steps)}.`;
+    const cellsHtml = moving
+      ? (cur.cells || []).map((cell) => {
+        const empty = cell.label === "KOSONG";
+        const cls = cell.label === "TARGET" ? "rv-target" : (empty ? "rv-empty" : "rv-anomaly");
+        const label = empty ? ' aria-label="Ubin kosong"' : "";
+        return `<button type="button" class="rv-cell ${cls}" data-rv-row="${esc(cell.row)}" data-rv-col="${esc(cell.col)}"${label} ${canAct ? "" : "disabled"}>${empty ? "&middot;" : esc(cell.label)}</button>`;
+      }).join("")
+      : (cur.numbers || []).map((num, idx) => {
+        const done = num < nextNum;
+        const check = done ? '<span class="rv-check" aria-hidden="true">&#10003;</span>' : "";
+        const label = done ? ` aria-label="${esc(num)}, selesai"` : "";
+        return `<button type="button" class="rv-cell ${done ? "rv-done" : ""}" data-rv-idx="${idx}"${label} ${done || !canAct ? "disabled" : ""}>${esc(num)}${check}</button>`;
+      }).join("");
+    const progressLabel = moving ? "Langkah" : "Selesai";
+    const progress = `<div class="rv-stat">
+      <span class="rv-stat-label">${progressLabel}</span>
+      <strong>${esc(cur.step_index)} / ${esc(cur.total_steps)}</strong>
+      <progress class="rv-progress" aria-label="${progressLabel}" value="${esc(cur.step_index)}" max="${esc(cur.total_steps)}"></progress>
+    </div>`;
+    return `<section class="rv-panel" tabindex="-1" aria-label="${title}">
+      <div class="rv-heading">
+        <h3>${title}</h3>
+        ${cur.deadline_at_wib ? '<span class="timer-pill" id="promo-timer">Sisa waktu: 00:00</span>' : ""}
+      </div>
+      <p class="rv-guide">${guide}</p>
+      <div class="rv-hud">
+        ${moving ? `${progress}<div class="rv-stat rv-stat-errors">
+          <span class="rv-stat-label">Kesalahan</span>
+          <strong>${esc(cur.misses)} / ${esc(cur.max_misses)}</strong>
+        </div>` : `<div class="rv-stat rv-stat-next">
+          <span class="rv-stat-label">Next</span><strong>${esc(nextNum)}</strong>
+        </div>${progress}`}
+      </div>
+      <div class="rv-feedback" role="status"></div>
+      <div class="rv-grid${moving ? " rv-grid-moving" : ""}" role="group" aria-label="Papan ${title}"
+        style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));">${cellsHtml}</div>
+    </section>`;
+  };
+
+  const bindRapidExam = (cur) => {
+    const panel = rootEl.querySelector(".rv-panel");
+    if (!panel) return;
+    const grid = panel.querySelector(".rv-grid");
+    const moving = cur.subvariant === "moving_target";
+
+    const showFeedback = (board, cell, kind, message, nextTarget = null) => {
+      clearTimeout(rapidFeedbackTimer);
+      const slot = board.querySelector(".rv-feedback");
+      slot.dataset.kind = kind;
+      slot.textContent = message;
+      slot.removeAttribute("title");
+      const effect = kind === "hit" ? "is-hit" : "is-miss";
+      cell?.classList.remove("is-hit", "is-miss");
+      cell?.classList.add(effect);
+      nextTarget?.classList.add("is-next");
+      rapidFeedbackTimer = setTimeout(() => {
+        cell?.classList.remove(effect);
+        nextTarget?.classList.remove("is-next");
+      }, 380);
+    };
+
+    grid.addEventListener("click", async (event) => {
+      const btn = event.target.closest(".rv-cell");
+      if (!btn || btn.disabled || rapidInFlight) return;
+      rapidInFlight = true;
+      grid.setAttribute("aria-busy", "true");
+      grid.querySelectorAll(".is-hit, .is-miss, .is-next").forEach((cell) => {
+        cell.classList.remove("is-hit", "is-miss", "is-next");
+      });
+
+      const position = moving
+        ? { row: Number(btn.dataset.rvRow), col: Number(btn.dataset.rvCol) }
+        : { cell_index: Number(btn.dataset.rvIdx) };
+      const cellSelector = moving
+        ? `[data-rv-row="${position.row}"][data-rv-col="${position.col}"]`
+        : `[data-rv-idx="${position.cell_index}"]`;
+      const anomaly = btn.classList.contains("rv-anomaly");
+      const matchesBoard = moving
+        ? btn.classList.contains("rv-target")
+        : Number(cur.numbers[position.cell_index]) === Number(cur.step_index) + 1;
+      showFeedback(panel, btn, matchesBoard ? "hit" : "miss", "Memeriksa pilihan…");
+
+      try {
+        const data = await api("/work/office/api/promotion/exam/rapid/action", "POST", {
+          step_index: cur.step_index,
+          nonce: cur.nonce,
+          ...position,
+        });
+        if (!panel.isConnected) return;
+        const result = data.result;
+        const kind = result.hit ? "hit" : "miss";
+        const message = result.timed_out ? "Waktu habis."
+          : result.hit ? (moving ? "Tepat! Target berpindah." : "Tepat! Lanjut ke angka berikutnya.")
+          : anomaly ? "Anomali terpicu."
+          : moving ? "Meleset! Cari ubin TARGET." : "Urutan salah.";
+        const restoreFocus = grid.contains(document.activeElement);
+        if (result.exam_finished) {
+          showFeedback(panel, btn, kind, result.hit ? "Ujian selesai!" : message);
+          const feedbackHold = vdPrefersReducedMotion() ? 180 : 280;
+          await new Promise((resolve) => setTimeout(resolve, feedbackHold));
+          if (!panel.isConnected) return;
+          showToast(data.message || message, result.exam_passed ? "ok" : "warn");
+          render(data.state);
+          return;
+        }
+
+        render(data.state);
+        const nextPanel = rootEl.querySelector(".rv-panel");
+        if (!nextPanel) return;
+        const clicked = nextPanel.querySelector(cellSelector);
+        const nextTarget = moving && result.hit ? nextPanel.querySelector(".rv-target") : null;
+        showFeedback(nextPanel, clicked, kind, message, nextTarget);
+        if (restoreFocus) {
+          // Keep keyboard focus without revealing the next number's tile.
+          const focus = nextTarget || (clicked && !clicked.disabled ? clicked : nextPanel);
+          (focus.disabled ? nextPanel : focus).focus({ preventScroll: true });
+        }
+      } catch (err) {
+        if (!panel.isConnected) return;
+        if (err.state) render(err.state);
+        const nextPanel = rootEl.querySelector(".rv-panel");
+        if (nextPanel) {
+          showFeedback(nextPanel, nextPanel.querySelector(cellSelector), "miss", "Aksi gagal. Coba lagi.");
+          nextPanel.querySelector(".rv-feedback").title = err.message;
+        } else {
+          showToast(err.message, "bad");
+        }
+      } finally {
+        grid.removeAttribute("aria-busy");
+        rapidInFlight = false;
+      }
+    });
+  };
+
   const renderPromotionCard = (s) => {
     const emp = s.employee;
     const promo = s.promotion;
@@ -6059,6 +6311,9 @@ _OFFICE_JS = r"""
     const labelTier = (tid) => (tierCfg[tid] && tierCfg[tid].label) || tid || "-";
     const pExam = promo.promotion_exam;
     const cur = pExam && pExam.current_exam;
+    const rapid = pStatus === "EXAM_IN_PROGRESS" && cur && !pExam.awaiting_next_exam
+      && cur.mode === "rapid_validation"
+      && (cur.subvariant === "moving_target" || cur.subvariant === "number_sequence");
 
     let body = "";
     if (promo.manual_admin_only) {
@@ -6103,8 +6358,8 @@ _OFFICE_JS = r"""
         const doneCount = (pExam.completed_modes || []).length;
         const headerMeta = `
           <div class="promo-head">
-            <div class="brand-sub">Progres ujian: <strong>${esc(doneCount)} / ${esc(pExam.required_exams)}</strong> selesai${cur ? ` &bull; Mode: <strong>${esc(modeLabel(cur.mode, cur.subvariant))}</strong>` : ""}</div>
-            ${cur && cur.deadline_at_wib ? `<span class="timer-pill" id="promo-timer">Sisa waktu: --:--</span>` : ""}
+            <div class="brand-sub">Progres ujian: <strong>${esc(doneCount)} / ${esc(pExam.required_exams)}</strong> selesai${cur && !rapid ? ` &bull; Mode: <strong>${esc(modeLabel(cur.mode, cur.subvariant))}</strong>` : ""}</div>
+            ${cur && cur.deadline_at_wib && !rapid ? `<span class="timer-pill" id="promo-timer">Sisa waktu: --:--</span>` : ""}
           </div>`;
 
         if (pExam.awaiting_next_exam || !cur) {
@@ -6424,34 +6679,14 @@ _OFFICE_JS = r"""
               </div>
               <ul class="vd-log-list">${logItems}</ul>
             </div></div>` + progGrid;
-        } else if (cur.mode === "rapid_validation" && cur.subvariant === "moving_target") {
-          const gSize = Number(cur.grid_size || 4);
-          const cellsHtml = (cur.cells || []).map((c) => {
-            const cls = c.label === "TARGET" ? "rv-target" : (c.label === "Anomali" ? "rv-anomaly" : "");
-            const txt = c.label === "KOSONG" ? "&middot;" : esc(c.label);
-            return `<button type="button" class="rv-cell ${cls}" data-rv-row="${esc(c.row)}" data-rv-col="${esc(c.col)}" ${s.freeze_open ? "" : "disabled"}>${txt}</button>`;
-          }).join("");
-          body = progGrid + headerMeta + `
-            <div class="notice notice-warn">Klik <strong>TARGET</strong> sebanyak <strong>${esc(cur.total_steps)}</strong> kali (target berpindah tiap klik benar). Hindari tombol <strong>Anomali</strong>!</div>
-            <div class="brand-sub" style="margin-bottom:6px;">Langkah: <strong>${esc(cur.step_index)} / ${esc(cur.total_steps)}</strong> &bull; Miss: <strong>${esc(cur.misses)} / ${esc(cur.max_misses)}</strong></div>
-            <div class="rv-grid" style="grid-template-columns:repeat(${gSize}, minmax(0, 1fr));">${cellsHtml}</div>`;
-        } else if (cur.mode === "rapid_validation" && cur.subvariant === "number_sequence") {
-          const cols = Number(cur.grid_cols || 4);
-          const nextNum = Number(cur.step_index || 0) + 1;
-          const cellsHtml = (cur.numbers || []).map((n, idx) => {
-            const done = n < nextNum;
-            return `<button type="button" class="rv-cell ${done ? "rv-done" : ""}" data-rv-idx="${idx}" ${done || !s.freeze_open ? "disabled" : ""}>${esc(n)}</button>`;
-          }).join("");
-          body = progGrid + headerMeta + `
-            <div class="notice notice-warn">Klik angka berurutan dari <strong>1</strong> hingga <strong>${esc(cur.total_steps)}</strong> sebelum waktu habis!</div>
-            <div class="brand-sub" style="margin-bottom:6px;">Target angka berikutnya: <strong>${esc(nextNum)}</strong> &bull; Selesai: <strong>${esc(cur.step_index)} / ${esc(cur.total_steps)}</strong></div>
-            <div class="rv-grid" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));">${cellsHtml}</div>`;
+        } else if (rapid) {
+          body = progGrid + headerMeta + renderRapidExam(cur, s.freeze_open);
         }
       }
     }
 
     return `
-      <div class="card">
+      <div class="card${rapid ? " rv-promotion" : ""}">
         <div class="promo-head">
           <h2 style="margin:0;">Promosi Tier ${statusBadge(pStatus)}</h2>
         </div>
@@ -7223,49 +7458,7 @@ _OFFICE_JS = r"""
       }
     }
 
-    if (curExam && curExam.mode === "rapid_validation") {
-      rootEl.querySelectorAll("[data-rv-row]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          if (rapidInFlight) return;
-          rapidInFlight = true;
-          try {
-            const data = await api("/work/office/api/promotion/exam/rapid/action", "POST", {
-              step_index: curExam.step_index,
-              nonce: curExam.nonce,
-              row: parseInt(btn.dataset.rvRow, 10),
-              col: parseInt(btn.dataset.rvCol, 10),
-            });
-            showToast(data.message || "", data.result && data.result.exam_passed === false ? "warn" : "ok");
-            render(data.state);
-          } catch (err) {
-            showToast(err.message, "bad");
-            if (err.state) render(err.state);
-          } finally {
-            rapidInFlight = false;
-          }
-        });
-      });
-      rootEl.querySelectorAll("[data-rv-idx]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          if (rapidInFlight) return;
-          rapidInFlight = true;
-          try {
-            const data = await api("/work/office/api/promotion/exam/rapid/action", "POST", {
-              step_index: curExam.step_index,
-              nonce: curExam.nonce,
-              cell_index: parseInt(btn.dataset.rvIdx, 10),
-            });
-            showToast(data.message || "", data.result && data.result.exam_passed === false ? "warn" : "ok");
-            render(data.state);
-          } catch (err) {
-            showToast(err.message, "bad");
-            if (err.state) render(err.state);
-          } finally {
-            rapidInFlight = false;
-          }
-        });
-      });
-    }
+    if (curExam && curExam.mode === "rapid_validation") bindRapidExam(curExam);
   };
 
   const renderAdmin = (s) => {
