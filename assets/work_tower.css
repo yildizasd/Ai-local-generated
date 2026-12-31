@@ -627,6 +627,43 @@ html[data-ci-theme="dark"] & .cw-tower {
     gap: 8px;
 }
 
+/* Speed Segmented Control (1× / 1.5× / 2×) */
+.cw-tw-speed-group {
+    display: inline-grid;
+    grid-template-columns: repeat(3, minmax(44px, auto));
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--ci-border-strong);
+    border-radius: 12px;
+    background: var(--ci-surface);
+}
+
+.cw-tower button.cw-tw-speed-btn {
+    min-height: 44px;
+    min-width: 46px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--ci-text-secondary);
+    font-size: 0.8rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.cw-tower button.cw-tw-speed-btn:hover:not(:disabled) {
+    color: var(--ci-text-heading);
+    border-color: var(--ci-border-strong);
+}
+
+.cw-tower button.cw-tw-speed-btn[data-active="true"] {
+    color: #ffffff;
+    background: var(--tw-info);
+    border-color: var(--tw-info);
+    box-shadow: 0 2px 8px rgb(2 132 199 / 30%);
+}
+
 /* ─── PROCEDURAL 16:9 CANVAS STAGE ───────────────────────── */
 .cw-tw-stage {
     position: relative;
@@ -649,27 +686,39 @@ html[data-ci-theme="dark"] & .cw-tower {
     -webkit-user-select: none;
 }
 
-.cw-tw-stage-hint {
-    position: absolute;
-    z-index: 2;
-    inset: auto 10px 8px auto;
-    padding: 3px 8px;
-    border: 1px solid rgb(255 255 255 / 22%);
-    border-radius: 6px;
-    background: rgb(10 20 18 / 82%);
-    color: #e2e8f0;
-    font-size: 0.68rem;
-    font-weight: 600;
-    pointer-events: none;
+.cw-tw-stage[data-rally-mode="true"] canvas {
+    cursor: crosshair;
 }
 
-/* ─── FIXED-HEIGHT SLOT ACTION PANEL (CLS = 0) ────────────── */
+.cw-tw-stage[data-rally-mode="true"] {
+    border-color: var(--tw-info);
+    box-shadow: 0 0 0 2px rgb(56 189 248 / 38%);
+}
+
+.cw-tower button.cw-tw-primary[data-tw-start-wave-btn]:not(:disabled) {
+    color: #ffffff;
+    background: linear-gradient(135deg, #10b981, #059669);
+    border-color: #34d399;
+    box-shadow: 0 4px 14px rgb(16 185 129 / 34%);
+    opacity: 1;
+}
+
+.cw-tower button.cw-tw-primary[data-tw-start-wave-btn]:hover:not(:disabled) {
+    background: linear-gradient(135deg, #34d399, #10b981);
+    border-color: #6ee7b7;
+}
+
+.cw-tw-stage-hint {
+    display: none !important;
+}
+
+/* ─── FIXED-HEIGHT SLOT ACTION PANEL (CLS MINIMAL) ───────── */
 .cw-tw-slot-panel {
     display: grid;
     grid-template-rows: auto 1fr;
-    gap: 8px;
-    min-height: 168px;
-    padding: 12px;
+    gap: 10px;
+    min-height: 212px;
+    padding: 12px 14px;
     border: 1px solid var(--ci-border);
     border-radius: 14px;
     background: var(--ci-surface-subtle);
@@ -682,18 +731,34 @@ html[data-ci-theme="dark"] & .cw-tower {
     justify-content: space-between;
     align-items: center;
     gap: 6px 10px;
-    min-height: 28px;
+    min-height: 36px;
 }
 
 .cw-tw-slot-head strong {
-    font-size: 0.9rem;
+    font-size: 0.94rem;
     color: var(--ci-text-heading);
+    margin-inline-end: auto;
 }
 
-.cw-tw-slot-head span {
-    font-size: 0.76rem;
+.cw-tw-slot-head > span {
+    font-size: 0.77rem;
     color: var(--ci-text-secondary);
     font-variant-numeric: tabular-nums;
+}
+
+.cw-tower button.cw-tw-slot-close {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    line-height: 1;
+    border-radius: 10px;
+    border: 1px solid var(--ci-border-strong);
+    background: var(--ci-surface);
+    color: var(--ci-text-heading);
 }
 
 .cw-tw-slot-body {
@@ -703,103 +768,474 @@ html[data-ci-theme="dark"] & .cw-tower {
     min-width: 0;
 }
 
-.cw-tw-slot-empty-msg {
-    font-size: 0.83rem;
-    color: var(--ci-text-secondary);
-    line-height: 1.4;
+/* Unit Icons & Role Badges */
+.cw-tw-unit-icon-wrap {
+    --u-color: var(--tw-win);
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    border: 1.5px solid var(--u-color);
+    background: var(--ci-surface-subtle);
 }
 
-.cw-tw-buy-grid {
+.cw-tw-unit-icon-wrap[data-unit="archer"] { --u-color: var(--tw-win); background: rgb(16 185 129 / 12%); }
+.cw-tw-unit-icon-wrap[data-unit="mage"] { --u-color: var(--tw-purple); background: rgb(139 92 246 / 14%); }
+.cw-tw-unit-icon-wrap[data-unit="cannon"] { --u-color: var(--tw-amber); background: rgb(245 158 11 / 14%); }
+.cw-tw-unit-icon-wrap[data-unit="army"] { --u-color: var(--tw-info); background: rgb(14 165 233 / 14%); }
+
+.cw-tw-unit-icon-wrap.cw-tw-unit-icon-sm {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+}
+
+.cw-tw-unit-icon-wrap.cw-tw-unit-icon-sm .cw-tw-unit-svg {
+    width: 20px;
+    height: 20px;
+}
+
+.cw-tw-unit-icon-wrap.cw-tw-unit-icon-lg {
+    width: 52px;
+    height: 52px;
+    border-radius: 13px;
+}
+
+.cw-tw-unit-icon-wrap.cw-tw-unit-icon-lg .cw-tw-unit-svg {
+    width: 32px;
+    height: 32px;
+}
+
+.cw-tw-unit-svg {
+    width: 24px;
+    height: 24px;
+    display: block;
+}
+
+.cw-tw-role-badge {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 0.67rem;
+    font-weight: 700;
+    color: var(--u-color, var(--tw-win));
+    background: var(--ci-surface-subtle);
+    border: 1px solid var(--u-color, var(--ci-border-strong));
+    white-space: nowrap;
+}
+
+/* 1. Empty Slot Selected — 4 Unit Class Cards */
+.cw-tw-buy-cards {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 7px;
+    gap: 10px;
+    align-items: stretch;
 }
 
-.cw-tower button.cw-tw-buy-btn {
+.cw-tw-buy-card {
     --u-color: var(--tw-win);
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 3px;
-    min-height: 54px;
-    padding: 8px 10px;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px;
     border: 1px solid var(--ci-border-strong);
-    border-inline-start: 4px solid var(--u-color);
-    border-radius: 10px;
+    border-top: 3px solid var(--u-color);
+    border-radius: 12px;
     background: var(--ci-surface);
-    color: var(--ci-text);
-    text-align: start;
 }
 
-.cw-tower button.cw-tw-buy-btn[data-unit="mage"] { --u-color: var(--tw-purple); }
-.cw-tower button.cw-tw-buy-btn[data-unit="cannon"] { --u-color: var(--tw-amber); }
-.cw-tower button.cw-tw-buy-btn[data-unit="army"] { --u-color: var(--tw-info); }
+.cw-tw-buy-card[data-unit="mage"] { --u-color: var(--tw-purple); }
+.cw-tw-buy-card[data-unit="cannon"] { --u-color: var(--tw-amber); }
+.cw-tw-buy-card[data-unit="army"] { --u-color: var(--tw-info); }
 
-.cw-tower button.cw-tw-buy-btn:hover:not(:disabled) {
-    border-color: var(--u-color);
-    background: var(--ci-surface-hover, var(--ci-surface-elevated));
+.cw-tw-buy-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
 }
 
-.cw-tw-buy-title {
-    font-size: 0.78rem;
-    font-weight: 700;
+.cw-tw-buy-card-title {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.cw-tw-buy-card-title strong {
+    font-size: 0.9rem;
     color: var(--ci-text-heading);
     line-height: 1.15;
 }
 
-.cw-tw-buy-meta {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    font-size: 0.72rem;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: var(--tw-warn);
-}
-
-.cw-tw-buy-btn:disabled .cw-tw-buy-meta {
-    color: var(--tw-danger);
-}
-
-.cw-tw-occupied-wrap {
+.cw-tw-mini-stats {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 12px;
-}
-
-.cw-tw-occupied-info {
-    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
-    min-width: 0;
+    font-variant-numeric: tabular-nums;
 }
 
-.cw-tw-occupied-info h4 {
-    font-size: 0.96rem;
+.cw-tw-mini-stat {
+    min-width: 0;
+    padding: 4px 5px;
+    border: 1px solid var(--ci-border);
+    border-radius: 7px;
+    background: var(--ci-surface-subtle);
+    text-align: center;
+}
+
+.cw-tw-mini-stat span {
+    display: block;
+    font-size: 0.61rem;
+    color: var(--ci-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cw-tw-mini-stat strong {
+    display: block;
+    font-size: 0.76rem;
+    color: var(--ci-text-heading);
+    white-space: nowrap;
+}
+
+.cw-tw-rally-status {
+    padding: 4px 7px;
+    border: 1px dashed rgb(56 189 248 / 55%);
+    border-radius: 7px;
+    background: rgb(14 165 233 / 9%);
+    color: var(--ci-text-heading);
+    font-size: 0.7rem;
+    font-weight: 650;
+    line-height: 1.25;
+}
+
+.cw-tower button.cw-tw-rally-btn {
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid var(--tw-info);
+    border-radius: 9px;
+    background: rgb(14 165 233 / 14%);
+    color: var(--ci-text-heading);
+    font-size: 0.78rem;
+    font-weight: 750;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.cw-tower button.cw-tw-rally-btn:hover:not(:disabled) {
+    background: rgb(14 165 233 / 24%);
+}
+
+.cw-tower button.cw-tw-rally-btn[data-active="true"] {
+    color: #082f49;
+    background: #38bdf8;
+    border-color: #7dd3fc;
+}
+
+.cw-tw-rally-lanes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.cw-tower button.cw-tw-rally-lane-btn {
+    min-height: 44px;
+    padding: 4px 6px;
+    border: 1px solid var(--ci-border-strong);
+    border-radius: 8px;
+    background: var(--ci-surface-subtle);
+    color: var(--ci-text);
+    font-size: 0.71rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.cw-tower button.cw-tw-rally-lane-btn[data-active="true"] {
+    border-color: var(--tw-info);
+    background: rgb(14 165 233 / 20%);
     color: var(--ci-text-heading);
 }
 
-.cw-tw-occupied-info p {
+.cw-tw-detail-tag-rally {
+    border-color: rgb(56 189 248 / 55%);
+    background: rgb(14 165 233 / 12%);
+    color: var(--tw-info);
+}
+
+.cw-tw-tier-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+}
+
+.cw-tower button.cw-tw-tier-btn {
+    min-height: 44px;
+    padding: 4px 6px;
+    font-size: 0.73rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    border-radius: 8px;
+    border: 1px solid var(--ci-border-strong);
+    background: var(--ci-surface-subtle);
+    color: var(--ci-text);
+    white-space: nowrap;
+}
+
+.cw-tower button.cw-tw-tier-btn[data-active="true"] {
+    border-color: var(--u-color);
+    background: color-mix(in srgb, var(--u-color) 18%, var(--ci-surface));
+    color: var(--ci-text-heading);
+}
+
+.cw-tower button.cw-tw-buy-btn {
+    margin-top: auto;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid var(--u-color);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--u-color) 16%, var(--ci-surface));
+    color: var(--ci-text-heading);
     font-size: 0.8rem;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.cw-tower button.cw-tw-buy-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--u-color) 28%, var(--ci-surface));
+}
+
+.cw-tower button.cw-tw-buy-btn[data-affordable="false"] {
+    border-color: var(--tw-danger);
+    color: var(--tw-danger);
+    background: rgb(220 38 38 / 8%);
+    opacity: 0.82;
+}
+
+/* 2. Occupied Slot Selected — Rich Detail Card */
+.cw-tw-occupied-card {
+    --u-color: var(--tw-win);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    padding: 12px;
+    border: 1px solid var(--ci-border-strong);
+    border-inline-start: 4px solid var(--u-color);
+    border-radius: 12px;
+    background: var(--ci-surface);
+}
+
+.cw-tw-occupied-card[data-unit="mage"] { --u-color: var(--tw-purple); }
+.cw-tw-occupied-card[data-unit="cannon"] { --u-color: var(--tw-amber); }
+.cw-tw-occupied-card[data-unit="army"] { --u-color: var(--tw-info); }
+
+.cw-tw-occupied-main {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.cw-tw-occupied-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.cw-tw-occupied-titles {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+}
+
+.cw-tw-occupied-titles h4 {
+    font-size: 1.04rem;
+    color: var(--ci-text-heading);
+    line-height: 1.15;
+}
+
+.cw-tw-detail-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+}
+
+.cw-tw-detail-tag {
+    padding: 2px 7px;
+    border: 1px solid var(--ci-border);
+    border-radius: 6px;
+    background: var(--ci-surface-subtle);
+    font-size: 0.7rem;
+    font-weight: 650;
     color: var(--ci-text-secondary);
-    line-height: 1.38;
     font-variant-numeric: tabular-nums;
 }
 
+.cw-tw-stat-tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 7px;
+    font-variant-numeric: tabular-nums;
+}
+
+.cw-tw-stat-tile {
+    padding: 8px 10px;
+    border: 1px solid var(--ci-border);
+    border-radius: 9px;
+    background: var(--ci-surface-subtle);
+    text-align: center;
+}
+
+.cw-tw-stat-tile strong {
+    display: block;
+    font-size: 1rem;
+    color: var(--ci-text-heading);
+    line-height: 1.2;
+}
+
+.cw-tw-stat-tile span {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.67rem;
+    color: var(--ci-text-secondary);
+}
+
+.cw-tw-occupied-action {
+    display: grid;
+    gap: 6px;
+    min-width: 210px;
+    text-align: center;
+}
+
+.cw-tw-sell-hint {
+    font-size: 0.71rem;
+    color: var(--ci-text-secondary);
+    line-height: 1.3;
+}
+
 .cw-tower button.cw-tw-sell-btn {
+    min-height: 46px;
     color: #ffffff;
     background: #b45309;
-    border-color: #b45309;
+    border-color: #d97706;
     padding: 10px 16px;
+    font-size: 0.86rem;
     white-space: nowrap;
 }
 
 .cw-tower button.cw-tw-sell-btn:hover:not(:disabled) {
     background: #92400e;
     border-color: #92400e;
+}
+
+/* 3. No Slot Selected — Unit Encyclopedia & Kill Points Legend */
+.cw-tw-legend-wrap {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.cw-tw-legend-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.cw-tw-legend-card {
+    --u-color: var(--tw-win);
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    min-width: 0;
+    padding: 10px;
+    border: 1px solid var(--ci-border);
+    border-top: 3px solid var(--u-color);
+    border-radius: 11px;
+    background: var(--ci-surface);
+}
+
+.cw-tw-legend-card[data-unit="mage"] { --u-color: var(--tw-purple); }
+.cw-tw-legend-card[data-unit="cannon"] { --u-color: var(--tw-amber); }
+.cw-tw-legend-card[data-unit="army"] { --u-color: var(--tw-info); }
+
+.cw-tw-legend-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.cw-tw-legend-card-head > div {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+}
+
+.cw-tw-legend-card-head strong {
+    font-size: 0.86rem;
+    color: var(--ci-text-heading);
+    line-height: 1.15;
+}
+
+.cw-tw-legend-price {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--tw-warn);
+    font-variant-numeric: tabular-nums;
+}
+
+.cw-tw-legend-card p {
+    font-size: 0.73rem;
+    color: var(--ci-text-secondary);
+    line-height: 1.32;
+}
+
+.cw-tw-kill-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--ci-border);
+    border-radius: 10px;
+    background: var(--ci-surface);
+}
+
+.cw-tw-kill-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--ci-text-heading);
+    margin-inline-end: 2px;
+}
+
+.cw-tw-kill-chip {
+    padding: 3px 8px;
+    border: 1px solid var(--ci-border-strong);
+    border-radius: 999px;
+    background: var(--ci-surface-subtle);
+    font-size: 0.71rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--tw-warn);
+    white-space: nowrap;
+}
+
+.cw-tw-kill-chip[data-mob="boss"] {
+    border-color: var(--tw-amber);
+    background: rgb(245 158 11 / 14%);
+    color: var(--tw-warn);
 }
 
 /* ─── OVERLAYS (RETRY & RESULT) ──────────────────────────── */
@@ -1178,6 +1614,49 @@ html[data-ci-theme="dark"] & .cw-tower {
     gap: 8px;
 }
 
+.cw-tw-fields-grid-6 {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    align-items: end;
+    gap: 8px;
+}
+
+.cw-tw-kill-preview {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 9px 12px;
+    border: 1px solid rgb(217 119 6 / 35%);
+    border-radius: 10px;
+    background: rgb(217 119 6 / 10%);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.cw-tw-kill-preview > div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.cw-tw-kill-preview span {
+    color: var(--ci-text-heading);
+    font-weight: 700;
+}
+
+.cw-tw-kill-preview small {
+    color: var(--ci-text-secondary);
+    font-size: 0.74rem;
+}
+
+.cw-tw-kill-preview strong {
+    color: var(--tw-warn);
+    font-size: 0.96rem;
+    white-space: nowrap;
+}
+
 .cw-tw-unit-cfg-block {
     display: grid;
     gap: 6px;
@@ -1225,17 +1704,24 @@ html[data-ci-theme="dark"] & .cw-tower {
 }
 
 /* ─── RESPONSIVE ─────────────────────────────────────────── */
+@media (max-width: 1119px) {
+    .cw-tw-buy-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cw-tw-legend-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 960px) {
     .cw-tw-lobby-grid { grid-template-columns: minmax(0, 1fr); }
     .cw-tw-pool-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cw-tw-admin-groups { grid-template-columns: minmax(0, 1fr); }
-    .cw-tw-buy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .cw-tw-fields-grid-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 720px) {
     .cw-tw-stats-grid { grid-template-columns: minmax(0, 1fr); }
     .cw-tw-resume { grid-template-columns: minmax(0, 1fr); }
-    .cw-tw-occupied-wrap { grid-template-columns: minmax(0, 1fr); }
+    .cw-tw-occupied-card { grid-template-columns: minmax(0, 1fr); }
+    .cw-tw-occupied-action { min-width: 0; }
+    .cw-tw-stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cw-tw-pool-forms { grid-template-columns: minmax(0, 1fr); }
     .cw-tw-fields-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -1273,10 +1759,17 @@ html[data-ci-theme="dark"] & .cw-tower {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
     }
-    .cw-tw-stage-hint { display: none; }
-    .cw-tw-slot-panel { min-height: 196px; }
+    .cw-tw-speed-group {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .cw-tw-buy-cards { grid-template-columns: minmax(0, 1fr); }
+    .cw-tw-legend-grid { grid-template-columns: minmax(0, 1fr); }
+    .cw-tw-slot-panel { min-height: 220px; padding: 10px; }
     .cw-tw-pool-metrics { grid-template-columns: minmax(0, 1fr); }
     .cw-tw-fields-grid-3 { grid-template-columns: minmax(0, 1fr); }
+    .cw-tw-fields-grid-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .cw-tw-rev-tag { margin-inline-start: 0; width: 100%; }
     .cw-tw-modal { gap: 8px; padding: 12px; }
     .cw-tw-wave-breakdown { grid-template-columns: minmax(0, 1fr); }
@@ -1284,10 +1777,6 @@ html[data-ci-theme="dark"] & .cw-tower {
 
 @media (max-width: 420px) {
     .cw-tw-fields-grid { grid-template-columns: minmax(0, 1fr); }
-    .cw-tw-buy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-    .cw-tower button.cw-tw-buy-btn { padding: 7px 8px; min-height: 52px; }
-    .cw-tw-buy-title { font-size: 0.74rem; }
-    .cw-tw-buy-meta { font-size: 0.68rem; }
     .cw-tw-result-grid { grid-template-columns: minmax(0, 1fr); }
     .cw-tw-hud-actions { grid-template-columns: minmax(0, 1fr); }
     .cw-tw-pool-form { grid-template-columns: minmax(0, 1fr); }

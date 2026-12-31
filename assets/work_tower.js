@@ -21,6 +21,52 @@
         cannon: "Meriam berat dengan ledakan area (splash AoE) untuk gerombolan.",
         army: "Menurunkan 4 prajurit penghadang di jalur terdekat dengan respawn otomatis.",
     };
+    const UNIT_ROLE_BADGE = {
+        archer: "DPS Cepat",
+        mage: "Tembus Zirah + Slow",
+        cannon: "Ledakan Area (AoE)",
+        army: "4 Prajurit Blok",
+    };
+    const UNIT_TIPS = {
+        archer: "Efektif melawan Pelari cepat & gelombang awal.",
+        mage: "Terbaik untuk menembus musuh Berzirah, Berat & Boss.",
+        cannon: "Andalan menghabisi Gerombolan (Swarm) yang rapat.",
+        army: "Menahan laju musuh agar menara di sekitar bebas menembak.",
+    };
+    const MOB_ORDER = ["standard", "runner", "swarm", "armored", "heavy", "boss"];
+    const MOB_LABELS = {
+        standard: "Standar",
+        runner: "Pelari",
+        swarm: "Swarm",
+        armored: "Berzirah",
+        heavy: "Berat",
+        boss: "Boss",
+    };
+    const MOB_ADMIN_LABELS = {
+        standard: "Infantry (Standar)",
+        runner: "Pelari Cepat",
+        swarm: "Gerombolan (Swarm)",
+        armored: "Berzirah",
+        heavy: "Golem Berat",
+        boss: "Panglima Besi (Boss)",
+    };
+    const DEFAULT_KILL_POINTS = {
+        standard: 2,
+        runner: 2,
+        swarm: 1,
+        armored: 4,
+        heavy: 5,
+        boss: 15,
+    };
+    const DEFAULT_ALLOWED_SPEEDS = [1, 1.5, 2];
+    const DEFAULT_ARMY_COMMAND_RANGE = 150;
+    const NEAREST_PATH_X_MIN = 60;
+    const NEAREST_PATH_X_MAX = 900;
+    const FALLBACK_WAVE_COUNTS = [
+        {wave_index: 1, counts: {standard: 8, runner: 6}},
+        {wave_index: 2, counts: {swarm: 12, armored: 6}},
+        {wave_index: 3, counts: {heavy: 6, runner: 6, boss: 1}},
+    ];
     const MOB_STYLE = {
         standard: {r: 10, color: "#cbd5e1", rim: "#475569", atkDmg: 8, atkMs: 1000},
         runner: {r: 8.5, color: "#facc15", rim: "#a16207", atkDmg: 6, atkMs: 900},
@@ -144,8 +190,12 @@
             return {x: pts[0].x, y: pts[0].y, angle: 0};
         }
 
-        function distToPath(px, py) {
-            let best = Infinity;
+        function closestPoint(px, py) {
+            let bestDist = Infinity;
+            let bestSeg = 0;
+            let bestX = pts[0].x;
+            let bestY = pts[0].y;
+            let bestAlong = 0;
             for (let i = 0; i < segs.length; i++) {
                 const s = segs[i];
                 const l2 = s.dx * s.dx + s.dy * s.dy;
@@ -153,41 +203,328 @@
                 const qx = s.ax + s.dx * t;
                 const qy = s.ay + s.dy * t;
                 const dist = Math.hypot(px - qx, py - qy);
-                if (dist < best) best = dist;
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    bestSeg = i;
+                    bestX = qx;
+                    bestY = qy;
+                    bestAlong = s.start + s.len * t;
+                }
+            }
+            return {dist: bestDist, x: bestX, y: bestY, segIndex: bestSeg, alongDist: bestAlong};
+        }
+
+        function distToPath(px, py) {
+            return closestPoint(px, py).dist;
+        }
+
+        return {pts, segs, total: safeTotal, posAtDist, closestPoint, distToPath};
+    }
+
+    function buildMapPaths(mapData) {
+        const lanes = [];
+        const rawPaths = mapData?.paths;
+        if (Array.isArray(rawPaths) && rawPaths.length > 0) {
+            rawPaths.forEach((p, idx) => {
+                if (!p || !Array.isArray(p.path_points) || p.path_points.length < 2) return;
+                const pathId = String(p.path_id || `lane_${idx}`);
+                const helper = buildPathHelper(p.path_points);
+                const firstPt = helper.pts[0];
+                lanes.push({
+                    pathId,
+                    laneIndex: idx,
+                    label: String(p.label || (idx === 0 ? "Jalur Atas" : "Jalur Bawah")),
+                    helper,
+                    spawnX: typeof p.spawn_x === "number" ? p.spawn_x : Number(firstPt.x),
+                    spawnY: typeof p.spawn_y === "number" ? p.spawn_y : Number(firstPt.y),
+                });
+            });
+        }
+        if (lanes.length === 0) {
+            const helper = buildPathHelper(mapData?.path_points);
+            const firstPt = helper.pts[0];
+            lanes.push({
+                pathId: "lane_0",
+                laneIndex: 0,
+                label: "Jalur",
+                helper,
+                spawnX: Number(firstPt.x),
+                spawnY: Number(firstPt.y),
+            });
+        }
+        const byId = new Map(lanes.map((lane) => [lane.pathId, lane]));
+        const rawMerge = mapData?.merge_point;
+        const mergePoint = (rawMerge && typeof rawMerge.x === "number" && typeof rawMerge.y === "number")
+            ? {x: Number(rawMerge.x), y: Number(rawMerge.y)}
+            : null;
+
+        function getLane(laneIndex, pathId) {
+            if (pathId && byId.has(pathId)) return byId.get(pathId);
+            if (typeof laneIndex === "number" && Number.isInteger(laneIndex) && lanes[laneIndex]) {
+                return lanes[laneIndex];
+            }
+            return lanes[0];
+        }
+
+        function distToAnyPath(px, py) {
+            let best = Infinity;
+            for (let i = 0; i < lanes.length; i++) {
+                const d = lanes[i].helper.distToPath(px, py);
+                if (d < best) best = d;
             }
             return best;
         }
 
-        return {pts, segs, total: safeTotal, posAtDist, distToPath};
-    }
-
-    function buildProps(mapData, pathHelper) {
-        const rng = mulberry32(mapData.map_seed || 42);
-        const slots = Array.isArray(mapData.slots) ? mapData.slots : [];
-        const halfPath = (Number(mapData.path_width) || 56) / 2;
-        const slotR = Number(mapData.slot_radius) || 24;
-        const props = [];
-        for (let i = 0; i < 42; i++) {
-            const x = 22 + rng() * (LOGICAL_W - 44);
-            const y = 22 + rng() * (LOGICAL_H - 44);
-            if (pathHelper.distToPath(x, y) < halfPath + 18) continue;
-            let tooClose = false;
-            for (let j = 0; j < slots.length; j++) {
-                if (Math.hypot(x - slots[j].x, y - slots[j].y) < slotR + 22) {
-                    tooClose = true;
-                    break;
+        function closestPointAny(px, py, preferredPathId = null) {
+            if (preferredPathId && byId.has(preferredPathId)) {
+                const lane = byId.get(preferredPathId);
+                const cp = lane.helper.closestPoint(px, py);
+                return {
+                    pathId: lane.pathId,
+                    laneIndex: lane.laneIndex,
+                    label: lane.label,
+                    ...cp,
+                };
+            }
+            let best = null;
+            for (let i = 0; i < lanes.length; i++) {
+                const lane = lanes[i];
+                const cp = lane.helper.closestPoint(px, py);
+                if (!best || cp.dist < best.dist) {
+                    best = {
+                        pathId: lane.pathId,
+                        laneIndex: lane.laneIndex,
+                        label: lane.label,
+                        ...cp,
+                    };
                 }
             }
-            if (tooClose) continue;
-            props.push({
-                x,
-                y,
-                r: 5 + rng() * 10,
-                kind: rng() < 0.65 ? "bush" : "stone",
-                shade: rng(),
+            return best;
+        }
+
+        return {
+            lanes,
+            byId,
+            mergePoint,
+            isDual: lanes.length >= 2,
+            getLane,
+            distToAnyPath,
+            closestPointAny,
+        };
+    }
+
+    function createUnitIconSvg(unitType) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 24 24");
+        svg.setAttribute("width", "24");
+        svg.setAttribute("height", "24");
+        svg.setAttribute("fill", "none");
+        svg.setAttribute("aria-hidden", "true");
+        svg.classList.add("cw-tw-unit-svg");
+
+        const mk = (tag, attrs) => {
+            const el = document.createElementNS(ns, tag);
+            Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+            return el;
+        };
+
+        if (unitType === "archer") {
+            svg.append(
+                mk("path", {d: "M7 4c6 2.5 6 13.5 0 16", stroke: "#10b981", "stroke-width": 2.2, "stroke-linecap": "round"}),
+                mk("line", {x1: 7, y1: 4.5, x2: 7, y2: 19.5, stroke: "#d1fae5", "stroke-width": 1.2, opacity: 0.7}),
+                mk("line", {x1: 4, y1: 12, x2: 19.5, y2: 12, stroke: "#fde68a", "stroke-width": 2.2, "stroke-linecap": "round"}),
+                mk("polyline", {points: "16,8.8 20,12 16,15.2", stroke: "#fde68a", "stroke-width": 2.1, "stroke-linecap": "round", "stroke-linejoin": "round"}),
+            );
+        } else if (unitType === "mage") {
+            svg.append(
+                mk("polygon", {points: "12,2.5 19,12 12,21.5 5,12", fill: "#6d28d9", stroke: "#c4b5fd", "stroke-width": 1.8, "stroke-linejoin": "round"}),
+                mk("polygon", {points: "12,5.8 15.8,12 12,18.2 8.2,12", fill: "#67e8f9", opacity: 0.9}),
+                mk("line", {x1: 12, y1: 5.8, x2: 12, y2: 18.2, stroke: "#ecfeff", "stroke-width": 1, opacity: 0.85}),
+            );
+        } else if (unitType === "cannon") {
+            svg.append(
+                mk("rect", {x: 8.5, y: 3.5, width: 7, height: 11.5, rx: 2, fill: "#334155", stroke: "#fbbf24", "stroke-width": 1.6}),
+                mk("line", {x1: 7.5, y1: 4.5, x2: 16.5, y2: 4.5, stroke: "#fed7aa", "stroke-width": 2, "stroke-linecap": "round"}),
+                mk("circle", {cx: 12, cy: 15.5, r: 5.2, fill: "#f59e0b", stroke: "#fef3c7", "stroke-width": 1.5}),
+                mk("circle", {cx: 12, cy: 15.5, r: 1.8, fill: "#78350f"}),
+            );
+        } else {
+            svg.append(
+                mk("path", {d: "M12 3L19 6.2v5.6c0 4.4-3 7.8-7 9.4-4-1.6-7-5-7-9.4V6.2L12 3z", fill: "#0284c7", stroke: "#e0f2fe", "stroke-width": 1.8, "stroke-linejoin": "round"}),
+                mk("line", {x1: 12, y1: 6.5, x2: 12, y2: 17.5, stroke: "#bae6fd", "stroke-width": 1.8, "stroke-linecap": "round"}),
+                mk("line", {x1: 8.2, y1: 10.8, x2: 15.8, y2: 10.8, stroke: "#bae6fd", "stroke-width": 1.8, "stroke-linecap": "round"}),
+            );
+        }
+        return svg;
+    }
+
+    function buildEnvironment(mapData, mapPaths) {
+        const rng = mulberry32(mapData.map_seed || 42);
+        const slots = Array.isArray(mapData.slots) ? mapData.slots : [];
+        const primaryPts = mapPaths.lanes[0].helper.pts;
+        const basePt = primaryPts[primaryPts.length - 1];
+        const halfPath = (Number(mapData.path_width) || 50) / 2;
+        const slotR = Number(mapData.slot_radius) || 24;
+        const mergePt = mapPaths.mergePoint;
+
+        function isClear(x, y, pad = 16) {
+            if (x < 18 || x > LOGICAL_W - 18 || y < 18 || y > LOGICAL_H - 18) return false;
+            if (mapPaths.distToAnyPath(x, y) < halfPath + pad) return false;
+            for (let i = 0; i < mapPaths.lanes.length; i++) {
+                const lane = mapPaths.lanes[i];
+                if (Math.hypot(x - (lane.spawnX + 24), y - lane.spawnY) < 64 + pad * 0.6) return false;
+            }
+            if (mergePt && Math.hypot(x - mergePt.x, y - mergePt.y) < halfPath + 26 + pad * 0.5) return false;
+            if (Math.hypot(x - (basePt.x - 28), y - basePt.y) < 66 + pad * 0.6) return false;
+            for (let j = 0; j < slots.length; j++) {
+                if (Math.hypot(x - slots[j].x, y - slots[j].y) < slotR + pad + 8) return false;
+            }
+            return true;
+        }
+
+        // Organic grass patches across the battlefield
+        const patches = [];
+        for (let i = 0; i < 18; i++) {
+            patches.push({
+                x: rng() * LOGICAL_W,
+                y: rng() * LOGICAL_H,
+                rx: 48 + rng() * 96,
+                ry: 28 + rng() * 62,
+                rot: (rng() - 0.5) * 1.4,
+                tone: rng(),
             });
         }
-        return props;
+
+        // Subtle topographic contour lines
+        const contours = [];
+        for (let i = 0; i < 4; i++) {
+            const cx = 120 + rng() * (LOGICAL_W - 240);
+            const cy = 90 + rng() * (LOGICAL_H - 180);
+            contours.push({
+                cx,
+                cy,
+                rx: 90 + rng() * 110,
+                ry: 55 + rng() * 65,
+                rot: (rng() - 0.5) * 1.2,
+            });
+        }
+
+        // Optional pond in a quiet corner
+        let pond = null;
+        const corners = [
+            {x: 118, y: 84},
+            {x: LOGICAL_W - 122, y: 86},
+            {x: 118, y: LOGICAL_H - 84},
+            {x: LOGICAL_W - 122, y: LOGICAL_H - 86},
+            {x: 260, y: 68},
+            {x: LOGICAL_W - 260, y: LOGICAL_H - 68},
+        ];
+        for (const c of corners) {
+            const px = c.x + (rng() - 0.5) * 44;
+            const py = c.y + (rng() - 0.5) * 28;
+            if (isClear(px, py, 44)) {
+                pond = {
+                    x: px,
+                    y: py,
+                    rx: 42 + rng() * 14,
+                    ry: 24 + rng() * 8,
+                    rot: (rng() - 0.5) * 0.45,
+                    lily1: {dx: -12 + rng() * 8, dy: -4 + rng() * 8, r: 4.5},
+                    lily2: {dx: 10 + rng() * 10, dy: -2 + rng() * 9, r: 3.6},
+                };
+                break;
+            }
+        }
+
+        // Fine grass tufts & speckles
+        const tufts = [];
+        for (let i = 0; i < 80; i++) {
+            const x = 14 + rng() * (LOGICAL_W - 28);
+            const y = 14 + rng() * (LOGICAL_H - 28);
+            if (mapPaths.distToAnyPath(x, y) < halfPath + 10) continue;
+            if (pond && Math.hypot((x - pond.x) / pond.rx, (y - pond.y) / pond.ry) < 1.15) continue;
+            tufts.push({x, y, s: 2.8 + rng() * 3.2, shade: rng()});
+        }
+
+        // Deterministic props (pine trees, flowering bushes, mossy stones, crates)
+        const props = [];
+        function isClearForProp(x, y, radius) {
+            if (!isClear(x, y, radius + 10)) return false;
+            if (pond && Math.hypot((x - pond.x) / (pond.rx + radius + 12), (y - pond.y) / (pond.ry + radius + 12)) < 1.0) return false;
+            for (const other of props) {
+                if (Math.hypot(x - other.x, y - other.y) < radius + other.r + 8) return false;
+            }
+            return true;
+        }
+
+        // Layered pine/cypress clusters first (higher visual presence)
+        for (let i = 0; i < 55 && props.filter((p) => p.kind === "tree").length < 18; i++) {
+            const x = 28 + rng() * (LOGICAL_W - 56);
+            const y = 28 + rng() * (LOGICAL_H - 56);
+            const r = 13 + rng() * 9;
+            if (!isClearForProp(x, y, r)) continue;
+            props.push({kind: "tree", x, y, r, shade: rng(), variant: rng() < 0.55 ? 0 : 1});
+        }
+
+        // Flowering bushes, mossy boulders & outpost wooden crates
+        for (let i = 0; i < 95 && props.length < 48; i++) {
+            const x = 24 + rng() * (LOGICAL_W - 48);
+            const y = 24 + rng() * (LOGICAL_H - 48);
+            const roll = rng();
+            const kind = roll < 0.48 ? "bush" : roll < 0.80 ? "stone" : "crate";
+            const r = kind === "bush" ? 8 + rng() * 7 : kind === "stone" ? 7 + rng() * 6 : 9;
+            if (!isClearForProp(x, y, r)) continue;
+            props.push({
+                kind,
+                x,
+                y,
+                r,
+                shade: rng(),
+                rot: (rng() - 0.5) * 0.6,
+                flowerColor: roll < 0.24 ? "#fde047" : roll < 0.36 ? "#f9a8d4" : "#fef3c7",
+            });
+        }
+
+        // Deterministic road cobbles / pebbles across all lanes (without doubling shared trunk)
+        const pebbles = [];
+        const addPebblesForLane = (lane, stopBeforeMerge) => {
+            const helper = lane.helper;
+            for (let d = 28; d < helper.total - 28; d += 18 + rng() * 16) {
+                const p = helper.posAtDist(d);
+                if (stopBeforeMerge && mergePt && p.x >= mergePt.x - 10) break;
+                const nx = -Math.sin(p.angle);
+                const ny = Math.cos(p.angle);
+                const off = (rng() - 0.5) * (halfPath * 1.45);
+                pebbles.push({
+                    x: p.x + nx * off,
+                    y: p.y + ny * off,
+                    rx: 2.2 + rng() * 4.2,
+                    ry: 1.6 + rng() * 2.6,
+                    rot: rng() * Math.PI,
+                    shade: rng(),
+                });
+            }
+        };
+        mapPaths.lanes.forEach((lane, idx) => {
+            addPebblesForLane(lane, idx > 0);
+        });
+
+        // Subtle atmospheric motes / fireflies
+        const motes = [];
+        for (let i = 0; i < 14; i++) {
+            motes.push({
+                x: 40 + rng() * (LOGICAL_W - 80),
+                y: 40 + rng() * (LOGICAL_H - 80),
+                r: 1.2 + rng() * 1.4,
+                phase: rng() * Math.PI * 2,
+                speed: 0.45 + rng() * 0.65,
+                driftX: (rng() - 0.5) * 14,
+                driftY: (rng() - 0.5) * 10,
+            });
+        }
+
+        return {patches, contours, pond, tufts, props, pebbles, motes};
     }
 
     const SFX_MUTE_KEY = "cw_tower_sfx_muted";
@@ -470,6 +807,20 @@
             return 0.97 + Math.random() * 0.06;
         }
 
+        const musicalCounters = Object.create(null);
+
+        function musicalStep(key, ratios) {
+            const idx = musicalCounters[key] || 0;
+            musicalCounters[key] = (idx + 1) % ratios.length;
+            const detune = 0.992 + Math.random() * 0.016;
+            return ratios[idx] * detune;
+        }
+
+        const BOW_RATIOS = [1.0, 1.045, 0.96, 1.08, 0.985];
+        const MAGE_RATIOS = [1.0, 1.122, 1.189, 1.335, 0.944];
+        const SWORD_RATIOS = [1.0, 1.07, 0.94, 1.13, 0.97];
+        const MOB_BREAK_RATIOS = [1.0, 0.93, 1.06, 0.89, 1.11];
+
         return {
             isMuted() { return muted; },
             setMuted(next) {
@@ -506,381 +857,482 @@
             },
             playArcherShoot() {
                 if (!canPlay() || !allow("archer_shoot", 85)) return;
-                const j = jitter();
+                const m = musicalStep("archer", BOW_RATIOS);
+                // Bowstring twang (wood/gut pluck)
                 playTone({
                     type: "triangle",
-                    freqStart: 1080 * j,
-                    freqEnd: 340 * j,
-                    duration: 0.055,
-                    gain: 0.12,
-                    attack: 0.0015,
+                    freqStart: 270 * m,
+                    freqMid: 185 * m,
+                    freqEnd: 130 * m,
+                    midRatio: 0.35,
+                    duration: 0.095,
+                    gain: 0.145,
+                    attack: 0.002,
+                    filterType: "bandpass",
+                    filterStart: 920 * m,
+                    filterEnd: 380,
+                    q: 1.5,
                     bus: "action",
                 });
+                // Feathered arrow air whoosh
                 playNoise({
-                    duration: 0.025,
-                    gain: 0.05,
-                    attack: 0.001,
-                    filterType: "highpass",
-                    filterStart: 2800 * j,
-                    filterEnd: 1400,
-                    q: 1.0,
+                    startOffset: 0.01,
+                    duration: 0.055,
+                    gain: 0.068,
+                    attack: 0.003,
+                    filterType: "bandpass",
+                    filterStart: 3400 * m,
+                    filterEnd: 1550,
+                    q: 1.8,
                     bus: "action",
                 });
             },
             playMageShoot() {
-                if (!canPlay() || !allow("mage_shoot", 110)) return;
-                const j = jitter();
+                if (!canPlay() || !allow("mage_shoot", 115)) return;
+                const m = musicalStep("mage", MAGE_RATIOS);
+                // Chilled crystal bell fundamental with slow downward shimmer
                 playTone({
                     type: "sine",
-                    freqStart: 1320 * j,
-                    freqEnd: 880 * j,
-                    duration: 0.075,
-                    gain: 0.095,
-                    attack: 0.002,
+                    freqStart: 880 * m,
+                    freqEnd: 659.25 * m,
+                    duration: 0.18,
+                    gain: 0.11,
+                    attack: 0.004,
+                    filterType: "lowpass",
+                    filterStart: 2600,
+                    filterEnd: 920,
+                    q: 1.4,
                     bus: "action",
                 });
+                // Frost harmonic overtone (fifth/octave shimmer)
                 playTone({
                     type: "triangle",
-                    freqStart: 1980 * j,
-                    freqEnd: 1480 * j,
-                    duration: 0.065,
-                    gain: 0.055,
-                    attack: 0.002,
+                    startOffset: 0.012,
+                    freqStart: 1318.5 * m,
+                    freqEnd: 987.77 * m,
+                    duration: 0.16,
+                    gain: 0.058,
+                    attack: 0.005,
+                    filterType: "bandpass",
+                    filterStart: 2800 * m,
+                    filterEnd: 1100,
+                    q: 2.0,
                     bus: "action",
                 });
             },
             playCannonExplode() {
-                if (!canPlay() || !allow("cannon_explode", 140)) return;
-                const j = jitter();
+                if (!canPlay() || !allow("cannon_explode", 145)) return;
+                const m = musicalStep("cannon", [1.0, 0.96, 1.04, 0.92]);
+                // Heavy short black-powder mortar thud
                 playTone({
-                    type: "triangle",
-                    freqStart: 145 * j,
-                    freqEnd: 44,
-                    duration: 0.21,
-                    gain: 0.22,
+                    type: "sine",
+                    freqStart: 128 * m,
+                    freqMid: 66 * m,
+                    freqEnd: 38,
+                    midRatio: 0.38,
+                    duration: 0.24,
+                    gain: 0.24,
                     attack: 0.002,
                     bus: "impact",
                 });
+                // Staggered gravel/debris crunch
                 playNoise({
-                    duration: 0.13,
-                    gain: 0.2,
-                    attack: 0.0015,
+                    startOffset: 0.018,
+                    duration: 0.145,
+                    gain: 0.195,
+                    attack: 0.002,
                     filterType: "bandpass",
-                    filterStart: 1800 * j,
-                    filterEnd: 420,
-                    q: 1.1,
+                    filterStart: 1350 * m,
+                    filterEnd: 360,
+                    q: 1.0,
                     bus: "impact",
                 });
+                // Short low rubble tail
                 playNoise({
-                    duration: 0.2,
-                    gain: 0.16,
-                    attack: 0.002,
+                    startOffset: 0.025,
+                    duration: 0.22,
+                    gain: 0.145,
+                    attack: 0.004,
                     filterType: "lowpass",
-                    filterStart: 900,
-                    filterEnd: 160,
-                    q: 0.9,
+                    filterStart: 520,
+                    filterEnd: 140,
+                    q: 0.85,
                     bus: "impact",
                 });
             },
             playArmySlash() {
-                if (!canPlay() || !allow("army_slash", 120)) return;
-                const j = jitter();
-                playNoise({
-                    duration: 0.04,
-                    gain: 0.075,
+                if (!canPlay() || !allow("army_slash", 110)) return;
+                const m = musicalStep("sword", SWORD_RATIOS);
+                // Metallic steel clash: two gentle inharmonic steel partials + brief edge scrape
+                playTone({
+                    type: "triangle",
+                    freqStart: 1680 * m,
+                    freqEnd: 1340 * m,
+                    duration: 0.078,
+                    gain: 0.085,
                     attack: 0.001,
                     filterType: "bandpass",
-                    filterStart: 2400 * j,
-                    filterEnd: 1200,
-                    q: 1.4,
+                    filterStart: 2400 * m,
+                    filterEnd: 1500,
+                    q: 2.8,
                     bus: "action",
                 });
                 playTone({
-                    type: "triangle",
-                    freqStart: 980 * j,
-                    freqEnd: 520 * j,
-                    duration: 0.038,
-                    gain: 0.065,
-                    attack: 0.0015,
+                    type: "sine",
+                    startOffset: 0.004,
+                    freqStart: 2470 * m,
+                    freqEnd: 1960 * m,
+                    duration: 0.072,
+                    gain: 0.056,
+                    attack: 0.001,
+                    bus: "action",
+                });
+                playNoise({
+                    duration: 0.032,
+                    gain: 0.055,
+                    attack: 0.001,
+                    filterType: "highpass",
+                    filterStart: 3200 * m,
+                    filterEnd: 1900,
+                    q: 1.2,
                     bus: "action",
                 });
             },
             playMobDestroy(mobType = "standard") {
-                if (!canPlay() || !allow("mob_destroy", 60)) return;
-                const j = jitter();
+                if (!canPlay() || !allow("mob_destroy", 65)) return;
+                const m = musicalStep("break", MOB_BREAK_RATIOS);
                 if (mobType === "heavy" || mobType === "armored") {
+                    // Heavier resonant stone/iron shatter
                     playNoise({
-                        duration: 0.11,
-                        gain: 0.17,
+                        duration: 0.14,
+                        gain: 0.175,
                         attack: 0.0015,
                         filterType: "bandpass",
-                        filterStart: 1700 * j,
-                        filterEnd: 480,
-                        q: 1.0,
-                        bus: "impact",
-                    });
-                    playTone({
-                        type: "sawtooth",
-                        freqStart: 280 * j,
-                        freqEnd: 62,
-                        duration: 0.15,
-                        gain: 0.16,
-                        attack: 0.002,
-                        filterType: "lowpass",
-                        filterStart: 1400,
-                        filterEnd: 220,
-                        q: 1.1,
+                        filterStart: 1080 * m,
+                        filterEnd: 290,
+                        q: 1.15,
                         bus: "impact",
                     });
                     playTone({
                         type: "triangle",
-                        freqStart: 135 * j,
-                        freqEnd: 48,
-                        duration: 0.14,
-                        gain: 0.14,
+                        freqStart: 195 * m,
+                        freqEnd: 62,
+                        duration: 0.18,
+                        gain: 0.17,
+                        attack: 0.002,
+                        bus: "impact",
+                    });
+                    playTone({
+                        type: "sine",
+                        startOffset: 0.018,
+                        freqStart: 540 * m,
+                        freqEnd: 310 * m,
+                        duration: 0.12,
+                        gain: 0.085,
                         attack: 0.002,
                         bus: "impact",
                     });
                 } else {
+                    // Crisp wood/stone break for light mobs
                     playNoise({
-                        duration: 0.055,
-                        gain: 0.14,
+                        duration: 0.068,
+                        gain: 0.135,
                         attack: 0.001,
-                        filterType: "highpass",
-                        filterStart: 2000 * j,
-                        filterEnd: 750,
-                        q: 0.9,
+                        filterType: "bandpass",
+                        filterStart: 1650 * m,
+                        filterEnd: 620,
+                        q: 1.25,
                         bus: "impact",
                     });
                     playTone({
-                        type: "sawtooth",
-                        freqStart: 460 * j,
-                        freqEnd: 120,
-                        duration: 0.085,
+                        type: "triangle",
+                        freqStart: 320 * m,
+                        freqEnd: 125 * m,
+                        duration: 0.088,
                         gain: 0.12,
                         attack: 0.0015,
-                        filterType: "lowpass",
-                        filterStart: 2000,
-                        filterEnd: 320,
-                        q: 1.1,
                         bus: "impact",
                     });
                 }
             },
             playMobLeak() {
                 if (!canPlay() || !allow("mob_leak", 130)) return;
+                // Wooden gate breach thud + iron warning bell
                 playTone({
-                    type: "triangle",
-                    freqStart: 190,
-                    freqEnd: 62,
-                    duration: 0.18,
+                    type: "sine",
+                    freqStart: 155,
+                    freqEnd: 52,
+                    duration: 0.2,
                     gain: 0.21,
                     attack: 0.002,
                     bus: "impact",
                 });
                 playTone({
-                    type: "square",
-                    freqStart: 820,
-                    freqEnd: 340,
-                    duration: 0.06,
+                    type: "triangle",
+                    startOffset: 0.015,
+                    freqStart: 587.33,
+                    freqEnd: 554.37,
+                    duration: 0.22,
                     gain: 0.12,
-                    attack: 0.001,
+                    attack: 0.002,
                     filterType: "bandpass",
-                    filterStart: 1900,
-                    filterEnd: 780,
-                    q: 1.6,
+                    filterStart: 1200,
+                    filterEnd: 640,
+                    q: 2.0,
                     bus: "impact",
                 });
             },
             playBossAppear() {
                 if (!canPlay() || !allow("boss_appear", 400)) return;
-                playNoise({
-                    duration: 0.13,
-                    gain: 0.11,
+                // War drum hit
+                playTone({
+                    type: "sine",
+                    freqStart: 112,
+                    freqEnd: 40,
+                    duration: 0.34,
+                    gain: 0.22,
                     attack: 0.003,
-                    filterType: "bandpass",
-                    filterStart: 1900,
-                    filterEnd: 700,
-                    q: 1.3,
                     bus: "impact",
                 });
+                // Breath noise swell
+                playNoise({
+                    startOffset: 0.04,
+                    duration: 0.22,
+                    gain: 0.095,
+                    attack: 0.05,
+                    filterType: "bandpass",
+                    filterStart: 700,
+                    filterEnd: 1150,
+                    q: 1.4,
+                    bus: "impact",
+                });
+                // Ominous low war horn blast (slow swell -> sharp brassy peak -> dark sustain)
                 playTone({
                     type: "sawtooth",
-                    freqStart: 125,
-                    freqMid: 220,
-                    freqEnd: 145,
-                    midRatio: 0.44,
-                    duration: 0.84,
+                    startOffset: 0.03,
+                    freqStart: 98,
+                    freqMid: 146.83,
+                    freqEnd: 130.81,
+                    midRatio: 0.34,
+                    duration: 0.96,
                     gain: 0.19,
-                    attack: 0.018,
-                    filterType: "bandpass",
-                    filterStart: 560,
-                    filterMid: 1900,
-                    filterEnd: 680,
-                    q: 1.5,
-                    bus: "impact",
-                });
-                playTone({
-                    type: "square",
-                    freqStart: 185,
-                    freqMid: 330,
-                    freqEnd: 215,
-                    midRatio: 0.44,
-                    duration: 0.78,
-                    gain: 0.11,
-                    attack: 0.02,
+                    attack: 0.14,
                     filterType: "lowpass",
-                    filterStart: 950,
-                    filterMid: 2400,
-                    filterEnd: 780,
+                    filterStart: 340,
+                    filterMid: 1450,
+                    filterEnd: 580,
                     q: 1.4,
                     bus: "impact",
                 });
                 playTone({
                     type: "triangle",
-                    freqStart: 98,
-                    freqMid: 115,
-                    freqEnd: 68,
-                    midRatio: 0.44,
-                    duration: 0.84,
-                    gain: 0.14,
-                    attack: 0.02,
+                    startOffset: 0.03,
+                    freqStart: 146.83,
+                    freqMid: 220,
+                    freqEnd: 196,
+                    midRatio: 0.34,
+                    duration: 0.92,
+                    gain: 0.125,
+                    attack: 0.15,
                     bus: "impact",
                 });
             },
             playPlaceUnit(tier = 1) {
                 if (!canPlay() || !allow("place_unit", 80)) return;
                 const t = clamp(Number(tier) || 1, 1, 4);
-                const semitoneScale = Math.pow(1.06, t - 1);
+                const scale = Math.pow(1.06, t - 1);
+                // Solid wood-stone tactical stamp
                 playTone({
                     type: "triangle",
-                    freqStart: 220,
-                    freqEnd: 140,
-                    duration: 0.06,
-                    gain: 0.15,
+                    freqStart: 175,
+                    freqEnd: 74,
+                    duration: 0.09,
+                    gain: 0.18,
                     attack: 0.002,
                     bus: "impact",
                 });
+                playNoise({
+                    duration: 0.065,
+                    gain: 0.12,
+                    attack: 0.001,
+                    filterType: "bandpass",
+                    filterStart: 620,
+                    filterEnd: 240,
+                    q: 1.2,
+                    bus: "impact",
+                });
+                // Subtle confirmation bell scaled by tier
                 playTone({
-                    type: "triangle",
-                    startOffset: 0.03,
-                    freqStart: 392 * semitoneScale,
-                    freqEnd: 523.25 * semitoneScale,
-                    duration: 0.095,
-                    gain: 0.14,
+                    type: "sine",
+                    startOffset: 0.035,
+                    freqStart: 587.33 * scale,
+                    duration: 0.14,
+                    gain: 0.095,
                     attack: 0.003,
                     bus: "impact",
                 });
-                if (t >= 2) {
-                    playTone({
-                        type: "sine",
-                        startOffset: 0.065,
-                        freqStart: 783.99 * semitoneScale,
-                        duration: 0.12,
-                        gain: 0.095,
-                        attack: 0.004,
-                        bus: "impact",
-                    });
-                }
             },
             playSellUnit() {
                 if (!canPlay() || !allow("sell_unit", 80)) return;
+                // Double metallic gold coin clink
                 playTone({
-                    type: "triangle",
-                    freqStart: 1046.5,
-                    duration: 0.07,
-                    gain: 0.15,
-                    attack: 0.002,
+                    type: "sine",
+                    freqStart: 1760,
+                    duration: 0.085,
+                    gain: 0.125,
+                    attack: 0.0015,
                     bus: "impact",
                 });
                 playTone({
                     type: "triangle",
-                    startOffset: 0.055,
-                    freqStart: 1396.91,
-                    duration: 0.13,
-                    gain: 0.15,
-                    attack: 0.002,
+                    freqStart: 2637,
+                    duration: 0.065,
+                    gain: 0.055,
+                    attack: 0.001,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "sine",
+                    startOffset: 0.068,
+                    freqStart: 2093,
+                    duration: 0.15,
+                    gain: 0.135,
+                    attack: 0.0015,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "triangle",
+                    startOffset: 0.068,
+                    freqStart: 3136,
+                    duration: 0.11,
+                    gain: 0.055,
+                    attack: 0.001,
+                    bus: "impact",
+                });
+            },
+            playRallyCommand() {
+                if (!canPlay() || !allow("rally_command", 120)) return;
+                // Short two-note medieval command bugle call (D4 -> A4)
+                playTone({
+                    type: "sawtooth",
+                    freqStart: 293.66,
+                    duration: 0.11,
+                    gain: 0.11,
+                    attack: 0.014,
+                    filterType: "lowpass",
+                    filterStart: 780,
+                    filterEnd: 1250,
+                    q: 1.2,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "triangle",
+                    freqStart: 293.66,
+                    duration: 0.11,
+                    gain: 0.1,
+                    attack: 0.012,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "sawtooth",
+                    startOffset: 0.1,
+                    freqStart: 440,
+                    duration: 0.21,
+                    gain: 0.125,
+                    attack: 0.012,
+                    filterType: "lowpass",
+                    filterStart: 1350,
+                    filterEnd: 760,
+                    q: 1.1,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "triangle",
+                    startOffset: 0.1,
+                    freqStart: 440,
+                    duration: 0.21,
+                    gain: 0.11,
+                    attack: 0.01,
                     bus: "impact",
                 });
             },
             playWaveStart() {
                 if (!canPlay() || !allow("wave_start", 250)) return;
-                playTone({
-                    type: "sawtooth",
-                    freqStart: 392,
-                    duration: 0.1,
-                    gain: 0.14,
-                    attack: 0.006,
-                    filterType: "lowpass",
-                    filterStart: 1500,
-                    filterEnd: 900,
-                    q: 1.0,
-                    bus: "impact",
-                });
-                playTone({
-                    type: "triangle",
-                    freqStart: 392,
-                    duration: 0.1,
-                    gain: 0.16,
-                    attack: 0.006,
+                // Breathy war horn swell rising a fifth (G3 -> D4)
+                playNoise({
+                    duration: 0.16,
+                    gain: 0.06,
+                    attack: 0.04,
+                    filterType: "bandpass",
+                    filterStart: 620,
+                    filterEnd: 980,
+                    q: 1.4,
                     bus: "impact",
                 });
                 playTone({
                     type: "sawtooth",
-                    startOffset: 0.09,
-                    freqStart: 523.25,
-                    duration: 0.22,
-                    gain: 0.15,
-                    attack: 0.008,
+                    freqStart: 196,
+                    freqMid: 293.66,
+                    freqEnd: 293.66,
+                    midRatio: 0.42,
+                    duration: 0.56,
+                    gain: 0.155,
+                    attack: 0.095,
                     filterType: "lowpass",
-                    filterStart: 1700,
-                    filterEnd: 850,
-                    q: 1.0,
+                    filterStart: 420,
+                    filterMid: 1580,
+                    filterEnd: 720,
+                    q: 1.2,
                     bus: "impact",
                 });
                 playTone({
                     type: "triangle",
-                    startOffset: 0.09,
-                    freqStart: 523.25,
-                    duration: 0.22,
-                    gain: 0.16,
-                    attack: 0.008,
+                    freqStart: 196,
+                    freqMid: 293.66,
+                    freqEnd: 293.66,
+                    midRatio: 0.42,
+                    duration: 0.58,
+                    gain: 0.135,
+                    attack: 0.095,
                     bus: "impact",
                 });
             },
             playWaveClear() {
                 if (!canPlay() || !allow("wave_clear", 200)) return;
+                // Bright ascending harp/bell tactical chord (D5, F#5, A5, D6)
                 const notes = [
-                    {t: 0, f: 783.99, d: 0.12},
-                    {t: 0.075, f: 987.77, d: 0.13},
-                    {t: 0.155, f: 1318.51, d: 0.25},
+                    {t: 0, f: 587.33, d: 0.24},
+                    {t: 0.065, f: 739.99, d: 0.24},
+                    {t: 0.13, f: 880.0, d: 0.26},
+                    {t: 0.2, f: 1174.66, d: 0.36},
                 ];
                 notes.forEach((n) => {
-                    playTone({type: "triangle", startOffset: n.t, freqStart: n.f, duration: n.d, gain: 0.17, attack: 0.004, bus: "impact"});
-                    playTone({type: "sine", startOffset: n.t, freqStart: n.f, duration: n.d + 0.02, gain: 0.11, attack: 0.004, bus: "impact"});
+                    playTone({type: "triangle", startOffset: n.t, freqStart: n.f, duration: n.d, gain: 0.145, attack: 0.004, bus: "impact"});
+                    playTone({type: "sine", startOffset: n.t, freqStart: n.f * 2, duration: n.d * 0.72, gain: 0.048, attack: 0.003, bus: "impact"});
                 });
             },
             playBossExplode() {
                 if (!canPlay() || !allow("boss_explode", 300)) return;
-                [0, 0.16, 0.32].forEach((offset, idx) => {
+                // 3 staggered siege mortar & crumbling stone impacts
+                [0, 0.17, 0.34].forEach((offset, idx) => {
                     const scale = idx === 2 ? 1.08 : 0.88 + idx * 0.08;
                     playNoise({
                         startOffset: offset,
-                        duration: idx === 2 ? 0.34 : 0.2,
-                        gain: 0.19 * scale,
-                        attack: 0.0015,
-                        filterType: "lowpass",
-                        filterStart: 1050 - idx * 120,
-                        filterEnd: 130,
-                        q: 0.9,
+                        duration: idx === 2 ? 0.34 : 0.21,
+                        gain: 0.185 * scale,
+                        attack: 0.002,
+                        filterType: "bandpass",
+                        filterStart: 920 - idx * 140,
+                        filterEnd: 165,
+                        q: 0.95,
                         bus: "impact",
                     });
                     playTone({
-                        type: "triangle",
+                        type: "sine",
                         startOffset: offset,
-                        freqStart: 195 - idx * 25,
-                        freqEnd: 42,
-                        duration: idx === 2 ? 0.32 : 0.18,
+                        freqStart: 155 - idx * 22,
+                        freqEnd: 38,
+                        duration: idx === 2 ? 0.32 : 0.19,
                         gain: 0.19 * scale,
                         attack: 0.003,
                         bus: "impact",
@@ -889,43 +1341,61 @@
             },
             playVictoryFanfare() {
                 if (!canPlay() || !allow("victory", 500)) return;
+                // Triumphant ascending medieval harp/bell arpeggio + warm triad
                 const seq = [
-                    {t: 0, f: 523.25, d: 0.14},
-                    {t: 0.11, f: 659.25, d: 0.14},
-                    {t: 0.22, f: 783.99, d: 0.14},
-                    {t: 0.34, f: 1046.5, d: 0.34},
+                    {t: 0, f: 440.0, d: 0.18},
+                    {t: 0.09, f: 587.33, d: 0.18},
+                    {t: 0.18, f: 739.99, d: 0.18},
+                    {t: 0.27, f: 880.0, d: 0.2},
+                    {t: 0.37, f: 1174.66, d: 0.48},
                 ];
                 seq.forEach((n) => {
-                    playTone({type: "triangle", startOffset: n.t, freqStart: n.f, duration: n.d, gain: 0.18, attack: 0.006, bus: "impact"});
+                    playTone({type: "triangle", startOffset: n.t, freqStart: n.f, duration: n.d, gain: 0.16, attack: 0.005, bus: "impact"});
                 });
-                playTone({type: "sine", startOffset: 0.34, freqStart: 523.25, duration: 0.34, gain: 0.12, attack: 0.01, bus: "impact"});
-                playTone({type: "sine", startOffset: 0.34, freqStart: 659.25, duration: 0.34, gain: 0.11, attack: 0.01, bus: "impact"});
-                playTone({type: "sine", startOffset: 0.34, freqStart: 783.99, duration: 0.34, gain: 0.11, attack: 0.01, bus: "impact"});
+                playTone({type: "sine", startOffset: 0.37, freqStart: 587.33, duration: 0.48, gain: 0.11, attack: 0.01, bus: "impact"});
+                playTone({type: "sine", startOffset: 0.37, freqStart: 739.99, duration: 0.48, gain: 0.1, attack: 0.01, bus: "impact"});
+                playTone({type: "sine", startOffset: 0.37, freqStart: 880.0, duration: 0.48, gain: 0.1, attack: 0.01, bus: "impact"});
             },
             playDefeat(withRumble = true) {
                 if (!canPlay() || !allow("defeat", 400)) return;
                 if (withRumble) {
                     playNoise({
-                        duration: 0.52,
-                        gain: 0.16,
-                        attack: 0.008,
+                        duration: 0.5,
+                        gain: 0.145,
+                        attack: 0.01,
                         filterType: "lowpass",
-                        filterStart: 480,
-                        filterEnd: 100,
+                        filterStart: 420,
+                        filterEnd: 95,
                         q: 0.9,
                         bus: "impact",
                     });
                 }
-                const notes = withRumble ? [329.63, 246.94, 185.0, 130.81] : [293.66, 220.0, 174.61];
+                // Slow descending brass war horn (C4 -> Bb3 -> G3 -> D3)
+                const notes = withRumble ? [261.63, 233.08, 196.0, 146.83] : [261.63, 220.0, 174.61];
                 notes.forEach((f, idx) => {
+                    const dur = idx === notes.length - 1 ? 0.38 : 0.19;
+                    playTone({
+                        type: "sawtooth",
+                        startOffset: idx * 0.16,
+                        freqStart: f,
+                        freqEnd: f * 0.94,
+                        duration: dur,
+                        gain: withRumble ? 0.125 : 0.1,
+                        attack: 0.025,
+                        filterType: "lowpass",
+                        filterStart: 760,
+                        filterEnd: 340,
+                        q: 1.1,
+                        bus: "impact",
+                    });
                     playTone({
                         type: "triangle",
-                        startOffset: idx * 0.11,
+                        startOffset: idx * 0.16,
                         freqStart: f,
-                        freqEnd: f * 0.9,
-                        duration: idx === notes.length - 1 ? 0.26 : 0.15,
-                        gain: withRumble ? 0.17 : 0.13,
-                        attack: 0.006,
+                        freqEnd: f * 0.94,
+                        duration: dur,
+                        gain: withRumble ? 0.115 : 0.09,
+                        attack: 0.022,
                         bus: "impact",
                     });
                 });
@@ -1022,11 +1492,257 @@
         let retryAction = null;
 
         // Map & selection state
-        let pathHelper = null;
-        let mapProps = [];
+        let mapPaths = null;
+        let mapEnv = null;
         let selectedSlotId = null;
         let hoveredSlotId = null;
-        let previewUnit = null; // {unit_type, tier} when hovering buy button
+        let previewUnit = null; // {unit_type, tier} when hovering buy/tier button
+        const selectedBuyTier = {mage: 1, army: 1};
+
+        // Simulation speed & custom Army rally state
+        let gameSpeed = 1;
+        let bossSpawnedAtMs = null;
+        let draftArmyRally = null; // {slotId, rally_x, rally_y, rally_path_id, label}
+        let rallyPickMode = null; // null | "pre_place" | "reposition"
+        let rallyHoverCandidate = null; // {valid, x, y, rally_x, rally_y, rally_path_id}
+
+        // Offscreen static map cache
+        let bgCacheKey = "";
+        let bgCacheCanvas = null;
+
+        // Kill-point sync state
+        let pendingKills = Object.create(null);
+        let waveKillsByType = Object.create(null);
+        let waveLeaksByType = Object.create(null);
+        let lastKillSyncAt = 0;
+        let killSyncInFlight = false;
+        let killSyncPromise = null;
+        let animClock = 0;
+
+        // Dynamic Speed segmented control (1× / 1.5× / 2×) inside HUD actions
+        const hudActionsEl = startWaveBtn?.parentElement;
+        const speedGroupEl = document.createElement("div");
+        speedGroupEl.className = "cw-tw-speed-group";
+        speedGroupEl.dataset.twSpeedGroup = "true";
+        speedGroupEl.setAttribute("role", "group");
+        speedGroupEl.setAttribute("aria-label", "Kecepatan permainan");
+        const speedButtons = [];
+
+        function getAllowedSpeeds() {
+            const raw = run?.allowed_speeds || serverState?.allowed_speeds;
+            if (Array.isArray(raw) && raw.length > 0) {
+                const clean = raw
+                    .map((v) => Number(v))
+                    .filter((v) => Number.isFinite(v) && v >= 0.5 && v <= 4);
+                if (clean.length > 0) return clean;
+            }
+            return DEFAULT_ALLOWED_SPEEDS;
+        }
+
+        function formatSpeedLabel(val) {
+            return `${String(val)}×`;
+        }
+
+        function setGameSpeed(nextVal) {
+            const allowed = getAllowedSpeeds();
+            const chosen = allowed.includes(Number(nextVal)) ? Number(nextVal) : allowed[0];
+            gameSpeed = chosen;
+            speedButtons.forEach((btn) => {
+                const active = Number(btn.dataset.twSpeed) === gameSpeed;
+                btn.dataset.active = String(active);
+                btn.setAttribute("aria-pressed", String(active));
+            });
+            announce(`Kecepatan permainan ${formatSpeedLabel(gameSpeed)}.`);
+        }
+
+        function rebuildSpeedButtons() {
+            const allowed = getAllowedSpeeds();
+            const maxSpd = Number(run?.max_game_speed || serverState?.max_game_speed || Math.max(...allowed));
+            if (gameSpeed > maxSpd || !allowed.includes(gameSpeed)) {
+                gameSpeed = allowed[0];
+            }
+            speedButtons.length = 0;
+            allowed.forEach((spd) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "cw-tw-speed-btn";
+                btn.dataset.twSpeed = String(spd);
+                const active = spd === gameSpeed;
+                btn.dataset.active = String(active);
+                btn.setAttribute("aria-pressed", String(active));
+                btn.textContent = formatSpeedLabel(spd);
+                btn.addEventListener("click", () => {
+                    sfx.unlock();
+                    setGameSpeed(spd);
+                });
+                speedButtons.push(btn);
+            });
+            speedGroupEl.replaceChildren(...speedButtons);
+        }
+
+        rebuildSpeedButtons();
+        if (hudActionsEl && startWaveBtn) {
+            hudActionsEl.insertBefore(speedGroupEl, startWaveBtn);
+        }
+
+        // Dynamic Lobby live mob_kill_points chips bar inside .cw-tw-units-box
+        const unitsBoxEl = unitSummaryEl?.parentElement;
+        const lobbyKillChipsEl = document.createElement("div");
+        lobbyKillChipsEl.className = "cw-tw-kill-chips";
+        lobbyKillChipsEl.dataset.twLobbyKillChips = "true";
+        if (unitsBoxEl && unitSummaryEl) {
+            unitSummaryEl.after(lobbyKillChipsEl);
+        }
+
+        function clearRallyMode() {
+            rallyPickMode = null;
+            rallyHoverCandidate = null;
+            if (stageEl) stageEl.dataset.rallyMode = "false";
+        }
+
+        // Slot panel close button (appended dynamically without modifying HTML template)
+        const slotHeadEl = slotPanelEl.querySelector(".cw-tw-slot-head");
+        const slotCloseBtn = document.createElement("button");
+        slotCloseBtn.type = "button";
+        slotCloseBtn.className = "cw-tw-slot-close";
+        slotCloseBtn.setAttribute("aria-label", "Tutup panel slot");
+        slotCloseBtn.title = "Tutup panel slot";
+        slotCloseBtn.textContent = "×";
+        slotCloseBtn.hidden = true;
+        slotCloseBtn.addEventListener("click", () => {
+            selectedSlotId = null;
+            previewUnit = null;
+            draftArmyRally = null;
+            clearRallyMode();
+            renderSlotPanel();
+            drawFrame();
+        });
+        slotHeadEl?.append(slotCloseBtn);
+
+        function isDarkTheme() {
+            return document.documentElement.getAttribute("data-ci-theme") === "dark";
+        }
+
+        function invalidateBgCache() {
+            bgCacheKey = "";
+            bgCacheCanvas = null;
+        }
+
+        const themeObserver = new MutationObserver(() => {
+            invalidateBgCache();
+            if (phase !== "lobby" && run) drawFrame();
+        });
+        themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["data-ci-theme"],
+        });
+
+        function resetWaveKillTrackers() {
+            pendingKills = Object.create(null);
+            waveKillsByType = Object.create(null);
+            waveLeaksByType = Object.create(null);
+            lastKillSyncAt = performance.now();
+        }
+
+        function getMobSpecs() {
+            const m = run?.mob_specs || serverState?.mob_specs;
+            return (m && typeof m === "object") ? m : null;
+        }
+
+        function getKillPoints(mobType) {
+            const runVal = run?.mob_specs?.[mobType]?.kill_points;
+            if (typeof runVal === "number" && Number.isFinite(runVal)) return Math.max(0, Math.trunc(runVal));
+            const cfgVal = serverState?.mob_kill_points?.[mobType];
+            if (typeof cfgVal === "number" && Number.isFinite(cfgVal)) return Math.max(0, Math.trunc(cfgVal));
+            const specVal = serverState?.mob_specs?.[mobType]?.kill_points;
+            if (typeof specVal === "number" && Number.isFinite(specVal)) return Math.max(0, Math.trunc(specVal));
+            return DEFAULT_KILL_POINTS[mobType] ?? 0;
+        }
+
+        function renderKillChipsInto(containerEl) {
+            if (!containerEl) return;
+            const lbl = document.createElement("span");
+            lbl.className = "cw-tw-kill-label";
+            lbl.textContent = "Poin Kill Musuh:";
+            const nodes = [lbl];
+            MOB_ORDER.forEach((m) => {
+                const chip = document.createElement("span");
+                chip.className = "cw-tw-kill-chip";
+                chip.dataset.mob = m;
+                chip.textContent = `${MOB_LABELS[m]} +${getKillPoints(m)}`;
+                nodes.push(chip);
+            });
+            containerEl.replaceChildren(...nodes);
+        }
+
+        function getPendingPoints() {
+            let sum = 0;
+            for (const [m, cnt] of Object.entries(pendingKills)) {
+                if (cnt > 0) sum += cnt * getKillPoints(m);
+            }
+            return sum;
+        }
+
+        function getDisplayedPoints() {
+            return Number(run?.game_points || 0) + getPendingPoints();
+        }
+
+        function buildPendingKillsSnapshot() {
+            const out = {};
+            let total = 0;
+            for (const [m, cnt] of Object.entries(pendingKills)) {
+                if (cnt > 0) {
+                    out[m] = Math.trunc(cnt);
+                    total += out[m];
+                }
+            }
+            return {payload: out, total};
+        }
+
+        function subtractConfirmedKills(sentMap, confirmedMap) {
+            const ref = (confirmedMap && typeof confirmedMap === "object" && Object.keys(confirmedMap).length > 0)
+                ? confirmedMap
+                : sentMap;
+            for (const [m, cnt] of Object.entries(ref)) {
+                if (!cnt) continue;
+                const next = Math.max(0, (pendingKills[m] || 0) - cnt);
+                if (next === 0) delete pendingKills[m];
+                else pendingKills[m] = next;
+            }
+        }
+
+        function syncPendingKillsNow() {
+            if (!run || phase !== "wave" || killSyncInFlight || placementBusy || waveClearSent || finishSent) {
+                return killSyncPromise || Promise.resolve();
+            }
+            const {payload, total} = buildPendingKillsSnapshot();
+            if (total === 0) return Promise.resolve();
+            killSyncInFlight = true;
+            lastKillSyncAt = performance.now();
+            const targetRunId = run.run_id;
+            const waveIndex = Number(run.current_wave || 1);
+
+            killSyncPromise = request("/wave-kills", {
+                run_id: targetRunId,
+                wave_index: waveIndex,
+                kills: payload,
+            }).then((res) => {
+                if (!run || run.run_id !== targetRunId) return;
+                subtractConfirmedKills(payload, res.claimed_delta);
+                if (typeof res.game_points === "number") run.game_points = res.game_points;
+                if (res.wave_kills_claimed) run.wave_kills_claimed = res.wave_kills_claimed;
+                if (typeof res.wave_points_earned === "number") run.wave_points_earned = res.wave_points_earned;
+                activeRun = run;
+                updateHud();
+                updateBuyAffordabilityInPlace();
+            }).catch(() => {
+                // Retry silently on the next periodic sync tick (or atomic claim on /place).
+            }).finally(() => {
+                killSyncInFlight = false;
+                killSyncPromise = null;
+            });
+            return killSyncPromise;
+        }
 
         // Simulation state
         let rafId = 0;
@@ -1198,6 +1914,8 @@
                 return card;
             }));
 
+            renderKillChipsInto(lobbyKillChipsEl);
+
             // Active run banner
             if (activeRun && (activeRun.status === "prep" || activeRun.status === "wave")) {
                 const statusLabel = activeRun.status === "wave"
@@ -1244,6 +1962,7 @@
             if (state.csrf) csrf = state.csrf;
             if (typeof state.balance_coin === "number") balanceCoin = state.balance_coin;
             if ("active_run" in state) activeRun = state.active_run;
+            rebuildSpeedButtons();
             if (phase === "lobby") renderLobby();
             else updateBalanceText();
         }
@@ -1264,25 +1983,122 @@
             }
         }
 
-        // ─── SOLDIER MANAGEMENT (ARMY) ───────────────────────
+        // ─── SOLDIER MANAGEMENT & RALLY POINT (ARMY) ─────────
+        function getArmyCommandRange() {
+            const raw = run?.unit_specs?.army?.rally_command_range;
+            return (typeof raw === "number" && Number.isFinite(raw) && raw > 0)
+                ? raw
+                : DEFAULT_ARMY_COMMAND_RANGE;
+        }
+
+        function getArmyRallyForPlacement(slot, placement) {
+            if (
+                placement &&
+                typeof placement.rally_x === "number" &&
+                typeof placement.rally_y === "number"
+            ) {
+                const pathId = String(placement.rally_path_id || slot.nearest_path_id || "lane_0");
+                const lane = mapPaths ? mapPaths.getLane(null, pathId) : null;
+                return {
+                    rallyX: Number(placement.rally_x),
+                    rallyY: Number(placement.rally_y),
+                    rallyPathId: lane ? lane.pathId : pathId,
+                    label: lane ? lane.label : (pathId === "lane_1" ? "Jalur Bawah" : "Jalur Atas"),
+                };
+            }
+            const defaultPathId = String(slot.nearest_path_id || mapPaths?.lanes?.[0]?.pathId || "lane_0");
+            const lane = mapPaths ? mapPaths.getLane(null, defaultPathId) : null;
+            return {
+                rallyX: Number(slot.nearest_path_x ?? slot.x),
+                rallyY: Number(slot.nearest_path_y ?? slot.y),
+                rallyPathId: lane ? lane.pathId : defaultPathId,
+                label: lane ? lane.label : (defaultPathId === "lane_1" ? "Jalur Bawah" : "Jalur Atas"),
+            };
+        }
+
+        function getReachableLanesForSlot(slot) {
+            if (!mapPaths || !slot) return [];
+            const cmdRange = getArmyCommandRange();
+            const out = [];
+            mapPaths.lanes.forEach((lane) => {
+                const cp = lane.helper.closestPoint(slot.x, slot.y);
+                const rx = Math.round(cp.x * 10) / 10;
+                const ry = Math.round(cp.y * 10) / 10;
+                if (
+                    cp.dist <= cmdRange - 0.5 &&
+                    rx >= NEAREST_PATH_X_MIN &&
+                    rx <= NEAREST_PATH_X_MAX
+                ) {
+                    out.push({
+                        pathId: lane.pathId,
+                        label: lane.label,
+                        rally_x: rx,
+                        rally_y: ry,
+                        dist: cp.dist,
+                    });
+                }
+            });
+            return out;
+        }
+
+        function snapPointToValidRally(slot, lx, ly, preferredPathId = null) {
+            if (!mapPaths || !slot || !run) {
+                return {valid: false, reason: "Data peta belum tersedia."};
+            }
+            const snap = mapPaths.closestPointAny(lx, ly, preferredPathId);
+            if (!snap) return {valid: false, reason: "Titik jalur tidak ditemukan."};
+            const halfPath = (Number(run.map_data?.path_width) || 50) / 2;
+            const maxTapDist = halfPath + 14;
+            if (snap.dist > maxTapDist) {
+                return {valid: false, reason: "Klik/tap tepat di atas jalur musuh."};
+            }
+            const rx = Math.round(snap.x * 10) / 10;
+            const ry = Math.round(snap.y * 10) / 10;
+            if (rx < NEAREST_PATH_X_MIN || rx > NEAREST_PATH_X_MAX) {
+                return {valid: false, reason: "Titik kumpul harus berada dalam rentang aman jalur (x: 60–900)."};
+            }
+            const cmdRange = getArmyCommandRange();
+            if (Math.hypot(rx - slot.x, ry - slot.y) > cmdRange - 0.5) {
+                return {valid: false, reason: `Titik kumpul melebihi jangkauan komando Army (${Math.round(cmdRange)}px).`};
+            }
+            return {
+                valid: true,
+                x: rx,
+                y: ry,
+                rally_x: rx,
+                rally_y: ry,
+                rally_path_id: snap.pathId,
+                label: snap.label,
+            };
+        }
+
+        function computeHomePos(rallyX, rallyY, index) {
+            const off = SOLDIER_OFFSETS[index % SOLDIER_OFFSETS.length];
+            return {
+                homeX: clamp(rallyX + off.x, 18, LOGICAL_W - 18),
+                homeY: clamp(rallyY + off.y, 18, LOGICAL_H - 18),
+            };
+        }
+
         function createSoldiersForSlot(slot, placement) {
             if (!run || placement.unit_type !== "army") return;
             const spec = getUnitSpec(run.unit_specs, "army", placement.tier);
             if (!spec) return;
             const count = Number(spec.soldier_count || 4);
+            const rally = getArmyRallyForPlacement(slot, placement);
             const list = [];
             for (let i = 0; i < count; i++) {
-                const off = SOLDIER_OFFSETS[i % SOLDIER_OFFSETS.length];
-                const homeX = clamp(slot.nearest_path_x + off.x, 18, LOGICAL_W - 18);
-                const homeY = clamp(slot.nearest_path_y + off.y, 18, LOGICAL_H - 18);
+                const {homeX, homeY} = computeHomePos(rally.rallyX, rally.rallyY, i);
                 list.push({
                     id: `${slot.slot_id}_${i}`,
                     slotId: slot.slot_id,
+                    index: i,
                     tier: placement.tier,
                     homeX,
                     homeY,
-                    rallyX: slot.nearest_path_x,
-                    rallyY: slot.nearest_path_y,
+                    rallyX: rally.rallyX,
+                    rallyY: rally.rallyY,
+                    rallyPathId: rally.rallyPathId,
                     rallyRadius: Number(spec.rally_radius || 44),
                     x: homeX,
                     y: homeY,
@@ -1290,7 +2106,10 @@
                     maxHp: Number(spec.soldier_hp || 70),
                     damage: Number(spec.soldier_damage || 8),
                     attackIntervalMs: Number(spec.attack_interval_ms || 850),
-                    attackCdMs: 0,
+                    attackTimerMs: 0,
+                    slashTimer: 0,
+                    slashAngle: 0,
+                    slashDir: i % 2 === 0 ? 1 : -1,
                     respawnMs: Number(spec.respawn_ms || 9000),
                     respawnRemainingMs: 0,
                     alive: true,
@@ -1298,6 +2117,70 @@
                 });
             }
             soldiersBySlot.set(slot.slot_id, list);
+        }
+
+        function repositionSoldiersForSlot(slotId, placement) {
+            const slot = getSlotById(slotId);
+            if (!slot) return;
+            const list = soldiersBySlot.get(slotId);
+            if (!list) {
+                createSoldiersForSlot(slot, placement);
+                return;
+            }
+            const rally = getArmyRallyForPlacement(slot, placement);
+            list.forEach((s, idx) => {
+                const {homeX, homeY} = computeHomePos(rally.rallyX, rally.rallyY, idx);
+                s.rallyX = rally.rallyX;
+                s.rallyY = rally.rallyY;
+                s.rallyPathId = rally.rallyPathId;
+                s.homeX = homeX;
+                s.homeY = homeY;
+                if (s.targetMobId) {
+                    const mob = mobs.find((m) => m.id === s.targetMobId && !m.dead && !m.leaked);
+                    if (!mob || Math.hypot(mob.x - rally.rallyX, mob.y - rally.rallyY) > s.rallyRadius + 30) {
+                        if (mob && mob.blockedBySoldierId === s.id) {
+                            mob.blockedBySlotId = null;
+                            mob.blockedBySoldierId = null;
+                        }
+                        s.targetMobId = null;
+                    }
+                }
+            });
+            shockwaves.push({
+                x: rally.rallyX,
+                y: rally.rallyY,
+                r: 8,
+                maxR: 46,
+                life: 0.36,
+                maxLife: 0.36,
+                color: "rgba(56, 189, 248,",
+            });
+            ensureRaf();
+        }
+
+        function updatePrepSoldiers(dtSec) {
+            let moving = false;
+            const speed = 150;
+            soldiersBySlot.forEach((list) => {
+                list.forEach((s) => {
+                    if (!s.alive) return;
+                    const dx = s.homeX - s.x;
+                    const dy = s.homeY - s.y;
+                    const d = Math.hypot(dx, dy);
+                    if (d > 1.0) {
+                        if (reducedMotion.matches) {
+                            s.x = s.homeX;
+                            s.y = s.homeY;
+                        } else {
+                            const step = Math.min(d, speed * dtSec);
+                            s.x += (dx / d) * step;
+                            s.y += (dy / d) * step;
+                            moving = true;
+                        }
+                    }
+                });
+            });
+            return moving;
         }
 
         function releaseMobsBlockedBySlot(slotId) {
@@ -1324,11 +2207,13 @@
                     removeSoldiersForSlot(slotId);
                 }
             }
-            // Add soldiers for new army slots
+            // Add or update soldiers for army slots
             for (const [slotId, p] of Object.entries(placements)) {
-                if (p.unit_type === "army" && !soldiersBySlot.has(slotId)) {
-                    const slot = getSlotById(slotId);
-                    if (slot) createSoldiersForSlot(slot, p);
+                if (p.unit_type === "army") {
+                    if (!soldiersBySlot.has(slotId)) {
+                        const slot = getSlotById(slotId);
+                        if (slot) createSoldiersForSlot(slot, p);
+                    }
                 }
             }
         }
@@ -1341,7 +2226,8 @@
                     s.x = s.homeX;
                     s.y = s.homeY;
                     s.respawnRemainingMs = 0;
-                    s.attackCdMs = 0;
+                    s.attackTimerMs = 0;
+                    s.slashTimer = 0;
                     s.targetMobId = null;
                 });
             });
@@ -1360,7 +2246,7 @@
                         : "Selesai";
             hudWaveEl.textContent = `Gelombang ${curWave}/3`;
             hudPhaseEl.textContent = phaseLabel;
-            hudPointsEl.textContent = `${coin.format(run.game_points || 0)} Poin`;
+            hudPointsEl.textContent = `${coin.format(getDisplayedPoints())} Poin`;
             hudLivesEl.textContent = `${livesRemaining}/${run.base_lives}`;
             hudLivesChip.dataset.low = String(livesRemaining <= Math.max(2, Math.ceil(run.base_lives * 0.3)));
             hudRewardEl.textContent = `+${coin.format(run.paid_partial_reward || 0)} Coin`;
@@ -1382,118 +2268,513 @@
                         : "Memproses…";
         }
 
+        function updateBuyAffordabilityInPlace() {
+            if (!run || !selectedSlotId) return;
+            const placed = run.placements?.[selectedSlotId];
+            if (placed) return;
+            const pts = getDisplayedPoints();
+            slotMetaEl.textContent = `Poin tersedia: ${coin.format(pts)}`;
+            const canAct = !placementBusy && (phase === "prep" || phase === "wave");
+            slotBodyEl.querySelectorAll("button[data-tw-buy-action]").forEach((btn) => {
+                const cost = Number(btn.dataset.cost || 0);
+                const unitType = btn.dataset.unit;
+                const tier = Number(btn.dataset.tier || 1);
+                const uSpec = run.unit_specs?.[unitType];
+                const affordable = pts >= cost;
+                const deficit = Math.max(0, cost - pts);
+                btn.disabled = !canAct || !affordable;
+                btn.dataset.affordable = String(affordable);
+                const tierLbl = (uSpec?.tiers?.length || 1) > 1 ? ` T${tier}` : "";
+                btn.textContent = affordable
+                    ? `Pasang${tierLbl} · ${coin.format(cost)} Poin`
+                    : `Kurang ${coin.format(deficit)} Poin`;
+            });
+        }
+
+        function buildStatTile(label, value) {
+            const tile = document.createElement("div");
+            tile.className = "cw-tw-stat-tile";
+            const v = document.createElement("strong");
+            v.textContent = value;
+            const l = document.createElement("span");
+            l.textContent = label;
+            tile.append(v, l);
+            return tile;
+        }
+
+        function buildMiniStat(label, value) {
+            const item = document.createElement("div");
+            item.className = "cw-tw-mini-stat";
+            const l = document.createElement("span");
+            l.textContent = label;
+            const v = document.createElement("strong");
+            v.textContent = value;
+            item.append(l, v);
+            return item;
+        }
+
+        function renderBuyCard(slot, unitType) {
+            const uSpec = run.unit_specs?.[unitType];
+            if (!uSpec || !Array.isArray(uSpec.tiers) || uSpec.tiers.length === 0) return null;
+            const hasTiers = uSpec.tiers.length > 1;
+            const activeTier = hasTiers
+                ? clamp(selectedBuyTier[unitType] || 1, 1, uSpec.tiers.length)
+                : 1;
+            if (hasTiers) selectedBuyTier[unitType] = activeTier;
+
+            const card = document.createElement("article");
+            card.className = "cw-tw-buy-card";
+            card.dataset.unit = unitType;
+
+            const head = document.createElement("div");
+            head.className = "cw-tw-buy-card-head";
+            const iconWrap = document.createElement("span");
+            iconWrap.className = "cw-tw-unit-icon-wrap";
+            iconWrap.dataset.unit = unitType;
+            iconWrap.append(createUnitIconSvg(unitType));
+
+            const titleWrap = document.createElement("div");
+            titleWrap.className = "cw-tw-buy-card-title";
+            const nameEl = document.createElement("strong");
+            nameEl.textContent = uSpec.name || UNIT_COLORS[unitType].label;
+            const roleBadge = document.createElement("span");
+            roleBadge.className = "cw-tw-role-badge";
+            roleBadge.textContent = UNIT_ROLE_BADGE[unitType] || uSpec.role || "";
+            titleWrap.append(nameEl, roleBadge);
+            head.append(iconWrap, titleWrap);
+
+            const statsGrid = document.createElement("div");
+            statsGrid.className = "cw-tw-mini-stats";
+
+            const buyBtn = document.createElement("button");
+            buyBtn.type = "button";
+            buyBtn.className = "cw-tw-buy-btn";
+            buyBtn.dataset.twBuyAction = "true";
+            buyBtn.dataset.unit = unitType;
+
+            function syncTierView(tierNum) {
+                const tObj = uSpec.tiers[tierNum - 1] || uSpec.tiers[0];
+                const cost = Number(tObj.cost || 0);
+                const pts = getDisplayedPoints();
+                const affordable = pts >= cost;
+                const deficit = Math.max(0, cost - pts);
+                const canAct = !placementBusy && (phase === "prep" || phase === "wave");
+
+                if (unitType === "archer") {
+                    statsGrid.replaceChildren(
+                        buildMiniStat("DMG", `${tObj.damage}`),
+                        buildMiniStat("Jangkauan", `${tObj.range}px`),
+                        buildMiniStat("Laju", `${(1000 / Math.max(1, tObj.fire_interval_ms)).toFixed(1)}/dtk`),
+                    );
+                } else if (unitType === "mage") {
+                    statsGrid.replaceChildren(
+                        buildMiniStat("DMG", `${tObj.damage}`),
+                        buildMiniStat("Pierce", `${Math.round((tObj.armor_pierce || 0) * 100)}%`),
+                        buildMiniStat("Slow", `${Math.round((tObj.slow_ratio || 0) * 100)}%`),
+                    );
+                } else if (unitType === "cannon") {
+                    statsGrid.replaceChildren(
+                        buildMiniStat("DMG", `${tObj.damage}`),
+                        buildMiniStat("Splash", `${tObj.splash_radius}px`),
+                        buildMiniStat("Jangkauan", `${tObj.range}px`),
+                    );
+                } else {
+                    statsGrid.replaceChildren(
+                        buildMiniStat("HP", `${tObj.soldier_hp}`),
+                        buildMiniStat("DMG", `${tObj.soldier_damage}`),
+                        buildMiniStat("Respawn", `${(tObj.respawn_ms / 1000).toFixed(1)}s`),
+                    );
+                }
+
+                buyBtn.dataset.tier = String(tObj.tier);
+                buyBtn.dataset.cost = String(cost);
+                buyBtn.dataset.affordable = String(affordable);
+                buyBtn.disabled = !canAct || !affordable;
+                const tierLbl = hasTiers ? ` T${tObj.tier}` : "";
+                buyBtn.textContent = affordable
+                    ? `Pasang${tierLbl} · ${coin.format(cost)} Poin`
+                    : `Kurang ${coin.format(deficit)} Poin`;
+            }
+
+            let tierRow = null;
+            if (hasTiers) {
+                tierRow = document.createElement("div");
+                tierRow.className = unitType === "army" ? "cw-tw-tier-grid cw-tw-tier-grid-4" : "cw-tw-tier-grid";
+                const tierButtons = [];
+                uSpec.tiers.forEach((tObj) => {
+                    const tb = document.createElement("button");
+                    tb.type = "button";
+                    tb.className = "cw-tw-tier-btn";
+                    tb.dataset.tier = String(tObj.tier);
+                    tb.setAttribute("aria-pressed", String(tObj.tier === activeTier));
+                    tb.dataset.active = String(tObj.tier === activeTier);
+                    tb.textContent = `T${tObj.tier} · ${coin.format(tObj.cost)}`;
+                    tb.addEventListener("pointerenter", () => {
+                        previewUnit = {unit_type: unitType, tier: tObj.tier};
+                        syncTierView(tObj.tier);
+                        drawFrame();
+                    });
+                    tb.addEventListener("focus", () => {
+                        previewUnit = {unit_type: unitType, tier: tObj.tier};
+                        syncTierView(tObj.tier);
+                        drawFrame();
+                    });
+                    tb.addEventListener("pointerleave", () => {
+                        previewUnit = null;
+                        syncTierView(selectedBuyTier[unitType] || 1);
+                        drawFrame();
+                    });
+                    tb.addEventListener("blur", () => {
+                        previewUnit = null;
+                        syncTierView(selectedBuyTier[unitType] || 1);
+                        drawFrame();
+                    });
+                    tb.addEventListener("click", () => {
+                        selectedBuyTier[unitType] = tObj.tier;
+                        tierButtons.forEach((b) => {
+                            const isAct = Number(b.dataset.tier) === tObj.tier;
+                            b.dataset.active = String(isAct);
+                            b.setAttribute("aria-pressed", String(isAct));
+                        });
+                        previewUnit = {unit_type: unitType, tier: tObj.tier};
+                        syncTierView(tObj.tier);
+                        drawFrame();
+                    });
+                    tierButtons.push(tb);
+                    tierRow.append(tb);
+                });
+            }
+
+            buyBtn.addEventListener("pointerenter", () => {
+                previewUnit = {unit_type: unitType, tier: Number(buyBtn.dataset.tier || 1)};
+                drawFrame();
+            });
+            buyBtn.addEventListener("focus", () => {
+                previewUnit = {unit_type: unitType, tier: Number(buyBtn.dataset.tier || 1)};
+                drawFrame();
+            });
+            buyBtn.addEventListener("pointerleave", () => {
+                previewUnit = null;
+                drawFrame();
+            });
+            buyBtn.addEventListener("blur", () => {
+                previewUnit = null;
+                drawFrame();
+            });
+            buyBtn.addEventListener("click", () => {
+                placeUnitAction(slot.slot_id, unitType, Number(buyBtn.dataset.tier || 1));
+            });
+
+            syncTierView(activeTier);
+            card.append(head, statsGrid);
+            if (tierRow) card.append(tierRow);
+
+            if (unitType === "army") {
+                const reachable = getReachableLanesForSlot(slot);
+                const currentDraft = (draftArmyRally && draftArmyRally.slotId === slot.slot_id)
+                    ? draftArmyRally
+                    : null;
+                const defaultRally = getArmyRallyForPlacement(slot, null);
+                const activeRally = currentDraft || {
+                    rally_x: defaultRally.rallyX,
+                    rally_y: defaultRally.rallyY,
+                    rally_path_id: defaultRally.rallyPathId,
+                    label: defaultRally.label,
+                };
+                const statusLine = document.createElement("div");
+                statusLine.className = "cw-tw-rally-status";
+                statusLine.textContent = currentDraft
+                    ? `Kumpul: Kustom · ${activeRally.label}`
+                    : `Kumpul: ${activeRally.label} (default)`;
+
+                const preRallyBtn = document.createElement("button");
+                preRallyBtn.type = "button";
+                preRallyBtn.className = "cw-tw-rally-btn";
+                preRallyBtn.dataset.twArmyRallyPre = "true";
+                const pickingHere = rallyPickMode === "pre_place";
+                preRallyBtn.dataset.active = String(pickingHere);
+                preRallyBtn.setAttribute("aria-pressed", String(pickingHere));
+                preRallyBtn.disabled = placementBusy || (phase !== "prep" && phase !== "wave");
+                preRallyBtn.textContent = pickingHere
+                    ? "Klik Jalur (Batal)"
+                    : "Atur Posisi Army";
+                preRallyBtn.addEventListener("click", () => {
+                    sfx.unlock();
+                    if (rallyPickMode === "pre_place") {
+                        clearRallyMode();
+                        showNotice("Mode atur posisi Army dibatalkan.", "info");
+                    } else {
+                        rallyPickMode = "pre_place";
+                        previewUnit = {unit_type: "army", tier: selectedBuyTier.army || 1};
+                        if (stageEl) stageEl.dataset.rallyMode = "true";
+                        showNotice("Klik atau tap jalur di dalam lingkaran komando biru untuk menentukan posisi kumpul Army.", "info");
+                    }
+                    renderSlotPanel();
+                    drawFrame();
+                });
+
+                card.append(statusLine, preRallyBtn);
+
+                if (reachable.length >= 2) {
+                    const lanesRow = document.createElement("div");
+                    lanesRow.className = "cw-tw-rally-lanes";
+                    reachable.forEach((laneOpt) => {
+                        const lb = document.createElement("button");
+                        lb.type = "button";
+                        lb.className = "cw-tw-rally-lane-btn";
+                        const isSel = activeRally.rally_path_id === laneOpt.pathId;
+                        lb.dataset.active = String(isSel);
+                        lb.setAttribute("aria-pressed", String(isSel));
+                        lb.textContent = laneOpt.label;
+                        lb.addEventListener("click", () => {
+                            sfx.unlock();
+                            draftArmyRally = {
+                                slotId: slot.slot_id,
+                                rally_x: laneOpt.rally_x,
+                                rally_y: laneOpt.rally_y,
+                                rally_path_id: laneOpt.pathId,
+                                label: laneOpt.label,
+                            };
+                            previewUnit = {unit_type: "army", tier: selectedBuyTier.army || 1};
+                            showNotice(`Titik kumpul pratinjau Army diarahkan ke ${laneOpt.label}.`, "info");
+                            renderSlotPanel();
+                            drawFrame();
+                        });
+                        lanesRow.append(lb);
+                    });
+                    card.append(lanesRow);
+                }
+            }
+
+            card.append(buyBtn);
+            return card;
+        }
+
+        function renderLegendPanel() {
+            slotTitleEl.textContent = "Panduan Unit & Poin Kill";
+            slotMetaEl.textContent = "Klik / tap slot di peta untuk beli atau jual unit";
+            slotCloseBtn.hidden = true;
+
+            const wrap = document.createElement("div");
+            wrap.className = "cw-tw-legend-wrap";
+
+            const grid = document.createElement("div");
+            grid.className = "cw-tw-legend-grid";
+            UNIT_ORDER.forEach((ut) => {
+                const uSpec = run.unit_specs?.[ut];
+                const tiers = Array.isArray(uSpec?.tiers) ? uSpec.tiers : [];
+                const minCost = tiers.length ? Number(tiers[0].cost || 0) : 0;
+                const maxCost = tiers.length ? Number(tiers[tiers.length - 1].cost || 0) : 0;
+                const costText = tiers.length > 1
+                    ? `${coin.format(minCost)}–${coin.format(maxCost)} Poin (T1–T${tiers.length})`
+                    : `${coin.format(minCost)} Poin`;
+
+                const card = document.createElement("article");
+                card.className = "cw-tw-legend-card";
+                card.dataset.unit = ut;
+
+                const head = document.createElement("div");
+                head.className = "cw-tw-legend-card-head";
+                const iconWrap = document.createElement("span");
+                iconWrap.className = "cw-tw-unit-icon-wrap cw-tw-unit-icon-sm";
+                iconWrap.dataset.unit = ut;
+                iconWrap.append(createUnitIconSvg(ut));
+
+                const titleCol = document.createElement("div");
+                const nameEl = document.createElement("strong");
+                nameEl.textContent = uSpec?.name || UNIT_COLORS[ut].label;
+                const priceEl = document.createElement("span");
+                priceEl.className = "cw-tw-legend-price";
+                priceEl.textContent = costText;
+                titleCol.append(nameEl, priceEl);
+                head.append(iconWrap, titleCol);
+
+                const role = document.createElement("span");
+                role.className = "cw-tw-role-badge";
+                role.textContent = UNIT_ROLE_BADGE[ut] || uSpec?.role || "";
+
+                const tip = document.createElement("p");
+                tip.textContent = UNIT_TIPS[ut];
+
+                card.append(head, role, tip);
+                grid.append(card);
+            });
+
+            const killBar = document.createElement("div");
+            killBar.className = "cw-tw-kill-chips";
+            renderKillChipsInto(killBar);
+
+            wrap.append(grid, killBar);
+            slotBodyEl.replaceChildren(wrap);
+        }
+
         function renderSlotPanel() {
             if (!run) {
                 slotTitleEl.textContent = "Panel Unit";
                 slotMetaEl.textContent = "—";
+                slotCloseBtn.hidden = true;
                 slotBodyEl.replaceChildren();
                 return;
             }
             const slot = selectedSlotId ? getSlotById(selectedSlotId) : null;
             if (!slot) {
-                slotTitleEl.textContent = "Pilih Slot Strategis di Peta";
-                slotMetaEl.textContent = `Poin Game: ${coin.format(run.game_points || 0)} · Refund Jual: ${run.sell_refund_percent}%`;
-                const msg = document.createElement("p");
-                msg.className = "cw-tw-slot-empty-msg";
-                msg.textContent = "Klik atau tap lingkaran slot kosong (+) di arena untuk membeli unit (Pemanah, Penyihir T1–T2, Meriam, Army T1–T4). Klik slot terisi untuk melihat detail dan menjual unit.";
-                slotBodyEl.replaceChildren(msg);
+                renderLegendPanel();
                 return;
             }
 
+            slotCloseBtn.hidden = false;
             const placed = run.placements?.[slot.slot_id] || null;
             const slotNumber = slot.slot_id.replace("slot_", "Slot #");
             if (!placed) {
                 slotTitleEl.textContent = `${slotNumber} (Kosong)`;
-                slotMetaEl.textContent = `Pilih unit · Poin tersedia: ${coin.format(run.game_points || 0)}`;
+                slotMetaEl.textContent = `Poin tersedia: ${coin.format(getDisplayedPoints())}`;
                 const grid = document.createElement("div");
-                grid.className = "cw-tw-buy-grid";
-
+                grid.className = "cw-tw-buy-cards";
                 UNIT_ORDER.forEach((unitType) => {
-                    const uSpec = run.unit_specs?.[unitType];
-                    if (!uSpec || !Array.isArray(uSpec.tiers)) return;
-                    uSpec.tiers.forEach((tierObj) => {
-                        const cost = Number(tierObj.cost || 0);
-                        const affordable = run.game_points >= cost;
-                        const btn = document.createElement("button");
-                        btn.type = "button";
-                        btn.className = "cw-tw-buy-btn";
-                        btn.dataset.unit = unitType;
-                        btn.dataset.tier = String(tierObj.tier);
-                        btn.disabled = placementBusy || !affordable || (phase !== "prep" && phase !== "wave");
-
-                        const title = document.createElement("span");
-                        title.className = "cw-tw-buy-title";
-                        title.textContent = uSpec.tiers.length > 1
-                            ? `${uSpec.name} T${tierObj.tier}`
-                            : uSpec.name;
-
-                        const meta = document.createElement("span");
-                        meta.className = "cw-tw-buy-meta";
-                        const costSpan = document.createElement("span");
-                        costSpan.textContent = `${coin.format(cost)} Poin`;
-                        const tagSpan = document.createElement("span");
-                        tagSpan.textContent = affordable ? "Pasang" : "Kurang";
-                        meta.append(costSpan, tagSpan);
-
-                        btn.append(title, meta);
-
-                        btn.addEventListener("pointerenter", () => {
-                            previewUnit = {unit_type: unitType, tier: tierObj.tier};
-                            drawFrame();
-                        });
-                        btn.addEventListener("focus", () => {
-                            previewUnit = {unit_type: unitType, tier: tierObj.tier};
-                            drawFrame();
-                        });
-                        btn.addEventListener("pointerleave", () => {
-                            previewUnit = null;
-                            drawFrame();
-                        });
-                        btn.addEventListener("blur", () => {
-                            previewUnit = null;
-                            drawFrame();
-                        });
-                        btn.addEventListener("click", () => placeUnitAction(slot.slot_id, unitType, tierObj.tier));
-                        grid.append(btn);
-                    });
+                    const card = renderBuyCard(slot, unitType);
+                    if (card) grid.append(card);
                 });
                 slotBodyEl.replaceChildren(grid);
                 return;
             }
 
-            // Occupied slot
+            // Occupied slot — rich detail card
             const uSpec = run.unit_specs?.[placed.unit_type];
             const tierSpec = getUnitSpec(run.unit_specs, placed.unit_type, placed.tier);
             const refund = calcRefund(placed.purchase_cost, run.sell_refund_percent);
-            slotTitleEl.textContent = `${slotNumber} — ${uSpec?.name || placed.unit_type} Tier ${placed.tier}`;
-            slotMetaEl.textContent = `Harga beli: ${coin.format(placed.purchase_cost)} Poin · Refund ${run.sell_refund_percent}%`;
+            slotTitleEl.textContent = `${slotNumber} — Detail Unit`;
+            slotMetaEl.textContent = `Refund ${run.sell_refund_percent}%`;
 
             const wrap = document.createElement("div");
-            wrap.className = "cw-tw-occupied-wrap";
-            const info = document.createElement("div");
-            info.className = "cw-tw-occupied-info";
-            const heading = document.createElement("h4");
-            heading.textContent = `${uSpec?.name || placed.unit_type} (${uSpec?.role || ""})`;
-            const statsLine = document.createElement("p");
-            if (placed.unit_type === "army" && tierSpec) {
-                statsLine.textContent = `${tierSpec.soldier_count} prajurit · HP ${tierSpec.soldier_hp} · DMG ${tierSpec.soldier_damage} · Respawn ${(tierSpec.respawn_ms / 1000).toFixed(1)} dtk · Radius ${tierSpec.rally_radius}px`;
-            } else if (placed.unit_type === "mage" && tierSpec) {
-                statsLine.textContent = `DMG ${tierSpec.damage} · Jangkauan ${tierSpec.range}px · Pierce ${Math.round((tierSpec.armor_pierce || 0) * 100)}% · Slow ${Math.round((tierSpec.slow_ratio || 0) * 100)}% (${(tierSpec.slow_duration_ms / 1000).toFixed(1)} dtk)`;
-            } else if (placed.unit_type === "cannon" && tierSpec) {
-                statsLine.textContent = `DMG ${tierSpec.damage} · Jangkauan ${tierSpec.range}px · Ledakan AoE ${tierSpec.splash_radius}px · Interval ${(tierSpec.fire_interval_ms / 1000).toFixed(2)} dtk`;
-            } else if (tierSpec) {
-                statsLine.textContent = `DMG ${tierSpec.damage} · Jangkauan ${tierSpec.range}px · Interval ${(tierSpec.fire_interval_ms / 1000).toFixed(2)} dtk`;
-            }
-            info.append(heading, statsLine);
+            wrap.className = "cw-tw-occupied-card";
+            wrap.dataset.unit = placed.unit_type;
 
+            const mainCol = document.createElement("div");
+            mainCol.className = "cw-tw-occupied-main";
+
+            const header = document.createElement("div");
+            header.className = "cw-tw-occupied-head";
+            const iconWrap = document.createElement("span");
+            iconWrap.className = "cw-tw-unit-icon-wrap cw-tw-unit-icon-lg";
+            iconWrap.dataset.unit = placed.unit_type;
+            iconWrap.append(createUnitIconSvg(placed.unit_type));
+
+            const titleWrap = document.createElement("div");
+            titleWrap.className = "cw-tw-occupied-titles";
+            const heading = document.createElement("h4");
+            heading.textContent = `${uSpec?.name || placed.unit_type} · Tier ${placed.tier}`;
+            const tagRow = document.createElement("div");
+            tagRow.className = "cw-tw-detail-tags";
+            const roleBadge = document.createElement("span");
+            roleBadge.className = "cw-tw-role-badge";
+            roleBadge.textContent = UNIT_ROLE_BADGE[placed.unit_type] || uSpec?.role || "";
+            const costTag = document.createElement("span");
+            costTag.className = "cw-tw-detail-tag";
+            costTag.textContent = `Harga Beli: ${coin.format(placed.purchase_cost)} Poin`;
+            const refTag = document.createElement("span");
+            refTag.className = "cw-tw-detail-tag";
+            refTag.textContent = `Refund ${run.sell_refund_percent}%`;
+            tagRow.append(roleBadge, costTag, refTag);
+            if (placed.unit_type === "army") {
+                const rally = getArmyRallyForPlacement(slot, placed);
+                const posTag = document.createElement("span");
+                posTag.className = "cw-tw-detail-tag cw-tw-detail-tag-rally";
+                posTag.textContent = `Pos: ${rally.label}`;
+                tagRow.append(posTag);
+            }
+            titleWrap.append(heading, tagRow);
+            header.append(iconWrap, titleWrap);
+
+            const statsGrid = document.createElement("div");
+            statsGrid.className = "cw-tw-stat-tiles";
+            if (placed.unit_type === "army" && tierSpec) {
+                statsGrid.append(
+                    buildStatTile("Prajurit", `${tierSpec.soldier_count} Unit`),
+                    buildStatTile("HP / Prajurit", `${tierSpec.soldier_hp}`),
+                    buildStatTile("DMG", `${tierSpec.soldier_damage}`),
+                    buildStatTile("Respawn", `${(tierSpec.respawn_ms / 1000).toFixed(1)} dtk`),
+                );
+            } else if (tierSpec) {
+                const rate = (1000 / Math.max(1, tierSpec.fire_interval_ms)).toFixed(2);
+                const specialLabel = placed.unit_type === "mage"
+                    ? "Tembus / Slow"
+                    : placed.unit_type === "cannon"
+                        ? "Radius Splash"
+                        : "Fokus Target";
+                const specialVal = placed.unit_type === "mage"
+                    ? `${Math.round((tierSpec.armor_pierce || 0) * 100)}% / ${Math.round((tierSpec.slow_ratio || 0) * 100)}%`
+                    : placed.unit_type === "cannon"
+                        ? `${tierSpec.splash_radius}px`
+                        : "Tunggal";
+                statsGrid.append(
+                    buildStatTile("DMG", `${tierSpec.damage}`),
+                    buildStatTile("Laju Serang", `${rate}/dtk`),
+                    buildStatTile("Jangkauan", `${tierSpec.range}px`),
+                    buildStatTile(specialLabel, specialVal),
+                );
+            }
+
+            mainCol.append(header, statsGrid);
+
+            const actionCol = document.createElement("div");
+            actionCol.className = "cw-tw-occupied-action";
+            if (placed.unit_type === "army") {
+                const moveBtn = document.createElement("button");
+                moveBtn.type = "button";
+                moveBtn.className = "cw-tw-rally-btn";
+                moveBtn.dataset.twArmyRallyMove = "true";
+                const movingHere = rallyPickMode === "reposition";
+                moveBtn.dataset.active = String(movingHere);
+                moveBtn.setAttribute("aria-pressed", String(movingHere));
+                moveBtn.disabled = placementBusy || (phase !== "prep" && phase !== "wave");
+                moveBtn.textContent = movingHere
+                    ? "Klik Jalur Baru (Batal)"
+                    : "Ubah Posisi Pasukan";
+                moveBtn.addEventListener("click", () => {
+                    sfx.unlock();
+                    if (rallyPickMode === "reposition") {
+                        clearRallyMode();
+                        showNotice("Pemindahan posisi Army dibatalkan.", "info");
+                    } else {
+                        rallyPickMode = "reposition";
+                        if (stageEl) stageEl.dataset.rallyMode = "true";
+                        showNotice(`Klik atau tap titik jalur dalam lingkaran komando (${Math.round(getArmyCommandRange())}px) untuk memindahkan 4 prajurit Army.`, "info");
+                    }
+                    renderSlotPanel();
+                    drawFrame();
+                });
+                actionCol.append(moveBtn);
+
+                const reachable = getReachableLanesForSlot(slot);
+                if (movingHere && reachable.length >= 2) {
+                    const quickRow = document.createElement("div");
+                    quickRow.className = "cw-tw-rally-lanes";
+                    reachable.forEach((laneOpt) => {
+                        const lb = document.createElement("button");
+                        lb.type = "button";
+                        lb.className = "cw-tw-rally-lane-btn";
+                        lb.textContent = laneOpt.label;
+                        lb.disabled = placementBusy;
+                        lb.addEventListener("click", () => {
+                            moveArmyRallyAction(slot.slot_id, laneOpt.rally_x, laneOpt.rally_y, laneOpt.pathId);
+                        });
+                        quickRow.append(lb);
+                    });
+                    actionCol.append(quickRow);
+                }
+            }
             const sellBtn = document.createElement("button");
             sellBtn.type = "button";
             sellBtn.className = "cw-tw-sell-btn";
             sellBtn.disabled = placementBusy || (phase !== "prep" && phase !== "wave");
             sellBtn.textContent = `Jual (+${coin.format(refund)} Poin Game)`;
             sellBtn.addEventListener("click", () => sellUnitAction(slot.slot_id));
+            const actionHint = document.createElement("p");
+            actionHint.className = "cw-tw-sell-hint";
+            actionHint.textContent = "Slot akan langsung kosong dan bisa diisi ulang dengan unit lain.";
+            actionCol.append(sellBtn, actionHint);
 
-            wrap.append(info, sellBtn);
+            wrap.append(mainCol, actionCol);
             slotBodyEl.replaceChildren(wrap);
         }
 
@@ -1505,8 +2786,14 @@
             selectedSlotId = null;
             hoveredSlotId = null;
             previewUnit = null;
-            pathHelper = buildPathHelper(serverRun.map_data?.path_points);
-            mapProps = buildProps(serverRun.map_data || {}, pathHelper);
+            draftArmyRally = null;
+            bossSpawnedAtMs = null;
+            clearRallyMode();
+            mapPaths = buildMapPaths(serverRun.map_data || {});
+            mapEnv = buildEnvironment(serverRun.map_data || {}, mapPaths);
+            invalidateBgCache();
+            rebuildSpeedButtons();
+            resetWaveKillTrackers();
             mobs = [];
             projectiles = [];
             shockwaves = [];
@@ -1563,19 +2850,40 @@
             previewUnit = null;
             renderSlotPanel();
             try {
-                const res = await request("/place", {
+                if (killSyncPromise) {
+                    await killSyncPromise.catch(() => {});
+                }
+                const {payload: claimPayload, total: claimTotal} = buildPendingKillsSnapshot();
+                const reqBody = {
                     run_id: run.run_id,
                     slot_id: slotId,
                     unit_type: unitType,
                     tier,
-                });
+                };
+                if (unitType === "army" && draftArmyRally && draftArmyRally.slotId === slotId) {
+                    reqBody.rally_x = draftArmyRally.rally_x;
+                    reqBody.rally_y = draftArmyRally.rally_y;
+                    reqBody.rally_path_id = draftArmyRally.rally_path_id;
+                }
+                if (phase === "wave" && claimTotal > 0) {
+                    reqBody.claim_kills = claimPayload;
+                }
+                const res = await request("/place", reqBody);
+                if (reqBody.claim_kills) {
+                    subtractConfirmedKills(claimPayload, claimPayload);
+                }
                 run = {...run, ...res};
                 activeRun = run;
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
+                if (unitType === "army") {
+                    draftArmyRally = null;
+                    clearRallyMode();
+                }
                 syncSoldiersWithPlacements();
                 sfx.playPlaceUnit(tier);
                 const uName = run.unit_specs?.[unitType]?.name || unitType;
-                showNotice(`${uName} Tier ${tier} dipasang (-${coin.format(res.cost_points)} Poin Game).`, "success");
+                const bonusNote = res.earned_points > 0 ? ` (+${coin.format(res.earned_points)} Poin kill disinkron)` : "";
+                showNotice(`${uName} Tier ${tier} dipasang (-${coin.format(res.cost_points)} Poin Game)${bonusNote}.`, "success");
                 announce(`${uName} Tier ${tier} dipasang.`);
                 updateBalanceText();
                 updateHud();
@@ -1617,6 +2925,42 @@
             }
         }
 
+        async function moveArmyRallyAction(slotId, rallyX, rallyY, rallyPathId) {
+            if (!run || placementBusy || (phase !== "prep" && phase !== "wave")) return;
+            sfx.unlock();
+            placementBusy = true;
+            renderSlotPanel();
+            try {
+                const res = await request("/rally", {
+                    run_id: run.run_id,
+                    slot_id: slotId,
+                    rally_x: rallyX,
+                    rally_y: rallyY,
+                    rally_path_id: rallyPathId,
+                });
+                run = {...run, ...res};
+                activeRun = run;
+                if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
+                const updatedPlacement = res.updated_unit || run.placements?.[slotId];
+                if (updatedPlacement) {
+                    repositionSoldiersForSlot(slotId, updatedPlacement);
+                }
+                clearRallyMode();
+                sfx.playRallyCommand();
+                const lane = mapPaths ? mapPaths.getLane(null, rallyPathId) : null;
+                const lbl = lane ? lane.label : rallyPathId;
+                showNotice(`Posisi kumpul Army dipindahkan ke ${lbl}.`, "success");
+                announce(`Posisi pasukan Army dipindahkan ke ${lbl}.`);
+                updateHud();
+            } catch (error) {
+                showNotice(error.message, "error");
+            } finally {
+                placementBusy = false;
+                renderSlotPanel();
+                drawFrame();
+            }
+        }
+
         function prepareAndRunWaveSimulation(waveIndex) {
             const ws = run.wave_specs?.[waveIndex - 1];
             const queue = [];
@@ -1625,10 +2969,16 @@
                     const count = Number(grp.count || 0);
                     const startMs = Number(grp.start_delay_ms || 0);
                     const intervalMs = Number(grp.spawn_interval_ms || 0);
+                    const laneIdx = (typeof grp.lane_index === "number" && Number.isInteger(grp.lane_index))
+                        ? grp.lane_index
+                        : (grp.mob_type === "boss" && typeof ws.boss_lane_index === "number" ? ws.boss_lane_index : 0);
+                    const pathId = grp.path_id || (grp.mob_type === "boss" && ws.boss_path_id ? ws.boss_path_id : `lane_${laneIdx}`);
                     for (let i = 0; i < count; i++) {
                         queue.push({
                             spawnAtMs: startMs + i * intervalMs,
                             mobType: grp.mob_type,
+                            laneIndex: laneIdx,
+                            pathId,
                             spec: grp,
                         });
                     }
@@ -1640,6 +2990,8 @@
             mobsKilled = 0;
             mobsLeaked = 0;
             waveElapsedMs = 0;
+            bossSpawnedAtMs = null;
+            resetWaveKillTrackers();
             mobs = [];
             projectiles = [];
             shockwaves = [];
@@ -1683,12 +3035,27 @@
             if (!run || waveClearSent || finishSent) return;
             waveClearSent = true;
             const waveIndex = Number(run.current_wave || 1);
+            if (killSyncPromise) {
+                await killSyncPromise.catch(() => {});
+            }
+            const ws = run.wave_specs?.[waveIndex - 1];
+            const killsByType = {};
+            const leaksByType = {};
+            if (ws && Array.isArray(ws.groups)) {
+                ws.groups.forEach((grp) => {
+                    const m = grp.mob_type;
+                    killsByType[m] = Math.trunc(waveKillsByType[m] || 0);
+                    leaksByType[m] = Math.trunc(waveLeaksByType[m] || 0);
+                });
+            }
             const payload = {
                 run_id: run.run_id,
                 wave_index: waveIndex,
                 telemetry: {
                     mobs_killed: Math.trunc(mobsKilled),
                     mobs_leaked: Math.trunc(mobsLeaked),
+                    kills_by_type: killsByType,
+                    leaks_by_type: leaksByType,
                 },
             };
             setPhase("finishing");
@@ -1699,6 +3066,7 @@
             while (attempt < 3) {
                 try {
                     const res = await request("/wave-clear", payload);
+                    resetWaveKillTrackers();
                     if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
                     updateBalanceText();
                     notifyPortalRefresh();
@@ -1861,6 +3229,9 @@
             selectedSlotId = null;
             hoveredSlotId = null;
             previewUnit = null;
+            draftArmyRally = null;
+            bossSpawnedAtMs = null;
+            clearRallyMode();
             mobs = [];
             projectiles = [];
             shockwaves = [];
@@ -1878,15 +3249,20 @@
             refreshState();
         }
 
-        // ─── COMBAT SIMULATION (1x SPEED) ────────────────────
+        // ─── COMBAT SIMULATION (MULTI-LANE, SUB-STEPPED) ─────
         function spawnMob(entry) {
             const spec = entry.spec;
             const style = MOB_STYLE[entry.mobType] || MOB_STYLE.standard;
-            const startPos = pathHelper.posAtDist(0);
+            const lane = mapPaths.getLane(entry.laneIndex, entry.pathId);
+            const helper = lane.helper;
+            const startPos = helper.posAtDist(0);
             mobs.push({
                 id: ++mobIdSeq,
                 type: entry.mobType,
                 name: spec.name || entry.mobType,
+                laneIndex: lane.laneIndex,
+                pathId: lane.pathId,
+                helper,
                 hp: Number(spec.hp || 65),
                 maxHp: Number(spec.hp || 65),
                 speed: Number(spec.speed || 58),
@@ -1909,6 +3285,7 @@
                 leaked: false,
             });
             if (entry.mobType === "boss") {
+                bossSpawnedAtMs = waveElapsedMs;
                 sfx.playBossAppear();
             }
         }
@@ -1930,9 +3307,17 @@
             }
         }
 
-        function spawnFloat(x, y, text, color) {
-            if (reducedMotion.matches && floats.length > 4) return;
-            floats.push({x, y, text, color, life: 0.72, maxLife: 0.72});
+        function spawnFloat(x, y, text, color, kind = "dmg") {
+            if (kind !== "kp" && reducedMotion.matches && floats.length > 4) return;
+            floats.push({
+                x,
+                y,
+                text,
+                color,
+                kind,
+                life: kind === "kp" ? 1.05 : 0.72,
+                maxLife: kind === "kp" ? 1.05 : 0.72,
+            });
         }
 
         function applyDamageToMob(mob, rawDmg, armorPierce = 0, slowRatio = 0, slowDurationMs = 0) {
@@ -1946,11 +3331,23 @@
                 mob.slowRemainingMs = Math.max(mob.slowRemainingMs, slowDurationMs);
             }
             if (floats.length < 28) {
-                spawnFloat(mob.x, mob.y - mob.radius - 4, `-${dmg}`, slowRatio > 0 ? "#67e8f9" : "#fef08a");
+                spawnFloat(mob.x, mob.y - mob.radius - 4, `-${dmg}`, slowRatio > 0 ? "#67e8f9" : "#fef08a", "dmg");
             }
             if (mob.hp <= 0) {
                 mob.dead = true;
                 mobsKilled += 1;
+                waveKillsByType[mob.type] = (waveKillsByType[mob.type] || 0) + 1;
+                pendingKills[mob.type] = (pendingKills[mob.type] || 0) + 1;
+                const kp = getKillPoints(mob.type);
+                if (kp > 0) {
+                    spawnFloat(
+                        mob.x,
+                        mob.y - mob.radius - 10,
+                        `+${kp}`,
+                        mob.type === "boss" ? "#fde047" : "#fbbf24",
+                        "kp",
+                    );
+                }
                 if (mob.blockedBySoldierId) {
                     const list = soldiersBySlot.get(mob.blockedBySlotId);
                     const sol = list?.find((s) => s.id === mob.blockedBySoldierId);
@@ -1959,6 +3356,8 @@
                 spawnParticles(mob.x, mob.y, mob.type === "boss" ? "#f87171" : "#fbbf24", mob.type === "boss" ? 18 : 7);
                 if (mob.type === "boss") sfx.playBossExplode();
                 else sfx.playMobDestroy(mob.type);
+                updateHud();
+                updateBuyAffordabilityInPlace();
             }
         }
 
@@ -1972,80 +3371,192 @@
                     spawnMob(spawnQueue.shift());
                 }
 
-                // Update Army soldiers & blocking
+                // Update Army soldiers & blocking (1-to-1 + multi-blocker assist, deadlock-free)
+                const aliveMobById = new Map();
+                for (let i = 0; i < mobs.length; i++) {
+                    const m = mobs[i];
+                    if (!m.dead && !m.leaked) aliveMobById.set(m.id, m);
+                }
+
+                const aliveSoldierById = new Map();
+                const allSoldiers = [];
                 soldiersBySlot.forEach((list) => {
-                    list.forEach((s) => {
-                        if (!s.alive) {
-                            s.respawnRemainingMs -= dtMs;
-                            if (s.respawnRemainingMs <= 0) {
-                                s.alive = true;
-                                s.hp = s.maxHp;
-                                s.x = s.homeX;
-                                s.y = s.homeY;
-                                s.targetMobId = null;
-                                spawnParticles(s.x, s.y, "#38bdf8", 5);
-                            }
-                            return;
-                        }
-                        s.attackCdMs = Math.max(0, s.attackCdMs - dtMs);
-                        let target = s.targetMobId
-                            ? mobs.find((m) => m.id === s.targetMobId && !m.dead && !m.leaked)
-                            : null;
-                        if (!target || Math.hypot(target.x - s.rallyX, target.y - s.rallyY) > s.rallyRadius + 30) {
-                            if (target && target.blockedBySoldierId === s.id) {
-                                target.blockedBySlotId = null;
-                                target.blockedBySoldierId = null;
+                    for (let i = 0; i < list.length; i++) {
+                        const s = list[i];
+                        allSoldiers.push(s);
+                        if (s.alive) aliveSoldierById.set(s.id, s);
+                    }
+                });
+
+                // Integrity sweep 1: clear stale soldier targets out of rally zone or dead
+                for (let i = 0; i < allSoldiers.length; i++) {
+                    const s = allSoldiers[i];
+                    if (!s.alive) {
+                        s.targetMobId = null;
+                        continue;
+                    }
+                    if (s.targetMobId !== null) {
+                        const mob = aliveMobById.get(s.targetMobId);
+                        if (!mob || Math.hypot(mob.x - s.rallyX, mob.y - s.rallyY) > s.rallyRadius + 36) {
+                            if (mob && mob.blockedBySoldierId === s.id) {
+                                mob.blockedBySlotId = null;
+                                mob.blockedBySoldierId = null;
                             }
                             s.targetMobId = null;
-                            target = null;
                         }
-                        if (!target) {
-                            let bestDist = s.rallyRadius + 20;
-                            for (const m of mobs) {
-                                if (m.dead || m.leaked || m.blockedBySoldierId) continue;
+                    }
+                }
+
+                // Count live soldiers currently targeting each mob
+                const targetCounts = new Map();
+                const soldiersByTarget = new Map();
+                for (let i = 0; i < allSoldiers.length; i++) {
+                    const s = allSoldiers[i];
+                    if (!s.alive || s.targetMobId === null) continue;
+                    targetCounts.set(s.targetMobId, (targetCounts.get(s.targetMobId) || 0) + 1);
+                    let arr = soldiersByTarget.get(s.targetMobId);
+                    if (!arr) {
+                        arr = [];
+                        soldiersByTarget.set(s.targetMobId, arr);
+                    }
+                    arr.push(s);
+                }
+
+                // Integrity sweep 2: verify mob primary blocker; promote assisting soldier if dead/released
+                aliveMobById.forEach((m) => {
+                    if (!m.blockedBySoldierId) return;
+                    const sol = aliveSoldierById.get(m.blockedBySoldierId);
+                    const validPrimary = sol &&
+                        sol.targetMobId === m.id &&
+                        Math.hypot(m.x - sol.rallyX, m.y - sol.rallyY) <= sol.rallyRadius + 36;
+                    if (!validPrimary) {
+                        const helpers = soldiersByTarget.get(m.id);
+                        if (helpers && helpers.length > 0) {
+                            const promoter = helpers[0];
+                            m.blockedBySlotId = promoter.slotId;
+                            m.blockedBySoldierId = promoter.id;
+                        } else {
+                            m.blockedBySlotId = null;
+                            m.blockedBySoldierId = null;
+                        }
+                    }
+                });
+
+                // Acquire targets & execute independent movement + melee attacks
+                for (let i = 0; i < allSoldiers.length; i++) {
+                    const s = allSoldiers[i];
+                    if (!s.alive) {
+                        s.respawnRemainingMs -= dtMs;
+                        if (s.respawnRemainingMs <= 0) {
+                            s.alive = true;
+                            s.hp = s.maxHp;
+                            s.x = s.homeX;
+                            s.y = s.homeY;
+                            s.attackTimerMs = 0;
+                            s.slashTimer = 0;
+                            s.targetMobId = null;
+                            spawnParticles(s.x, s.y, "#38bdf8", 5);
+                        }
+                        continue;
+                    }
+
+                    s.attackTimerMs = Math.max(0, s.attackTimerMs - dtMs);
+                    s.slashTimer = Math.max(0, s.slashTimer - dtSec);
+
+                    let target = s.targetMobId !== null ? aliveMobById.get(s.targetMobId) : null;
+                    if (!target) {
+                        const acquireR = s.rallyRadius + 24;
+                        // Pass 1: primary block nearest unblocked mob
+                        let bestDist = acquireR;
+                        aliveMobById.forEach((m) => {
+                            if (m.dead || m.leaked || m.blockedBySoldierId) return;
+                            const d = Math.hypot(m.x - s.rallyX, m.y - s.rallyY);
+                            if (d <= bestDist) {
+                                bestDist = d;
+                                target = m;
+                            }
+                        });
+                        if (target) {
+                            s.targetMobId = target.id;
+                            target.blockedBySlotId = s.slotId;
+                            target.blockedBySoldierId = s.id;
+                            targetCounts.set(target.id, (targetCounts.get(target.id) || 0) + 1);
+                            let arr = soldiersByTarget.get(target.id);
+                            if (!arr) { arr = []; soldiersByTarget.set(target.id, arr); }
+                            arr.push(s);
+                        } else {
+                            // Pass 2: multi-blocker assist on nearest blocked mob (fewest blockers first)
+                            let bestScore = Infinity;
+                            aliveMobById.forEach((m) => {
+                                if (m.dead || m.leaked) return;
                                 const d = Math.hypot(m.x - s.rallyX, m.y - s.rallyY);
-                                if (d <= bestDist) {
-                                    bestDist = d;
+                                if (d > acquireR) return;
+                                const cnt = targetCounts.get(m.id) || 0;
+                                const score = cnt * 100 + d;
+                                if (score < bestScore) {
+                                    bestScore = score;
                                     target = m;
                                 }
-                            }
+                            });
                             if (target) {
                                 s.targetMobId = target.id;
-                                target.blockedBySlotId = s.slotId;
-                                target.blockedBySoldierId = s.id;
+                                targetCounts.set(target.id, (targetCounts.get(target.id) || 0) + 1);
+                                let arr = soldiersByTarget.get(target.id);
+                                if (!arr) { arr = []; soldiersByTarget.set(target.id, arr); }
+                                arr.push(s);
                             }
+                        }
+                    }
+
+                    if (target && !target.dead && !target.leaked) {
+                        // Compute slight radial stand-off position for multi-blockers
+                        const helpers = soldiersByTarget.get(target.id) || [s];
+                        const helperIdx = Math.max(0, helpers.indexOf(s));
+                        const stopDist = target.radius + 8;
+                        const baseAngle = helpers.length > 1
+                            ? (helperIdx / helpers.length) * Math.PI * 2 + 0.4
+                            : Math.atan2(s.y - target.y, s.x - target.x);
+                        const standX = target.x + Math.cos(baseAngle) * stopDist;
+                        const standY = target.y + Math.sin(baseAngle) * stopDist;
+
+                        // Movement (decoupled from attack check!)
+                        const dxStand = standX - s.x;
+                        const dyStand = standY - s.y;
+                        const dStand = Math.hypot(dxStand, dyStand);
+                        if (dStand > 1.5) {
+                            const move = Math.min(dStand, 150 * dtSec);
+                            s.x += (dxStand / dStand) * move;
+                            s.y += (dyStand / dStand) * move;
                         }
 
-                        if (target) {
-                            // Move to intercept mob
-                            const dx = target.x - s.x;
-                            const dy = target.y - s.y;
-                            const d = Math.hypot(dx, dy);
-                            const engageDist = target.radius + 9;
-                            if (d > engageDist) {
-                                const move = Math.min(d - engageDist, 105 * dtSec);
-                                s.x += (dx / d) * move;
-                                s.y += (dy / d) * move;
-                            } else if (s.attackCdMs <= 0) {
-                                s.attackCdMs = s.attackIntervalMs;
-                                applyDamageToMob(target, s.damage, 0, 0, 0);
-                                spawnParticles((s.x + target.x) / 2, (s.y + target.y) / 2, "#e0f2fe", 2);
-                                sfx.playArmySlash();
-                                if (target.dead) s.targetMobId = null;
-                            }
-                        } else {
-                            // Return smoothly to home formation
-                            const dx = s.homeX - s.x;
-                            const dy = s.homeY - s.y;
-                            const d = Math.hypot(dx, dy);
-                            if (d > 1.5) {
-                                const move = Math.min(d, 85 * dtSec);
-                                s.x += (dx / d) * move;
-                                s.y += (dy / d) * move;
+                        // Guaranteed melee hit check (strictly wider than stopDist -> ZERO deadlock)
+                        const distToMob = Math.hypot(target.x - s.x, target.y - s.y);
+                        const engagementRadius = target.radius + 20;
+                        if (distToMob <= engagementRadius && s.attackTimerMs <= 0) {
+                            s.attackTimerMs = s.attackIntervalMs;
+                            s.slashTimer = 0.22;
+                            s.slashAngle = Math.atan2(target.y - s.y, target.x - s.x);
+                            s.slashDir = -(s.slashDir || 1);
+                            applyDamageToMob(target, s.damage, 0, 0, 0);
+                            spawnParticles((s.x + target.x) / 2, (s.y + target.y) / 2, "#e0f2fe", 4);
+                            sfx.playArmySlash();
+                            if (target.dead) {
+                                s.targetMobId = null;
+                                aliveMobById.delete(target.id);
                             }
                         }
-                    });
-                });
+                    } else {
+                        // Return smoothly to rally formation
+                        const dx = s.homeX - s.x;
+                        const dy = s.homeY - s.y;
+                        const d = Math.hypot(dx, dy);
+                        if (d > 1.5) {
+                            const move = Math.min(d, 115 * dtSec);
+                            s.x += (dx / d) * move;
+                            s.y += (dy / d) * move;
+                        }
+                    }
+                }
 
                 // Update mobs
                 for (const m of mobs) {
@@ -2057,38 +3568,45 @@
                     }
 
                     if (m.blockedBySoldierId) {
-                        const list = soldiersBySlot.get(m.blockedBySlotId);
-                        const sol = list?.find((s) => s.id === m.blockedBySoldierId && s.alive);
-                        if (!sol) {
+                        const sol = aliveSoldierById.get(m.blockedBySoldierId);
+                        if (!sol || sol.targetMobId !== m.id) {
                             m.blockedBySlotId = null;
                             m.blockedBySoldierId = null;
                         } else {
-                            m.atkCdMs = Math.max(0, m.atkCdMs - dtMs);
-                            if (m.atkCdMs <= 0) {
-                                m.atkCdMs = m.atkMs;
-                                sol.hp -= m.atkDmg;
-                                spawnParticles(sol.x, sol.y, "#fca5a5", 2);
-                                if (sol.hp <= 0) {
-                                    sol.alive = false;
-                                    sol.hp = 0;
-                                    sol.respawnRemainingMs = sol.respawnMs;
-                                    sol.targetMobId = null;
-                                    m.blockedBySlotId = null;
-                                    m.blockedBySoldierId = null;
-                                    spawnParticles(sol.x, sol.y, "#ef4444", 6);
+                            const distToSol = Math.hypot(m.x - sol.x, m.y - sol.y);
+                            if (distToSol <= m.radius + 34) {
+                                if (distToSol <= m.radius + 26) {
+                                    m.atkCdMs = Math.max(0, m.atkCdMs - dtMs);
+                                    if (m.atkCdMs <= 0) {
+                                        m.atkCdMs = m.atkMs;
+                                        sol.hp -= m.atkDmg;
+                                        spawnParticles(sol.x, sol.y, "#fca5a5", 2);
+                                        if (sol.hp <= 0) {
+                                            sol.alive = false;
+                                            sol.hp = 0;
+                                            sol.respawnRemainingMs = sol.respawnMs;
+                                            sol.targetMobId = null;
+                                            aliveSoldierById.delete(sol.id);
+                                            m.blockedBySlotId = null;
+                                            m.blockedBySoldierId = null;
+                                            spawnParticles(sol.x, sol.y, "#ef4444", 6);
+                                        }
+                                    }
                                 }
+                                continue;
                             }
-                            continue;
                         }
                     }
 
                     const effSpeed = m.speed * (1 - m.slowRatio);
+                    const helper = m.helper || mapPaths.lanes[0].helper;
                     m.dist += effSpeed * dtSec;
-                    if (m.dist >= pathHelper.total) {
+                    if (m.dist >= helper.total) {
                         m.leaked = true;
                         mobsLeaked += 1;
+                        waveLeaksByType[m.type] = (waveLeaksByType[m.type] || 0) + 1;
                         livesRemaining = Math.max(0, livesRemaining - m.lifeCost);
-                        spawnFloat(LOGICAL_W - 42, m.y, `-${m.lifeCost} Nyawa`, "#f87171");
+                        spawnFloat(LOGICAL_W - 42, m.y, `-${m.lifeCost} Nyawa`, "#f87171", "dmg");
                         sfx.playMobLeak();
                         updateHud();
                         if (livesRemaining <= 0 && !finishSent) {
@@ -2097,13 +3615,13 @@
                         }
                         continue;
                     }
-                    const pos = pathHelper.posAtDist(m.dist);
+                    const pos = helper.posAtDist(m.dist);
                     m.x = pos.x;
                     m.y = pos.y;
                     m.angle = pos.angle;
                 }
 
-                // Tower targeting & firing
+                // Tower targeting & firing (prioritize mob closest to MARKAS across both lanes)
                 const placements = run.placements || {};
                 for (const [slotId, p] of Object.entries(placements)) {
                     if (p.unit_type === "army") continue;
@@ -2114,10 +3632,15 @@
                     if (cd <= 0) {
                         const range = Number(spec.range || 150);
                         let target = null;
+                        let bestRem = Infinity;
                         for (const m of mobs) {
                             if (m.dead || m.leaked) continue;
                             if (Math.hypot(m.x - slot.x, m.y - slot.y) <= range) {
-                                if (!target || m.dist > target.dist) target = m;
+                                const rem = (m.helper ? m.helper.total : 1000) - m.dist;
+                                if (!target || rem < bestRem) {
+                                    target = m;
+                                    bestRem = rem;
+                                }
                             }
                         }
                         if (target) {
@@ -2190,6 +3713,11 @@
                 // Clean dead/leaked mobs
                 mobs = mobs.filter((m) => !m.dead && !m.leaked);
 
+                // Periodic kill-point sync (~1.3s interval during combat)
+                if (!killSyncInFlight && performance.now() - lastKillSyncAt >= 1300) {
+                    syncPendingKillsNow();
+                }
+
                 // Update HUD periodically
                 updateHud();
 
@@ -2198,6 +3726,8 @@
                     submitWaveClear();
                 }
             }
+
+            animClock += dtSec;
 
             // Visual effects
             shockwaves.forEach((sw) => {
@@ -2216,132 +3746,556 @@
 
             floats.forEach((fl) => {
                 fl.life -= dtSec;
-                fl.y -= 26 * dtSec;
+                fl.y -= (fl.kind === "kp" ? 36 : 26) * dtSec;
             });
             floats = floats.filter((fl) => fl.life > 0);
         }
 
-        // ─── 2D CANVAS RENDERING ─────────────────────────────
-        function drawTerrain() {
-            const grad = ctx.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
-            grad.addColorStop(0, "#142921");
-            grad.addColorStop(0.5, "#193328");
-            grad.addColorStop(1, "#12241d");
-            ctx.fillStyle = grad;
-            ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
-
-            // Subtle tactical grid
-            ctx.strokeStyle = "rgba(148, 163, 184, 0.07)";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            for (let x = 60; x < LOGICAL_W; x += 60) {
-                ctx.moveTo(x, 0);
-                ctx.lineTo(x, LOGICAL_H);
+        // ─── 2D CANVAS RENDERING (OFFSCREEN CACHED BACKGROUND) ─
+        function renderStaticBackgroundTo(g, dark) {
+            // 1. Rich textured meadow/tactical terrain gradient
+            const grad = g.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
+            if (dark) {
+                grad.addColorStop(0, "#122b22");
+                grad.addColorStop(0.5, "#17372a");
+                grad.addColorStop(1, "#0f241c");
+            } else {
+                grad.addColorStop(0, "#c8dfb8");
+                grad.addColorStop(0.5, "#b7d4a5");
+                grad.addColorStop(1, "#a5c894");
             }
-            for (let y = 60; y < LOGICAL_H; y += 60) {
-                ctx.moveTo(0, y);
-                ctx.lineTo(LOGICAL_W, y);
-            }
-            ctx.stroke();
+            g.fillStyle = grad;
+            g.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
-            // Procedural decorative stones & shrubs
-            mapProps.forEach((pr) => {
-                if (pr.kind === "bush") {
-                    ctx.fillStyle = pr.shade > 0.5 ? "rgba(34, 84, 61, 0.72)" : "rgba(22, 101, 52, 0.55)";
-                    ctx.beginPath();
-                    ctx.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.fillStyle = "rgba(74, 222, 128, 0.14)";
-                    ctx.beginPath();
-                    ctx.arc(pr.x - pr.r * 0.28, pr.y - pr.r * 0.28, pr.r * 0.48, 0, Math.PI * 2);
-                    ctx.fill();
-                } else {
-                    ctx.fillStyle = "rgba(100, 116, 139, 0.35)";
-                    ctx.beginPath();
-                    ctx.ellipse(pr.x, pr.y, pr.r * 0.9, pr.r * 0.65, 0.2, 0, Math.PI * 2);
-                    ctx.fill();
+            // Layered organic grass patches
+            if (mapEnv) {
+                mapEnv.patches.forEach((pa) => {
+                    g.save();
+                    g.translate(pa.x, pa.y);
+                    g.rotate(pa.rot);
+                    if (dark) {
+                        g.fillStyle = pa.tone > 0.5 ? "rgba(32, 86, 61, 0.24)" : "rgba(10, 32, 24, 0.26)";
+                    } else {
+                        g.fillStyle = pa.tone > 0.5 ? "rgba(134, 179, 107, 0.28)" : "rgba(217, 237, 192, 0.30)";
+                    }
+                    g.beginPath();
+                    g.ellipse(0, 0, pa.rx, pa.ry, 0, 0, Math.PI * 2);
+                    g.fill();
+                    g.restore();
+                });
+
+                // Subtle topographic contours
+                g.strokeStyle = dark ? "rgba(110, 231, 183, 0.06)" : "rgba(63, 98, 45, 0.09)";
+                g.lineWidth = 1.4;
+                mapEnv.contours.forEach((ct) => {
+                    g.save();
+                    g.translate(ct.cx, ct.cy);
+                    g.rotate(ct.rot);
+                    g.beginPath();
+                    g.ellipse(0, 0, ct.rx, ct.ry, 0, 0, Math.PI * 2);
+                    g.stroke();
+                    g.beginPath();
+                    g.ellipse(0, 0, ct.rx * 0.68, ct.ry * 0.68, 0, 0, Math.PI * 2);
+                    g.stroke();
+                    g.restore();
+                });
+
+                // Optional decorative pond
+                if (mapEnv.pond) {
+                    const pd = mapEnv.pond;
+                    g.save();
+                    g.translate(pd.x, pd.y);
+                    g.rotate(pd.rot);
+                    g.fillStyle = dark ? "rgba(30, 58, 46, 0.65)" : "rgba(148, 132, 102, 0.45)";
+                    g.beginPath();
+                    g.ellipse(0, 0, pd.rx + 5, pd.ry + 4, 0, 0, Math.PI * 2);
+                    g.fill();
+                    const wg = g.createRadialGradient(-pd.rx * 0.25, -pd.ry * 0.25, 4, 0, 0, pd.rx);
+                    if (dark) {
+                        wg.addColorStop(0, "#1d6f8a");
+                        wg.addColorStop(1, "#0f3d52");
+                    } else {
+                        wg.addColorStop(0, "#67b9cf");
+                        wg.addColorStop(1, "#2f7fa0");
+                    }
+                    g.fillStyle = wg;
+                    g.beginPath();
+                    g.ellipse(0, 0, pd.rx, pd.ry, 0, 0, Math.PI * 2);
+                    g.fill();
+                    g.strokeStyle = dark ? "rgba(125, 211, 252, 0.25)" : "rgba(255, 255, 255, 0.45)";
+                    g.lineWidth = 1.2;
+                    g.beginPath();
+                    g.ellipse(-6, -3, pd.rx * 0.52, pd.ry * 0.42, 0, 0.3, 2.2);
+                    g.stroke();
+                    [pd.lily1, pd.lily2].forEach((ly) => {
+                        g.fillStyle = dark ? "#166534" : "#3f7d32";
+                        g.beginPath();
+                        g.arc(ly.dx, ly.dy, ly.r, 0.3, Math.PI * 2 - 0.3);
+                        g.lineTo(ly.dx, ly.dy);
+                        g.closePath();
+                        g.fill();
+                    });
+                    g.restore();
                 }
-            });
+
+                // Fine grass tufts
+                g.strokeStyle = dark ? "rgba(74, 222, 128, 0.14)" : "rgba(54, 102, 42, 0.24)";
+                g.lineWidth = 1.1;
+                mapEnv.tufts.forEach((tf) => {
+                    g.beginPath();
+                    g.moveTo(tf.x, tf.y);
+                    g.lineTo(tf.x - tf.s * 0.5, tf.y - tf.s);
+                    g.moveTo(tf.x, tf.y);
+                    g.lineTo(tf.x + tf.s * 0.45, tf.y - tf.s * 0.9);
+                    g.stroke();
+                });
+            }
+
+            // 2. Multi-pass stone/dirt road across ALL lanes (seamless junction at merge_point)
+            if (mapPaths) {
+                const pw = Number(run?.map_data?.path_width || 50);
+                const mergePt = mapPaths.mergePoint;
+                const traceLane = (pts) => {
+                    g.beginPath();
+                    g.moveTo(pts[0].x, pts[0].y);
+                    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+                };
+                const strokeAllLanes = (color, width, offsetY = 0) => {
+                    g.save();
+                    if (offsetY) g.translate(0, offsetY);
+                    g.strokeStyle = color;
+                    g.lineWidth = width;
+                    for (let i = 0; i < mapPaths.lanes.length; i++) {
+                        traceLane(mapPaths.lanes[i].helper.pts);
+                        g.stroke();
+                    }
+                    g.restore();
+                };
+                g.lineCap = "round";
+                g.lineJoin = "round";
+
+                strokeAllLanes(dark ? "rgba(0, 0, 0, 0.36)" : "rgba(38, 48, 28, 0.24)", pw + 12, 4);
+                strokeAllLanes(dark ? "#2a3529" : "#8b7b5d", pw + 12);
+                strokeAllLanes(dark ? "#4b463d" : "#a89879", pw + 5);
+                strokeAllLanes(dark ? "#6e614e" : "#c7b28f", pw - 2);
+                strokeAllLanes(dark ? "rgba(173, 152, 121, 0.28)" : "rgba(241, 229, 204, 0.45)", pw * 0.52);
+
+                // Merge point tactical stone junction medallion
+                if (mapPaths.isDual && mergePt) {
+                    g.save();
+                    g.fillStyle = dark ? "#5b5142" : "#b8a381";
+                    g.strokeStyle = dark ? "#94a3b8" : "#6b5b43";
+                    g.lineWidth = 2.4;
+                    g.beginPath();
+                    g.arc(mergePt.x, mergePt.y, pw * 0.46, 0, Math.PI * 2);
+                    g.fill();
+                    g.stroke();
+                    g.strokeStyle = dark ? "rgba(254, 243, 199, 0.42)" : "rgba(92, 68, 38, 0.42)";
+                    g.lineWidth = 1.6;
+                    g.setLineDash([4, 4]);
+                    g.beginPath();
+                    g.arc(mergePt.x, mergePt.y, pw * 0.31, 0, Math.PI * 2);
+                    g.stroke();
+                    g.setLineDash([]);
+                    // Converging chevron arrow pointing right into trunk
+                    g.strokeStyle = dark ? "rgba(254, 243, 199, 0.6)" : "rgba(74, 52, 26, 0.62)";
+                    g.lineWidth = 2.4;
+                    g.beginPath();
+                    g.moveTo(mergePt.x - 5, mergePt.y - 6);
+                    g.lineTo(mergePt.x + 6, mergePt.y);
+                    g.lineTo(mergePt.x - 5, mergePt.y + 6);
+                    g.stroke();
+                    g.restore();
+                }
+
+                // Deterministic cobbles & pebbles
+                if (mapEnv) {
+                    mapEnv.pebbles.forEach((pb) => {
+                        g.save();
+                        g.translate(pb.x, pb.y);
+                        g.rotate(pb.rot);
+                        g.fillStyle = dark
+                            ? (pb.shade > 0.5 ? "rgba(148, 134, 114, 0.34)" : "rgba(66, 56, 44, 0.38)")
+                            : (pb.shade > 0.5 ? "rgba(161, 140, 108, 0.35)" : "rgba(255, 248, 232, 0.42)");
+                        g.beginPath();
+                        g.ellipse(0, 0, pb.rx, pb.ry, 0, 0, Math.PI * 2);
+                        g.fill();
+                        g.restore();
+                    });
+                }
+
+                // Subtle integrated directional chevrons along all lanes
+                g.strokeStyle = dark ? "rgba(254, 243, 199, 0.34)" : "rgba(92, 68, 38, 0.40)";
+                g.lineWidth = 2.2;
+                mapPaths.lanes.forEach((lane, laneIdx) => {
+                    const helper = lane.helper;
+                    for (let d = 76; d < helper.total - 66; d += 126) {
+                        const pos = helper.posAtDist(d);
+                        if (mergePt) {
+                            if (laneIdx > 0 && pos.x >= mergePt.x - 22) break;
+                            if (Math.hypot(pos.x - mergePt.x, pos.y - mergePt.y) < 28) continue;
+                        }
+                        g.save();
+                        g.translate(pos.x, pos.y);
+                        g.rotate(pos.angle);
+                        g.beginPath();
+                        g.moveTo(-6, -6);
+                        g.lineTo(5, 0);
+                        g.lineTo(-6, 6);
+                        g.stroke();
+                        g.restore();
+                    }
+                });
+            }
+
+            // 3. Environmental props (trees, bushes, stones, crates)
+            if (mapEnv) {
+                mapEnv.props.forEach((pr) => {
+                    if (pr.kind === "tree") {
+                        // Ground shadow
+                        g.fillStyle = dark ? "rgba(0, 0, 0, 0.32)" : "rgba(30, 50, 20, 0.2)";
+                        g.beginPath();
+                        g.ellipse(pr.x + 4, pr.y + 6, pr.r * 0.98, pr.r * 0.62, 0, 0, Math.PI * 2);
+                        g.fill();
+                        // Layered pine/cypress canopy
+                        const baseC = pr.variant === 0
+                            ? (dark ? "#134e3a" : "#2f6f3e")
+                            : (dark ? "#164e36" : "#3a7a3a");
+                        const midC = pr.variant === 0
+                            ? (dark ? "#1e6b4f" : "#438a4b")
+                            : (dark ? "#226e4a" : "#4e964b");
+                        const topC = dark ? "#34d399" : "#86efac";
+                        g.fillStyle = baseC;
+                        g.beginPath();
+                        g.arc(pr.x, pr.y, pr.r, 0, Math.PI * 2);
+                        g.fill();
+                        g.fillStyle = midC;
+                        g.beginPath();
+                        g.arc(pr.x - pr.r * 0.14, pr.y - pr.r * 0.16, pr.r * 0.72, 0, Math.PI * 2);
+                        g.fill();
+                        g.fillStyle = dark ? "rgba(52, 211, 153, 0.22)" : "rgba(187, 247, 208, 0.38)";
+                        g.beginPath();
+                        g.arc(pr.x - pr.r * 0.28, pr.y - pr.r * 0.32, pr.r * 0.36, 0, Math.PI * 2);
+                        g.fill();
+                        g.strokeStyle = topC;
+                        g.globalAlpha = dark ? 0.18 : 0.25;
+                        g.lineWidth = 1;
+                        g.beginPath();
+                        g.arc(pr.x, pr.y, pr.r * 0.85, Math.PI * 1.1, Math.PI * 1.85);
+                        g.stroke();
+                        g.globalAlpha = 1;
+                    } else if (pr.kind === "bush") {
+                        g.fillStyle = dark ? "rgba(0, 0, 0, 0.22)" : "rgba(30, 50, 20, 0.14)";
+                        g.beginPath();
+                        g.ellipse(pr.x + 2, pr.y + 3, pr.r, pr.r * 0.65, 0, 0, Math.PI * 2);
+                        g.fill();
+                        g.fillStyle = dark ? "#1f5e3f" : "#4b8c47";
+                        g.beginPath();
+                        g.arc(pr.x, pr.y, pr.r * 0.88, 0, Math.PI * 2);
+                        g.fill();
+                        g.fillStyle = dark ? "#2d7d54" : "#65a957";
+                        g.beginPath();
+                        g.arc(pr.x - pr.r * 0.25, pr.y - pr.r * 0.2, pr.r * 0.56, 0, Math.PI * 2);
+                        g.fill();
+                        // Tiny flowers
+                        g.fillStyle = pr.flowerColor;
+                        g.beginPath();
+                        g.arc(pr.x + pr.r * 0.3, pr.y - pr.r * 0.1, 1.5, 0, Math.PI * 2);
+                        g.arc(pr.x - pr.r * 0.2, pr.y + pr.r * 0.28, 1.3, 0, Math.PI * 2);
+                        g.fill();
+                    } else if (pr.kind === "stone") {
+                        g.fillStyle = dark ? "rgba(0, 0, 0, 0.26)" : "rgba(30, 41, 59, 0.16)";
+                        g.beginPath();
+                        g.ellipse(pr.x + 2, pr.y + 3, pr.r * 0.96, pr.r * 0.68, pr.rot, 0, Math.PI * 2);
+                        g.fill();
+                        g.fillStyle = dark ? "#64748b" : "#94a3b8";
+                        g.beginPath();
+                        g.ellipse(pr.x, pr.y, pr.r * 0.9, pr.r * 0.64, pr.rot, 0, Math.PI * 2);
+                        g.fill();
+                        g.fillStyle = dark ? "rgba(203, 213, 225, 0.24)" : "rgba(241, 245, 249, 0.42)";
+                        g.beginPath();
+                        g.ellipse(pr.x - pr.r * 0.22, pr.y - pr.r * 0.16, pr.r * 0.45, pr.r * 0.26, pr.rot, 0, Math.PI * 2);
+                        g.fill();
+                        // Moss spot
+                        g.fillStyle = dark ? "rgba(52, 211, 153, 0.32)" : "rgba(74, 150, 65, 0.45)";
+                        g.beginPath();
+                        g.arc(pr.x + pr.r * 0.32, pr.y + pr.r * 0.12, pr.r * 0.26, 0, Math.PI * 2);
+                        g.fill();
+                    } else if (pr.kind === "crate") {
+                        g.save();
+                        g.translate(pr.x, pr.y);
+                        g.rotate(pr.rot);
+                        g.fillStyle = "rgba(0, 0, 0, 0.25)";
+                        g.fillRect(-7, -5, 16, 15);
+                        g.fillStyle = dark ? "#7c4a24" : "#a1622a";
+                        g.strokeStyle = dark ? "#45240e" : "#5c3412";
+                        g.lineWidth = 1.6;
+                        g.fillRect(-8, -7, 15, 14);
+                        g.strokeRect(-8, -7, 15, 14);
+                        g.beginPath();
+                        g.moveTo(-8, -7);
+                        g.lineTo(7, 7);
+                        g.moveTo(7, -7);
+                        g.lineTo(-8, 7);
+                        g.stroke();
+                        g.restore();
+                    }
+                });
+            }
+
+            // 4. Characterful MASUK portal gate(s) & shared MARKAS fortress
+            if (mapPaths) {
+                const primaryPts = mapPaths.lanes[0].helper.pts;
+                const ep = primaryPts[primaryPts.length - 1];
+
+                mapPaths.lanes.forEach((lane, laneIdx) => {
+                    const sp = lane.helper.pts[0];
+                    const gateX = sp.x + 20;
+                    g.save();
+                    g.translate(gateX, sp.y);
+                    g.fillStyle = "rgba(0, 0, 0, 0.35)";
+                    g.beginPath();
+                    g.ellipse(2, 18, 22, 10, 0, 0, Math.PI * 2);
+                    g.fill();
+                    // Horns
+                    g.fillStyle = "#94a3b8";
+                    g.beginPath();
+                    g.moveTo(-14, -18);
+                    g.lineTo(-22, -32);
+                    g.lineTo(-6, -22);
+                    g.closePath();
+                    g.moveTo(14, -18);
+                    g.lineTo(22, -32);
+                    g.lineTo(6, -22);
+                    g.closePath();
+                    g.fill();
+                    // Stone archway
+                    g.fillStyle = "#334155";
+                    g.strokeStyle = "#cbd5e1";
+                    g.lineWidth = 2;
+                    g.beginPath();
+                    g.roundRect(-20, -24, 40, 48, [18, 18, 6, 6]);
+                    g.fill();
+                    g.stroke();
+                    // Dark portal chasm
+                    const pg = g.createRadialGradient(0, 0, 3, 0, 0, 18);
+                    pg.addColorStop(0, "#fb7185");
+                    pg.addColorStop(0.45, "#991b1b");
+                    pg.addColorStop(1, "#2d060a");
+                    g.fillStyle = pg;
+                    g.beginPath();
+                    g.roundRect(-12, -16, 24, 34, [12, 12, 3, 3]);
+                    g.fill();
+                    // Compact non-overlapping badge label clamped inside canvas bounds
+                    const labelText = mapPaths.isDual
+                        ? (laneIdx === 0 ? "MASUK ATAS" : "MASUK BAWAH")
+                        : "MASUK";
+                    const bw = mapPaths.isDual ? (laneIdx === 0 ? 74 : 82) : 46;
+                    const badgeX = Math.max(6 - gateX, -14);
+                    const badgeY = sp.y < 64 ? 28 : -44;
+                    g.fillStyle = "rgba(15, 23, 42, 0.9)";
+                    g.beginPath();
+                    g.roundRect(badgeX, badgeY, bw, 15, 4);
+                    g.fill();
+                    g.fillStyle = laneIdx === 0 ? "#fecaca" : "#fed7aa";
+                    g.font = "800 9px system-ui, sans-serif";
+                    g.textAlign = "center";
+                    g.fillText(labelText, badgeX + bw / 2, badgeY + 11);
+                    g.restore();
+                });
+
+                // MARKAS: miniature stone fortress watchtower
+                g.save();
+                g.translate(ep.x - 28, ep.y);
+                g.fillStyle = "rgba(0, 0, 0, 0.32)";
+                g.beginPath();
+                g.ellipse(2, 22, 26, 10, 0, 0, Math.PI * 2);
+                g.fill();
+                // Fortress walls
+                g.fillStyle = dark ? "#475569" : "#64748b";
+                g.strokeStyle = dark ? "#cbd5e1" : "#334155";
+                g.lineWidth = 2;
+                g.beginPath();
+                g.roundRect(-22, -14, 44, 38, 4);
+                g.fill();
+                g.stroke();
+                // Battlements
+                [-20, -8, 4, 14].forEach((bx) => {
+                    g.fillStyle = dark ? "#64748b" : "#94a3b8";
+                    g.fillRect(bx, -20, 8, 8);
+                    g.strokeRect(bx, -20, 8, 8);
+                });
+                // Pitched roof turret
+                g.fillStyle = "#047857";
+                g.strokeStyle = "#6ee7b7";
+                g.lineWidth = 1.6;
+                g.beginPath();
+                g.moveTo(-16, -20);
+                g.lineTo(0, -35);
+                g.lineTo(16, -20);
+                g.closePath();
+                g.fill();
+                g.stroke();
+                // Wooden gate
+                g.fillStyle = "#451a03";
+                g.strokeStyle = "#b45309";
+                g.lineWidth = 1.6;
+                g.beginPath();
+                g.roundRect(-8, 4, 16, 20, [8, 8, 0, 0]);
+                g.fill();
+                g.stroke();
+                // Badge label
+                g.fillStyle = "rgba(6, 78, 59, 0.92)";
+                g.beginPath();
+                g.roundRect(-24, 28, 48, 15, 4);
+                g.fill();
+                g.fillStyle = "#a7f3d0";
+                g.font = "800 9px system-ui, sans-serif";
+                g.textAlign = "center";
+                g.fillText("MARKAS", 0, 39);
+                g.restore();
+            }
+
+            // 5. Soft edge vignette for focus
+            const vig = g.createRadialGradient(
+                LOGICAL_W / 2, LOGICAL_H / 2, LOGICAL_W * 0.34,
+                LOGICAL_W / 2, LOGICAL_H / 2, LOGICAL_W * 0.64,
+            );
+            vig.addColorStop(0, "rgba(0, 0, 0, 0)");
+            vig.addColorStop(1, dark ? "rgba(0, 0, 0, 0.36)" : "rgba(25, 42, 18, 0.18)");
+            g.fillStyle = vig;
+            g.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
         }
 
-        function drawPath() {
-            if (!pathHelper) return;
-            const pts = pathHelper.pts;
-            const pw = Number(run?.map_data?.path_width || 56);
+        function ensureStaticBgCache() {
+            const dark = isDarkTheme();
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const laneCount = mapPaths?.lanes?.length || 1;
+            const key = `${run?.map_seed || 0}_${laneCount}_${dark ? "dark" : "light"}_${dpr}`;
+            if (bgCacheCanvas && bgCacheKey === key) return bgCacheCanvas;
 
-            ctx.lineCap = "round";
-            ctx.lineJoin = "round";
+            const off = document.createElement("canvas");
+            off.width = Math.round(LOGICAL_W * dpr);
+            off.height = Math.round(LOGICAL_H * dpr);
+            const g = off.getContext("2d");
+            g.setTransform(dpr, 0, 0, dpr, 0, 0);
+            renderStaticBackgroundTo(g, dark);
+            bgCacheCanvas = off;
+            bgCacheKey = key;
+            return off;
+        }
 
-            // Outer shoulder border
-            ctx.strokeStyle = "#3f382e";
-            ctx.lineWidth = pw + 8;
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-            ctx.stroke();
+        function drawTerrainAndPath() {
+            const bg = ensureStaticBgCache();
+            ctx.drawImage(bg, 0, 0, LOGICAL_W, LOGICAL_H);
 
-            // Main compacted road
-            ctx.strokeStyle = "#6c5f4b";
-            ctx.lineWidth = pw;
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-            ctx.stroke();
+            if (!mapPaths) return;
+            const primaryPts = mapPaths.lanes[0].helper.pts;
+            const ep = primaryPts[primaryPts.length - 1];
+            const pulse = reducedMotion.matches ? 0.5 : (0.5 + 0.5 * Math.sin(animClock * 3.2));
 
-            // Inner track highlight
-            ctx.strokeStyle = "rgba(214, 198, 170, 0.22)";
-            ctx.lineWidth = 2;
-            ctx.setLineDash([12, 14]);
-            ctx.beginPath();
-            ctx.moveTo(pts[0].x, pts[0].y);
-            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            // Directional chevrons along path
-            ctx.strokeStyle = "rgba(254, 243, 199, 0.42)";
-            ctx.lineWidth = 2.2;
-            const step = 135;
-            for (let d = 70; d < pathHelper.total - 60; d += step) {
-                const pos = pathHelper.posAtDist(d);
+            // Subtle portal aura at ALL MASUK gates
+            mapPaths.lanes.forEach((lane) => {
+                const sp = lane.helper.pts[0];
                 ctx.save();
-                ctx.translate(pos.x, pos.y);
-                ctx.rotate(pos.angle);
+                ctx.globalAlpha = 0.18 + pulse * 0.18;
+                ctx.fillStyle = "#f87171";
                 ctx.beginPath();
-                ctx.moveTo(-6, -6);
-                ctx.lineTo(5, 0);
-                ctx.lineTo(-6, 6);
-                ctx.stroke();
+                ctx.arc(sp.x + 20, sp.y, 18 + pulse * 7, 0, Math.PI * 2);
+                ctx.fill();
                 ctx.restore();
+            });
+
+            // Wave 3 Boss lane direction preview at its spawn gate
+            const curWave = Number(run?.current_wave || 1);
+            const w3 = run?.wave_specs?.[2];
+            const hasBossIdx = w3?.has_boss && w3.boss_lane_index !== null && w3.boss_lane_index !== undefined;
+            if (curWave === 3 && hasBossIdx && (phase === "prep" || phase === "wave")) {
+                const showBossHint = phase === "prep" ||
+                    bossSpawnedAtMs === null ||
+                    (waveElapsedMs - bossSpawnedAtMs <= 3000 && mobs.some((m) => m.type === "boss" && !m.dead && !m.leaked));
+                if (showBossHint) {
+                    const bossLane = mapPaths.getLane(Number(w3.boss_lane_index), w3.boss_path_id);
+                    if (bossLane) {
+                        const bx = bossLane.spawnX + 48;
+                        const by = clamp(bossLane.spawnY, 24, LOGICAL_H - 24);
+                        const bob = reducedMotion.matches ? 0 : Math.sin(animClock * 5.0) * 3.0;
+                        ctx.save();
+                        ctx.translate(bx + bob, by);
+                        ctx.fillStyle = "rgba(127, 29, 29, 0.94)";
+                        ctx.strokeStyle = "#fde047";
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.roundRect(0, -11, 58, 22, 6);
+                        ctx.fill();
+                        ctx.stroke();
+                        ctx.fillStyle = "#fef08a";
+                        ctx.font = "900 10px system-ui, sans-serif";
+                        ctx.textAlign = "center";
+                        ctx.fillText("BOSS →", 29, 4);
+                        ctx.restore();
+                    }
+                }
             }
 
-            // Enemy Portal marker (start)
-            const sp = pts[0];
-            ctx.fillStyle = "#7f1d1d";
-            ctx.strokeStyle = "#f87171";
-            ctx.lineWidth = 3;
+            // Waving flag atop MARKAS
+            ctx.save();
+            ctx.translate(ep.x - 28, ep.y - 35);
+            ctx.strokeStyle = "#e2e8f0";
+            ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.arc(sp.x + 16, sp.y, 18, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(0, -16);
             ctx.stroke();
-            ctx.fillStyle = "#fecaca";
-            ctx.font = "800 9px system-ui, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText("MASUK", sp.x + 28, sp.y - 25);
+            const wave = reducedMotion.matches ? 0 : Math.sin(animClock * 5.2) * 2.2;
+            ctx.fillStyle = "#10b981";
+            ctx.beginPath();
+            ctx.moveTo(1, -16);
+            ctx.quadraticCurveTo(9, -15 + wave, 16, -12 - wave * 0.5);
+            ctx.lineTo(1, -7);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
 
-            // Fortress Base marker (end)
-            const ep = pts[pts.length - 1];
-            ctx.fillStyle = "#064e3b";
-            ctx.strokeStyle = "#34d399";
-            ctx.lineWidth = 3;
+            // Very subtle atmospheric motes (disabled on reduced motion)
+            if (!reducedMotion.matches && mapEnv) {
+                const dark = isDarkTheme();
+                ctx.fillStyle = dark ? "#fef08a" : "#ffffff";
+                mapEnv.motes.forEach((mt) => {
+                    const mx = mt.x + Math.sin(animClock * mt.speed + mt.phase) * mt.driftX;
+                    const my = mt.y + Math.cos(animClock * mt.speed * 0.8 + mt.phase) * mt.driftY;
+                    const a = 0.12 + 0.18 * (0.5 + 0.5 * Math.sin(animClock * 1.9 + mt.phase));
+                    ctx.globalAlpha = a;
+                    ctx.beginPath();
+                    ctx.arc(mx, my, mt.r, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        function drawRallyFlag(x, y, color = "#38bdf8", isPreview = false) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.globalAlpha = isPreview ? 0.85 : 1;
+            ctx.strokeStyle = isPreview ? "#e0f2fe" : "#fef08a";
+            ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.roundRect(ep.x - 36, ep.y - 20, 30, 40, 6);
-            ctx.fill();
+            ctx.moveTo(0, 4);
+            ctx.lineTo(0, -14);
             ctx.stroke();
-            ctx.fillStyle = "#a7f3d0";
-            ctx.font = "800 9px system-ui, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText("MARKAS", ep.x - 28, ep.y - 27);
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(0, -14);
+            ctx.lineTo(12, -10);
+            ctx.lineTo(0, -5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = isPreview ? "#bae6fd" : "#fde047";
+            ctx.beginPath();
+            ctx.arc(0, 4, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
         }
 
         function drawRangePreview() {
@@ -2349,7 +4303,7 @@
             const slot = getSlotById(selectedSlotId);
             if (!slot) return;
             const placed = run.placements?.[slot.slot_id];
-            const targetInfo = placed || previewUnit;
+            const targetInfo = placed || previewUnit || (rallyPickMode === "pre_place" ? {unit_type: "army", tier: selectedBuyTier.army || 1} : null);
             if (!targetInfo) return;
             const spec = getUnitSpec(run.unit_specs, targetInfo.unit_type, targetInfo.tier);
             if (!spec) return;
@@ -2357,20 +4311,80 @@
 
             ctx.save();
             if (targetInfo.unit_type === "army") {
-                const r = Number(spec.rally_radius || 44);
+                const cmdRange = getArmyCommandRange();
+                const rallyR = Number(spec.rally_radius || 44);
+                const rallyPt = placed
+                    ? getArmyRallyForPlacement(slot, placed)
+                    : (draftArmyRally && draftArmyRally.slotId === slot.slot_id
+                        ? {rallyX: draftArmyRally.rally_x, rallyY: draftArmyRally.rally_y}
+                        : getArmyRallyForPlacement(slot, null));
+
+                // Highlight valid clickable road segments clipped inside command range when picking
+                if (rallyPickMode && mapPaths) {
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(slot.x, slot.y, cmdRange, 0, Math.PI * 2);
+                    ctx.clip();
+                    ctx.lineCap = "round";
+                    ctx.lineJoin = "round";
+                    ctx.strokeStyle = "rgba(56, 189, 248, 0.34)";
+                    ctx.lineWidth = Number(run.map_data?.path_width || 50) - 4;
+                    mapPaths.lanes.forEach((lane) => {
+                        const pts = lane.helper.pts;
+                        ctx.beginPath();
+                        ctx.moveTo(pts[0].x, pts[0].y);
+                        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+                        ctx.stroke();
+                    });
+                    ctx.restore();
+                }
+
+                // Outer Army command range circle (150px)
+                ctx.strokeStyle = rallyPickMode ? "rgba(125, 211, 252, 0.9)" : "rgba(56, 189, 248, 0.45)";
+                ctx.fillStyle = rallyPickMode ? "rgba(56, 189, 248, 0.08)" : "rgba(56, 189, 248, 0.04)";
+                ctx.lineWidth = rallyPickMode ? 2.2 : 1.5;
+                ctx.setLineDash([8, 6]);
+                ctx.beginPath();
+                ctx.arc(slot.x, slot.y, cmdRange, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+
+                // Active rally zone circle + tether
                 ctx.strokeStyle = color;
                 ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
                 ctx.lineWidth = 2;
                 ctx.setLineDash([6, 5]);
                 ctx.beginPath();
-                ctx.arc(slot.nearest_path_x, slot.nearest_path_y, r, 0, Math.PI * 2);
+                ctx.arc(rallyPt.rallyX, rallyPt.rallyY, rallyR, 0, Math.PI * 2);
                 ctx.fill();
                 ctx.stroke();
                 ctx.setLineDash([4, 4]);
                 ctx.beginPath();
                 ctx.moveTo(slot.x, slot.y);
-                ctx.lineTo(slot.nearest_path_x, slot.nearest_path_y);
+                ctx.lineTo(rallyPt.rallyX, rallyPt.rallyY);
                 ctx.stroke();
+                ctx.setLineDash([]);
+                drawRallyFlag(rallyPt.rallyX, rallyPt.rallyY, "#38bdf8", !placed);
+
+                // Hover candidate indicator in rally pick mode
+                if (rallyPickMode && rallyHoverCandidate) {
+                    if (rallyHoverCandidate.valid) {
+                        ctx.strokeStyle = "#fde047";
+                        ctx.lineWidth = 2;
+                        ctx.setLineDash([4, 3]);
+                        ctx.beginPath();
+                        ctx.arc(rallyHoverCandidate.rally_x, rallyHoverCandidate.rally_y, rallyR * 0.85, 0, Math.PI * 2);
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                        drawRallyFlag(rallyHoverCandidate.rally_x, rallyHoverCandidate.rally_y, "#fde047", true);
+                    } else {
+                        ctx.strokeStyle = "rgba(248, 113, 113, 0.85)";
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.arc(rallyHoverCandidate.x, rallyHoverCandidate.y, 10, 0, Math.PI * 2);
+                        ctx.stroke();
+                    }
+                }
             } else {
                 const r = Number(spec.range || 150);
                 ctx.strokeStyle = color;
@@ -2465,15 +4479,17 @@
                 const isHovered = slot.slot_id === hoveredSlotId;
 
                 if (placed?.unit_type === "army") {
+                    const rally = getArmyRallyForPlacement(slot, placed);
                     ctx.save();
-                    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
-                    ctx.lineWidth = 1.5;
+                    ctx.strokeStyle = "rgba(56, 189, 248, 0.48)";
+                    ctx.lineWidth = 1.6;
                     ctx.setLineDash([4, 4]);
                     ctx.beginPath();
                     ctx.moveTo(slot.x, slot.y);
-                    ctx.lineTo(slot.nearest_path_x, slot.nearest_path_y);
+                    ctx.lineTo(rally.rallyX, rally.rallyY);
                     ctx.stroke();
                     ctx.restore();
+                    drawRallyFlag(rally.rallyX, rally.rallyY, "#38bdf8", false);
                 }
 
                 if (isSelected) {
@@ -2493,18 +4509,35 @@
                 if (placed) {
                     drawTowerSprite(slot, placed);
                 } else {
-                    ctx.fillStyle = isSelected ? "rgba(15, 118, 110, 0.42)" : "rgba(15, 23, 42, 0.58)";
-                    ctx.strokeStyle = isSelected ? "#fde047" : "rgba(148, 163, 184, 0.72)";
-                    ctx.lineWidth = 2;
-                    ctx.setLineDash([5, 4]);
+                    const dark = isDarkTheme();
+                    // Stone/wood tactical pad foundation
+                    ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
+                    ctx.beginPath();
+                    ctx.ellipse(slot.x + 1, slot.y + 4, r + 1, r - 2, 0, 0, Math.PI * 2);
+                    ctx.fill();
+
+                    ctx.fillStyle = isSelected
+                        ? (dark ? "rgba(15, 118, 110, 0.72)" : "rgba(13, 148, 136, 0.6)")
+                        : (dark ? "#334155" : "#8b7b65");
+                    ctx.strokeStyle = isSelected ? "#fde047" : (dark ? "#94a3b8" : "#473b2c");
+                    ctx.lineWidth = isSelected ? 3 : 2.2;
                     ctx.beginPath();
                     ctx.arc(slot.x, slot.y, r, 0, Math.PI * 2);
                     ctx.fill();
                     ctx.stroke();
+
+                    // Recessed inner ring
+                    ctx.strokeStyle = isSelected ? "rgba(253, 224, 71, 0.65)" : "rgba(255, 255, 255, 0.24)";
+                    ctx.lineWidth = 1.4;
+                    ctx.setLineDash([4, 4]);
+                    ctx.beginPath();
+                    ctx.arc(slot.x, slot.y, r - 5, 0, Math.PI * 2);
+                    ctx.stroke();
                     ctx.setLineDash([]);
 
-                    ctx.strokeStyle = isSelected ? "#fde047" : "#cbd5e1";
-                    ctx.lineWidth = 2.4;
+                    ctx.strokeStyle = isSelected ? "#fef08a" : "#f8fafc";
+                    ctx.lineWidth = 2.8;
+                    ctx.lineCap = "round";
                     ctx.beginPath();
                     ctx.moveTo(slot.x - 7, slot.y);
                     ctx.lineTo(slot.x + 7, slot.y);
@@ -2535,6 +4568,28 @@
                     ctx.arc(s.x, s.y, 7, 0, Math.PI * 2);
                     ctx.fill();
                     ctx.stroke();
+
+                    // Sword slash swing animation when attacking
+                    if (s.slashTimer > 0) {
+                        const prog = 1 - clamp(s.slashTimer / 0.22, 0, 1);
+                        const dir = s.slashDir || 1;
+                        const arcStart = s.slashAngle - 0.85 * dir;
+                        const arcEnd = arcStart + 1.7 * dir * (0.25 + 0.75 * prog);
+                        ctx.save();
+                        ctx.globalAlpha = 1 - prog * 0.75;
+                        ctx.strokeStyle = "#f0f9ff";
+                        ctx.lineWidth = 3.2;
+                        ctx.lineCap = "round";
+                        ctx.beginPath();
+                        ctx.arc(s.x, s.y, 15, Math.min(arcStart, arcEnd), Math.max(arcStart, arcEnd));
+                        ctx.stroke();
+                        ctx.strokeStyle = "#38bdf8";
+                        ctx.lineWidth = 1.6;
+                        ctx.beginPath();
+                        ctx.arc(s.x, s.y, 12.5, Math.min(arcStart, arcEnd), Math.max(arcStart, arcEnd));
+                        ctx.stroke();
+                        ctx.restore();
+                    }
 
                     // Mini HP bar per soldier
                     const bw = 16;
@@ -2637,12 +4692,13 @@
         }
 
         function drawEffects() {
-            // Shockwaves (cannon AoE)
+            // Shockwaves (cannon AoE & rally ping)
             shockwaves.forEach((sw) => {
                 const a = clamp(sw.life / sw.maxLife, 0, 1);
+                const baseCol = sw.color || "rgba(251, 146, 60,";
                 ctx.save();
-                ctx.strokeStyle = `rgba(251, 146, 60, ${a.toFixed(2)})`;
-                ctx.fillStyle = `rgba(251, 146, 60, ${(a * 0.22).toFixed(2)})`;
+                ctx.strokeStyle = `${baseCol} ${a.toFixed(2)})`;
+                ctx.fillStyle = `${baseCol} ${(a * 0.22).toFixed(2)})`;
                 ctx.lineWidth = 3;
                 ctx.beginPath();
                 ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
@@ -2694,15 +4750,24 @@
             });
             ctx.globalAlpha = 1;
 
-            // Floating damage/status texts
-            ctx.font = "800 11px system-ui, sans-serif";
+            // Floating damage/status & gold kill-point texts
             ctx.textAlign = "center";
             floats.forEach((fl) => {
                 ctx.globalAlpha = clamp(fl.life / fl.maxLife, 0, 1);
-                ctx.fillStyle = "#0f172a";
-                ctx.fillText(fl.text, fl.x + 1, fl.y + 1);
-                ctx.fillStyle = fl.color;
-                ctx.fillText(fl.text, fl.x, fl.y);
+                if (fl.kind === "kp") {
+                    ctx.font = "900 13px system-ui, sans-serif";
+                    ctx.lineWidth = 3;
+                    ctx.strokeStyle = "rgba(15, 23, 42, 0.92)";
+                    ctx.strokeText(fl.text, fl.x, fl.y);
+                    ctx.fillStyle = fl.color;
+                    ctx.fillText(fl.text, fl.x, fl.y);
+                } else {
+                    ctx.font = "800 11px system-ui, sans-serif";
+                    ctx.fillStyle = "#0f172a";
+                    ctx.fillText(fl.text, fl.x + 1, fl.y + 1);
+                    ctx.fillStyle = fl.color;
+                    ctx.fillText(fl.text, fl.x, fl.y);
+                }
             });
             ctx.globalAlpha = 1;
         }
@@ -2710,8 +4775,7 @@
         function drawFrame() {
             if (!run) return;
             syncCanvasSize();
-            drawTerrain();
-            drawPath();
+            drawTerrainAndPath();
             drawRangePreview();
             drawSlots();
             drawSoldiers();
@@ -2724,14 +4788,34 @@
                 rafId = 0;
                 return;
             }
-            const dtSec = clamp((now - lastFrameAt) / 1000, 0, 0.05);
+            const rawDt = clamp((now - lastFrameAt) / 1000, 0, 0.05);
             lastFrameAt = now;
             if (phase === "wave" || phase === "finishing") {
-                updateSimulation(dtSec);
+                let remaining = rawDt * gameSpeed;
+                const MAX_SUBSTEP = 0.025;
+                while (remaining > 1e-6 && (phase === "wave" || phase === "finishing")) {
+                    const step = Math.min(remaining, MAX_SUBSTEP);
+                    updateSimulation(step);
+                    remaining -= step;
+                }
                 drawFrame();
-            }
-            if (phase === "wave" || phase === "finishing") {
                 rafId = requestAnimationFrame(tick);
+            } else if (phase === "prep") {
+                const simDt = rawDt * gameSpeed;
+                const stillMoving = updatePrepSoldiers(simDt);
+                animClock += simDt;
+                shockwaves.forEach((sw) => {
+                    sw.life -= simDt;
+                    const prog = 1 - clamp(sw.life / sw.maxLife, 0, 1);
+                    sw.r = 8 + (sw.maxR - 8) * prog;
+                });
+                shockwaves = shockwaves.filter((sw) => sw.life > 0);
+                drawFrame();
+                if (stillMoving || shockwaves.length > 0) {
+                    rafId = requestAnimationFrame(tick);
+                } else {
+                    rafId = 0;
+                }
             } else {
                 rafId = 0;
             }
@@ -2748,8 +4832,40 @@
         canvas.addEventListener("pointerdown", (ev) => {
             if (!run || (phase !== "prep" && phase !== "wave")) return;
             const {x, y} = eventToLogical(ev);
+            if (rallyPickMode && selectedSlotId) {
+                const slot = getSlotById(selectedSlotId);
+                if (slot) {
+                    const snap = snapPointToValidRally(slot, x, y);
+                    if (snap.valid) {
+                        if (rallyPickMode === "pre_place") {
+                            draftArmyRally = {
+                                slotId: slot.slot_id,
+                                rally_x: snap.rally_x,
+                                rally_y: snap.rally_y,
+                                rally_path_id: snap.rally_path_id,
+                                label: snap.label,
+                            };
+                            clearRallyMode();
+                            previewUnit = {unit_type: "army", tier: selectedBuyTier.army || 1};
+                            showNotice(`Posisi kumpul Army dipilih di ${snap.label}. Klik Pasang untuk menempatkan unit.`, "success");
+                            renderSlotPanel();
+                            drawFrame();
+                        } else if (rallyPickMode === "reposition") {
+                            moveArmyRallyAction(slot.slot_id, snap.rally_x, snap.rally_y, snap.rally_path_id);
+                        }
+                        return;
+                    }
+                    showNotice(snap.reason || "Pilih titik di atas jalur dalam lingkaran komando Army.", "warn");
+                    return;
+                }
+            }
             const hit = hitTestSlot(x, y);
-            selectedSlotId = hit ? hit.slot_id : null;
+            const nextId = hit ? hit.slot_id : null;
+            if (nextId !== selectedSlotId) {
+                draftArmyRally = null;
+                clearRallyMode();
+            }
+            selectedSlotId = nextId;
             previewUnit = null;
             renderSlotPanel();
             drawFrame();
@@ -2757,6 +4873,15 @@
         canvas.addEventListener("pointermove", (ev) => {
             if (!run || (phase !== "prep" && phase !== "wave")) return;
             const {x, y} = eventToLogical(ev);
+            if (rallyPickMode && selectedSlotId) {
+                const slot = getSlotById(selectedSlotId);
+                if (slot) {
+                    const snap = snapPointToValidRally(slot, x, y);
+                    rallyHoverCandidate = {valid: snap.valid, x, y, ...snap};
+                    if (phase !== "wave") drawFrame();
+                    return;
+                }
+            }
             const hit = hitTestSlot(x, y);
             const nextHover = hit ? hit.slot_id : null;
             if (nextHover !== hoveredSlotId) {
@@ -2764,6 +4889,15 @@
                 if (phase !== "wave") drawFrame();
             }
         });
+        const handleEscapeKey = (ev) => {
+            if (ev.key === "Escape" && rallyPickMode) {
+                clearRallyMode();
+                showNotice("Mode atur posisi Army dibatalkan.", "info");
+                renderSlotPanel();
+                drawFrame();
+            }
+        };
+        document.addEventListener("keydown", handleEscapeKey);
 
         // Wire Lobby & Arena buttons
         syncSfxUi();
@@ -2831,8 +4965,10 @@
             () => {
                 if (rafId) cancelAnimationFrame(rafId);
                 resizeObserver.disconnect();
+                themeObserver.disconnect();
                 root.removeEventListener("pointerdown", handleUnlock);
                 document.removeEventListener("keydown", handleUnlock);
+                document.removeEventListener("keydown", handleEscapeKey);
                 sfx.dispose();
             },
             () => phase !== "lobby" || busy
@@ -2865,6 +5001,54 @@
         const revEl = configForm.querySelector("[data-tw-revision]");
         const maxRewardPreviewEl = configForm.querySelector("[data-tw-admin-max-preview]");
 
+        // Dynamically inject "Poin Kill Musuh" card into .cw-tw-admin-groups
+        const adminGroupsEl = configForm.querySelector(".cw-tw-admin-groups");
+        const killCardEl = document.createElement("article");
+        killCardEl.className = "cw-tw-admin-card cw-tw-admin-card-full";
+        killCardEl.dataset.twAdminKillCard = "true";
+        const killCardHead = document.createElement("div");
+        killCardHead.className = "cw-tw-admin-card-head";
+        const killCardTitle = document.createElement("h3");
+        killCardTitle.textContent = "Poin Kill Musuh (Poin Game per Musuh)";
+        killCardHead.append(killCardTitle);
+
+        const killGridEl = document.createElement("div");
+        killGridEl.className = "cw-tw-fields-grid-6";
+        MOB_ORDER.forEach((mobType) => {
+            const lbl = document.createElement("label");
+            lbl.className = "cw-tw-field";
+            lbl.textContent = MOB_ADMIN_LABELS[mobType] || MOB_LABELS[mobType] || mobType;
+            const inp = document.createElement("input");
+            inp.type = "number";
+            inp.dataset.field = `mob_kill_points_${mobType}`;
+            inp.min = "0";
+            inp.max = "100000";
+            inp.step = "1";
+            inp.inputMode = "numeric";
+            inp.required = true;
+            lbl.append(inp);
+            killGridEl.append(lbl);
+        });
+
+        const killPreviewBar = document.createElement("div");
+        killPreviewBar.className = "cw-tw-kill-preview";
+        const killPreviewInfo = document.createElement("div");
+        const killPreviewTitle = document.createElement("span");
+        killPreviewTitle.textContent = "Estimasi Total Poin Kill per Ronde";
+        const killBreakdownEl = document.createElement("small");
+        killBreakdownEl.dataset.twAdminKillBreakdown = "true";
+        killBreakdownEl.textContent = "Gel. 1: — · Gel. 2: — · Gel. 3: —";
+        killPreviewInfo.append(killPreviewTitle, killBreakdownEl);
+        const killTotalPreviewEl = document.createElement("strong");
+        killTotalPreviewEl.dataset.twAdminKillPreview = "true";
+        killTotalPreviewEl.textContent = "—";
+        killPreviewBar.append(killPreviewInfo, killTotalPreviewEl);
+
+        killCardEl.append(killCardHead, killGridEl, killPreviewBar);
+        if (adminGroupsEl) {
+            adminGroupsEl.append(killCardEl);
+        }
+
         let committed = null;
         let dirty = false;
         let loading = false;
@@ -2889,6 +5073,51 @@
             });
         }
 
+        function updateKillPointsPreview() {
+            const kp = {};
+            let allValid = true;
+            for (let i = 0; i < MOB_ORDER.length; i++) {
+                const m = MOB_ORDER[i];
+                const inp = configForm.querySelector(`[data-field="mob_kill_points_${m}"]`);
+                const val = inp ? inp.valueAsNumber : NaN;
+                if (!Number.isInteger(val) || val < 0) {
+                    allValid = false;
+                    kp[m] = 0;
+                } else {
+                    kp[m] = val;
+                }
+            }
+            if (!allValid) {
+                killBreakdownEl.textContent = "Isi semua 6 input dengan bilangan bulat >= 0.";
+                killTotalPreviewEl.textContent = "—";
+                return;
+            }
+            const waveSpecs = committed?.wave_specs;
+            const perWave = [];
+            let grandTotal = 0;
+            if (Array.isArray(waveSpecs) && waveSpecs.length > 0) {
+                waveSpecs.forEach((ws, idx) => {
+                    let sum = 0;
+                    (ws.groups || []).forEach((grp) => {
+                        sum += Number(grp.count || 0) * (kp[grp.mob_type] || 0);
+                    });
+                    grandTotal += sum;
+                    perWave.push(`Gel. ${ws.wave_index || idx + 1}: +${coin.format(sum)}`);
+                });
+            } else {
+                FALLBACK_WAVE_COUNTS.forEach((fw) => {
+                    let sum = 0;
+                    Object.entries(fw.counts).forEach(([m, cnt]) => {
+                        sum += cnt * (kp[m] || 0);
+                    });
+                    grandTotal += sum;
+                    perWave.push(`Gel. ${fw.wave_index}: +${coin.format(sum)}`);
+                });
+            }
+            killBreakdownEl.textContent = perWave.join(" · ");
+            killTotalPreviewEl.textContent = `+${coin.format(grandTotal)} Poin / Ronde`;
+        }
+
         function updateMaxPreview() {
             const vals = [0, 1, 2].map((i) => Number(configForm.querySelector(`[data-field="wave_rewards_${i}"]`)?.value));
             if (vals.every((v) => Number.isInteger(v) && v >= 0)) {
@@ -2896,6 +5125,7 @@
             } else {
                 maxRewardPreviewEl.textContent = "—";
             }
+            updateKillPointsPreview();
         }
 
         function renderPool(state) {
@@ -2950,6 +5180,11 @@
             (state.army_tier_costs || []).forEach((v, i) => {
                 const inp = configForm.querySelector(`[data-field="army_tier_costs_${i}"]`);
                 if (inp) inp.value = String(v);
+            });
+            MOB_ORDER.forEach((m) => {
+                const inp = configForm.querySelector(`[data-field="mob_kill_points_${m}"]`);
+                const val = state.mob_kill_points?.[m] ?? state.mob_specs?.[m]?.kill_points ?? DEFAULT_KILL_POINTS[m] ?? 0;
+                if (inp) inp.value = String(val);
             });
             updateMaxPreview();
         }
@@ -3067,6 +5302,13 @@
                     return;
                 }
             }
+            const mob_kill_points = {};
+            for (let i = 0; i < MOB_ORDER.length; i++) {
+                const m = MOB_ORDER[i];
+                const v = readStrictInt(`mob_kill_points_${m}`, `Poin Kill ${MOB_ADMIN_LABELS[m] || m}`);
+                if (v === null) return;
+                mob_kill_points[m] = v;
+            }
 
             saving = true;
             fieldset.disabled = true;
@@ -3083,6 +5325,7 @@
                     mage_tier_costs,
                     cannon_cost,
                     army_tier_costs,
+                    mob_kill_points,
                 });
                 dirty = false;
                 committed = result;
