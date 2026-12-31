@@ -74,8 +74,703 @@
         return new Promise((resolve) => setTimeout(resolve, ms));
     }
 
+    const SFX_MUTE_KEY = "cw_shooter_sfx_muted";
+
+    function createSfxEngine() {
+        const MASTER_GAIN = 0.84;
+        const PLAYER_BUS_GAIN = 0.56;
+        const IMPACT_BUS_GAIN = 0.95;
+        const MAX_PLAYER_VOICES = 6;
+        const MAX_IMPACT_VOICES = 12;
+        const MAX_TOTAL_VOICES = 16;
+        const NOISE_OFFSETS = [0, 0.12, 0.24, 0.36];
+
+        let muted = false;
+        try {
+            muted = localStorage.getItem(SFX_MUTE_KEY) === "1";
+        } catch (_) { /* ignore storage restrictions */ }
+
+        let audioCtx = null;
+        let playerBus = null;
+        let impactBus = null;
+        let compressor = null;
+        let masterGain = null;
+        let noiseBuffer = null;
+        let unavailable = false;
+        let noiseOffsetIdx = 0;
+        const lastPlayed = Object.create(null);
+        const activeVoices = {player: 0, impact: 0};
+
+        function ensureContext() {
+            if (unavailable) return null;
+            if (audioCtx) return audioCtx;
+            try {
+                const AudioCtor = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtor) {
+                    unavailable = true;
+                    return null;
+                }
+                const ac = new AudioCtor();
+
+                const pBus = ac.createGain();
+                pBus.gain.value = PLAYER_BUS_GAIN;
+
+                const iBus = ac.createGain();
+                iBus.gain.value = IMPACT_BUS_GAIN;
+
+                const comp = ac.createDynamicsCompressor();
+                comp.threshold.value = -4;
+                comp.knee.value = 6;
+                comp.ratio.value = 12;
+                comp.attack.value = 0.002;
+                comp.release.value = 0.06;
+
+                const gain = ac.createGain();
+                gain.gain.value = muted ? 0 : MASTER_GAIN;
+
+                pBus.connect(comp);
+                iBus.connect(comp);
+                comp.connect(gain);
+                gain.connect(ac.destination);
+
+                const bufLen = Math.max(1, Math.floor(ac.sampleRate * 0.7));
+                const buf = ac.createBuffer(1, bufLen, ac.sampleRate);
+                const ch = buf.getChannelData(0);
+                let sumSq = 0;
+                for (let i = 0; i < bufLen; i++) {
+                    const sample = Math.random() * 2 - 1;
+                    ch[i] = sample;
+                    sumSq += sample * sample;
+                }
+                const rms = Math.sqrt(sumSq / bufLen);
+                if (rms > 0.0001) {
+                    const targetRms = 0.56;
+                    const norm = Math.min(1.15, targetRms / rms);
+                    for (let i = 0; i < bufLen; i++) {
+                        ch[i] = clamp(ch[i] * norm, -1, 1);
+                    }
+                }
+
+                audioCtx = ac;
+                playerBus = pBus;
+                impactBus = iBus;
+                compressor = comp;
+                masterGain = gain;
+                noiseBuffer = buf;
+                return audioCtx;
+            } catch (_) {
+                unavailable = true;
+                return null;
+            }
+        }
+
+        function unlock() {
+            const ac = ensureContext();
+            if (!ac) return;
+            try {
+                if (ac.state === "suspended") {
+                    const p = ac.resume();
+                    if (p && typeof p.catch === "function") p.catch(() => {});
+                }
+            } catch (_) { /* ignore blocked resume */ }
+        }
+
+        function canPlay() {
+            if (muted || document.hidden || unavailable) return false;
+            return Boolean(audioCtx && playerBus && impactBus && compressor && audioCtx.state === "running");
+        }
+
+        function allow(key, minGapMs) {
+            const now = performance.now();
+            const prev = lastPlayed[key] || 0;
+            if (now - prev < minGapMs) return false;
+            lastPlayed[key] = now;
+            return true;
+        }
+
+        function acquireVoice(busKey) {
+            const key = busKey === "player" ? "player" : "impact";
+            const total = activeVoices.player + activeVoices.impact;
+            if (total >= MAX_TOTAL_VOICES) return false;
+            if (key === "player" && activeVoices.player >= MAX_PLAYER_VOICES) return false;
+            if (key === "impact" && activeVoices.impact >= MAX_IMPACT_VOICES) return false;
+            activeVoices[key] += 1;
+            return true;
+        }
+
+        function releaseVoice(busKey) {
+            const key = busKey === "player" ? "player" : "impact";
+            activeVoices[key] = Math.max(0, activeVoices[key] - 1);
+        }
+
+        function safeDisconnect(nodes) {
+            for (let i = 0; i < nodes.length; i++) {
+                try { nodes[i].disconnect(); } catch (_) { /* ignore */ }
+            }
+        }
+
+        function playTone({
+            type = "triangle",
+            freqStart = 440,
+            freqEnd = null,
+            freqMid = null,
+            midRatio = 0.45,
+            startOffset = 0,
+            duration = 0.1,
+            gain = 0.15,
+            attack = 0.004,
+            filterType = null,
+            filterStart = null,
+            filterEnd = null,
+            filterMid = null,
+            q = 1.2,
+            bus = "impact",
+        }) {
+            if (!canPlay()) return;
+            const busKey = bus === "player" ? "player" : "impact";
+            const dest = busKey === "player" ? playerBus : impactBus;
+            if (!dest || !acquireVoice(busKey)) return;
+
+            let released = false;
+            const nodes = [];
+            const finalize = () => {
+                if (released) return;
+                released = true;
+                safeDisconnect(nodes);
+                releaseVoice(busKey);
+            };
+
+            try {
+                const ac = audioCtx;
+                const t0 = ac.currentTime + startOffset;
+                const t1 = t0 + Math.max(0.015, duration);
+                const osc = ac.createOscillator();
+                const g = ac.createGain();
+                nodes.push(osc, g);
+
+                osc.type = type;
+                osc.frequency.setValueAtTime(Math.max(20, freqStart), t0);
+                if (freqMid !== null) {
+                    const tm = t0 + duration * midRatio;
+                    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqMid), tm);
+                }
+                if (freqEnd !== null) {
+                    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t1);
+                }
+
+                g.gain.setValueAtTime(0.0001, t0);
+                g.gain.linearRampToValueAtTime(Math.max(0.0002, gain), t0 + Math.min(attack, duration * 0.4));
+                g.gain.exponentialRampToValueAtTime(0.0001, t1);
+
+                if (filterType && filterStart !== null) {
+                    const flt = ac.createBiquadFilter();
+                    flt.type = filterType;
+                    flt.Q.value = q;
+                    flt.frequency.setValueAtTime(Math.max(40, filterStart), t0);
+                    if (filterMid !== null) {
+                        flt.frequency.exponentialRampToValueAtTime(Math.max(40, filterMid), t0 + duration * midRatio);
+                    }
+                    if (filterEnd !== null) {
+                        flt.frequency.exponentialRampToValueAtTime(Math.max(40, filterEnd), t1);
+                    }
+                    osc.connect(flt);
+                    flt.connect(g);
+                    nodes.push(flt);
+                } else {
+                    osc.connect(g);
+                }
+                g.connect(dest);
+                osc.onended = finalize;
+                osc.start(t0);
+                osc.stop(t1 + 0.015);
+            } catch (_) {
+                finalize();
+            }
+        }
+
+        function playNoise({
+            startOffset = 0,
+            duration = 0.14,
+            gain = 0.16,
+            attack = 0.004,
+            filterType = "bandpass",
+            filterStart = 900,
+            filterEnd = 240,
+            q = 1.0,
+            bus = "impact",
+        }) {
+            if (!canPlay() || !noiseBuffer) return;
+            const busKey = bus === "player" ? "player" : "impact";
+            const dest = busKey === "player" ? playerBus : impactBus;
+            if (!dest || !acquireVoice(busKey)) return;
+
+            let released = false;
+            const nodes = [];
+            const finalize = () => {
+                if (released) return;
+                released = true;
+                safeDisconnect(nodes);
+                releaseVoice(busKey);
+            };
+
+            try {
+                const ac = audioCtx;
+                const t0 = ac.currentTime + startOffset;
+                const dur = Math.min(noiseBuffer.duration - 0.02, Math.max(0.02, duration));
+                const t1 = t0 + dur;
+                const src = ac.createBufferSource();
+                const flt = ac.createBiquadFilter();
+                const g = ac.createGain();
+                nodes.push(src, flt, g);
+
+                src.buffer = noiseBuffer;
+                flt.type = filterType;
+                flt.Q.value = q;
+                flt.frequency.setValueAtTime(Math.max(40, filterStart), t0);
+                if (filterEnd !== null) {
+                    flt.frequency.exponentialRampToValueAtTime(Math.max(40, filterEnd), t1);
+                }
+
+                g.gain.setValueAtTime(0.0001, t0);
+                g.gain.linearRampToValueAtTime(Math.max(0.0002, gain), t0 + Math.min(attack, dur * 0.35));
+                g.gain.exponentialRampToValueAtTime(0.0001, t1);
+
+                src.connect(flt);
+                flt.connect(g);
+                g.connect(dest);
+                src.onended = finalize;
+                const maxOffset = Math.max(0, noiseBuffer.duration - dur - 0.015);
+                const rawOffset = NOISE_OFFSETS[noiseOffsetIdx % NOISE_OFFSETS.length];
+                noiseOffsetIdx = (noiseOffsetIdx + 1) % NOISE_OFFSETS.length;
+                const bufOffset = Math.min(maxOffset, rawOffset);
+                src.start(t0, bufOffset, dur + 0.01);
+                src.stop(t1 + 0.015);
+            } catch (_) {
+                finalize();
+            }
+        }
+
+        return {
+            isMuted() { return muted; },
+            setMuted(next) {
+                muted = Boolean(next);
+                try {
+                    localStorage.setItem(SFX_MUTE_KEY, muted ? "1" : "0");
+                } catch (_) { /* ignore */ }
+                if (audioCtx && masterGain) {
+                    try {
+                        const target = muted ? 0 : MASTER_GAIN;
+                        masterGain.gain.cancelScheduledValues(audioCtx.currentTime);
+                        masterGain.gain.setTargetAtTime(target, audioCtx.currentTime, 0.015);
+                    } catch (_) {
+                        masterGain.gain.value = muted ? 0 : MASTER_GAIN;
+                    }
+                }
+            },
+            unlock,
+            dispose() {
+                if (!audioCtx) return;
+                const ac = audioCtx;
+                audioCtx = null;
+                playerBus = null;
+                impactBus = null;
+                compressor = null;
+                masterGain = null;
+                noiseBuffer = null;
+                activeVoices.player = 0;
+                activeVoices.impact = 0;
+                try {
+                    const p = ac.close();
+                    if (p && typeof p.catch === "function") p.catch(() => {});
+                } catch (_) { /* ignore */ }
+            },
+            playShoot(level = 0) {
+                if (!canPlay() || !allow("shoot", 85)) return;
+                const jitter = 0.97 + Math.random() * 0.06;
+                const base = (910 + Math.min(3, Math.max(0, level)) * 22) * jitter;
+                playTone({
+                    type: "triangle",
+                    freqStart: base,
+                    freqEnd: 220 * jitter,
+                    duration: 0.06,
+                    gain: 0.13,
+                    attack: 0.0015,
+                    bus: "player",
+                });
+                if (level >= 2) {
+                    playTone({
+                        type: "sine",
+                        freqStart: base * 0.5,
+                        freqEnd: 155,
+                        duration: 0.05,
+                        gain: 0.045,
+                        attack: 0.0015,
+                        bus: "player",
+                    });
+                }
+            },
+            playHit() {
+                if (!canPlay() || !allow("hit", 95)) return;
+                const jitter = 0.97 + Math.random() * 0.06;
+                playTone({
+                    type: "triangle",
+                    freqStart: 1280 * jitter,
+                    freqEnd: 790,
+                    duration: 0.026,
+                    gain: 0.06,
+                    attack: 0.0015,
+                    bus: "player",
+                });
+            },
+            playMobExplode(kind = "drone") {
+                if (!canPlay() || !allow("mob_explode", 55)) return;
+                const jitter = 0.97 + Math.random() * 0.06;
+                if (kind === "brute") {
+                    playNoise({
+                        duration: 0.075,
+                        gain: 0.18,
+                        attack: 0.001,
+                        filterType: "bandpass",
+                        filterStart: 2100,
+                        filterEnd: 650,
+                        q: 1.0,
+                        bus: "impact",
+                    });
+                    playNoise({
+                        duration: 0.21,
+                        gain: 0.2,
+                        attack: 0.002,
+                        filterType: "lowpass",
+                        filterStart: 1150,
+                        filterEnd: 180,
+                        q: 0.9,
+                        bus: "impact",
+                    });
+                    playTone({
+                        type: "sawtooth",
+                        freqStart: 260,
+                        freqEnd: 52,
+                        duration: 0.19,
+                        gain: 0.19,
+                        attack: 0.002,
+                        filterType: "lowpass",
+                        filterStart: 1500,
+                        filterEnd: 220,
+                        q: 1.2,
+                        bus: "impact",
+                    });
+                    playTone({
+                        type: "triangle",
+                        freqStart: 140,
+                        freqEnd: 46,
+                        duration: 0.17,
+                        gain: 0.14,
+                        attack: 0.002,
+                        bus: "impact",
+                    });
+                } else {
+                    playNoise({
+                        duration: 0.045,
+                        gain: 0.16,
+                        attack: 0.001,
+                        filterType: "highpass",
+                        filterStart: 2200,
+                        filterEnd: 1100,
+                        q: 0.9,
+                        bus: "impact",
+                    });
+                    playNoise({
+                        duration: 0.11,
+                        gain: 0.15,
+                        attack: 0.0015,
+                        filterType: "bandpass",
+                        filterStart: 1350 * jitter,
+                        filterEnd: 380,
+                        q: 1.2,
+                        bus: "impact",
+                    });
+                    playTone({
+                        type: "sawtooth",
+                        freqStart: 420 * jitter,
+                        freqEnd: 95,
+                        duration: 0.1,
+                        gain: 0.14,
+                        attack: 0.0015,
+                        filterType: "lowpass",
+                        filterStart: 2200,
+                        filterEnd: 340,
+                        q: 1.1,
+                        bus: "impact",
+                    });
+                }
+            },
+            playBarrierHit() {
+                if (!canPlay() || !allow("barrier_hit", 110)) return;
+                playTone({
+                    type: "triangle",
+                    freqStart: 155,
+                    freqEnd: 48,
+                    duration: 0.16,
+                    gain: 0.22,
+                    attack: 0.0015,
+                    bus: "impact",
+                });
+                playNoise({
+                    duration: 0.055,
+                    gain: 0.17,
+                    attack: 0.001,
+                    filterType: "highpass",
+                    filterStart: 2400,
+                    filterEnd: 1400,
+                    q: 0.9,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "square",
+                    freqStart: 780,
+                    freqEnd: 310,
+                    duration: 0.068,
+                    gain: 0.13,
+                    attack: 0.001,
+                    filterType: "bandpass",
+                    filterStart: 2100,
+                    filterEnd: 850,
+                    q: 1.8,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "triangle",
+                    freqStart: 1320,
+                    freqEnd: 620,
+                    duration: 0.052,
+                    gain: 0.1,
+                    attack: 0.001,
+                    bus: "impact",
+                });
+            },
+            playBossAppear() {
+                if (!canPlay() || !allow("boss_appear", 400)) return;
+                playNoise({
+                    duration: 0.14,
+                    gain: 0.13,
+                    attack: 0.003,
+                    filterType: "bandpass",
+                    filterStart: 1900,
+                    filterEnd: 700,
+                    q: 1.3,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "sawtooth",
+                    freqStart: 115,
+                    freqMid: 210,
+                    freqEnd: 138,
+                    midRatio: 0.44,
+                    duration: 0.88,
+                    gain: 0.19,
+                    attack: 0.018,
+                    filterType: "bandpass",
+                    filterStart: 520,
+                    filterMid: 1850,
+                    filterEnd: 620,
+                    q: 1.6,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "square",
+                    freqStart: 172,
+                    freqMid: 315,
+                    freqEnd: 207,
+                    midRatio: 0.44,
+                    duration: 0.82,
+                    gain: 0.11,
+                    attack: 0.022,
+                    filterType: "lowpass",
+                    filterStart: 900,
+                    filterMid: 2400,
+                    filterEnd: 750,
+                    q: 1.4,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "triangle",
+                    freqStart: 92,
+                    freqMid: 110,
+                    freqEnd: 64,
+                    midRatio: 0.44,
+                    duration: 0.88,
+                    gain: 0.15,
+                    attack: 0.02,
+                    bus: "impact",
+                });
+            },
+            playBossCharge() {
+                if (!canPlay() || !allow("boss_charge", 500)) return;
+                playTone({
+                    type: "triangle",
+                    freqStart: 120,
+                    freqEnd: 210,
+                    duration: 0.22,
+                    gain: 0.085,
+                    attack: 0.03,
+                    bus: "impact",
+                });
+            },
+            playBossShot() {
+                if (!canPlay() || !allow("boss_shot", 240)) return;
+                playNoise({
+                    duration: 0.045,
+                    gain: 0.18,
+                    attack: 0.001,
+                    filterType: "bandpass",
+                    filterStart: 2800,
+                    filterEnd: 1100,
+                    q: 1.3,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "square",
+                    freqStart: 920,
+                    freqEnd: 280,
+                    duration: 0.048,
+                    gain: 0.12,
+                    attack: 0.001,
+                    filterType: "bandpass",
+                    filterStart: 1800,
+                    filterEnd: 600,
+                    q: 1.2,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "sawtooth",
+                    startOffset: 0.008,
+                    freqStart: 310,
+                    freqEnd: 74,
+                    duration: 0.24,
+                    gain: 0.2,
+                    attack: 0.002,
+                    filterType: "lowpass",
+                    filterStart: 1650,
+                    filterEnd: 260,
+                    q: 1.5,
+                    bus: "impact",
+                });
+                playTone({
+                    type: "triangle",
+                    startOffset: 0.008,
+                    freqStart: 175,
+                    freqEnd: 56,
+                    duration: 0.21,
+                    gain: 0.16,
+                    attack: 0.002,
+                    bus: "impact",
+                });
+            },
+            playStageClear() {
+                if (!canPlay() || !allow("stage_clear", 200)) return;
+                playTone({type: "triangle", freqStart: 987.77, duration: 0.14, gain: 0.18, attack: 0.004, bus: "impact"});
+                playTone({type: "sine", freqStart: 987.77, duration: 0.16, gain: 0.12, attack: 0.004, bus: "impact"});
+                playTone({type: "triangle", startOffset: 0.085, freqStart: 1318.51, duration: 0.26, gain: 0.2, attack: 0.004, bus: "impact"});
+                playTone({type: "sine", startOffset: 0.085, freqStart: 1318.51, duration: 0.28, gain: 0.13, attack: 0.004, bus: "impact"});
+            },
+            playUpgrade(choice) {
+                if (!canPlay() || !allow("upgrade", 150)) return;
+                if (choice === "double_shot") {
+                    const notes = [523.25, 659.25, 783.99, 1046.5];
+                    notes.forEach((f, idx) => {
+                        playTone({
+                            type: "triangle",
+                            startOffset: idx * 0.06,
+                            freqStart: f,
+                            duration: idx === notes.length - 1 ? 0.22 : 0.12,
+                            gain: 0.17,
+                            attack: 0.004,
+                            bus: "impact",
+                        });
+                    });
+                } else {
+                    playTone({type: "sine", freqStart: 280, freqEnd: 420, duration: 0.09, gain: 0.16, attack: 0.005, bus: "impact"});
+                    playTone({type: "triangle", startOffset: 0.075, freqStart: 440, duration: 0.18, gain: 0.16, attack: 0.006, bus: "impact"});
+                    playTone({type: "sine", startOffset: 0.12, freqStart: 659.25, duration: 0.2, gain: 0.14, attack: 0.006, bus: "impact"});
+                }
+            },
+            playBossExplode() {
+                if (!canPlay() || !allow("boss_explode", 300)) return;
+                [0, 0.18, 0.36].forEach((offset, idx) => {
+                    const scale = idx === 2 ? 1.1 : 0.88 + idx * 0.08;
+                    playNoise({
+                        startOffset: offset,
+                        duration: idx === 2 ? 0.36 : 0.21,
+                        gain: 0.2 * scale,
+                        attack: 0.0015,
+                        filterType: "lowpass",
+                        filterStart: 1050 - idx * 120,
+                        filterEnd: 130,
+                        q: 0.9,
+                        bus: "impact",
+                    });
+                    playTone({
+                        type: "triangle",
+                        startOffset: offset,
+                        freqStart: 195 - idx * 25,
+                        freqEnd: 42,
+                        duration: idx === 2 ? 0.34 : 0.19,
+                        gain: 0.2 * scale,
+                        attack: 0.003,
+                        bus: "impact",
+                    });
+                });
+            },
+            playVictoryFanfare() {
+                if (!canPlay() || !allow("victory", 500)) return;
+                const seq = [
+                    {t: 0, f: 523.25, d: 0.14},
+                    {t: 0.11, f: 659.25, d: 0.14},
+                    {t: 0.22, f: 783.99, d: 0.14},
+                    {t: 0.34, f: 1046.5, d: 0.34},
+                ];
+                seq.forEach((n) => {
+                    playTone({type: "triangle", startOffset: n.t, freqStart: n.f, duration: n.d, gain: 0.18, attack: 0.006, bus: "impact"});
+                });
+                playTone({type: "sine", startOffset: 0.34, freqStart: 523.25, duration: 0.34, gain: 0.12, attack: 0.01, bus: "impact"});
+                playTone({type: "sine", startOffset: 0.34, freqStart: 659.25, duration: 0.34, gain: 0.11, attack: 0.01, bus: "impact"});
+                playTone({type: "sine", startOffset: 0.34, freqStart: 783.99, duration: 0.34, gain: 0.11, attack: 0.01, bus: "impact"});
+            },
+            playDefeat() {
+                if (!canPlay() || !allow("defeat", 400)) return;
+                playNoise({
+                    duration: 0.56,
+                    gain: 0.18,
+                    attack: 0.008,
+                    filterType: "lowpass",
+                    filterStart: 480,
+                    filterEnd: 100,
+                    q: 0.9,
+                    bus: "impact",
+                });
+                [329.63, 246.94, 185.0, 130.81].forEach((f, idx) => {
+                    playTone({
+                        type: "triangle",
+                        startOffset: idx * 0.11,
+                        freqStart: f,
+                        freqEnd: f * 0.9,
+                        duration: idx === 3 ? 0.28 : 0.16,
+                        gain: 0.17,
+                        attack: 0.006,
+                        bus: "impact",
+                    });
+                });
+            },
+        };
+    }
+
     function mountWorker() {
         const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+        const sfx = createSfxEngine();
+        const sfxToggleBtn = root.querySelector("[data-sh-sfx-toggle]");
+        const sfxLabelEl = root.querySelector("[data-sh-sfx-label]");
+        const sfxIconOn = root.querySelector("[data-sh-sfx-icon-on]");
+        const sfxIconOff = root.querySelector("[data-sh-sfx-icon-off]");
         const balanceEl = root.querySelector("[data-sh-balance]");
         const noticeEl = root.querySelector("[data-sh-notice]");
         const lobbyEl = root.querySelector("[data-sh-lobby]");
@@ -212,6 +907,21 @@
 
         function announce(text) {
             if (announceEl) announceEl.textContent = text;
+        }
+
+        function syncSfxUi() {
+            if (!sfxToggleBtn) return;
+            const muted = sfx.isMuted();
+            sfxToggleBtn.dataset.muted = String(muted);
+            sfxToggleBtn.setAttribute("aria-pressed", String(muted));
+            sfxToggleBtn.setAttribute("aria-label", muted ? "Aktifkan suara efek" : "Matikan suara efek");
+            if (sfxLabelEl) sfxLabelEl.textContent = muted ? "Bisu" : "Suara On";
+            if (sfxIconOn) sfxIconOn.hidden = muted;
+            if (sfxIconOff) sfxIconOff.hidden = !muted;
+        }
+
+        function handleUnlock() {
+            sfx.unlock();
         }
 
         function runStorageKey(runId) {
@@ -571,6 +1281,7 @@
             };
             setPhase("boss");
             updateHud();
+            sfx.playBossAppear();
             spawnFloat(W * 0.5, H * 0.24, "PERINGATAN: BOSS DATANG!", "#f87171");
             announce("Fase Boss dimulai!");
             ensureRaf();
@@ -655,6 +1366,7 @@
             }
             recoil = 6;
             muzzleFlash = 0.075;
+            sfx.playShoot(run.double_shot_level);
         }
 
         function damageBarrier(amount, hitY) {
@@ -671,10 +1383,12 @@
             spawnParticles(barrierX() + 10, clampedHitY, "#ef4444", 9, 190, 3.2);
             spawnParticles(barrierX() + 10, clampedHitY, "#fde68a", 5, 150, 2.4);
             spawnFloat(barrierX() + 26, clampedHitY - 8, `-${dmg}`, "#fca5a5");
+            sfx.playBarrierHit();
             saveBarrierSnapshot();
             updateHud();
             if (barrierHp <= 0) {
                 defeatSent = true;
+                sfx.playDefeat();
                 triggerFinish("defeat");
             }
         }
@@ -707,6 +1421,7 @@
                     updateHud();
                     notifyPortalRefresh();
                     saveBarrierSnapshot();
+                    sfx.playStageClear();
                     spawnFloat(W * 0.45, H * 0.34, `+${coin.format(res.stage_reward_coin)} Coin`, "#6ee7b7");
                     openUpgradeOverlay(res.stage_reward_coin);
                     return;
@@ -797,6 +1512,7 @@
                     spawnFloat(turretPos().x + 34, H * 0.36, `Peluru Ganda Lv.${res.double_shot_level}`, "#fde68a");
                 }
                 saveBarrierSnapshot();
+                sfx.playUpgrade(choice);
                 upgradeOverlay.hidden = true;
                 updateHud();
                 if (res.status === "boss") {
@@ -894,6 +1610,7 @@
             }));
             // Update HUD before showing result so Boss bar stays crisp on victory
             updateHud();
+            if (res.outcome === "victory") sfx.playVictoryFanfare();
             resultOverlay.hidden = false;
             announce(`${resultTitleEl.textContent}. Total hadiah ${coin.format(res.total_reward_coin)} Coin. Saldo ${coin.format(res.balance_coin)} Coin.`);
         }
@@ -922,6 +1639,7 @@
 
         async function startGame(diff) {
             if (busy || phase !== "lobby") return;
+            sfx.unlock();
             busy = true;
             showNotice("");
             renderLobbyCards();
@@ -948,6 +1666,7 @@
 
         function resumeActiveRun() {
             if (!activeRun || busy) return;
+            sfx.unlock();
             run = {...activeRun};
             barrierHp = loadBarrierSnapshot(run);
             showArena();
@@ -1052,6 +1771,7 @@
                             hitFlash: 0,
                         });
                         addShake(3.5, 0.12);
+                        sfx.playBossShot();
                         spawnParticles(boss.x - boss.radius * 0.7, boss.y, "#f97316", 12, 160, 4);
                         boss.attackTimer = run.difficulty === "hard" ? 2.6 : run.difficulty === "normal" ? 3.1 : 3.6;
                     }
@@ -1060,6 +1780,7 @@
                     if (boss.attackTimer <= 0 && boss.x <= boss.targetX + 4) {
                         boss.telegraph = 1.05;
                         boss.telegraphTargetY = clamp(H * 0.28 + Math.random() * H * 0.44, 40, H - 40);
+                        sfx.playBossCharge();
                     }
                 }
 
@@ -1116,7 +1837,10 @@
                         spawnParticles(b.x, b.y, "#fde047", 4, 110, 2);
                         if (es.hp <= 0) {
                             spawnParticles(es.x, es.y, "#f97316", 12, 170, 3);
+                            sfx.playMobExplode("drone");
                             enemyShots.splice(j, 1);
+                        } else {
+                            sfx.playHit();
                         }
                         hit = true;
                         break;
@@ -1135,8 +1859,11 @@
                         if (m.hp <= 0) {
                             const explodeColor = m.kind === "brute" ? "#f97316" : m.kind === "orbiter" ? "#c084fc" : "#34d399";
                             spawnParticles(m.x, m.y, explodeColor, 14, 190, 3.2);
+                            sfx.playMobExplode(m.kind);
                             if (phase === "playing") stageMobsKilled += 1;
                             mobs.splice(j, 1);
+                        } else {
+                            sfx.playHit();
                         }
                         hit = true;
                         break;
@@ -1153,6 +1880,7 @@
                         spawnParticles(b.x, b.y, "#fde047", 5, 150, 2.5);
                         bullets.splice(i, 1);
                         if (boss.hp <= 0) {
+                            sfx.playBossExplode();
                             pendingBossVictory = {
                                 shots_fired: Math.max(1, Math.trunc(bossShotsFired)),
                                 damage_dealt_boss: Math.max(run.boss_hp, Math.trunc(damageDealtBoss)),
@@ -1165,6 +1893,8 @@
                             addShake(7, 0.28);
                             spawnFloat(boss.x, boss.y - boss.radius - 10, "BOSS TUMBANG!", "#fde047");
                             setPhase("boss_dying");
+                        } else {
+                            sfx.playHit();
                         }
                     }
                 }
@@ -1691,6 +2421,18 @@
             }
         });
 
+        // Wire SFX mute toggle & unlock on first user interaction
+        syncSfxUi();
+        sfxToggleBtn?.addEventListener("click", () => {
+            const nextMuted = !sfx.isMuted();
+            sfx.setMuted(nextMuted);
+            if (!nextMuted) sfx.unlock();
+            syncSfxUi();
+            announce(nextMuted ? "Suara efek dimatikan." : "Suara efek diaktifkan.");
+        });
+        root.addEventListener("pointerdown", handleUnlock, {passive: true});
+        document.addEventListener("keydown", handleUnlock, {passive: true});
+
         // Wire lobby buttons
         cardEls.forEach((card, key) => {
             const btn = card.querySelector("[data-sh-start]");
@@ -1743,6 +2485,9 @@
             () => {
                 if (rafId) cancelAnimationFrame(rafId);
                 resizeObserver.disconnect();
+                root.removeEventListener("pointerdown", handleUnlock);
+                document.removeEventListener("keydown", handleUnlock);
+                sfx.dispose();
             },
             () => phase !== "lobby" || busy
         );
