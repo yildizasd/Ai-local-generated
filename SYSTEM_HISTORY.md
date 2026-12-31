@@ -1495,4 +1495,36 @@ Kedua verifikasi menjalankan `tests.test_work_office_stage3_ui`, `tests.test_wor
 - **File** `assets/work_shooter.js`, `assets/work_shooter.css`, dan `work_portal.py`.
 - **Verifikasi implementasi yang dilaporkan** — Implementasi UI/SFX tersimpan bersih tanpa perubahan pada file tes maupun penyimpanan data.
 
+## Riwayat Menara Taktis di Work Hub
+
+### Tahap 1 — Backend, Peta Prosedural Awal, Kas Terpisah, Reservasi & Anti-Cheat (2026-12-31, 17:26 WIB)
+
+- **Commit** `22f5e6f`. Menambahkan backend *server-authoritative* **Menara Taktis** (`work_tower_service.py`), peta prosedural deterministik awal (rasio `960×540`, `6–9` slot menara), field opsional *backward-compatible* `tower_pool_transfer_net_coin` dan `apply_tower_pool_transfer_to_state()` di `work_coin_pool.py` (invarian `Δ == 0` untuk `TOWER_POOL_TOPUP`/`TOWER_POOL_WITHDRAW`), kas terpisah `tower_pool_balance`, reservasi ronde aktif dengan TTL `900` detik (`RUN_TTL_SECONDS = 900`, `cleanup_expired_runs`), anti-cheat `had_unit_in_wave`, refund jual floor `75%`, *partial reward* per gelombang, urutan lock **`.bank.lock` → `work_coin_pool.json.lock` → `.work.lock`**, privasi `get_state(admin=False)` (hanya `pool_ready`), ekspor atomik `work_tower_audit.jsonl` (6 kategori: `WORK_TOWER_START`, `WORK_TOWER_WAVE_CLEAR`, `WORK_TOWER_FINISH`, `WORK_TOWER_EXPIRE`, `WORK_TOWER_CONFIG`, `WORK_TOWER_POOL`), serta router API `/work/api/tower/*` di `work_tower_portal.py` yang dipasang di `main.py` dan `work_portal.py`.
+- **File** `main.py`, `tests/test_work_tower.py`, `work_coin_pool.py`, `work_portal.py`, `work_tower_portal.py`, dan `work_tower_service.py`.
+- **Verifikasi implementasi** — Pengujian backend ditambahkan pada `tests/test_work_tower.py` (kini total **13** metode tes pasca pembaruan `2ef292d`).
+
+### Tahap 2 — UI 2D Canvas, Simulasi 4 Unit, Jual-Beli & Panel Admin (2026-12-31, 17:35 WIB)
+
+- **Commit** `22cd997`. Menambahkan antarmuka 2D Canvas **Menara Taktis** di `/work` (`assets/work_tower.js`, `assets/work_tower.css`, dan integrasi markup di `work_portal.py`) dengan simulasi 4 unit (`archer`, `mage`, `cannon`, `army`), mekanisme penempatan & jual-beli unit, serta panel Admin untuk konfigurasi dan transfer kas `tower_pool_balance`.
+- **File** `assets/work_tower.css`, `assets/work_tower.js`, `tests/test_work_portal_v2.py`, dan `work_portal.py`.
+- **Verifikasi implementasi** — Penyesuaian integrasi portal Work v2 tercakup dalam `tests/test_work_portal_v2.py` (**16** metode tes aktual).
+
+### Tahap 3 — SFX Web Audio Dual Sub-Bus & Tombol Mute (2026-12-31, 17:42 WIB)
+
+- **Commit** `865b8d8`. Menambahkan engine SFX Web Audio API prosedural dual sub-bus (`actionBus` + `impactBus` → `DynamicsCompressorNode` → `masterGain`) tanpa file audio maupun CDN eksternal di `assets/work_tower.js`, beserta tombol mute persisten (`cw_tower_sfx_muted`).
+- **File** `assets/work_tower.css`, `assets/work_tower.js`, dan `work_portal.py`.
+- **Verifikasi implementasi** — Tersimpan bersih tanpa perubahan pada file tes maupun penyimpanan data.
+
+### Putaran 1/2 — Peta 2 Jalur Bercabang, `mob_kill_points` Admin, Rally `Army` Kustom & Anti-Cheat `2×` (2026-12-31, 18:29 WIB)
+
+- **Commit** `2ef292d`. Memutakhirkan backend ke peta prosedural deterministik 2 jalur bercabang yang menyatu (`paths`: `lane_0` & `lane_1`, `merge_point`, fallback 1 jalur `path_points`), menentukan jalur Boss Gelombang 3 secara deterministik (`_boss_lane_for_seed`, `boss_lane_index`/`boss_path_id`), menambahkan peningkatan *kill points* & konfigurasi `mob_kill_points` Admin `/work` (`DEFAULT_MOB_KILL_POINTS`, snapshot ke setiap ronde), menambahkan *rally point* kustom `Army` (`POST /place` & `POST /rally`, `ARMY_RALLY_COMMAND_RANGE = 150.0`), serta menyesuaikan anti-cheat untuk kecepatan `2×` (`MAX_GAME_SPEED = 2.0`, `ALLOWED_SPEEDS = (1.0, 1.5, 2.0)`, `min_duration_s` dibagi `MAX_GAME_SPEED`, klaim kill bertahap `POST /wave-kills` / `wave_kills_claimed`, serta validasi `kills_by_type` dan `leaks_by_type`). Memperbaiki pembulatan proyeksi titik terdekat slot ke jalur (`round(qx, 1)`, `round(qy, 1)`) pada generator peta dan `_closest_point_on_polylines` agar batas `NEAREST_PATH_X_MIN`/`MAX` konsisten.
+- **File** `tests/test_work_tower.py`, `work_tower_portal.py`, dan `work_tower_service.py`.
+- **Verifikasi implementasi** — Cakupan backend, peta 2 jalur, *rally*, `mob_kill_points`, dan anti-cheat `2×` diperluas di `tests/test_work_tower.py` (**13** metode tes aktual di repository).
+
+### Putaran 2/2 — Render 2 Jalur, Redesign UI 4 Kartu/Legenda, Bugfix Combat `Army` + Rally, Kecepatan `2×`, Form Admin & SFX Medieval (2026-12-31, 18:41 WIB)
+
+- **Commit** `5bf34cf`. Merender peta 2 jalur bercabang dengan cache terrain *offscreen* 2D Canvas bertekstur, melakukan redesign UI menjadi 4 kartu kelas unit + tier, detail unit, serta legenda poin kill dinamis (`mob_kill_points`), menambahkan tombol kecepatan `1× / 1.5× / 2×`, kontrol *rally point* kustom `Army`, dan form Admin `mob_kill_points`. Memperbaiki akar penyebab bug combat `Army` (*deadlock floating-point* pada jarak serang melee) dengan pengecekan jangkauan pukul yang secara ketat lebih lebar daripada `stopDist` serta menerapkan sub-stepping simulasi `MAX_SUBSTEP = 0.025`. Merombak SFX Web Audio API ke karakter taktis/medieval (*bowstring twang*, *cannon*, pedang, terompet komando, harpa/lonceng) pada arsitektur dual sub-bus (`actionBus` + `impactBus` → `DynamicsCompressorNode` → `masterGain`, `cw_tower_sfx_muted`).
+- **File** `assets/work_tower.css` dan `assets/work_tower.js`.
+- **Verifikasi implementasi** — Tersimpan bersih tanpa perubahan pada file backend, file tes, maupun penyimpanan data.
+
 Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan sinkronisasi. Pesan commit dan Git notes yang tersedia tidak memuat hasil eksekusi suite atau browser.
