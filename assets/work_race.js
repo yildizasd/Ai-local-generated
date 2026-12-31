@@ -434,8 +434,9 @@
                         const inset = name === "start" ? 26 : 29;
                         const left = Math.max(inset, Math.min(width - inset, x * width / 100));
                         const top = Math.max(36, Math.min(height * 0.82, y * height / 100));
-                        track.style.setProperty("--race-" + name + "-x", left.toFixed(1) + "px");
-                        track.style.setProperty("--race-" + name + "-y", top.toFixed(1) + "px");
+                        const anchor = name === "start" ? 0.15 : 0.85;
+                        track.style.setProperty("--race-" + name + "-x", (left - width * anchor).toFixed(1) + "px");
+                        track.style.setProperty("--race-" + name + "-y", (top - 39).toFixed(1) + "px");
                     }
                     return;
                 }
@@ -468,21 +469,25 @@
 
         function celebrate(color) {
             if (reducedMotion.matches) return;
-            for (let index = 0; index < 29; index++) {
+            const spread = track.clientWidth * 0.46;
+            const colors = [color, "#ffe492", "#fff5db", "#ff927e", "#76dcff", "#b7f783", "#dda9ff"];
+            for (let index = 0; index < 64; index++) {
                 const piece = document.createElement("i");
                 const theta = index * 2.39996;
-                const radius = Math.min(track.clientWidth * 0.42, 49 + (index * 47) % 114);
+                const radius = spread * (0.33 + ((index * 47) % 67) / 100);
                 const x = Math.cos(theta) * radius;
-                const y = Math.sin(theta) * radius * 0.68 - 25;
-                const spin = index * 97 % 540 - 270;
-                piece.style.backgroundColor = [color, "#ffe492", "#eaffb5", color][index % 4];
+                const arc = Math.sin(theta) * Math.min(radius, 155) * 0.72 - 34;
+                const spin = index * 97 % 720 - 360;
+                piece.style.backgroundColor = colors[index % colors.length];
                 confetti.append(piece);
                 const burst = piece.animate?.([
-                    {opacity: 0, transform: "scale(0.25)"},
-                    {opacity: 1, offset: 0.11},
-                    {opacity: 0.93, offset: 0.64},
-                    {opacity: 0, transform: "translate(" + x + "px," + y + "px) rotate(" + spin + "deg)"},
-                ], {duration: 960, easing: "cubic-bezier(.14,.57,.28,1)"});
+                    {opacity: 0, transform: "translate(0, 0) rotate(0deg) scale(0.35)"},
+                    {opacity: 1, offset: 0.14},
+                    {opacity: 0.96, offset: 0.48,
+                        transform: `translate(${x * 0.78}px, ${arc}px) rotate(${spin * 0.55}deg)`},
+                    {opacity: 0.86, offset: 0.75},
+                    {opacity: 0, transform: `translate(${x}px, ${arc + 108}px) rotate(${spin}deg)`},
+                ], {delay: (index % 8) * 23, duration: 1550 + (index % 9) * 65, easing: "cubic-bezier(.22,.56,.36,1)"});
                 if (burst) burst.onfinish = () => piece.remove();
                 else piece.remove();
             }

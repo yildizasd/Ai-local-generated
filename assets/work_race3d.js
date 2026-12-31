@@ -12,9 +12,9 @@
     const GOLD = [1, 0.76, 0.29];
     const UP = [0, 1, 0];
     const PALETTES = {
-        classic: {sky: [0.20, 0.43, 0.70], haze: [0.87, 0.66, 0.46], sun: [0.53, 0.31, -0.79], mist: 0.014},
-        grass: {sky: [0.17, 0.53, 0.81], haze: [0.71, 0.80, 0.64], sun: [0.58, 0.34, -0.74], mist: 0.018},
-        pool: {sky: [0.08, 0.47, 0.83], haze: [0.59, 0.84, 0.88], sun: [0.48, 0.35, -0.80], mist: 0.012},
+        classic: {sky: [0.20, 0.43, 0.70], haze: [0.87, 0.66, 0.46], sun: [0.53, 0.31, -0.79], mist: 0.010},
+        grass: {sky: [0.17, 0.53, 0.81], haze: [0.71, 0.80, 0.64], sun: [0.58, 0.34, -0.74], mist: 0.013},
+        pool: {sky: [0.08, 0.47, 0.83], haze: [0.59, 0.84, 0.88], sun: [0.48, 0.35, -0.80], mist: 0.009},
     };
 
     function rgb(hex) {
@@ -36,21 +36,25 @@
         return v.map((axis) => axis / length);
     };
 
-    function cameraFor(aspect, preset, lanes, reduced) {
+    function cameraFor(aspect, {camera: preset, arena, elapsed, lanes, reduced}) {
         const compact = aspect < 1.45;
         const follow = lanes.reduce((total, lane) => total + lane.position, 0) / lanes.length;
         const center = preset === "chase" && !reduced ? (follow - 0.38) * 3.8 : 0.3;
-        const target = [center, compact ? -1.45 : 0.76, compact ? 1.15 : -0.55];
+        const transition = Math.min(1, elapsed / 850);
+        const idle = arena === "classic" ? 1 - transition ** 2 * (3 - 2 * transition) : 0;
+        const target = [center, (compact ? -1.45 : 0.76) + idle * 2.1, compact ? 1.15 : -0.55];
         const offset = {
             iso: [7.5, compact ? 27 : 18, 24],
             side: [0, compact ? 22 : 15, 26],
             chase: [-12, compact ? 24 : 16, 21],
         }[preset] || [7.5, 18, 24];
+        offset[1] *= 1 - idle * 0.24;
+        offset[2] += idle * 3.5;
         const eye = target.map((axis, i) => axis + offset[i]);
         const back = normalize(offset);
         const right = normalize(cross(UP, back));
         const up = cross(back, right);
-        const halfWidth = Math.max(preset === "chase" ? 18.3 : 18.0, aspect * 8.2);
+        const halfWidth = Math.max(preset === "chase" ? 18.3 : 18.0, aspect * 8.2) + idle * 0.65;
         const halfHeight = halfWidth / aspect;
         const viewProjection = new Float32Array([
             right[0] / halfWidth, up[0] / halfHeight, -back[0] / 70, 0,
@@ -98,13 +102,14 @@
 
         ground(x0, x1, z0, z1, nx, nz, height, color = WHITE) {
             const base = this.vertices.length / 11;
+            const tint = typeof color === "function" ? color : () => color;
             for (let j = 0; j <= nz; j++) {
                 const z = z0 + (z1 - z0) * j / nz;
                 for (let i = 0; i <= nx; i++) {
                     const x = x0 + (x1 - x0) * i / nx;
                     const y = height(x, z);
                     const normal = normalize([y - height(x + 0.06, z), 0.06, y - height(x, z + 0.06)]);
-                    this.vertex([x, y, z], normal, [x, z], color);
+                    this.vertex([x, y, z], normal, [x, z], tint(x, z));
                     if (i < nx && j < nz) {
                         const a = base + j * (nx + 1) + i;
                         const b = a + nx + 1;
@@ -167,10 +172,16 @@
         const edge = pool ? rgb("#f1eee0") : grass ? rgb("#987148") : rgb("#424952");
         const ivory = rgb(pool ? "#fff3cb" : "#f9e8c8");
 
-        mesh("surround").ground(-43, 43, grass ? -12.7 : -10.8, 42, 30, 23, (x, z) => {
+        const groundColor = pool ? rgb("#99aba1") : grass ? rgb("#55723f") : rgb("#3d5750");
+        const groundTint = (x, z) => {
+            const patch = Math.sin(x * 0.44 + z * 0.32) * Math.cos(z * 0.47 - x * 0.12)
+                + 0.35 * Math.sin(x * 0.82 - z * 0.62);
+            return groundColor.map((channel, i) => channel * (1 + patch * (i === 0 ? 0.15 : 0.10)));
+        };
+        mesh("surround").ground(-43, 43, grass ? -12.7 : -10.8, 42, 44, 29, (x, z) => {
             const rise = Math.max(0, Math.min(1, (-z - 8) / 6));
             return -0.72 + rise * (Math.sin(x * 0.25) * 0.38 + Math.sin(z * 0.7 + x * 0.16) * 0.29);
-        }, pool ? rgb("#99aba1") : grass ? rgb("#55723f") : rgb("#3d5750"));
+        }, grass || pool ? groundTint : groundColor);
         solid.box(0.5, -0.54, 0, 32, 0.56, 11.9, pool ? rgb("#366c72") : rgb("#333c35"));
 
         if (pool) {
@@ -190,7 +201,7 @@
         } else {
             field.ground(-15.5, 16.5, -5.60, 5.60, grass ? 72 : 12, grass ? 24 : 8, () => 0);
             for (const z of [-5.62, 5.62]) {
-                mesh(grass ? "wood" : "deck").box(0.5, 0.05, z, 32, 0.22, 0.48, grass ? WHITE : rgb("#c0a894"));
+                mesh(grass ? "wood" : "deck").box(0.5, 0.05, z, 32, 0.22, 0.48, grass ? WHITE : rgb("#747c80"));
                 solid.box(0.5, 0.20, z, 32, 0.07, 0.12, edge);
             }
         }
@@ -259,8 +270,25 @@
         } else if (pool) {
             for (const x of [-14.1, -6.6, 1.3, 9.8, 16.0]) {
                 solid.box(x, 0.56, -6.52, 0.16, 2.63, 0.16, rgb("#668d81"));
-                solid.sphere(x, 1.98, -6.52, 1.64, 0.53, 1.39, rgb("#f3df9d"), 13, 7);
-                solid.sphere(x + 0.20, 2.10, -6.53, 1.31, 0.43, 1.13, rgb("#f7ecbf"), 13, 7);
+                const canopyColor = rgb(x < 0 ? "#2684bb" : "#e36c58");
+                const canvasWhite = rgb("#fff5df");
+                const canopyPoint = (angle, radius, height) => [
+                    x + Math.cos(angle) * radius, height, -6.52 + Math.sin(angle) * radius * 0.86,
+                ];
+                for (let panel = 0; panel < 12; panel++) {
+                    const a = panel * Math.PI / 6;
+                    const b = (panel + 1) * Math.PI / 6;
+                    const middle = (a + b) / 2;
+                    const tone = panel % 2 ? canopyColor : canvasWhite;
+                    const normal = normalize([Math.cos(middle) * 0.34, 1, Math.sin(middle) * 0.38]);
+                    solid.quad([[x, 2.60, -6.52], canopyPoint(a, 0.86, 2.37),
+                        canopyPoint(b, 0.86, 2.37), [x, 2.60, -6.52]], normal, tone);
+                    solid.quad([canopyPoint(a, 0.86, 2.37), canopyPoint(a, 1.65, 1.99),
+                        canopyPoint(b, 1.65, 1.99), canopyPoint(b, 0.86, 2.37)], normal, tone);
+                    solid.quad([canopyPoint(a, 1.65, 1.99), canopyPoint(a, 1.62, 1.84),
+                        canopyPoint(b, 1.62, 1.84), canopyPoint(b, 1.65, 1.99)],
+                    [Math.cos(middle), 0, Math.sin(middle)], tone);
+                }
                 solid.box(x - 0.36, 0.04, -6.58, 1.55, 0.28, 0.57, rgb("#6d9ca4"));
             }
             for (const x of [-10, 5, 18]) {
@@ -349,10 +377,10 @@
             float airmass = 1.0 / (y + 0.19);
             float rayleigh = (1.0 + mu * mu) * 0.75 * (1.0 - exp(-airmass * 0.27));
             float d = max(0.025, 1.64 - 1.60 * mu);
-            float mie = min(1.24, 0.010 / (d * sqrt(d)));
-            float disc = smoothstep(0.9984, 0.9995, mu);
+            float mie = min(0.60, 0.0045 / (d * sqrt(d)));
+            float disc = smoothstep(0.99905, 0.99945, mu);
             vec3 sky = mix(uHaze, uSky, pow(y, 0.43));
-            return sky + uSky * rayleigh * 0.27 + vec3(1.0, 0.77, 0.47) * (mie * 0.55 + disc * 1.45);
+            return sky + uSky * rayleigh * 0.27 + vec3(1.0, 0.77, 0.47) * (mie * 0.34 + disc * 0.86);
         }
         vec3 displayColor(vec3 linearColor) {
             return pow(clamp(linearColor, 0.0, 1.0), vec3(0.4545));
@@ -414,23 +442,29 @@
                     float dz = p.z - runner.y;
                     float az = abs(dz);
                     float speed = clamp(runner.z * 0.19, 0.0, 1.0);
-                    float wedge = az - dx * 0.32;
-                    float envelope = exp(-abs(wedge) * 4.9 - max(0.0, dx) * 0.39)
-                        * smoothstep(0.0, 0.30, dx) * speed;
+                    float aft = max(0.0, dx);
+                    float laneFade = 1.0 - smoothstep(0.56, 0.78, az);
+                    float wedge = az - min(aft * 0.23, 0.55);
+                    float envelope = exp(-abs(wedge) * 5.6 - aft * 0.24)
+                        * smoothstep(0.0, 0.30, dx) * (1.0 - smoothstep(3.6, 5.5, aft)) * speed * laneFade;
                     float phase = dx * 6.5 + az * 12.5 - uTime * 8.2;
                     float wake = 0.20 * envelope * sin(phase);
                     h += wake;
                     slope += 0.20 * envelope * cos(phase) * vec2(-6.5, sign(dz) * 12.5);
-                    water.x += envelope * smoothstep(-0.38, 0.62, sin(phase)) * 1.51;
-                    water.x += exp(-az * 12.0 - max(0.0, dx) * 0.51)
-                        * smoothstep(0.03, 0.25, dx) * speed * 0.94;
+                    water.x += envelope * (0.45 + 1.65 * smoothstep(-0.55, 0.58, sin(phase)));
+                    water.x += exp(-az * 8.6 - aft * 0.39)
+                        * smoothstep(0.03, 0.25, dx) * (1.0 - smoothstep(3.6, 5.5, aft)) * speed * 1.06;
                     vec2 bow = vec2(-dx + 0.19, dz);
                     float bowRadius = length(bow);
                     float bowPhase = bowRadius * 13.3 - uTime * 8.1;
                     float bowRing = exp(-abs(bowRadius - 0.63) * 5.6) * speed;
                     h += 0.077 * bowRing * cos(bowPhase);
                     slope -= bow * (1.02 * bowRing * sin(bowPhase) / max(bowRadius, 0.1));
-                    water.x += 0.21 * bowRing * smoothstep(0.2, 0.85, cos(bowPhase));
+                    float ripples = exp(-abs(bowRadius - 0.72) * 7.0)
+                        + 0.64 * exp(-abs(bowRadius - 1.13) * 8.0);
+                    water.y += 0.70 * ripples * speed * laneFade
+                        * (0.50 + 0.50 * smoothstep(-0.25, 0.75, cos(bowPhase)))
+                        * smoothstep(-0.60, -0.12, dx);
                     float age = runner.w >= 0.0 ? runner.w : uTime;
                     float origin = runner.w >= 0.0 ? 11.30 : -12.45;
                     vec2 relative = vec2(p.x - origin, dz);
@@ -530,7 +564,7 @@
                 vec3 reflection = atmosphere(normalize(vec3(ray.x, max(0.055, ray.y), ray.z)));
                 float reflectionAmount = 0.14 + 0.58 * pow(1.0 - nv, 4.0);
                 float sun = pow(max(0.0, dot(ray, uSun)), 76.0);
-                radiance = mix(floorColor, reflection, reflectionAmount) + sun * vec3(0.98, 0.84, 0.59);
+                radiance = mix(floorColor, reflection, reflectionAmount) + sun * vec3(0.32, 0.26, 0.17);
                 float flecks = 0.83 + 0.17 * sin(p.x * 76.0 + p.y * 49.0 + uTime * 9.0);
                 float foam = clamp((vWater.x * flecks + vWater.y) * 1.48, 0.0, 0.96);
                 radiance *= 1.0 - 0.26 * smoothstep(0.02, 0.22, vWater.x);
@@ -778,14 +812,19 @@
             const flat = new Mesh();
             flat.quad([[-0.5, 0, -0.5], [0.5, 0, -0.5], [0.5, 0, 0.5], [-0.5, 0, 0.5]], UP, WHITE);
             const plane = upload(flat);
-            const halo = new Mesh();
-            for (let i = 0; i < 44; i++) {
-                const a = i * Math.PI / 22;
-                const b = (i + 1) * Math.PI / 22;
-                halo.quad([[Math.cos(a), 0, Math.sin(a)], [Math.cos(b), 0, Math.sin(b)],
-                    [Math.cos(b) * 0.89, 0, Math.sin(b) * 0.89], [Math.cos(a) * 0.89, 0, Math.sin(a) * 0.89]], UP, WHITE);
+            function makeRing(inner) {
+                const halo = new Mesh();
+                for (let i = 0; i < 44; i++) {
+                    const a = i * Math.PI / 22;
+                    const b = (i + 1) * Math.PI / 22;
+                    halo.quad([[Math.cos(a), 0, Math.sin(a)], [Math.cos(b), 0, Math.sin(b)],
+                        [Math.cos(b) * inner, 0, Math.sin(b) * inner],
+                        [Math.cos(a) * inner, 0, Math.sin(a) * inner]], UP, WHITE);
+                }
+                return upload(halo);
             }
-            const ring = upload(halo);
+            const ring = makeRing(0.89);
+            const championRing = makeRing(0.72);
             const chips = {vertex: buffer(), index: buffer()};
             const crownMesh = new Mesh();
             for (let i = 0; i < 8; i++) {
@@ -892,7 +931,8 @@
                         lastMaps[3] = assets.handle;
                     }
                     const palette = PALETTES[state.arena];
-                    const camera = cameraFor(width / height, state.camera, state.lanes, state.reduced);
+                    const camera = cameraFor(width / height, state);
+                    const champion = state.photo?.index ?? state.winnerIndex;
                     const time = Math.max(0, state.elapsed * 0.001);
                     const pool = state.arena === "pool";
                     const xPositions = state.lanes.map((lane) => START + lane.position * RUN);
@@ -954,14 +994,17 @@
                         const position = [xPositions[i], y, z];
                         const tint = [...assets.colors[i], 1];
                         draw(ball, {position, scale: [RADIUS, RADIUS, RADIUS], tint, roughness: 0.29, metalness: 0.23});
-                        if (state.lanes[i].id === state.selected || i === state.winnerIndex) {
-                            const win = i === state.winnerIndex;
-                            draw(ring, {position: [position[0], pool ? 0.162 : 0.067, z], scale: [0.63, 1, 0.63],
-                                tint: win ? [...GOLD, 1] : [0.98, 1, 1, 1], mode: 5});
-                            if (win) {
-                                draw(crown, {position: [position[0], y + RADIUS + 0.18, z],
-                                    tint: [...GOLD, 1], roughness: 0.29, metalness: 0.37});
-                            }
+                        const ringY = pool ? 0.162 : 0.067;
+                        if (i === champion) {
+                            draw(championRing, {position: [position[0], ringY, z], scale: [0.87, 1, 0.87],
+                                tint: [0.24, 0.15, 0.07, 1], mode: 5});
+                            draw(championRing, {position: [position[0], ringY + 0.012, z], scale: [0.79, 1, 0.79],
+                                tint: [1, 0.86, 0.36, 1], mode: 5});
+                            draw(crown, {position: [position[0], y + RADIUS + 0.18, z],
+                                tint: [...GOLD, 1], roughness: 0.29, metalness: 0.37});
+                        } else if (state.lanes[i].id === state.selected) {
+                            draw(ring, {position: [position[0], ringY, z], scale: [0.63, 1, 0.63],
+                                tint: [0.98, 1, 1, 1], mode: 5});
                         }
                     });
 

@@ -270,6 +270,7 @@ html[data-ci-theme="dark"] & .cw-race {
 .cw-race-stage [hidden] { display: none !important; }
 .cw-race-stage-top {
     position: absolute;
+    z-index: 2;
     inset: 9px 9px auto;
     display: flex;
     justify-content: space-between;
@@ -286,7 +287,7 @@ html[data-ci-theme="dark"] & .cw-race {
     border: 1px solid #ffffff45;
     border-radius: 7px;
     color: #f4faf5;
-    background: #122729e8;
+    background: rgb(10 23 29 / 95%);
     font: 700 0.69rem/1.1 system-ui, sans-serif;
     white-space: nowrap;
 }
@@ -306,13 +307,14 @@ html[data-ci-theme="dark"] & .cw-race {
 .cw-race[data-phase="finished"] .cw-race-signal i { background: #ffe090; }
 .cw-race-stage-labels b {
     position: absolute;
+    z-index: 2;
     top: 39px;
     padding: 4px 5px;
     transform: translateX(-50%);
     border: 1px solid #ffffff50;
     border-radius: 5px;
     color: #f8f9ef !important;
-    background: #192e31eb;
+    background: rgb(10 23 29 / 95%);
     font: 800 0.65rem/1 ui-monospace, monospace;
     letter-spacing: 0.045em;
     pointer-events: none;
@@ -320,13 +322,9 @@ html[data-ci-theme="dark"] & .cw-race {
 .cw-race-stage-labels b:first-child { left: 15%; }
 .cw-race-stage-labels b:last-child { left: 85%; color: #ffe59a !important; }
 .cw-race-stage[data-view="3d"] .cw-race-stage-labels b:first-child {
-    left: 0;
-    top: 0;
     transform: translate(var(--race-start-x), var(--race-start-y)) translateX(-50%);
 }
 .cw-race-stage[data-view="3d"] .cw-race-stage-labels b:last-child {
-    left: 0;
-    top: 0;
     transform: translate(var(--race-finish-x), var(--race-finish-y)) translateX(-50%);
 }
 .cw-race-flash, .cw-race-confetti {
@@ -347,8 +345,11 @@ html[data-ci-theme="dark"] & .cw-race {
     border-radius: 2px;
     opacity: 0;
 }
+.cw-race-confetti i:nth-child(3n) { width: 8px; height: 8px; border-radius: 50%; }
+.cw-race-confetti i:nth-child(3n + 1) { width: 4px; height: 13px; }
 .cw-race-banner {
     position: absolute;
+    z-index: 1;
     inset: auto auto 12px 50%;
     width: min(390px, calc(100% - 18px));
     padding: 9px 11px;
