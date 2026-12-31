@@ -1457,4 +1457,16 @@ Kedua verifikasi menjalankan `tests.test_work_office_stage3_ui`, `tests.test_wor
 - **File** `work_race_portal.py`, `assets/work_race.js`, `assets/work_race.css`, dan `assets/work_race3d.js`.
 - **Verifikasi implementasi yang dilaporkan** — **97 tes Python terisolasi lulus** dan **32 ronde Chrome headless** pada WebGL1/WebGL2 SwiftShader mencakup `prefers-reduced-motion`. `node --check` dan `git diff --check` lulus. Shader memakai paling banyak **5 varyings** per tahap dengan **0** pemanggilan `fwidth`/`dFdx`/`dFdy`. Tercatat **0** pelanggaran SVG dan metadata `D:\CelesteImperia\data\` identik sebelum dan sesudah pengujian.
 
-Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan sinkronisasi. Pesan kedua commit dan Git notes yang tersedia tidak memuat hasil eksekusi suite atau browser.
+### Polesan Visual Arena 3D Balap Warna (2026-12-31, 08:38 WIB)
+
+- **Commit** `581908a`. Meredupkan silau matahari, memekatkan latar label `FINISH` dan pil status, menambahkan halo emas bola juara, serta menambahkan konfeti `MENANG!` 64 partikel 7 warna yang mati pada `prefers-reduced-motion`. Menyesuaikan kamera idle `Klasik`, buih keenam lajur dan payung berpanel `Kolam Renang`, serta variasi tanah luar.
+- **File** `assets/work_race.css`, `assets/work_race.js`, dan `assets/work_race3d.js`.
+- **Verifikasi implementasi yang dilaporkan** — `node --check` dan `git diff --check` lulus. Chrome headless pada `1280×900`, `375 px`, dan `360 px` (tema gelap/terang + WebGL 1) mencatat `0` error konsol/WebGL, `0` overflow horizontal, `0` layout shift, `<= 5` varyings, `0` fungsi turunan shader, dan `0` pelanggaran SVG.
+
+### Kas Terpisah `race_pool_balance` & Kontrol Top-Up/Tarik Admin `/work` (2026-12-31, 08:49 WIB)
+
+- **Commit** `8bbe73f`. Menambahkan kas terpisah `race_pool_balance` (default `0`) dan `race_pool_stats` di `work_profiles.json` beserta field opsional `race_pool_transfer_net_coin` dan `apply_race_pool_transfer_to_state()` (`Δ == 0` untuk `RACE_POOL_TOPUP`/`RACE_POOL_WITHDRAW`) di `work_coin_pool.py`. Menambahkan cek anti-minus HTTP `409` (`RACE_POOL_INSUFFICIENT_MSG`) sebelum memilih pemenang/debit/konsumsi `Override 1x`, `transfer_race_pool(token, action, amount)` di bawah lock **`.bank.lock` → `work_coin_pool.json.lock` → `.work.lock`** (`work._slot_pool_state_lock()`) dengan rollback jika `_commit()` gagal, privasi `pool_ready_denominations` untuk pekerja dibanding metrik admin lengkap (`race_pool_balance`, `main_pool_balance`, `max_active_denomination`, `max_active_payout`, `pool_low`, `pool_stats`), audit `WORK_RACE_POOL` serta kolom kas pada `WORK_RACE_ROUND`, endpoint `POST /work/api/race/admin/pool/topup` dan `POST /work/api/race/admin/pool/withdraw`, dan UI kartu/form kas di `/work`.
+- **File** `work_coin_pool.py`, `work_race_service.py`, `work_race_portal.py`, `work_portal.py`, `assets/work_race.js`, `assets/work_race.css`, dan `tests/test_work_race.py`.
+- **Verifikasi implementasi yang dilaporkan** — `test_stage5b_work_coin_pool`, `test_stage5d2_work_pool_ui`, `test_work_v2`, dan `test_work_portal_v2` lulus pada run pertama; `test_work_race` lulus `10/10` setelah penyesuaian helper `configure()`. `node --check` dan `git diff --check` lulus, serta metadata `D:\CelesteImperia\data\` identik sebelum/sesudah pengujian.
+
+Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan sinkronisasi. Pesan commit dan Git notes yang tersedia tidak memuat hasil eksekusi suite atau browser.
