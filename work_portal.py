@@ -46,6 +46,10 @@ from work_shooter_service import (
     DIFFICULTY_LABELS as SHOOTER_DIFFICULTY_LABELS,
     _CONFIG_INT_BOUNDS as SHOOTER_CONFIG_BOUNDS,
 )
+from work_tower_service import (
+    _CONFIG_INT_BOUNDS as TOWER_CONFIG_BOUNDS,
+    _CONFIG_LIST_SPECS as TOWER_LIST_SPECS,
+)
 from account_dropdown import AccountDropdown, account_choices_update
 from ui_theme import DARK_MODE_HEAD, UI_ENHANCE_JS, WORK_CSS, WORK_THEME, format_status_html, render_empty_state_html, render_status_html
 from work_service import (
@@ -6530,6 +6534,300 @@ def _refresh_worker_after_shooter(token, bet, package_id):
     return _worker_values(snapshot, bet, package_id) if ok else tuple(gr.skip() for _ in worker_outputs)
 
 
+_TOWER_CSS = (_RACE_ASSETS / "work_tower.css").read_text(encoding="utf-8")
+_TOWER_JS = (_RACE_ASSETS / "work_tower.js").read_text(encoding="utf-8")
+_TOWER_TAB_CSS = """
+@media (max-width: 680px) {
+    .gradio-container .cw-tower-tab { padding-inline: 0 !important; }
+}
+"""
+
+
+def _worker_tower_html():
+    return """
+        <section class="cw-tower" data-tower-view="worker" data-phase="lobby">
+            <div class="cw-tw-heading">
+                <div>
+                    <h2>Menara Taktis</h2>
+                    <p>Bangun formasi 4 jenis unit pada peta berliku prosedural, hadang 3 gelombang musuh, dan amankan bonus di tiap gelombang.</p>
+                </div>
+                <div class="cw-tw-balance">
+                    <span>Saldo Celeste Coin</span>
+                    <strong data-tw-balance>—</strong>
+                </div>
+            </div>
+            <p class="cw-tw-notice-slot" data-tw-notice data-state="idle" role="status" aria-live="polite">Siap memulai ekspedisi Menara Taktis.</p>
+            <div class="cw-tw-lobby" data-tw-lobby>
+                <section class="cw-tw-resume" data-tw-resume hidden aria-label="Ronde aktif">
+                    <div class="cw-tw-resume-info">
+                        <strong data-tw-resume-title>Ronde Aktif</strong>
+                        <p data-tw-resume-desc>—</p>
+                    </div>
+                    <div class="cw-tw-resume-actions">
+                        <button class="cw-tw-primary" type="button" data-tw-resume-btn>Lanjutkan Ronde</button>
+                        <button class="cw-tw-danger-btn" type="button" data-tw-resume-abandon>Menyerah / Batalkan</button>
+                    </div>
+                    <div class="cw-tw-inline-confirm" data-tw-resume-confirm hidden>
+                        <span>Yakin ingin menyerah dan membatalkan ronde aktif ini? Bonus gelombang yang sudah lulus tetap tersimpan.</span>
+                        <div>
+                            <button class="cw-tw-danger-btn" type="button" data-tw-resume-confirm-yes>Ya, Batalkan</button>
+                            <button type="button" data-tw-resume-confirm-no>Kembali</button>
+                        </div>
+                    </div>
+                </section>
+                <div class="cw-tw-lobby-grid">
+                    <article class="cw-tw-mode-card">
+                        <div class="cw-tw-card-head">
+                            <h3>Mode Standar</h3>
+                            <span class="cw-tw-badge" data-tw-badge data-state="off">Memuat…</span>
+                        </div>
+                        <div class="cw-tw-entry-box">
+                            <span>Biaya Masuk</span>
+                            <strong data-tw-entry-cost>—</strong>
+                        </div>
+                        <dl class="cw-tw-specs">
+                            <dt>Poin Game awal</dt><dd data-tw-starting-points>—</dd>
+                            <dt>Nyawa markas</dt><dd data-tw-base-lives>—</dd>
+                            <dt>Refund jual unit</dt><dd data-tw-refund-percent>—</dd>
+                        </dl>
+                        <div class="cw-tw-wave-rewards" data-tw-lobby-wave-rewards></div>
+                        <div class="cw-tw-max-reward">
+                            <span>Total Bonus Maksimal</span>
+                            <strong data-tw-max-reward>—</strong>
+                        </div>
+                        <p class="cw-tw-reason" data-tw-lobby-reason>Menunggu status arena…</p>
+                        <button class="cw-tw-primary" type="button" data-tw-start-btn disabled>Memuat…</button>
+                    </article>
+                    <section class="cw-tw-units-box" aria-label="Ringkasan 4 unit pertahanan">
+                        <h3>Armada Pertahanan (4 Unit)</h3>
+                        <div class="cw-tw-unit-summary-grid" data-tw-unit-summary></div>
+                        <p class="cw-tw-tips">Tips: Tempatkan unit di tikungan agar jangkauan maksimal. Anda dapat membeli maupun menjual unit di fase persiapan maupun di tengah gelombang.</p>
+                    </section>
+                </div>
+            </div>
+            <div class="cw-tw-arena-wrap" data-tw-arena hidden>
+                <div class="cw-tw-hud">
+                    <div class="cw-tw-hud-metrics">
+                        <div class="cw-tw-hud-chip" data-tw-hud-wave-chip data-tone="wave">
+                            <span data-tw-hud-phase>Persiapan</span>
+                            <strong data-tw-hud-wave>Gelombang 1/3</strong>
+                        </div>
+                        <div class="cw-tw-hud-chip" data-tone="points">
+                            <span>Poin Game</span>
+                            <strong data-tw-hud-points>—</strong>
+                        </div>
+                        <div class="cw-tw-hud-chip" data-tw-hud-lives-chip data-tone="lives" data-low="false">
+                            <span>Nyawa Markas</span>
+                            <strong data-tw-hud-lives>—</strong>
+                        </div>
+                        <div class="cw-tw-hud-chip" data-tone="reward">
+                            <span>Bonus Diamankan</span>
+                            <strong data-tw-hud-reward>+0 Coin</strong>
+                        </div>
+                        <div class="cw-tw-hud-chip">
+                            <span>Progres</span>
+                            <strong data-tw-hud-mobs>Siap</strong>
+                        </div>
+                    </div>
+                    <div class="cw-tw-hud-actions">
+                        <button class="cw-tw-primary" type="button" data-tw-start-wave-btn>Mulai Gelombang 1</button>
+                        <button type="button" data-tw-quit-btn>Menyerah</button>
+                    </div>
+                </div>
+                <div class="cw-tw-inline-confirm" data-tw-quit-confirm hidden>
+                    <span>Yakin ingin menyerah? Bonus dari gelombang yang sudah lulus tetap masuk ke saldo Anda.</span>
+                    <div>
+                        <button class="cw-tw-danger-btn" type="button" data-tw-quit-confirm-yes>Ya, Menyerah</button>
+                        <button type="button" data-tw-quit-confirm-no>Lanjut Main</button>
+                    </div>
+                </div>
+                <div class="cw-tw-stage" data-tw-stage>
+                    <canvas data-tw-canvas aria-label="Peta taktis permainan Menara Taktis"></canvas>
+                    <span class="cw-tw-stage-hint" aria-hidden="true">Klik / tap slot untuk beli atau jual unit</span>
+                    <div class="cw-tw-overlay" data-tw-retry-overlay hidden role="alertdialog" aria-label="Kendala koneksi">
+                        <div class="cw-tw-modal">
+                            <h3>Sinkronisasi Server Tertunda</h3>
+                            <p data-tw-retry-msg>Gagal menghubungi server. Coba lagi untuk melanjutkan.</p>
+                            <div class="cw-tw-modal-actions">
+                                <button class="cw-tw-primary" type="button" data-tw-retry-btn>Coba Lagi</button>
+                                <button class="cw-tw-secondary-dark" type="button" data-tw-retry-cancel>Kembali ke Lobi</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="cw-tw-overlay" data-tw-result-overlay hidden role="dialog" aria-modal="true" aria-label="Hasil ronde">
+                        <div class="cw-tw-modal" data-tw-result-modal data-outcome="victory">
+                            <h3 data-tw-result-title>Hasil Ronde</h3>
+                            <p data-tw-result-sub>—</p>
+                            <div class="cw-tw-wave-breakdown" data-tw-result-waves></div>
+                            <div class="cw-tw-result-grid" data-tw-result-grid></div>
+                            <div class="cw-tw-modal-actions">
+                                <button class="cw-tw-primary" type="button" data-tw-result-again>Main Lagi</button>
+                                <button class="cw-tw-secondary-dark" type="button" data-tw-result-lobby>Kembali ke Lobi</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <section class="cw-tw-slot-panel" data-tw-slot-panel aria-label="Panel aksi slot">
+                    <div class="cw-tw-slot-head">
+                        <strong data-tw-slot-title>Pilih Slot Strategis di Peta</strong>
+                        <span data-tw-slot-meta>—</span>
+                    </div>
+                    <div class="cw-tw-slot-body" data-tw-slot-body></div>
+                </section>
+            </div>
+            <span class="cw-tw-sr" data-tw-announce role="status" aria-live="polite" aria-atomic="true"></span>
+        </section>
+    """
+
+
+def _admin_tower_html():
+    def _int_input(field_key, label):
+        low, high = TOWER_CONFIG_BOUNDS[field_key]
+        return (
+            f'<label class="cw-tw-field">{label}'
+            f'<input type="number" data-field="{field_key}" min="{low}" max="{high}" step="1" inputmode="numeric" required>'
+            f'</label>'
+        )
+
+    def _list_inputs(spec_key, prefix_labels):
+        length, low, high, _ = TOWER_LIST_SPECS[spec_key]
+        return "".join(
+            f'<label class="cw-tw-field">{prefix_labels[i]}'
+            f'<input type="number" data-field="{spec_key}_{i}" min="{low}" max="{high}" step="1" inputmode="numeric" required>'
+            f'</label>'
+            for i in range(length)
+        )
+
+    return f"""
+        <section class="cw-tower" data-tower-view="admin">
+            <div class="cw-tw-heading">
+                <div>
+                    <h2>Pengaturan Menara Taktis</h2>
+                    <p>Kelola kas terpisah, reservasi bonus gelombang aktif, harga unit/tier, serta parameter ekonomi.</p>
+                </div>
+            </div>
+            <section class="cw-tw-pool-panel" aria-label="Kas Menara Taktis">
+                <div class="cw-tw-pool-metrics">
+                    <div class="cw-tw-metric" data-tone="win">
+                        <span>Saldo Kas Menara Taktis</span>
+                        <strong data-tw-pool-balance>—</strong>
+                    </div>
+                    <div class="cw-tw-metric" data-tone="warn">
+                        <span>Dana Direservasi</span>
+                        <strong data-tw-reserved-pool>—</strong>
+                        <small data-tw-active-runs-count>0 ronde aktif</small>
+                    </div>
+                    <div class="cw-tw-metric" data-tone="info">
+                        <span>Kas Tersedia</span>
+                        <strong data-tw-available-pool>—</strong>
+                    </div>
+                    <div class="cw-tw-metric">
+                        <span>Saldo Kas Utama /work</span>
+                        <strong data-tw-main-pool-balance>—</strong>
+                    </div>
+                </div>
+                <div class="cw-tw-stats-grid">
+                    <div class="cw-tw-stats-box">
+                        <h4>Statistik Permainan</h4>
+                        <p data-tw-game-stats>Masuk — · Keluar — · Bersih —</p>
+                        <p data-tw-round-stats>Mulai — · Menang — · Kalah — · Batal — · Kedaluwarsa —</p>
+                    </div>
+                    <div class="cw-tw-stats-box">
+                        <h4>Mutasi Modal Kas (Terpisah)</h4>
+                        <p data-tw-transfer-stats>Total Top-Up — · Total Tarik —</p>
+                    </div>
+                </div>
+                <p class="cw-tw-pool-warning" data-tw-pool-warning data-low="false" role="status">Memeriksa kecukupan kas arena…</p>
+                <div class="cw-tw-pool-forms">
+                    <form class="cw-tw-pool-form" data-tw-pool-form="topup">
+                        <label class="cw-tw-field">Top-Up dari Kas Utama (Coin)
+                            <input type="number" name="amount" min="1" step="1" inputmode="numeric" placeholder="Mis. 500" required>
+                        </label>
+                        <button class="cw-tw-primary" type="submit">Top-Up</button>
+                    </form>
+                    <form class="cw-tw-pool-form" data-tw-pool-form="withdraw">
+                        <label class="cw-tw-field">Tarik ke Kas Utama (Coin)
+                            <input type="number" name="amount" min="1" step="1" inputmode="numeric" placeholder="Mis. 200" required>
+                        </label>
+                        <button type="submit">Tarik</button>
+                    </form>
+                </div>
+                <p class="cw-tw-pool-status" data-tw-pool-status role="status" aria-live="polite"></p>
+            </section>
+            <form class="cw-tw-admin-form" data-tw-admin-form>
+                <fieldset disabled>
+                    <div class="cw-tw-admin-groups">
+                        <article class="cw-tw-admin-card">
+                            <div class="cw-tw-admin-card-head">
+                                <h3>Ekonomi &amp; Markas</h3>
+                                <label class="cw-tw-toggle">
+                                    <input type="checkbox" data-field="enabled">
+                                    <span>Aktif</span>
+                                </label>
+                            </div>
+                            <div class="cw-tw-fields-grid">
+                                {_int_input("entry_cost", "Biaya Masuk (Coin)")}
+                                {_int_input("starting_points", "Poin Game Awal")}
+                                {_int_input("base_lives", "Nyawa Markas")}
+                                {_int_input("sell_refund_percent", "Refund Jual (%)")}
+                            </div>
+                        </article>
+                        <article class="cw-tw-admin-card">
+                            <div class="cw-tw-admin-card-head">
+                                <h3>Bonus Gelombang (Coin)</h3>
+                            </div>
+                            <div class="cw-tw-fields-grid-3">
+                                {_list_inputs("wave_rewards", ("Gelombang 1", "Gelombang 2", "Gelombang 3"))}
+                            </div>
+                            <div class="cw-tw-max-preview">
+                                <span>Pratinjau Total Hadiah Maksimal</span>
+                                <strong data-tw-admin-max-preview>—</strong>
+                            </div>
+                        </article>
+                        <article class="cw-tw-admin-card cw-tw-admin-card-full">
+                            <div class="cw-tw-admin-card-head">
+                                <h3>Harga Unit &amp; Tier (Poin Game)</h3>
+                            </div>
+                            <div class="cw-tw-fields-grid">
+                                <div class="cw-tw-unit-cfg-block">
+                                    <h4>Pemanah &amp; Meriam</h4>
+                                    <div class="cw-tw-fields-grid">
+                                        {_int_input("archer_cost", "Pemanah (T1)")}
+                                        {_int_input("cannon_cost", "Meriam (T1)")}
+                                    </div>
+                                </div>
+                                <div class="cw-tw-unit-cfg-block">
+                                    <h4>Penyihir (Magis &amp; Slow)</h4>
+                                    <div class="cw-tw-fields-grid">
+                                        {_list_inputs("mage_tier_costs", ("Penyihir T1", "Penyihir T2"))}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="cw-tw-unit-cfg-block">
+                                <h4>Army (4 Prajurit Penghadang Jalur — harga tidak menurun)</h4>
+                                <div class="cw-tw-fields-grid-4">
+                                    {_list_inputs("army_tier_costs", ("Army T1", "Army T2", "Army T3", "Army T4"))}
+                                </div>
+                            </div>
+                        </article>
+                    </div>
+                    <div class="cw-tw-admin-actions">
+                        <button class="cw-tw-primary" type="submit">Simpan Pengaturan</button>
+                        <button type="button" data-tw-reload>Muat Ulang</button>
+                        <span class="cw-tw-rev-tag" data-tw-revision>Revisi —</span>
+                    </div>
+                </fieldset>
+                <p class="cw-tw-admin-status" data-tw-admin-status role="status" aria-live="polite"></p>
+            </form>
+        </section>
+    """
+
+
+def _refresh_worker_after_tower(token, bet, package_id):
+    ok, _, snapshot = get_worker_snapshot(token)
+    return _worker_values(snapshot, bet, package_id) if ok else tuple(gr.skip() for _ in worker_outputs)
+
+
 _blocks_kwargs = {"title": "Celeste Work Hub — Portal Kerja, Karier & Bonus"}
 if "theme" not in inspect.signature(gr.mount_gradio_app).parameters:
     _blocks_kwargs["theme"] = WORK_THEME
@@ -6548,7 +6846,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     with gr.Column(elem_classes=["cw-shell"]):
         work_topbar_html = gr.HTML(
             _render_topbar_html(_init_settings),
-            head=f"<style>{_WORK_THEME_STYLE}{_RACE_BALANCE_CSS}{_SHOOTER_TAB_CSS}</style>",
+            head=f"<style>{_WORK_THEME_STYLE}{_RACE_BALANCE_CSS}{_SHOOTER_TAB_CSS}{_TOWER_TAB_CSS}</style>",
             js_on_load=_WORK_THEME_JS,
         )
 
@@ -6672,6 +6970,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
 
                     with gr.TabItem("Pertahanan Benteng", elem_classes=["cw-shooter-tab"]):
                         worker_shooter_html = gr.HTML(_worker_shooter_html(), css_template=_SHOOTER_CSS, js_on_load=_SHOOTER_JS)
+
+                    with gr.TabItem("Menara Taktis", elem_classes=["cw-tower-tab"]):
+                        worker_tower_html = gr.HTML(_worker_tower_html(), css_template=_TOWER_CSS, js_on_load=_TOWER_JS)
 
                     # TAB 2: TUGAS CEPAT (1-KLIK)
                     with gr.TabItem("Tugas Cepat"):
@@ -7090,6 +7391,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                     with gr.TabItem("Pertahanan Benteng", elem_classes=["cw-shooter-tab"]):
                         gr.HTML(_admin_shooter_html(), css_template=_SHOOTER_CSS, js_on_load=_SHOOTER_JS)
 
+                    with gr.TabItem("Menara Taktis", elem_classes=["cw-tower-tab"]):
+                        gr.HTML(_admin_tower_html(), css_template=_TOWER_CSS, js_on_load=_TOWER_JS)
+
                     with gr.TabItem("Monitoring Pekerja & Audit"):
                         with gr.Column(elem_classes=["ci-card"]):
                             with gr.Row():
@@ -7295,6 +7599,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     )
     worker_shooter_html.click(
         fn=_refresh_worker_after_shooter, inputs=slot_inputs, outputs=worker_outputs,
+        api_visibility="private", show_progress="hidden",
+    )
+    worker_tower_html.click(
+        fn=_refresh_worker_after_tower, inputs=slot_inputs, outputs=worker_outputs,
         api_visibility="private", show_progress="hidden",
     )
 
