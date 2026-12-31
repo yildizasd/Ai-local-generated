@@ -1469,4 +1469,30 @@ Kedua verifikasi menjalankan `tests.test_work_office_stage3_ui`, `tests.test_wor
 - **File** `work_coin_pool.py`, `work_race_service.py`, `work_race_portal.py`, `work_portal.py`, `assets/work_race.js`, `assets/work_race.css`, dan `tests/test_work_race.py`.
 - **Verifikasi implementasi yang dilaporkan** — `test_stage5b_work_coin_pool`, `test_stage5d2_work_pool_ui`, `test_work_v2`, dan `test_work_portal_v2` lulus pada run pertama; `test_work_race` lulus `10/10` setelah penyesuaian helper `configure()`. `node --check` dan `git diff --check` lulus, serta metadata `D:\CelesteImperia\data\` identik sebelum/sesudah pengujian.
 
+## Riwayat Pertahanan Benteng di Work Hub
+
+### Tahap 1 — Backend, Kas Terpisah, Reservasi & Anti-Cheat Pertahanan Benteng (2026-12-31, 10:15 WIB)
+
+- **Commit** `e34fd62`. Menambahkan backend *server-authoritative* Pertahanan Benteng dengan 3 tingkat kesulitan (`easy` `25`/maks `135`, `normal` `50`/maks `175`, `hard` `75`/maks `225`) dan `revision` (*optimistic locking*). Menambahkan field opsional `shooter_pool_transfer_net_coin` dan `apply_shooter_pool_transfer_to_state()` di `work_coin_pool.py` (invarian `Δ == 0` untuk `SHOOTER_POOL_TOPUP`/`SHOOTER_POOL_WITHDRAW`). Mengelola kas terpisah `shooter_pool_balance`, statistik permainan (`total_in`/`total_out`/`net`, hitungan ronde) terpisah dari `total_topup`/`total_withdraw`, reservasi ronde aktif `shooter_active_runs` (TTL 15 menit via `cleanup_expired_runs` / `_expire_stale_runs_unlocked`), `reserved_pool`, `available_pool`, maks 1 ronde aktif/akun, dan anti-minus HTTP `409`. Menambahkan `transfer_shooter_pool()` di bawah urutan lock **`.bank.lock` → `work_coin_pool.json.lock` → `.work.lock`** dengan penolakan `topup` jika `work_coin_pool.json` belum ada, penolakan `withdraw` atas dana terreservasi, serta rollback byte jika `_commit()` gagal. Memasang router `/work/api/shooter/*` dengan validasi sesi (`401`), peran `work_admin` (`403`), `Origin`, `X-Office-CSRF`, privasi `get_state(admin=False)` (hanya `pool_ready` per difficulty), dan ekspor JSONL atomik `work_shooter_audit.jsonl` untuk ke-7 kategori (`WORK_SHOOTER_START`, `WORK_SHOOTER_STAGE_CLEAR`, `WORK_SHOOTER_UPGRADE`, `WORK_SHOOTER_FINISH`, `WORK_SHOOTER_EXPIRE`, `WORK_SHOOTER_CONFIG`, `WORK_SHOOTER_POOL`).
+- **File** `main.py`, `work_coin_pool.py`, `work_portal.py`, `work_shooter_service.py`, `work_shooter_portal.py`, dan `tests/test_work_shooter.py`.
+- **Verifikasi implementasi yang dilaporkan** — Seluruh tes unit/integrasi backend Pertahanan Benteng tercatat dalam `tests/test_work_shooter.py` (saat ini **8** metode tes pasca pembaruan `ffe2c90`).
+
+### Tahap 2 — UI 2D Canvas, Upgrade Antar Stage & Panel Admin Pertahanan Benteng (2026-12-31, 10:28 WIB)
+
+- **Commit** `2bacd3a`. Menambahkan antarmuka **Pertahanan Benteng** di `/work` berupa lobi 3 tingkat kesulitan, pemulihan `active_run`, kanvas 2D HiDPI responsif (auto-fire mouse / tahan-geser mobile), bar progres stage + Boss HP bar, overlay upgrade berdampingan (`Peluru Ganda` vs `Perbaikan Benteng`), panel Admin kas & konfigurasi, dukungan tema gelap/terang, serta `prefers-reduced-motion`.
+- **File** `work_portal.py`, `tests/test_work_portal_v2.py`, `assets/work_shooter.js`, dan `assets/work_shooter.css`.
+- **Verifikasi implementasi yang dilaporkan** — Penyesuaian integrasi portal diverifikasi pada `tests/test_work_portal_v2.py` (saat ini **16** metode tes).
+
+### Perbaikan Damage Benteng, Progres Kill-Based & Pemulihan Bertahap (2026-12-31, 11:59 WIB)
+
+- **Commit** `ffe2c90`. Memperbaiki akar penyebab kebocoran flag `stageClearSent` dan `bossFinishSent` pada transisi ronde/stage di `assets/work_shooter.js`. Memperbarui validasi `stage_clear()` menjadi berbasis `mobs_killed == mobs_per_stage` dengan `stage_seconds` sebagai tempo *spawn* dan mencairkan `stage_reward`. Menambahkan `barrier_repair_amount` (default `35/45/55`, *backward-compatible*) serta `WEAPON_SPEC` terpusat (`shots_fired_unit="projectiles"`, `bullets_per_shot` linear `1 + double_shot_level`, `repair_mode="flat_clamped"`, `max_barrier_hp_ratio=1.0`) sehingga pemulihan benteng berjalan bertahap tanpa *overheal*. Memperbarui UI bar progres *kill-based* dan pengujian terkait.
+- **File** `work_shooter_service.py`, `work_portal.py`, `assets/work_shooter.js`, `assets/work_shooter.css`, dan `tests/test_work_shooter.py`.
+- **Verifikasi implementasi yang dilaporkan** — Skenario perbaikan dan kontrak baru tercakup dalam `tests/test_work_shooter.py` (**8** metode tes aktual di repo).
+
+### Efek Suara (SFX) Web Audio API & Penajaman Dual Sub-Bus Pertahanan Benteng (2026-12-31, 12:30 WIB)
+
+- **Commit** `b1141f7`. Menambahkan engine Web Audio API prosedural tanpa file audio maupun CDN eksternal di `assets/work_shooter.js`, beserta tombol Mute persisten (`cw_shooter_sfx_muted`). Memperbaiki masalah *pumping* kompresor tunggal dengan memisahkan jalur audio menjadi dual sub-bus (`playerBus` `0.56` + `impactBus` `0.95`) yang bermuara ke *safety limiter* `DynamicsCompressorNode`, disertai batas polifoni (`6/12/16`), throttle & normalisasi noise.
+- **File** `assets/work_shooter.js`, `assets/work_shooter.css`, dan `work_portal.py`.
+- **Verifikasi implementasi yang dilaporkan** — Implementasi UI/SFX tersimpan bersih tanpa perubahan pada file tes maupun penyimpanan data.
+
 Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan sinkronisasi. Pesan commit dan Git notes yang tersedia tidak memuat hasil eksekusi suite atau browser.
