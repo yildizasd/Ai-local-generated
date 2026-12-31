@@ -1,9 +1,10 @@
 """FastAPI routes mounted ahead of the Gradio Work Hub."""
 
 import logging
+from pathlib import Path
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 import work_race_service as race
@@ -18,6 +19,15 @@ from work_service import WorkServiceError
 
 router = APIRouter(prefix="/work/api/race", include_in_schema=False)
 _logger = logging.getLogger(__name__)
+
+
+@router.get("/assets/work_race3d.js")
+def race_renderer():
+    return FileResponse(
+        Path(__file__).with_name("assets") / "work_race3d.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 def _response(data, status=200):

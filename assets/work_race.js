@@ -26,7 +26,7 @@
         return response.json();
     }
 
-    function refreshWhileVisible(refresh) {
+    function refreshWhileVisible(refresh, dispose) {
         let visible = false;
         const observer = new IntersectionObserver(([entry]) => {
             visible = entry.isIntersecting;
@@ -37,6 +37,7 @@
             if (!root.isConnected) {
                 clearInterval(timer);
                 observer.disconnect();
+                dispose?.();
             } else if (visible && !document.hidden) {
                 refresh();
             }
@@ -44,83 +45,265 @@
     }
 
     function mountWorker() {
-        const canvas = root.querySelector("canvas");
+        const track = root.querySelector(".cw-race-track");
+        const canvas = track.querySelector("canvas");
         const context = canvas.getContext("2d");
         const balance = root.querySelector("[data-race-balance]");
         const payout = root.querySelector("[data-race-payout]");
-        const resultBox = root.querySelector(".cw-race-result");
-        const title = root.querySelector("[data-race-result]");
-        const detail = root.querySelector("[data-race-detail]");
+        const podium = root.querySelector(".cw-race-result");
         const amount = form.elements.amount;
-        const lanes = Array.from(root.querySelectorAll(".cw-race-lanes span"), (row) => {
+        const selection = form.elements["race-color"];
+        const lanes = Array.from(track.querySelectorAll(".cw-race-lanes span"), (row) => {
             const swatch = row.querySelector("i");
-            return {id: swatch.dataset.lane, name: row.textContent, swatch};
+            return {id: swatch.dataset.lane, name: row.textContent.trim(), color: getComputedStyle(swatch).getPropertyValue("--lane").trim()};
         });
+        const laneById = new Map(lanes.map((lane) => [lane.id, lane]));
         const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+        const arenaNames = {classic: "Klasik", grass: "Rumput Hijau", pool: "Kolam Renang"};
+        const arenaKey = "celeste_work_race_arena";
+        const cameraKey = "celeste_work_race_camera";
         const milestones = [0, 950, 1850, 2750, 3550];
+        let arena = preference(arenaKey, "classic");
+        let camera = preference(cameraKey, "iso");
+        if (!Object.hasOwn(arenaNames, arena)) arena = "classic";
+        if (!["iso", "side", "chase", "2d"].includes(camera)) camera = "iso";
+
+        const scene = document.createElement("div");
+        scene.className = "cw-race-scene";
+        track.before(scene);
+        scene.innerHTML = `
+            <div class="cw-race-toolbar">
+                <label>Arena <select data-race-arena>
+                    <option value="classic">Klasik</option><option value="grass">Rumput Hijau</option><option value="pool">Kolam Renang</option>
+                </select></label>
+                <label>Kamera <select data-race-camera>
+                    <option value="iso">Isometrik</option><option value="side">Samping</option><option value="chase">Kejar</option>
+                </select></label>
+                <button type="button" data-race-flat aria-pressed="false">2D</button>
+            </div>`;
+        scene.append(track);
+        track.classList.add("cw-race-stage");
+        track.innerHTML = `
+            <canvas data-race-webgl aria-hidden="true" hidden></canvas>
+            <div class="cw-race-stage-labels" aria-hidden="true"><b>START</b><b>FINISH</b></div>
+            <div class="cw-race-stage-top" aria-hidden="true">
+                <span data-race-arena-label></span>
+                <span class="cw-race-signal"><i></i><span data-race-signal>Siap di start</span></span>
+            </div>
+            <div class="cw-race-flash" aria-hidden="true"></div>
+            <div class="cw-race-confetti" aria-hidden="true"></div>
+            <div class="cw-race-banner" hidden>
+                <div class="cw-race-banner-head"><strong data-race-outcome></strong><b data-race-prize aria-hidden="true"></b></div>
+                <div class="cw-race-compare">
+                    <div><span>Pemenang</span><b data-race-winner></b></div>
+                    <div><span>Pilihanmu</span><b data-race-pick></b></div>
+                </div>
+                <div class="cw-race-banner-footer"><span data-race-cost></span><strong data-race-new-balance></strong></div>
+            </div>`;
+        track.prepend(canvas);
+        canvas.dataset.raceCanvas = "";
+        podium.removeAttribute("role");
+        podium.removeAttribute("aria-live");
+        podium.removeAttribute("aria-atomic");
+        podium.className = "cw-race-podium";
+        podium.innerHTML = `
+            <div class="cw-race-podium-head"><h3>Ringkasan Finis</h3><span data-race-detail>Pilih warna dan nominal untuk mulai.</span></div>
+            <ol aria-label="Urutan finis"></ol>
+            <span class="cw-race-sr" role="status" aria-live="polite" aria-atomic="true"></span>`;
+
+        const arenaSelect = scene.querySelector("[data-race-arena]");
+        const cameraSelect = scene.querySelector("[data-race-camera]");
+        const flatButton = scene.querySelector("[data-race-flat]");
+        const webglCanvas = track.querySelector("[data-race-webgl]");
+        const banner = track.querySelector(".cw-race-banner");
+        const signal = track.querySelector("[data-race-signal]");
+        const sceneLabel = track.querySelector("[data-race-arena-label]");
+        const flash = track.querySelector(".cw-race-flash");
+        const confetti = track.querySelector(".cw-race-confetti");
+        const detail = podium.querySelector("[data-race-detail]");
+        const announcement = podium.querySelector("[role=status]");
+        const lastCamera = camera === "2d" ? "iso" : camera;
+        cameraSelect.value = lastCamera;
+        arenaSelect.value = arena;
+
+        const podiumRows = lanes.map((_, index) => {
+            const row = document.createElement("li");
+            row.innerHTML = '<b>#' + (index + 1) + '</b><span><i></i><span data-race-place>—</span></span><small></small>';
+            return row;
+        });
+        podium.querySelector("ol").append(...podiumRows);
+
+        let renderer = null;
+        let webglFailed = false;
+        let mounting = false;
         let race = null;
+        let runners = new Map();
         let elapsed = 0;
         let multiplier = 0;
         let loading = false;
+        let requestVersion = 0;
         let retry = null;
+        let prizeFrame = 0;
+        let flashEffect = null;
+        let resetClock = false;
+        let revealed = false;
 
-        function show(phase, message, extra = "", outcome = "") {
-            root.dataset.phase = phase;
-            title.textContent = message;
-            detail.textContent = extra;
-            resultBox.dataset.outcome = outcome;
+        function preference(key, fallback) {
+            try { return localStorage.getItem(key) || fallback; } catch (_) { return fallback; }
+        }
+
+        function savePreference(key, value) {
+            try { localStorage.setItem(key, value); } catch (_) { /* Private browsing may deny storage. */ }
+        }
+
+        function phase(name, text, message) {
+            root.dataset.phase = name;
+            signal.textContent = text;
+            if (message) {
+                detail.textContent = message;
+                announcement.textContent = message;
+            }
+        }
+
+        function loadRenderer() {
+            if (window.WorkRace3D) return Promise.resolve(window.WorkRace3D);
+            if (!window.workRace3DLoading) {
+                window.workRace3DLoading = new Promise((resolve, reject) => {
+                    const script = document.createElement("script");
+                    script.src = api + "/assets/work_race3d.js";
+                    script.onload = () => resolve(window.WorkRace3D);
+                    script.onerror = reject;
+                    document.head.append(script);
+                });
+            }
+            return window.workRace3DLoading;
+        }
+
+        function fallback() {
+            webglFailed = true;
+            renderer?.destroy();
+            renderer = null;
+            setView();
+        }
+
+        function setView() {
+            if (!root.isConnected) return;
+            const wants3D = camera !== "2d" && !webglFailed;
+            if (wants3D && !renderer && !mounting && track.clientWidth) {
+                mounting = true;
+                loadRenderer().then((module) => {
+                    if (!root.isConnected || camera === "2d") return;
+                    renderer = module?.mount(webglCanvas, {onFailure: fallback});
+                    if (!renderer) webglFailed = true;
+                }).catch(fallback).finally(() => {
+                    mounting = false;
+                    setView();
+                });
+            }
+            const show3D = wants3D && Boolean(renderer);
+            webglCanvas.hidden = !show3D;
+            canvas.hidden = show3D;
+            track.dataset.view = show3D ? "3d" : "2d";
+            flatButton.setAttribute("aria-pressed", String(!show3D));
+            flatButton.disabled = webglFailed;
+            sceneLabel.textContent = show3D ? arenaNames[arena] : "Klasik 2D";
+            draw();
         }
 
         function updatePayout() {
             payout.textContent = amount.value
-                ? `Hadiah menang · ${coin.format(Number(amount.value) * multiplier)} Coin (${multiplier}×)`
+                ? "Hadiah menang · " + coin.format(Number(amount.value) * multiplier) + " Coin (" + multiplier + "×)"
                 : "Hadiah menang —";
         }
 
         async function refresh() {
             if (busy || loading || retry) return;
             loading = true;
+            const version = requestVersion;
             try {
                 const state = await request("/state");
-                if (busy) return;
+                if (busy || version !== requestVersion) return;
                 csrf = state.csrf;
                 multiplier = state.payout_multiplier;
                 const existing = Array.from(amount.options, (option) => Number(option.value));
                 if (existing.join(",") !== state.denominations.join(",")) {
                     const selected = Number(amount.value);
-                    amount.replaceChildren(...state.denominations.map((n) => new Option(`${coin.format(n)} Coin`, n)));
+                    amount.replaceChildren(...state.denominations.map((n) => new Option(coin.format(n) + " Coin", n)));
                     if (state.denominations.includes(selected)) amount.value = String(selected);
                 }
                 balance.textContent = coin.format(state.balance_coin);
                 fields.disabled = false;
                 updatePayout();
             } catch (error) {
+                if (busy || version !== requestVersion) return;
                 if (!csrf || error.status === 401 || error.status === 403) {
                     fields.disabled = true;
-                    show("error", "Balapan belum tersedia", error.message);
+                    phase("error", "Belum tersedia", error.message);
                 }
             } finally {
                 loading = false;
             }
         }
 
-        function progress(color) {
-            const runner = race?.finish_order.find((item) => item.color === color);
-            if (!runner) return 0;
-            if (elapsed >= runner.finish_ms) return 1;
-            const times = [...milestones, runner.finish_ms];
-            const distances = [0, ...runner.progress, 1];
-            const end = times.findIndex((time) => elapsed < time);
-            const start = end - 1;
-            const segment = (elapsed - times[start]) / (times[end] - times[start]);
-            return distances[start] + (distances[end] - distances[start]) * segment;
+        function prepare(outcome) {
+            race = outcome;
+            const first = outcome.finish_order[0].finish_ms;
+            runners = new Map(outcome.finish_order.map((lane, rank) => {
+                const stop = lane.finish_ms + 320;
+                const times = [...milestones, first, lane.finish_ms, stop];
+                const distances = [0, ...lane.progress, 1 - rank * 0.044, 1, 1.139 - rank * 0.018];
+                if (rank === 0) {
+                    times.splice(5, 1);
+                    distances.splice(5, 1);
+                }
+                const slopes = times.slice(1).map((time, i) => (distances[i + 1] - distances[i]) / (time - times[i]));
+                const tangents = [0, ...slopes.slice(1).map((slope, i) => {
+                    const previous = slopes[i];
+                    return 2 * slope * previous / (slope + previous);
+                }), 0];
+                return [lane.color, {times, distances, tangents, finish: lane.finish_ms}];
+            }));
         }
 
-        function draw() {
-            const width = canvas.clientWidth;
-            const height = canvas.clientHeight;
+        function progress(runner, t) {
+            if (!runner || t <= 0) return 0;
+            const {times, distances, tangents} = runner;
+            const end = times.findIndex((time) => t < time);
+            if (end < 0) return distances.at(-1);
+            const start = end - 1;
+            const duration = times[end] - times[start];
+            const u = (t - times[start]) / duration;
+            const blend = u * u * (3 - 2 * u);
+            return distances[start] * (1 - blend) + distances[end] * blend
+                + duration * u * (1 - u) * (tangents[start] * (1 - u) - tangents[end] * u);
+        }
+
+        function frameState() {
+            const winnerIndex = revealed ? lanes.findIndex((lane) => lane.id === race.winner_color) : -1;
+            const first = race?.finish_order[0];
+            return {
+                arena, camera, elapsed, winnerIndex,
+                round: race?.round_id,
+                selected: revealed ? race.selected_color : selection.value,
+                reduced: reducedMotion.matches,
+                ready: root.dataset.phase === "ready",
+                photo: first && elapsed >= first.finish_ms
+                    ? {age: (elapsed - first.finish_ms) / 1000, index: lanes.findIndex((lane) => lane.id === first.color)}
+                    : null,
+                lanes: lanes.map((lane) => {
+                    const runner = runners.get(lane.id);
+                    const position = progress(runner, elapsed);
+                    return {...lane, position, speed: (progress(runner, elapsed + 36) - position) * (1000 / 36),
+                        finishAge: runner && elapsed >= runner.finish ? (elapsed - runner.finish) / 1000 : -1};
+                }),
+            };
+        }
+
+        function drawFlat(state) {
+            const width = track.clientWidth;
+            const height = track.clientHeight;
             if (!context || !width || !height) return;
-            const dpr = window.devicePixelRatio || 1;
+            const dpr = Math.min(2, devicePixelRatio || 1);
             const pixelWidth = Math.round(width * dpr);
             const pixelHeight = Math.round(height * dpr);
             if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -128,74 +311,264 @@
                 canvas.height = pixelHeight;
             }
             context.setTransform(dpr, 0, 0, dpr, 0, 0);
-            const theme = getComputedStyle(root);
-            const selected = form.elements["race-color"].value;
-            const laneHeight = height / lanes.length;
-            const radius = Math.min(11, laneHeight * 0.27);
-            const start = radius + 5;
-            const line = width - 8;
-            const finish = line - radius - 1;
-            const step = 4;
+            const top = 61;
+            const bottom = height - 15;
+            const laneHeight = (bottom - top) / 6;
+            const radius = Math.min(12, laneHeight * 0.24);
+            const start = Math.max(47, width * 0.13);
+            const line = width * 0.84;
+            const travel = line - radius - start;
+            const park = (position) => start + travel * position;
+            const dark = document.documentElement.dataset.ciTheme === "dark";
+            const turf = context.createLinearGradient(0, 0, 0, height);
+            turf.addColorStop(0, dark ? "#172f34" : "#38564e");
+            turf.addColorStop(1, "#172d2c");
+            context.fillStyle = turf;
+            context.fillRect(0, 0, width, height);
+            context.fillStyle = "#10201e";
+            context.fillRect(9, top - 5, width - 18, bottom - top + 10);
 
-            context.clearRect(0, 0, width, height);
-            lanes.forEach(({id}, index) => {
-                const y = index * laneHeight;
-                context.fillStyle = theme.getPropertyValue(index % 2 ? "--race-asphalt" : "--race-stripe");
-                context.fillRect(0, y, width, laneHeight);
-                context.fillStyle = theme.getPropertyValue("--race-line");
-                context.fillRect(0, y + laneHeight - 1, width, 1);
-                if (id === selected) {
-                    context.fillStyle = "#ffffff20";
-                    context.fillRect(0, y, line, laneHeight - 1);
+            state.lanes.forEach((lane, index) => {
+                const y = top + index * laneHeight;
+                const center = y + laneHeight / 2;
+                const selected = lane.id === state.selected;
+                context.fillStyle = index % 2 ? "#81483e" : "#925344";
+                context.fillRect(12, y, width - 24, laneHeight);
+                for (let mark = 0; mark < 42; mark++) {
+                    context.fillStyle = mark % 2 ? "#ffffff10" : "#391a162e";
+                    context.fillRect(14 + (mark * 67 + index * 53) % (width - 30), y + 2 + mark * 17 % (laneHeight - 4), 2, 1);
+                }
+                if (selected || state.winnerIndex === index) {
+                    context.fillStyle = state.winnerIndex === index ? "#ffe58063" : lane.color + "49";
+                    context.fillRect(start - 12, y + 1, width - start, laneHeight - 2);
+                }
+                context.fillStyle = "#eddbbd8c";
+                context.fillRect(12, y, width - 24, 1);
+
+                context.fillStyle = "#262f34";
+                context.fillRect(14, center - 12, 28, 24);
+                context.fillStyle = "#657275";
+                context.fillRect(14, center - 12, 28, 2);
+                context.fillStyle = lane.color;
+                context.fillRect(15, center - 9, 4, 18);
+                context.fillStyle = "#fff4dc";
+                context.font = "700 11px ui-monospace, monospace";
+                context.textAlign = "center";
+                context.textBaseline = "middle";
+                context.fillText(String(index + 1), 30, center + 1);
+                context.strokeStyle = "#ffe5ba78";
+                context.lineWidth = 1.4;
+                const arrow = start + radius + 7;
+                for (const shift of [0, 5]) {
+                    context.beginPath();
+                    context.moveTo(arrow + shift, center - 4);
+                    context.lineTo(arrow + shift + 4, center);
+                    context.lineTo(arrow + shift, center + 4);
+                    context.stroke();
+                }
+                context.fillStyle = state.ready ? "#ffcb55" : state.elapsed > 0 ? "#8bffc1" : "#516461";
+                context.fillRect(14, y + 3, 5, 2);
+            });
+            context.fillStyle = "#f7e4bfbd";
+            context.fillRect(start + radius + 2, top, 2, bottom - top);
+            context.fillRect(12, bottom - 1, width - 24, 1);
+            for (let y = top, index = 0; y < bottom; y += 5, index++) {
+                const size = Math.min(5, bottom - y);
+                context.fillStyle = index % 2 ? "#fff2ce" : "#232728";
+                context.fillRect(line, y, 5, size);
+                context.fillStyle = index % 2 ? "#232728" : "#fff2ce";
+                context.fillRect(line + 5, y, 5, size);
+            }
+            context.strokeStyle = "#ffe9a7";
+            context.lineWidth = 2;
+            context.beginPath();
+            context.moveTo(line + 1, top);
+            if (!state.photo) {
+                context.lineTo(line + 1, bottom);
+            } else if (state.photo.age < 0.45 && !state.reduced) {
+                const tear = top + (state.photo.index + 0.5) * laneHeight;
+                const drift = state.photo.age * 24;
+                context.lineTo(line + drift, tear - 7 - drift);
+                context.moveTo(line + drift, tear + 7 + drift);
+                context.lineTo(line + 1, bottom);
+            }
+            context.stroke();
+
+            state.lanes.forEach((lane, index) => {
+                const x = park(lane.position);
+                const y = top + (index + 0.5) * laneHeight;
+                context.beginPath();
+                context.ellipse(x + 1, y + radius * 0.73, radius * 1.16, radius * 0.56, 0, 0, Math.PI * 2);
+                context.fillStyle = "#23141485";
+                context.fill();
+                const ball = context.createRadialGradient(x - radius * 0.38, y - radius * 0.45, 0, x, y, radius * 1.12);
+                ball.addColorStop(0, "#ffffff");
+                ball.addColorStop(0.32, lane.color);
+                ball.addColorStop(1, "#101b23");
+                context.beginPath();
+                context.arc(x, y, radius, 0, Math.PI * 2);
+                context.fillStyle = ball;
+                context.fill();
+                context.strokeStyle = lane.id === state.selected ? "#ffffff" : "#ffffff86";
+                context.lineWidth = 1;
+                context.stroke();
+                if (state.winnerIndex === index) {
+                    context.beginPath();
+                    context.arc(x, y, radius + 4, 0, Math.PI * 2);
+                    context.strokeStyle = "#ffe67a";
+                    context.lineWidth = 2;
+                    context.stroke();
                 }
             });
-            context.fillStyle = "#bdc9d5";
-            context.fillRect(start + radius + 2, 0, 1, height);
-            for (let y = 0; y < height; y += step) {
-                const row = Math.floor(y / step);
-                context.fillStyle = row % 2 ? "#1b2633" : "#e5edf5";
-                context.fillRect(line, y, step, step);
-                context.fillStyle = row % 2 ? "#e5edf5" : "#1b2633";
-                context.fillRect(line + step, y, step, step);
-            }
+        }
 
-            lanes.forEach(({id, swatch}, index) => {
-                const x = start + (finish - start) * progress(id);
-                const y = (index + 0.5) * laneHeight;
-                const first = race?.winner_color === id && progress(id) === 1;
-                context.beginPath();
-                context.arc(x, y, radius, 0, 2 * Math.PI);
-                context.fillStyle = getComputedStyle(swatch).getPropertyValue("--lane");
-                context.fill();
-                context.lineWidth = first ? 2.5 : 1.5;
-                context.strokeStyle = first ? "#ffd449" : "#f1f5f9";
-                context.stroke();
+        function draw() {
+            if (!track.clientWidth || !track.clientHeight || document.hidden) return;
+            const state = frameState();
+            if (renderer && camera !== "2d") {
+                const labels = renderer.render(state);
+                if (labels) {
+                    const width = track.clientWidth;
+                    const height = track.clientHeight;
+                    for (const [name, [x, y]] of Object.entries(labels)) {
+                        const inset = name === "start" ? 26 : 29;
+                        const left = Math.max(inset, Math.min(width - inset, x * width / 100));
+                        const top = Math.max(36, Math.min(height * 0.82, y * height / 100));
+                        track.style.setProperty("--race-" + name + "-x", left.toFixed(1) + "px");
+                        track.style.setProperty("--race-" + name + "-y", top.toFixed(1) + "px");
+                    }
+                    return;
+                }
+                if (renderer) return;
+            }
+            drawFlat(state);
+        }
+
+        function colorBadge(node, id, suffix = "") {
+            const swatch = document.createElement("i");
+            swatch.dataset.lane = id;
+            node.replaceChildren(swatch, laneById.get(id).name + suffix);
+        }
+
+        function clearResult() {
+            cancelAnimationFrame(prizeFrame);
+            revealed = false;
+            banner.hidden = true;
+            confetti.replaceChildren();
+            flashEffect?.cancel();
+            delete track.dataset.flash;
+            podiumRows.forEach((row) => {
+                delete row.dataset.place;
+                delete row.dataset.pick;
+                row.querySelector("[data-race-place]").textContent = "—";
+                row.querySelector("i").removeAttribute("data-lane");
+                row.querySelector("small").textContent = "";
             });
+        }
+
+        function celebrate(color) {
+            if (reducedMotion.matches) return;
+            for (let index = 0; index < 29; index++) {
+                const piece = document.createElement("i");
+                const theta = index * 2.39996;
+                const radius = Math.min(track.clientWidth * 0.42, 49 + (index * 47) % 114);
+                const x = Math.cos(theta) * radius;
+                const y = Math.sin(theta) * radius * 0.68 - 25;
+                const spin = index * 97 % 540 - 270;
+                piece.style.backgroundColor = [color, "#ffe492", "#eaffb5", color][index % 4];
+                confetti.append(piece);
+                const burst = piece.animate?.([
+                    {opacity: 0, transform: "scale(0.25)"},
+                    {opacity: 1, offset: 0.11},
+                    {opacity: 0.93, offset: 0.64},
+                    {opacity: 0, transform: "translate(" + x + "px," + y + "px) rotate(" + spin + "deg)"},
+                ], {duration: 960, easing: "cubic-bezier(.14,.57,.28,1)"});
+                if (burst) burst.onfinish = () => piece.remove();
+                else piece.remove();
+            }
         }
 
         function reveal() {
-            const winner = lanes.find((lane) => lane.id === race.winner_color);
-            balance.textContent = coin.format(race.balance_coin);
-            const bet = coin.format(race.bet_coin);
-            const prize = coin.format(race.payout_coin);
-            show("finished", race.won ? `${winner.name} finis pertama · Kamu menang` : `${winner.name} finis pertama · Kamu kalah`,
-                race.won ? `Biaya ${bet} Coin. Hadiah ${prize} Coin.` : `Biaya ${bet} Coin.`,
-                race.won ? "win" : "loss");
-            if (root.isConnected) trigger("click", {});
+            if (!root.isConnected) return;
+            const {won, winner_color: winner, selected_color: pick, bet_coin: bet,
+                payout_coin: prize, balance_coin: coins, finish_order: order} = race;
+            revealed = true;
+            banner.dataset.outcome = won ? "win" : "loss";
+            banner.style.setProperty("--race-winner", laneById.get(winner).color);
+            banner.querySelector("[data-race-outcome]").textContent = won ? "MENANG!" : "KALAH";
+            const prizeNode = banner.querySelector("[data-race-prize]");
+            prizeNode.hidden = !won;
+            const formatPrize = (value) => "+" + coin.format(value) + " Coin (" + (prize / bet) + "×)";
+            const rank = order.findIndex((lane) => lane.color === pick) + 1;
+            colorBadge(banner.querySelector("[data-race-winner]"), winner, " (#1)");
+            colorBadge(banner.querySelector("[data-race-pick]"), pick, " (#" + rank + ")");
+            const cost = "Biaya " + coin.format(bet) + " Coin";
+            const newBalance = "Saldo " + coin.format(coins) + " Coin";
+            banner.querySelector("[data-race-cost]").textContent = cost;
+            banner.querySelector("[data-race-new-balance]").textContent = newBalance;
+            balance.textContent = coin.format(coins);
+            order.forEach(({color}, index) => {
+                const row = podiumRows[index];
+                row.dataset.place = String(index + 1);
+                if (color === pick) row.dataset.pick = "";
+                row.querySelector("i").dataset.lane = color;
+                row.querySelector("[data-race-place]").textContent = laneById.get(color).name;
+                row.querySelector("small").textContent = index === 0
+                    ? (color === pick ? "Juara · Pilihanmu" : "Juara") : color === pick ? "Pilihanmu" : "";
+            });
+            detail.textContent = "Keenam bola telah finis.";
+            phase("finished", "Finis");
+            announcement.textContent = [won ? "Menang! " + formatPrize(prize) : "Kalah.",
+                "Pemenang " + laneById.get(winner).name + ".", "Pilihanmu " + laneById.get(pick).name + " di posisi " + rank + ".",
+                cost + ".", newBalance + "."].join(" ");
+            banner.hidden = false;
+            draw();
+            if (won) {
+                celebrate(laneById.get(winner).color);
+                prizeNode.textContent = formatPrize(reducedMotion.matches ? prize : 0);
+                if (!reducedMotion.matches) {
+                    const began = performance.now();
+                    const count = (now) => {
+                        if (!root.isConnected) return;
+                        const part = reducedMotion.matches ? 1 : Math.min(1, (now - began) / 640);
+                        prizeNode.textContent = formatPrize(Math.round(prize * (1 - (1 - part) ** 3)));
+                        if (part < 1) prizeFrame = requestAnimationFrame(count);
+                    };
+                    prizeFrame = requestAnimationFrame(count);
+                }
+            }
+            trigger("click", {});
         }
 
         function animate() {
-            const duration = race.finish_order.at(-1).finish_ms;
-            if (reducedMotion.matches) {
-                elapsed = duration;
-                draw();
-                return Promise.resolve();
-            }
-            show("running", "Balapan berlangsung…", "Saldo dan hasil ditampilkan setelah finis.");
-            const began = performance.now();
+            const duration = race.finish_order.at(-1).finish_ms + 320;
+            const first = race.finish_order[0].finish_ms;
+            const hold = 480;
+            const shorten = reducedMotion.matches;
+            phase("ready", "Siap", "Balapan dimulai.");
+            draw();
+            let previous = performance.now();
+            let clock = 0;
             return new Promise((done) => {
                 function frame(now) {
-                    elapsed = reducedMotion.matches ? duration : Math.max(0, Math.min(now - began, duration));
+                    if (!root.isConnected) { done(); return; }
+                    if (!resetClock) clock += now - previous;
+                    resetClock = false;
+                    previous = now;
+                    const compact = shorten || reducedMotion.matches;
+                    let next = compact ? duration * Math.min(1, Math.max(0, (clock - 160) / 560))
+                        : Math.max(0, Math.min(clock - hold, duration));
+                    if (next > 0 && elapsed === 0) phase("running", "Jalan!");
+                    if (next > 800 && elapsed <= 800) phase("running", "Balapan");
+                    if (!compact && next >= first && elapsed < first) {
+                        // Render the first crossing even after a dropped frame.
+                        clock = hold + first;
+                        next = first;
+                        track.dataset.flash = "";
+                        flashEffect = flash.animate?.([{opacity: 0.84}, {opacity: 0}], {duration: 390, easing: "ease-out"});
+                    }
+                    if (next >= first + 390 || compact) delete track.dataset.flash;
+                    elapsed = next;
                     draw();
                     if (elapsed < duration) requestAnimationFrame(frame);
                     else done();
@@ -208,39 +581,56 @@
             updatePayout();
             draw();
         });
+        arenaSelect.addEventListener("change", () => {
+            arena = arenaSelect.value;
+            savePreference(arenaKey, arena);
+            setView();
+        });
+        function chooseCamera(value) {
+            camera = value;
+            savePreference(cameraKey, camera);
+            setView();
+        }
+        cameraSelect.addEventListener("change", () => chooseCamera(cameraSelect.value));
+        flatButton.addEventListener("click", () => chooseCamera(camera === "2d" ? cameraSelect.value : "2d"));
+
         form.addEventListener("submit", async (event) => {
             event.preventDefault();
             if (busy || fields.disabled || !amount.value) return;
             const start = form.querySelector("button");
-            const selection = retry || {
-                color: form.elements["race-color"].value,
+            const play = retry || {
+                color: selection.value,
                 amount: Number(amount.value),
                 request_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
                     byte.toString(16).padStart(2, "0")).join(""),
             };
             busy = true;
+            requestVersion++;
             fields.disabled = true;
             retry = null;
             start.textContent = "Mulai Balapan";
             const headerStats = document.getElementById("cw-worker-stats");
             if (headerStats) {
-                headerStats.style.setProperty("--race-held-balance", JSON.stringify(`${balance.textContent} Coin`));
+                headerStats.style.setProperty("--race-held-balance", JSON.stringify(balance.textContent + " Coin"));
                 headerStats.setAttribute("data-race-running", "");
             }
-            show("preparing", "Menyiapkan balapan…");
+            clearResult();
+            race = null;
+            runners.clear();
+            elapsed = 0;
+            phase("preparing", "Menyiapkan", "Menyiapkan balapan…");
+            draw();
             try {
-                const outcome = await request("/start", selection);
-                race = outcome;
-                elapsed = 0;
+                prepare(await request("/start", play));
                 await animate();
                 reveal();
             } catch (error) {
                 if (!error.status || error.status >= 500) {
-                    retry = selection;
+                    retry = play;
                     start.textContent = "Coba Lagi";
-                    show("error", "Koneksi balapan terputus", "Coba lagi untuk melanjutkan ronde yang sama.");
+                    phase("error", "Koneksi terputus", "Coba lagi untuk melanjutkan ronde yang sama.");
                 } else {
-                    show("error", "Balapan ditolak", error.message);
+                    phase("error", "Balapan ditolak", error.message);
                 }
             } finally {
                 if (headerStats) {
@@ -249,12 +639,25 @@
                 }
                 busy = false;
                 fields.disabled = false;
-                for (const control of [...form.elements["race-color"], amount]) control.disabled = Boolean(retry);
-                if (!retry) refresh();
+                for (const control of [...selection, amount]) control.disabled = Boolean(retry);
+                if (!retry && root.isConnected) refresh();
             }
         });
-        new ResizeObserver(draw).observe(canvas);
-        refreshWhileVisible(refresh);
+
+        const resize = new ResizeObserver(setView);
+        resize.observe(track);
+        const visibility = () => {
+            resetClock = true;
+            if (!document.hidden) draw();
+        };
+        document.addEventListener("visibilitychange", visibility);
+        refreshWhileVisible(refresh, () => {
+            resize.disconnect();
+            document.removeEventListener("visibilitychange", visibility);
+            cancelAnimationFrame(prizeFrame);
+            renderer?.destroy();
+        });
+        setView();
     }
 
     function mountAdmin() {
