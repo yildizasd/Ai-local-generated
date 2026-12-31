@@ -1442,3 +1442,19 @@ Rangkaian 12 commit setelah audit `8f23e24`, diurutkan sesuai Git. Pemeriksaan s
 - **Verifikasi implementasi** — `node --check` lulus pada seluruh blok JS inline, dengan 0 atribut `id=` pada tag `<svg>` dan 0 `data:image/svg+xml`. Chrome headless mencakup desktop 1280×900 dan mobile 375 px serta 360 px dalam tema gelap dan terang, dengan 32 tangkapan layar termasuk pemeriksaan tes masuk dan shift. Kontrol kuis minimal 44 px pada mobile. Tercatat 0 error konsol, overflow horizontal, teks terpotong, dan layout shift saat timer atau pilihan berubah. Pemeriksaan `prefers-reduced-motion` juga lulus. Empat suite terisolasi di bawah lulus **33/33**.
 
 Kedua verifikasi menjalankan `tests.test_work_office_stage3_ui`, `tests.test_work_office_stage4_promotion`, `tests.test_work_office_debug_tools`, dan `tests.test_stage3d4_work_themes` dengan data dan audit pengujian di direktori sementara. Penilaian tetap di backend.
+
+## Riwayat Balap Warna di Work Hub
+
+### Implementasi awal Balap Warna (2026-12-31, 06:45 WIB)
+
+- **Commit** `25e96a0`. Menambahkan tab pekerja untuk balapan solo enam jalur dan panel Admin `/work` untuk mengatur nominal, pengali, dan mode pemenang. Server menyelesaikan ronde dan menyimpan saldo, audit, serta reset **Override 1x** dalam satu komit atomik.
+- **File** `work_race_service.py`, `work_race_portal.py`, `assets/work_race.js`, `assets/work_race.css`, `work_portal.py`, `main.py`, `tests/test_work_race.py`, `tests/test_work_portal_v2.py`, `tests/test_stage2wb_work_simulator.py`, `tests/test_stage2wc_work_analytics.py`, dan `tests/test_stage2wd_work_leaderboard.py`.
+- **Verifikasi implementasi yang dilaporkan** — **306 tes lulus**. *Smoke test* Work standalone, Chrome headless desktop/mobile, `node --check`, dan `git diff --check` lulus. Metadata **51 file** di `D:\CelesteImperia\data\` cocok sebelum dan sesudah pengujian.
+
+### Upgrade Arena 3D Balap Warna (2026-12-31, 07:39 WIB)
+
+- **Commit** `c373489`. Menambahkan arena WebGL **Klasik**, **Rumput Hijau**, dan **Kolam Renang**, pilihan kamera dan arena yang tersimpan, serta fallback otomatis dan manual ke **Klasik 2D**. Selebrasi mencakup pita finis putus dan kilatan *photo finish*, kartu hasil, serta podium **#1–#6** dengan pembaruan saldo setelah seluruh bola finis.
+- **File** `work_race_portal.py`, `assets/work_race.js`, `assets/work_race.css`, dan `assets/work_race3d.js`.
+- **Verifikasi implementasi yang dilaporkan** — **97 tes Python terisolasi lulus** dan **32 ronde Chrome headless** pada WebGL1/WebGL2 SwiftShader mencakup `prefers-reduced-motion`. `node --check` dan `git diff --check` lulus. Shader memakai paling banyak **5 varyings** per tahap dengan **0** pemanggilan `fwidth`/`dFdx`/`dFdy`. Tercatat **0** pelanggaran SVG dan metadata `D:\CelesteImperia\data\` identik sebelum dan sesudah pengujian.
+
+Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan sinkronisasi. Pesan kedua commit dan Git notes yang tersedia tidak memuat hasil eksekusi suite atau browser.
