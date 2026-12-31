@@ -1528,3 +1528,22 @@ Kedua verifikasi menjalankan `tests.test_work_office_stage3_ui`, `tests.test_wor
 - **Verifikasi implementasi** — Tersimpan bersih tanpa perubahan pada file backend, file tes, maupun penyimpanan data.
 
 Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan sinkronisasi. Pesan commit dan Git notes yang tersedia tidak memuat hasil eksekusi suite atau browser.
+
+### Biome Deterministik, Empat Arah Peta, Rally Army & Perbaikan Tes Pertahanan Benteng (2026-12-31 19:30:56 WIB)
+
+- **Commit** `d51a8ef`. Generator peta memilih tiga biome dan empat arah dari seed serta menyertakan `spawn_edge`, `base_edge`, dan `base_point`. Ronde lama memakai fallback `forest` dan `left_to_right`. Validasi *rally* `Army` memperhitungkan orientasi saat penempatan dan reposisi.
+- **File** `work_tower_service.py`, `tests/test_work_tower.py`, dan `tests/test_work_shooter.py`.
+- **Perbaikan tes Pertahanan Benteng** — Tes reservasi bersamaan/kedaluwarsa TTL dan tes kompatibilitas perbaikan penghalang pada ronde lama mengganti tanggal UTC tetap dengan `t0 = datetime.now(timezone.utc)`.
+- **Verifikasi saat sinkronisasi** — `unittest` meluluskan 14 tes Menara Taktis dan 8 tes Pertahanan Benteng pada `710fd7b`. Suite `test_work_*.py` lulus 123 tes, termasuk 16 tes portal Work v2.
+
+### Render Biome, Hewan Dekoratif & Jejak Mob (2026-12-31 19:45:36 WIB)
+
+- **Commit** `b3d2776`. Renderer Canvas mendukung tiga biome dan empat arah dengan cache terrain *offscreen* berdasarkan seed, tema, biome, arah, dan rasio piksel perangkat. Gurun dan salju mendapat properti khas serta kadal gurun dan beruang kutub kosmetik yang dinonaktifkan oleh `prefers-reduced-motion`. Jejak mob memakai *ring buffer* `mobTracks` berkapasitas 240 entri.
+- **File** `assets/work_tower.js` dan `assets/work_tower.css`.
+- **Verifikasi saat sinkronisasi** — Render, cache, dan batas jejak diperiksa dari kode. `node --check assets/work_tower.js` lulus pada `710fd7b`.
+
+### Penyelarasan Gerbang dan Markas & Pembaruan Lobi (2026-12-31 20:11:46 WIB)
+
+- **Commit** `710fd7b`. Gerbang `MASUK`, benteng `MARKAS`, dan label berpanah `BOSS` mengikuti orientasi jalur, termasuk kedua arah vertikal. Lobi menambahkan ringkasan arena, biaya dan bonus berdampingan, empat kartu unit berikon dengan grid tier `Army` 2×2, chip poin kill sejajar di desktop, serta banner ronde aktif di seluler.
+- **File** `assets/work_tower.js` dan `assets/work_tower.css`.
+- **Verifikasi saat sinkronisasi** — Penempatan dan aturan responsif diperiksa dari JavaScript/CSS. `node --check assets/work_tower.js` lulus. Tampilan belum diperiksa di browser.
