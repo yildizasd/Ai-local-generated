@@ -48,6 +48,17 @@ TOWER_POOL_INSUFFICIENT_MSG = (
 # Konstanta generator peta prosedural (rasio 16:9) — 2 jalur bercabang yang menyatu
 MAP_WIDTH = 960
 MAP_HEIGHT = 540
+MAP_BIOMES = ("forest", "desert", "snow")
+_MAP_BIOME_LABELS = {"forest": "Hutan", "desert": "Gurun", "snow": "Salju"}
+MAP_DIRECTIONS = ("left_to_right", "right_to_left", "bottom_to_top", "top_to_bottom")
+_MAP_DIRECTION_WEIGHTS = (30, 20, 25, 25)
+_MAP_DIRECTION_EDGES = {
+    "left_to_right": ("left", "right"),
+    "right_to_left": ("right", "left"),
+    "bottom_to_top": ("bottom", "top"),
+    "top_to_bottom": ("top", "bottom"),
+}
+_VERTICAL_DIRECTIONS = ("bottom_to_top", "top_to_bottom")
 PATH_WIDTH = 50
 SLOT_RADIUS = 24
 MIN_PATH_LENGTH = 920.0
@@ -57,8 +68,8 @@ MIN_SLOT_PATH_DIST = float(PATH_WIDTH / 2 + SLOT_RADIUS + 13)  # 62.0
 MAX_SLOT_PATH_DIST = 122.0
 MIN_SLOT_SEPARATION = float(SLOT_RADIUS * 2 + 30)  # 78.0
 SLOT_CANVAS_MARGIN = 48.0
-NEAREST_PATH_X_MIN = 60.0
-NEAREST_PATH_X_MAX = 900.0
+_RALLY_EDGE_MARGIN = 60.0
+_RALLY_SIDE_MARGIN = 28.0
 
 # Konstanta kecepatan simulasi & jangkauan komando Army
 MAX_GAME_SPEED = 2.0
@@ -751,6 +762,36 @@ def _generate_dual_lane_paths(
     return lane0, lane1, {"x": merge_x, "y": merge_y}
 
 
+def _generate_vertical_dual_lane_paths(
+    rng: random.Random,
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]], dict]:
+    merge_x = float(rng.randint(435, 525))
+    merge_y = float(rng.randint(170, 195))
+    base_x = float(rng.randint(550, 610) if merge_x <= 480.0 else rng.randint(350, 410))
+    trunk = [(merge_x, 95.0), (base_x, 95.0), (base_x, 0.0)]
+    lanes = []
+    for right_lane in (False, True):
+        inner_x = float(rng.randint(320, 365))
+        outer_x = float(rng.randint(78, 110))
+        if right_lane:
+            inner_x = MAP_WIDTH - inner_x
+            outer_x = MAP_WIDTH - outer_x
+        # Dua belokan menyamping menambah sedikitnya 420 px pada lintasan vertikal.
+        lower_bend_y = float(rng.randint(405, 435))
+        upper_bend_y = float(rng.randint(275, 305))
+        lanes.append([
+            (inner_x, float(MAP_HEIGHT)),
+            (inner_x, lower_bend_y),
+            (outer_x, lower_bend_y),
+            (outer_x, upper_bend_y),
+            (inner_x, upper_bend_y),
+            (inner_x, merge_y),
+            (merge_x, merge_y),
+            *trunk,
+        ])
+    return lanes[0], lanes[1], {"x": merge_x, "y": merge_y}
+
+
 def _closest_point_on_polylines(
     px: float,
     py: float,
@@ -772,11 +813,20 @@ def _closest_point_on_polylines(
     return best_id, best_dist, best_seg, best_x, best_y
 
 
+def _is_safe_rally_point(x: float, y: float, direction: str) -> bool:
+    if direction in _VERTICAL_DIRECTIONS:
+        return (_RALLY_EDGE_MARGIN <= y <= MAP_HEIGHT - _RALLY_EDGE_MARGIN
+                and _RALLY_SIDE_MARGIN <= x <= MAP_WIDTH - _RALLY_SIDE_MARGIN)
+    return (_RALLY_EDGE_MARGIN <= x <= MAP_WIDTH - _RALLY_EDGE_MARGIN
+            and _RALLY_SIDE_MARGIN <= y <= MAP_HEIGHT - _RALLY_SIDE_MARGIN)
+
+
 def _is_valid_slot(
     x: float,
     y: float,
     polylines: list[tuple[str, list[tuple[float, float]]]],
     accepted: list[dict],
+    direction: str,
 ) -> dict | None:
     rx = round(x, 1)
     ry = round(y, 1)
@@ -787,7 +837,7 @@ def _is_valid_slot(
     best_id, dist, seg_idx, qx, qy = _closest_point_on_polylines(rx, ry, polylines)
     if dist < MIN_SLOT_PATH_DIST or dist > MAX_SLOT_PATH_DIST:
         return None
-    if not (NEAREST_PATH_X_MIN <= qx <= NEAREST_PATH_X_MAX):
+    if not _is_safe_rally_point(qx, qy, direction):
         return None
     for other in accepted:
         if math.hypot(rx - other["x"], ry - other["y"]) < MIN_SLOT_SEPARATION:
@@ -806,16 +856,27 @@ def generate_tower_map(map_seed) -> dict:
     """Bangkitkan peta Tower Defense 2 jalur bercabang yang menyatu secara deterministik (960x540)."""
     seed_int = _normalize_seed_int(map_seed)
     rng = random.Random(seed_int)
-
-    lane0_pts, lane1_pts, merge_point = _generate_dual_lane_paths(rng)
-    len0 = _polyline_length(lane0_pts)
-    len1 = _polyline_length(lane1_pts)
-    attempts = 0
-    while (len0 < MIN_PATH_LENGTH or len1 < MIN_PATH_LENGTH) and attempts < 8:
+    biome = random.Random(f"tower-biome:{seed_int}").choice(MAP_BIOMES)
+    direction = random.Random(f"tower-direction:{seed_int}").choices(
+        MAP_DIRECTIONS, weights=_MAP_DIRECTION_WEIGHTS, k=1,
+    )[0]
+    spawn_edge, base_edge = _MAP_DIRECTION_EDGES[direction]
+    vertical = direction in _VERTICAL_DIRECTIONS
+    if vertical:
+        lane0_pts, lane1_pts, merge_point = _generate_vertical_dual_lane_paths(rng)
+        labels = ("Jalur Kiri", "Jalur Kanan")
+    else:
         lane0_pts, lane1_pts, merge_point = _generate_dual_lane_paths(rng)
-        len0 = _polyline_length(lane0_pts)
-        len1 = _polyline_length(lane1_pts)
-        attempts += 1
+        labels = ("Jalur Atas", "Jalur Bawah")
+
+    if direction == "right_to_left":
+        lane0_pts = [(round(MAP_WIDTH - x, 1), y) for x, y in lane0_pts]
+        lane1_pts = [(round(MAP_WIDTH - x, 1), y) for x, y in lane1_pts]
+        merge_point["x"] = round(MAP_WIDTH - merge_point["x"], 1)
+    elif direction == "top_to_bottom":
+        lane0_pts = [(x, MAP_HEIGHT - y) for x, y in lane0_pts]
+        lane1_pts = [(x, MAP_HEIGHT - y) for x, y in lane1_pts]
+        merge_point["y"] = MAP_HEIGHT - merge_point["y"]
 
     polylines = [("lane_0", lane0_pts), ("lane_1", lane1_pts)]
     target_slots = rng.randint(7, MAX_SLOTS)
@@ -864,7 +925,7 @@ def generate_tower_map(map_seed) -> dict:
     for cx, cy in merge_candidates + candidates:
         if len(accepted) >= target_slots:
             break
-        slot = _is_valid_slot(cx, cy, polylines, accepted)
+        slot = _is_valid_slot(cx, cy, polylines, accepted, direction)
         if slot is not None:
             accepted.append(slot)
 
@@ -882,7 +943,7 @@ def generate_tower_map(map_seed) -> dict:
         for gx, gy in grid:
             if len(accepted) >= MIN_SLOTS:
                 break
-            slot = _is_valid_slot(gx, gy, polylines, accepted)
+            slot = _is_valid_slot(gx, gy, polylines, accepted, direction)
             if slot is not None:
                 accepted.append(slot)
 
@@ -894,25 +955,24 @@ def generate_tower_map(map_seed) -> dict:
 
     paths = [
         {
-            "path_id": "lane_0",
-            "label": "Jalur Atas",
-            "path_points": [{"x": round(x, 1), "y": round(y, 1)} for x, y in lane0_pts],
-            "path_length": round(len0, 1),
-            "spawn_x": round(lane0_pts[0][0], 1),
-            "spawn_y": round(lane0_pts[0][1], 1),
-        },
-        {
-            "path_id": "lane_1",
-            "label": "Jalur Bawah",
-            "path_points": [{"x": round(x, 1), "y": round(y, 1)} for x, y in lane1_pts],
-            "path_length": round(len1, 1),
-            "spawn_x": round(lane1_pts[0][0], 1),
-            "spawn_y": round(lane1_pts[0][1], 1),
-        },
+            "path_id": path_id,
+            "label": label,
+            "path_points": [{"x": x, "y": y} for x, y in pts],
+            "path_length": round(_polyline_length(pts), 1),
+            "spawn_x": pts[0][0],
+            "spawn_y": pts[0][1],
+        }
+        for (path_id, pts), label in zip(polylines, labels)
     ]
 
     return {
         "map_seed": map_seed,
+        "biome": biome,
+        "biome_label": _MAP_BIOME_LABELS[biome],
+        "direction": direction,
+        "spawn_edge": spawn_edge,
+        "base_edge": base_edge,
+        "base_point": paths[0]["path_points"][-1].copy(),
         "width": MAP_WIDTH,
         "height": MAP_HEIGHT,
         "path_width": PATH_WIDTH,
@@ -955,6 +1015,7 @@ def _resolve_army_rally_point(
     *,
     require_coords: bool = False,
 ) -> dict:
+    direction = map_data.get("direction", "left_to_right")
     polylines = _map_polylines(map_data)
     poly_map = {pid: pts for pid, pts in polylines}
 
@@ -972,13 +1033,17 @@ def _resolve_army_rally_point(
             default_pid = str(slot.get("nearest_path_id") or polylines[0][0])
             if default_pid not in poly_map:
                 default_pid = polylines[0][0]
+            qx = float(slot["nearest_path_x"])
+            qy = float(slot["nearest_path_y"])
+            if not _is_safe_rally_point(qx, qy, direction):
+                raise TowerError("Titik kumpul Army harus berada dalam rentang aman jalur.", 400)
             return {
-                "rally_x": round(float(slot["nearest_path_x"]), 1),
-                "rally_y": round(float(slot["nearest_path_y"]), 1),
+                "rally_x": round(qx, 1),
+                "rally_y": round(qy, 1),
                 "rally_path_id": default_pid,
             }
         dist, _, qx, qy = _closest_point_on_polyline(sx, sy, poly_map[rally_path_id])
-        if not (NEAREST_PATH_X_MIN <= qx <= NEAREST_PATH_X_MAX):
+        if not _is_safe_rally_point(qx, qy, direction):
             raise TowerError("Titik kumpul Army harus berada dalam rentang aman jalur.", 400)
         if dist > ARMY_RALLY_COMMAND_RANGE + 0.5:
             raise TowerError("Jalur tersebut berada di luar jangkauan komando Army.", 400)
@@ -1003,8 +1068,8 @@ def _resolve_army_rally_point(
     max_path_snap = float(map_data.get("path_width", PATH_WIDTH)) / 2.0 + 6.0
     if dist > max_path_snap:
         raise TowerError("Titik kumpul Army harus berada di atas jalur musuh.", 400)
-    if not (NEAREST_PATH_X_MIN <= qx <= NEAREST_PATH_X_MAX):
-        raise TowerError("Titik kumpul Army harus berada dalam rentang aman jalur (60–900).", 400)
+    if not (_is_safe_rally_point(rx, ry, direction) and _is_safe_rally_point(qx, qy, direction)):
+        raise TowerError("Titik kumpul Army harus berada dalam rentang aman jalur.", 400)
     if math.hypot(qx - sx, qy - sy) > ARMY_RALLY_COMMAND_RANGE + 0.5:
         raise TowerError(
             f"Titik kumpul Army melebihi jangkauan komando ({int(ARMY_RALLY_COMMAND_RANGE)} px).",
@@ -1201,11 +1266,15 @@ def _public_config_fields(cfg: dict) -> dict:
 def _public_run(run: dict | None) -> dict | None:
     if run is None:
         return None
+    map_data = copy.deepcopy(run["map_data"])
+    map_data.setdefault("biome", "forest")
+    map_data.setdefault("biome_label", _MAP_BIOME_LABELS[map_data["biome"]])
+    map_data.setdefault("direction", "left_to_right")
     return {
         "run_id": run["run_id"],
         "status": run["status"],
         "map_seed": run["map_seed"],
-        "map_data": copy.deepcopy(run["map_data"]),
+        "map_data": map_data,
         "entry_cost": run["entry_cost"],
         "starting_points": run["starting_points"],
         "base_lives": run["base_lives"],

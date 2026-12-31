@@ -179,7 +179,7 @@ class WorkShooterTests(unittest.TestCase):
         topup = self.post(self.topup_url, self.admin, {"amount": 300})
         self.assertEqual(topup.status_code, 200, topup.text)
 
-        t0 = datetime(2026, 12, 31, 10, 0, 0, tzinfo=timezone.utc)
+        t0 = datetime.now(timezone.utc)
         run1 = shooter.start(self.worker, "easy", now=t0)
         # Pool: 300 + 25 = 325, reserved: 135, available: 190
         st1 = self.get(self.config_url, self.admin).json()
@@ -587,7 +587,7 @@ class WorkShooterTests(unittest.TestCase):
         self.assertIn("barrier_repair_amount", bad_omit.json()["error"])
 
         # Legacy active run without barrier_repair_amount should still expose a safe fallback.
-        t0 = datetime(2026, 12, 31, 10, 0, 0, tzinfo=timezone.utc)
+        t0 = datetime.now(timezone.utc)
         started = shooter.start(self.worker, "normal", now=t0)
         stored = json.loads(self.profiles.read_text(encoding="utf-8"))
         del stored["shooter_active_runs"][started["run_id"]]["barrier_repair_amount"]

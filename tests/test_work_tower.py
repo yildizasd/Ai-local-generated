@@ -160,8 +160,17 @@ class WorkTowerTests(unittest.TestCase):
             tower.generate_tower_map(True)
         self.assertEqual(ctx.exception.status, 400)
 
+        biome_labels = {"forest": "Hutan", "desert": "Gurun", "snow": "Salju"}
+        orientations = {
+            "left_to_right": (0, 0.0, 960.0, "left", "right", ["Jalur Atas", "Jalur Bawah"]),
+            "right_to_left": (0, 960.0, 0.0, "right", "left", ["Jalur Atas", "Jalur Bawah"]),
+            "bottom_to_top": (1, 540.0, 0.0, "bottom", "top", ["Jalur Kiri", "Jalur Kanan"]),
+            "top_to_bottom": (1, 0.0, 540.0, "top", "bottom", ["Jalur Kiri", "Jalur Kanan"]),
+        }
+        biomes_seen = set()
+        directions_seen = set()
         boss_lanes_seen = set()
-        for seed in list(range(1, 55)) + [f"str-{i}" for i in range(15)]:
+        for seed in list(range(1, 121)) + [f"str-{i}" for i in range(20)]:
             with self.subTest(seed=seed):
                 mp = tower.generate_tower_map(seed)
                 self.assertEqual(mp["width"], 960)
@@ -170,12 +179,19 @@ class WorkTowerTests(unittest.TestCase):
                 self.assertEqual(mp["slot_radius"], 24)
                 self.assertEqual(len(mp["paths"]), 2)
                 self.assertEqual([p["path_id"] for p in mp["paths"]], ["lane_0", "lane_1"])
-                self.assertEqual(mp["paths"][0]["label"], "Jalur Atas")
-                self.assertEqual(mp["paths"][1]["label"], "Jalur Bawah")
-
-                merge = mp["merge_point"]
-                self.assertTrue(520.0 <= merge["x"] <= 680.0)
-                self.assertTrue(120.0 <= merge["y"] <= 420.0)
+                self.assertEqual(mp["biome_label"], biome_labels[mp["biome"]])
+                direction = mp["direction"]
+                axis, spawn, base, spawn_edge, base_edge, labels = orientations[direction]
+                cross_axis = 1 - axis
+                axis_size = (960.0, 540.0)[axis]
+                cross_size = (960.0, 540.0)[cross_axis]
+                biomes_seen.add(mp["biome"])
+                directions_seen.add(direction)
+                self.assertEqual((mp["spawn_edge"], mp["base_edge"]), (spawn_edge, base_edge))
+                self.assertEqual([p["label"] for p in mp["paths"]], labels)
+                merge = (mp["merge_point"]["x"], mp["merge_point"]["y"])
+                self.assertTrue(60.0 <= merge[axis] <= axis_size - 60.0)
+                self.assertTrue(40.0 <= merge[cross_axis] <= cross_size - 40.0)
 
                 # Backward-compatible fallback matches paths[0].
                 self.assertEqual(mp["path_points"], mp["paths"][0]["path_points"])
@@ -184,24 +200,29 @@ class WorkTowerTests(unittest.TestCase):
                 polylines = []
                 for p in mp["paths"]:
                     pts = [(pt["x"], pt["y"]) for pt in p["path_points"]]
-                    self.assertGreaterEqual(p["path_length"], 920.0)
-                    self.assertEqual(pts[0][0], 0.0)
-                    self.assertEqual(pts[-1][0], 960.0)
+                    actual_length = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
+                    self.assertGreaterEqual(actual_length, tower.MIN_PATH_LENGTH)
+                    self.assertEqual(p["path_length"], round(actual_length, 1))
+                    self.assertEqual(pts[0][axis], spawn)
+                    self.assertEqual(pts[-1][axis], base)
+                    self.assertEqual(p["path_points"][-1], mp["base_point"])
                     self.assertEqual(p["spawn_x"], pts[0][0])
                     self.assertEqual(p["spawn_y"], pts[0][1])
-                    self.assertIn((merge["x"], merge["y"]), pts)
-                    for px, py in pts:
-                        self.assertTrue(0.0 <= px <= 960.0)
-                        self.assertTrue(40.0 <= py <= 500.0)
+                    self.assertIn(merge, pts[1:-1])
+                    for pt in pts[1:-1]:
+                        self.assertTrue(0.0 < pt[axis] < axis_size)
+                    for pt in pts:
+                        self.assertTrue(40.0 <= pt[cross_axis] <= cross_size - 40.0)
                     polylines.append((p["path_id"], pts))
 
                 # Both lanes share the exact trunk starting at merge_point.
                 l0_pts = polylines[0][1]
                 l1_pts = polylines[1][1]
-                self.assertLess(l0_pts[0][1], merge["y"])
-                self.assertGreater(l1_pts[0][1], merge["y"])
-                m0_idx = l0_pts.index((merge["x"], merge["y"]))
-                m1_idx = l1_pts.index((merge["x"], merge["y"]))
+                self.assertLess(l0_pts[0][cross_axis], merge[cross_axis])
+                self.assertGreater(l1_pts[0][cross_axis], merge[cross_axis])
+                self.assertGreaterEqual(l1_pts[0][cross_axis] - l0_pts[0][cross_axis], tower.PATH_WIDTH)
+                m0_idx = l0_pts.index(merge)
+                m1_idx = l1_pts.index(merge)
                 self.assertEqual(l0_pts[m0_idx:], l1_pts[m1_idx:])
 
                 self.assertTrue(6 <= len(mp["slots"]) <= 9, f"slot count={len(mp['slots'])}")
@@ -211,7 +232,9 @@ class WorkTowerTests(unittest.TestCase):
                     self.assertTrue(48.0 <= sx <= 912.0)
                     self.assertTrue(48.0 <= sy <= 492.0)
                     self.assertIn(slot["nearest_path_id"], ("lane_0", "lane_1"))
-                    self.assertTrue(60.0 <= slot["nearest_path_x"] <= 900.0)
+                    nearest = (slot["nearest_path_x"], slot["nearest_path_y"])
+                    self.assertTrue(60.0 <= nearest[axis] <= axis_size - 60.0)
+                    self.assertTrue(28.0 <= nearest[cross_axis] <= cross_size - 28.0)
                     best_id, best_dist, best_seg, qx, qy = tower._closest_point_on_polylines(sx, sy, polylines)
                     self.assertEqual(slot["nearest_path_id"], best_id)
                     self.assertEqual(slot["nearest_path_index"], best_seg)
@@ -237,6 +260,8 @@ class WorkTowerTests(unittest.TestCase):
                         self.assertEqual(g["path_id"], f"lane_{g['lane_index']}")
                 boss_lanes_seen.add(ws[2]["boss_lane_index"])
         self.assertEqual(boss_lanes_seen, {0, 1})
+        self.assertEqual(biomes_seen, set(biome_labels))
+        self.assertEqual(directions_seen, set(orientations))
 
     # ═══════════════════════════════════════════════════════════════
     # 2. KAS DEFAULT 0, ANTI-MINUS & 1 RONDE AKTIF
@@ -643,20 +668,30 @@ class WorkTowerTests(unittest.TestCase):
 
         # Zero-kill leak-only wave clear uses traversal duration floor scaled by 2x speed.
         t3 = t2 + timedelta(seconds=30)
-        r2 = tower.start(self.worker, now=t3)
-        tower.start_wave(self.worker, r2["run_id"], 1, now=t3 + timedelta(seconds=1))
+        with patch.object(tower.secrets, "randbits", return_value=0):
+            r2 = tower.start(self.worker, now=t3)
+        self.assertEqual(r2["map_data"]["direction"], "bottom_to_top")
+        wave_started = t3 + timedelta(seconds=1)
+        tower.start_wave(self.worker, r2["run_id"], 1, now=wave_started)
         # Wave 1 has 14 mobs and lives_remaining=10, so test on wave with high base_lives.
         stored = json.loads(self.profiles.read_text(encoding="utf-8"))
         stored["tower_active_runs"][r2["run_id"]]["lives_remaining"] = 20
         self.profiles.write_text(json.dumps(stored), encoding="utf-8")
-        # 4.0s passes base_min (3.34s) but fails zero-kill traversal floor at 2x speed (~7s+).
+        wave = r2["wave_specs"][0]
+        shortest, longest = sorted(p["path_length"] for p in r2["map_data"]["paths"])
+        seconds_per_px = tower._LEAK_TRAVERSAL_RATIO / (wave["max_speed"] * tower.MAX_GAME_SPEED)
+        shortest_floor = round(wave["min_duration_s"] + shortest * seconds_per_px, 2)
+        longest_floor = round(wave["min_duration_s"] + longest * seconds_per_px, 2)
+        self.assertLess(shortest_floor, longest_floor)
         with self.assertRaises(tower.TowerError) as ctx:
             tower.wave_clear(
-                self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14}, now=t3 + timedelta(seconds=5)
+                self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14},
+                now=wave_started + timedelta(seconds=shortest_floor - 0.01),
             )
         self.assertEqual(ctx.exception.status, 400)
         ok_leak = tower.wave_clear(
-            self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14}, now=t3 + timedelta(seconds=15)
+            self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14},
+            now=wave_started + timedelta(seconds=shortest_floor),
         )
         self.assertEqual(ok_leak["lives_remaining"], 6)
 
@@ -1152,7 +1187,7 @@ class WorkTowerTests(unittest.TestCase):
                     frac = step / 10.0
                     qx = round(ax + (bx - ax) * frac, 1)
                     qy = round(ay + (by - ay) * frac, 1)
-                    if not (60.0 <= qx <= 900.0):
+                    if not tower._is_safe_rally_point(qx, qy, map_data["direction"]):
                         continue
                     d_slot = math.hypot(qx - sx, qy - sy)
                     d_def = math.hypot(qx - float(slot["nearest_path_x"]), qy - float(slot["nearest_path_y"]))
@@ -1164,7 +1199,10 @@ class WorkTowerTests(unittest.TestCase):
 
     def test_army_custom_rally_on_place_and_reposition(self):
         self.seed_tower_pool(500)
-        run = self.post(self.start_url, self.worker, {}).json()
+        with patch.object(tower.secrets, "randbits", return_value=4):
+            run = self.post(self.start_url, self.worker, {}).json()
+        self.assertEqual(run["map_data"]["direction"], "left_to_right")
+        self.assertEqual(run["map_data"]["biome"], "snow")
         run_id = run["run_id"]
         slots = run["map_data"]["slots"]
         slot0, slot1, slot2 = slots[0], slots[1], slots[2]
@@ -1339,12 +1377,19 @@ class WorkTowerTests(unittest.TestCase):
         legacy_run["map_data"]["path_points"] = matching_path["path_points"]
         legacy_run["map_data"]["path_length"] = matching_path["path_length"]
         legacy_run["map_data"].pop("paths", None)
+        for field in ("biome", "biome_label", "direction", "spawn_edge", "base_edge", "base_point"):
+            del legacy_run["map_data"][field]
         legacy_run["map_data"]["slots"][0].pop("nearest_path_id", None)
         legacy_run["placements"][slot0["slot_id"]].pop("rally_x", None)
         legacy_run["placements"][slot0["slot_id"]].pop("rally_y", None)
         legacy_run["placements"][slot0["slot_id"]].pop("rally_path_id", None)
         self.profiles.write_text(json.dumps(stored), encoding="utf-8")
 
+        legacy_map = self.get(self.state_url, self.worker).json()["active_run"]["map_data"]
+        self.assertEqual(legacy_map["biome"], "forest")
+        self.assertEqual(legacy_map["biome_label"], "Hutan")
+        self.assertEqual(legacy_map["direction"], "left_to_right")
+        self.assertEqual(legacy_map["path_points"], matching_path["path_points"])
         legacy_moved = self.post(
             self.rally_url,
             self.worker,
@@ -1357,6 +1402,61 @@ class WorkTowerTests(unittest.TestCase):
         )
         self.assertEqual(legacy_moved.status_code, 200, legacy_moved.text)
         self.assertEqual(legacy_moved.json()["updated_unit"]["rally_path_id"], "lane_0")
+
+    def test_army_place_and_rally_follow_map_orientation(self):
+        self.seed_tower_pool(500)
+        scenarios = (
+            (6, "right_to_left", "x", 915.0, 45.0),
+            (0, "bottom_to_top", "y", 495.0, 45.0),
+            (1, "top_to_bottom", "y", 45.0, 495.0),
+        )
+        for seed, direction, axis, near_spawn, near_base in scenarios:
+            with self.subTest(direction=direction):
+                with patch.object(tower.secrets, "randbits", return_value=seed):
+                    started = self.post(self.start_url, self.worker, {})
+                self.assertEqual(started.status_code, 200, started.text)
+                run = started.json()
+                mp = run["map_data"]
+                self.assertEqual(mp["direction"], direction)
+                slot = mp["slots"][0]
+                identifiers = {"run_id": run["run_id"], "slot_id": slot["slot_id"]}
+                unit = {"unit_type": "army", "tier": 1}
+                path = mp["paths"][0]
+                near_edges = []
+                for point, edge_coordinate in ((path["path_points"][0], near_spawn), (mp["base_point"], near_base)):
+                    edge_point = {**point, axis: edge_coordinate}
+                    near_edges.append({
+                        "rally_x": edge_point["x"], "rally_y": edge_point["y"], "rally_path_id": path["path_id"],
+                    })
+                for target in near_edges:
+                    denied = self.post(self.place_url, self.worker, {**identifiers, **unit, **target})
+                    self.assertEqual(denied.status_code, 400, denied.text)
+                    self.assertIn("rentang aman jalur", denied.json()["error"])
+
+                safe_target = {
+                    "rally_x": slot["nearest_path_x"], "rally_y": slot["nearest_path_y"],
+                    "rally_path_id": slot["nearest_path_id"],
+                }
+                placed = self.post(self.place_url, self.worker, {**identifiers, **unit, **safe_target})
+                self.assertEqual(placed.status_code, 200, placed.text)
+                for key, value in safe_target.items():
+                    self.assertEqual(placed.json()["placed_unit"][key], value)
+
+                for target in near_edges:
+                    denied = self.post(self.rally_url, self.worker, {**identifiers, **target})
+                    self.assertEqual(denied.status_code, 400, denied.text)
+                    self.assertIn("rentang aman jalur", denied.json()["error"])
+
+                x, y, path_id = self._find_valid_rally_target(mp, slot)
+                moved = self.post(
+                    self.rally_url, self.worker,
+                    {**identifiers, "rally_x": x, "rally_y": y, "rally_path_id": path_id},
+                )
+                self.assertEqual(moved.status_code, 200, moved.text)
+                updated = moved.json()["updated_unit"]
+                self.assertEqual((updated["rally_x"], updated["rally_y"], updated["rally_path_id"]), (x, y, path_id))
+                finished = self.post(self.finish_url, self.worker, {"run_id": run["run_id"], "outcome": "abandoned"})
+                self.assertEqual(finished.status_code, 200, finished.text)
 
 
 if __name__ == "__main__":
