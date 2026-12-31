@@ -77,6 +77,43 @@ html[data-ci-theme="dark"] & .cw-tower {
     line-height: 1.38;
 }
 
+.cw-tw-heading-side {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+}
+
+.cw-tower .cw-tw-heading-side button.cw-tw-sfx-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    inline-size: 118px;
+    min-width: 118px;
+    padding: 8px 10px;
+    white-space: nowrap;
+    flex: none;
+}
+
+.cw-tw-sfx-icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    color: var(--tw-win);
+}
+
+.cw-tower button.cw-tw-sfx-btn[data-muted="true"] {
+    color: var(--ci-text-secondary);
+    background: var(--ci-surface-subtle);
+    border-color: var(--ci-border);
+}
+
+.cw-tower button.cw-tw-sfx-btn[data-muted="true"] .cw-tw-sfx-icon {
+    color: var(--ci-text-secondary);
+}
+
 .cw-tw-balance {
     flex: none;
     min-inline-size: clamp(124px, 24vw, 184px);
@@ -1210,9 +1247,18 @@ html[data-ci-theme="dark"] & .cw-tower {
         align-items: stretch;
         gap: 8px;
     }
+    .cw-tw-heading-side {
+        width: 100%;
+        justify-content: space-between;
+    }
+    .cw-tower .cw-tw-heading-side button.cw-tw-sfx-btn {
+        inline-size: 116px;
+        min-width: 116px;
+    }
     .cw-tw-balance {
-        text-align: start;
-        min-inline-size: 0;
+        text-align: end;
+        min-inline-size: 112px;
+        flex: 1 1 auto;
     }
     .cw-tw-unit-summary-grid { grid-template-columns: minmax(0, 1fr); }
     .cw-tw-hud {

@@ -6551,9 +6551,24 @@ def _worker_tower_html():
                     <h2>Menara Taktis</h2>
                     <p>Bangun formasi 4 jenis unit pada peta berliku prosedural, hadang 3 gelombang musuh, dan amankan bonus di tiap gelombang.</p>
                 </div>
-                <div class="cw-tw-balance">
-                    <span>Saldo Celeste Coin</span>
-                    <strong data-tw-balance>—</strong>
+                <div class="cw-tw-heading-side">
+                    <button class="cw-tw-sfx-btn" type="button" data-tw-sfx-toggle data-muted="false" aria-pressed="false" aria-label="Matikan suara efek">
+                        <svg class="cw-tw-sfx-icon" data-tw-sfx-icon-on viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                        </svg>
+                        <svg class="cw-tw-sfx-icon" data-tw-sfx-icon-off viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                            <line x1="23" y1="9" x2="17" y2="15"></line>
+                            <line x1="17" y1="9" x2="23" y2="15"></line>
+                        </svg>
+                        <span data-tw-sfx-label>Suara On</span>
+                    </button>
+                    <div class="cw-tw-balance">
+                        <span>Saldo Celeste Coin</span>
+                        <strong data-tw-balance>—</strong>
+                    </div>
                 </div>
             </div>
             <p class="cw-tw-notice-slot" data-tw-notice data-state="idle" role="status" aria-live="polite">Siap memulai ekspedisi Menara Taktis.</p>
