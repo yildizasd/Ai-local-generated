@@ -51,13 +51,22 @@ WEAPON_SPEC = {
     "max_double_shot_level": 3,
     "bullets_per_shot_formula": "1 + double_shot_level",
     "shots_fired_unit": "projectiles",
-    "repair_heal_ratio": 0.35,
-    "shield_bonus_ratio": 0.20,
-    "max_barrier_hp_ratio": 1.60,
-    "stage_min_duration_ratio": 0.85,
+    "repair_mode": "flat_clamped",
+    "shield_bonus_ratio": 0.0,
+    "max_barrier_hp_ratio": 1.0,
+    "stage_min_duration_floor_s": 1.5,
+    "stage_min_hp_per_mob_multiplier": 1.4,
+    "stage_min_duration_dps_ratio": 0.75,
+    "stage_min_spawn_interval_s": 0.25,
     "boss_min_duration_floor_s": 3.0,
     "boss_min_duration_ratio": 0.75,
     "fire_rate_tolerance": 1.25,
+}
+
+_DEFAULT_BARRIER_REPAIR_AMOUNTS = {
+    "easy": 35,
+    "normal": 45,
+    "hard": 55,
 }
 
 _CONFIG_INT_BOUNDS = {
@@ -69,6 +78,7 @@ _CONFIG_INT_BOUNDS = {
     "mobs_per_stage": (4, 60),
     "boss_mobs_count": (0, 60),
     "barrier_hp": (20, 100_000),
+    "barrier_repair_amount": (1, 100_000),
     "boss_hp": (50, 1_000_000),
 }
 _DIFFICULTY_CFG_KEYS = frozenset({"enabled", *_CONFIG_INT_BOUNDS.keys()})
@@ -85,6 +95,7 @@ _DEFAULT_CONFIG = {
             "mobs_per_stage": 12,
             "boss_mobs_count": 10,
             "barrier_hp": 120,
+            "barrier_repair_amount": 35,
             "boss_hp": 450,
         },
         "normal": {
@@ -97,6 +108,7 @@ _DEFAULT_CONFIG = {
             "mobs_per_stage": 18,
             "boss_mobs_count": 16,
             "barrier_hp": 140,
+            "barrier_repair_amount": 45,
             "boss_hp": 750,
         },
         "hard": {
@@ -109,6 +121,7 @@ _DEFAULT_CONFIG = {
             "mobs_per_stage": 24,
             "boss_mobs_count": 22,
             "barrier_hp": 160,
+            "barrier_repair_amount": 55,
             "boss_hp": 1100,
         },
     },
@@ -206,10 +219,34 @@ def _max_theoretical_dps(double_shot_level: int) -> float:
     return _bullets_per_shot(double_shot_level) * shots_per_second * WEAPON_SPEC["base_bullet_damage"]
 
 
-def _max_barrier_hp(base_barrier_hp: int, repair_count: int) -> int:
-    hard_cap = int(math.ceil(base_barrier_hp * WEAPON_SPEC["max_barrier_hp_ratio"]))
-    with_shields = int(math.ceil(base_barrier_hp * (1.0 + WEAPON_SPEC["shield_bonus_ratio"] * repair_count)))
-    return min(hard_cap, with_shields)
+def _max_barrier_hp(base_barrier_hp: int, repair_count: int = 0) -> int:
+    return int(base_barrier_hp)
+
+
+def _run_barrier_repair_amount(run: dict) -> int:
+    barrier_hp = int(run["barrier_hp"])
+    raw = run.get("barrier_repair_amount")
+    if type(raw) is int and 1 <= raw <= barrier_hp:
+        return raw
+    default_amt = _DEFAULT_BARRIER_REPAIR_AMOUNTS.get(run.get("difficulty", "normal"), 45)
+    return min(default_amt, barrier_hp)
+
+
+def _min_stage_duration_s(run: dict) -> float:
+    diff_scale = {"easy": 1.0, "normal": 1.12, "hard": 1.35}.get(run.get("difficulty", "easy"), 1.0)
+    stage_idx = max(1, int(run.get("current_stage", 1)))
+    stage_scale = 1.0 + (stage_idx - 1) * 0.18
+    mobs_count = int(run["mobs_per_stage"])
+    min_mob_hp = (
+        WEAPON_SPEC["base_bullet_damage"]
+        * WEAPON_SPEC["stage_min_hp_per_mob_multiplier"]
+        * diff_scale
+        * stage_scale
+    )
+    max_dps = _max_theoretical_dps(run["double_shot_level"])
+    dps_floor = ((mobs_count * min_mob_hp) / max_dps) * WEAPON_SPEC["stage_min_duration_dps_ratio"]
+    spawn_floor = mobs_count * WEAPON_SPEC["stage_min_spawn_interval_s"]
+    return max(WEAPON_SPEC["stage_min_duration_floor_s"], dps_floor, spawn_floor)
 
 
 def _total_max_reward(cfg: dict) -> int:
@@ -220,7 +257,13 @@ def _total_max_reward(cfg: dict) -> int:
 # KONFIGURASI & STORAGE HELPERS
 # ═══════════════════════════════════════════════════════════════
 
-def _validate_difficulty_cfg(difficulty: str, raw: dict) -> dict:
+def _validate_difficulty_cfg(
+    difficulty: str,
+    raw: dict,
+    *,
+    existing_cfg: dict | None = None,
+    allow_missing_repair_amount: bool = False,
+) -> dict:
     if not isinstance(raw, dict):
         raise ShooterError(f"Konfigurasi tingkat '{difficulty}' harus berupa objek.", 400)
     keys = set(raw.keys())
@@ -229,6 +272,12 @@ def _validate_difficulty_cfg(difficulty: str, raw: dict) -> dict:
     if unknown:
         raise ShooterError(f"Field tidak dikenal pada tingkat '{difficulty}': {', '.join(sorted(unknown))}.", 400)
     missing = _DIFFICULTY_CFG_KEYS - keys
+    can_infer_repair = (
+        "barrier_repair_amount" in missing
+        and (existing_cfg is not None or allow_missing_repair_amount)
+    )
+    if can_infer_repair:
+        missing = missing - {"barrier_repair_amount"}
     if missing:
         raise ShooterError(f"Field wajib hilang pada tingkat '{difficulty}': {', '.join(sorted(missing))}.", 400)
     if "label" in raw and raw["label"] != DIFFICULTY_LABELS[difficulty]:
@@ -240,11 +289,29 @@ def _validate_difficulty_cfg(difficulty: str, raw: dict) -> dict:
 
     cleaned = {"enabled": enabled}
     for key, (low, high) in _CONFIG_INT_BOUNDS.items():
+        if key == "barrier_repair_amount" and key not in raw:
+            if existing_cfg is not None:
+                cleaned[key] = _require_strict_int(
+                    existing_cfg["barrier_repair_amount"],
+                    f"{difficulty}.{key}",
+                    min_val=low,
+                    max_val=high,
+                )
+            else:
+                cleaned[key] = min(_DEFAULT_BARRIER_REPAIR_AMOUNTS[difficulty], cleaned["barrier_hp"])
+            continue
         cleaned[key] = _require_strict_int(raw[key], f"{difficulty}.{key}", min_val=low, max_val=high)
+
+    if cleaned["barrier_repair_amount"] > cleaned["barrier_hp"]:
+        raise ShooterError(
+            f"{difficulty}.barrier_repair_amount ({cleaned['barrier_repair_amount']}) "
+            f"tidak boleh melebihi {difficulty}.barrier_hp ({cleaned['barrier_hp']}).",
+            400,
+        )
     return cleaned
 
 
-def _validate_config(data: dict) -> dict:
+def _validate_config(data: dict, *, allow_missing_repair_amount: bool = False) -> dict:
     if not isinstance(data, dict):
         raise ShooterError("Konfigurasi Pertahanan Benteng harus berupa objek.", 400)
     diffs = data.get("difficulties")
@@ -252,7 +319,10 @@ def _validate_config(data: dict) -> dict:
         raise ShooterError("Konfigurasi harus memuat tepat tingkat easy, normal, dan hard.", 400)
     return {
         "difficulties": {
-            diff: _validate_difficulty_cfg(diff, diffs[diff]) for diff in DIFFICULTIES
+            diff: _validate_difficulty_cfg(
+                diff, diffs[diff], allow_missing_repair_amount=allow_missing_repair_amount
+            )
+            for diff in DIFFICULTIES
         }
     }
 
@@ -264,7 +334,7 @@ def _config(store: dict) -> dict:
     try:
         if not isinstance(raw, dict) or type(raw.get("revision")) is not int or raw["revision"] < 0:
             raise ShooterError("Revisi tidak valid.")
-        validated = _validate_config(raw)
+        validated = _validate_config(raw, allow_missing_repair_amount=True)
         return {**validated, "revision": raw["revision"]}
     except ShooterError as exc:
         raise work.WorkServiceError("Konfigurasi Pertahanan Benteng sementara tidak tersedia.") from exc
@@ -364,6 +434,7 @@ def _public_run(run: dict | None) -> dict | None:
         "mobs_per_stage": run["mobs_per_stage"],
         "boss_mobs_count": run["boss_mobs_count"],
         "barrier_hp": run["barrier_hp"],
+        "barrier_repair_amount": _run_barrier_repair_amount(run),
         "max_barrier_hp": _max_barrier_hp(run["barrier_hp"], run["repair_count"]),
         "boss_hp": run["boss_hp"],
         "current_stage": run["current_stage"],
@@ -607,7 +678,9 @@ def update_config(token: str, data: dict) -> dict:
 
         merged_diffs = copy.deepcopy(current["difficulties"])
         for diff, raw_cfg in incoming_diffs.items():
-            merged_diffs[diff] = _validate_difficulty_cfg(diff, raw_cfg)
+            merged_diffs[diff] = _validate_difficulty_cfg(
+                diff, raw_cfg, existing_cfg=current["difficulties"][diff]
+            )
 
         updated = {"difficulties": merged_diffs, "revision": current["revision"]}
         if updated == current:
@@ -729,6 +802,7 @@ def start(token: str, difficulty: str, *, now: datetime | None = None) -> dict:
             "mobs_per_stage": diff_cfg["mobs_per_stage"],
             "boss_mobs_count": diff_cfg["boss_mobs_count"],
             "barrier_hp": diff_cfg["barrier_hp"],
+            "barrier_repair_amount": diff_cfg["barrier_repair_amount"],
             "boss_hp": diff_cfg["boss_hp"],
             "current_stage": 1,
             "cleared_stages": 0,
@@ -788,7 +862,7 @@ def stage_clear(token: str, run_id: str, stage_index: int, telemetry: dict, *, n
             raise ShooterError(f"Urutan stage tidak valid (harus stage {expected_stage}).", 409)
 
         elapsed_s = (now_dt - _parse_ts(run["phase_started_at"])).total_seconds()
-        min_stage_s = run["stage_seconds"] * WEAPON_SPEC["stage_min_duration_ratio"]
+        min_stage_s = _min_stage_duration_s(run)
         if elapsed_s < min_stage_s:
             if expired:
                 _commit(store)
@@ -796,18 +870,27 @@ def stage_clear(token: str, run_id: str, stage_index: int, telemetry: dict, *, n
 
         bullets_per_shot = _bullets_per_shot(run["double_shot_level"])
         shots_per_second = 1000.0 / WEAPON_SPEC["base_fire_interval_ms"]
-        effective_duration = max(elapsed_s, float(run["stage_seconds"]))
+        effective_duration = max(elapsed_s, min_stage_s)
         max_stage_shots = int(
             (effective_duration + 2.0) * shots_per_second * bullets_per_shot * WEAPON_SPEC["fire_rate_tolerance"]
         ) + bullets_per_shot
         max_hp = _max_barrier_hp(run["barrier_hp"], run["repair_count"])
+        expected_mobs = _require_strict_int(run["mobs_per_stage"], "mobs_per_stage", min_val=1)
 
         try:
+            mobs_killed = _require_strict_int(
+                telemetry.get("mobs_killed"), "mobs_killed", min_val=0
+            )
+            if mobs_killed != expected_mobs:
+                raise ShooterError(
+                    f"mobs_killed ({mobs_killed}) harus sama dengan mobs_per_stage ({expected_mobs}).",
+                    400,
+                )
             shots_fired = _require_strict_int(
-                telemetry.get("shots_fired"), "shots_fired", min_val=0, max_val=max_stage_shots
+                telemetry.get("shots_fired"), "shots_fired", min_val=mobs_killed, max_val=max_stage_shots
             )
             mob_hits = _require_strict_int(
-                telemetry.get("mob_hits"), "mob_hits", min_val=0, max_val=shots_fired
+                telemetry.get("mob_hits"), "mob_hits", min_val=mobs_killed, max_val=shots_fired
             )
             barrier_hp_after = _require_strict_int(
                 telemetry.get("barrier_hp_after"), "barrier_hp_after", min_val=1, max_val=max_hp
@@ -852,6 +935,8 @@ def stage_clear(token: str, run_id: str, stage_index: int, telemetry: dict, *, n
             stage_index=stage_idx,
             stage_reward_coin=reward,
             next_phase=next_phase,
+            mobs_killed=mobs_killed,
+            mobs_per_stage=expected_mobs,
             shots_fired=shots_fired,
             mob_hits=mob_hits,
             barrier_hp_after=barrier_hp_after,

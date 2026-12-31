@@ -427,13 +427,15 @@ html[data-ci-theme="dark"] & .cw-shooter {
 
 .cw-sh-segments-label {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 8px;
+    gap: 4px 8px;
     font-size: 0.74rem;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     color: var(--ci-text-heading);
+    min-width: 0;
 }
 
 .cw-sh-segments {
@@ -526,6 +528,15 @@ html[data-ci-theme="dark"] & .cw-shooter {
 
 .cw-sh-hp-box[data-low="true"] strong {
     color: var(--sh-hard);
+}
+
+.cw-sh-hp-box[data-hit="true"] {
+    border-color: var(--sh-hard);
+    background: rgb(220 38 38 / 18%);
+}
+
+.cw-sh-hp-box[data-hit="true"] strong {
+    color: #ef4444;
 }
 
 .cw-sh-stage {
@@ -979,6 +990,7 @@ html[data-ci-theme="dark"] & .cw-shooter {
 .cw-sh-fields-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
     gap: 8px;
 }
 

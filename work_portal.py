@@ -6251,11 +6251,12 @@ _SHOOTER_FIELD_LABELS = (
     ("stage_reward", "Hadiah / Stage (Coin)"),
     ("boss_reward", "Bonus Boss (Coin)"),
     ("stage_count", "Jumlah Stage"),
-    ("stage_seconds", "Durasi / Stage (dtk)"),
+    ("stage_seconds", "Waktu Spawn Gelombang (dtk)"),
     ("mobs_per_stage", "Mob / Stage"),
     ("boss_mobs_count", "Mob Fase Boss"),
-    ("barrier_hp", "HP Benteng"),
     ("boss_hp", "HP Boss"),
+    ("barrier_hp", "Batas HP Benteng"),
+    ("barrier_repair_amount", "Pemulihan Benteng (HP)"),
 )
 
 
@@ -6273,7 +6274,7 @@ def _worker_shooter_html():
             </div>
             <dl class="cw-sh-specs">
                 <dt>Jumlah stage</dt><dd data-sh-stages>—</dd>
-                <dt>Durasi / stage</dt><dd data-sh-duration>—</dd>
+                <dt>Gelombang / stage</dt><dd data-sh-duration>—</dd>
                 <dt>Hadiah / stage</dt><dd data-sh-stage-reward>—</dd>
                 <dt>Bonus Boss</dt><dd data-sh-boss-reward>—</dd>
             </dl>
@@ -6331,8 +6332,8 @@ def _worker_shooter_html():
                         </div>
                         <div class="cw-sh-segments-wrap" data-sh-segments-wrap>
                             <div class="cw-sh-segments-label">
-                                <span data-sh-stage-label>Stage 1/3</span>
-                                <span data-sh-stage-timer>00:20</span>
+                                <span data-sh-stage-label>Stage 1/3 · 0/12 musuh</span>
+                                <span data-sh-stage-timer>Sisa 12 musuh</span>
                             </div>
                             <div class="cw-sh-segments" data-sh-segments aria-label="Progres stage"></div>
                         </div>

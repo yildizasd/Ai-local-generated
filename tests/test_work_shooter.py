@@ -114,7 +114,7 @@ class WorkShooterTests(unittest.TestCase):
         allowed = {
             "enabled", "entry_cost", "stage_count", "stage_seconds",
             "stage_reward", "boss_reward", "mobs_per_stage",
-            "boss_mobs_count", "barrier_hp", "boss_hp",
+            "boss_mobs_count", "barrier_hp", "barrier_repair_amount", "boss_hp",
         }
         source = difficulties if difficulties is not None else admin_state["difficulties"]
         for key, cfg in source.items():
@@ -204,7 +204,7 @@ class WorkShooterTests(unittest.TestCase):
             self.worker,
             run1["run_id"],
             1,
-            {"shots_fired": 50, "mob_hits": 12, "barrier_hp_after": 100},
+            {"mobs_killed": 12, "shots_fired": 50, "mob_hits": 12, "barrier_hp_after": 100},
             now=t1,
         )
         self.assertEqual(cleared["stage_reward_coin"], 15)
@@ -263,28 +263,34 @@ class WorkShooterTests(unittest.TestCase):
         with self.assertRaises(shooter.ShooterError) as ctx:
             shooter.stage_clear(
                 self.worker, run_id, 2,
-                {"shots_fired": 20, "mob_hits": 10, "barrier_hp_after": 100},
+                {"mobs_killed": 12, "shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 100},
                 now=t + timedelta(seconds=20),
             )
         self.assertEqual(ctx.exception.status, 409)
 
-        # Reject too-fast stage clear (< 85% of 20s = 17s).
+        # Reject instant fake stage clear (< min_stage_s = 3.0s for easy stage 1).
         with self.assertRaises(shooter.ShooterError) as ctx:
             shooter.stage_clear(
                 self.worker, run_id, 1,
-                {"shots_fired": 20, "mob_hits": 10, "barrier_hp_after": 100},
-                now=t + timedelta(seconds=16.5),
+                {"mobs_killed": 12, "shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 100},
+                now=t + timedelta(seconds=1.5),
             )
         self.assertEqual(ctx.exception.status, 400)
 
-        # Reject invalid telemetry (bool, negative, mob_hits > shots_fired, barrier HP out of bounds, absurd shots).
+        # Reject invalid telemetry (missing/wrong mobs_killed, bool, negative, mob_hits < mobs_killed,
+        # mob_hits > shots_fired, barrier HP above hard cap, absurd shots).
         bad_telemetries = [
-            {"shots_fired": True, "mob_hits": 0, "barrier_hp_after": 100},
-            {"shots_fired": -1, "mob_hits": 0, "barrier_hp_after": 100},
-            {"shots_fired": 10, "mob_hits": 11, "barrier_hp_after": 100},
-            {"shots_fired": 10, "mob_hits": 5, "barrier_hp_after": 0},
-            {"shots_fired": 10, "mob_hits": 5, "barrier_hp_after": 121},
-            {"shots_fired": 9999, "mob_hits": 12, "barrier_hp_after": 100},
+            {"shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 100},  # missing mobs_killed
+            {"mobs_killed": 11, "shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 100},
+            {"mobs_killed": 13, "shots_fired": 20, "mob_hits": 13, "barrier_hp_after": 100},
+            {"mobs_killed": True, "shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 100},
+            {"mobs_killed": 12, "shots_fired": True, "mob_hits": 12, "barrier_hp_after": 100},
+            {"mobs_killed": 12, "shots_fired": -1, "mob_hits": 0, "barrier_hp_after": 100},
+            {"mobs_killed": 12, "shots_fired": 20, "mob_hits": 11, "barrier_hp_after": 100},
+            {"mobs_killed": 12, "shots_fired": 12, "mob_hits": 13, "barrier_hp_after": 100},
+            {"mobs_killed": 12, "shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 0},
+            {"mobs_killed": 12, "shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 121},
+            {"mobs_killed": 12, "shots_fired": 9999, "mob_hits": 12, "barrier_hp_after": 100},
         ]
         for bad in bad_telemetries:
             with self.subTest(bad=bad):
@@ -292,12 +298,11 @@ class WorkShooterTests(unittest.TestCase):
                     shooter.stage_clear(self.worker, run_id, 1, bad, now=t + timedelta(seconds=18))
                 self.assertEqual(ctx.exception.status, 400)
 
-        # Valid laggy-tab tolerance at 17.5s (>= 85% of 20s) with shots computed against max(elapsed, stage_seconds).
-        # At level 0: 1 bullet/shot * 5 shots/s * 20s * 1.25 = 125 (+ slack).
+        # Valid fast kill-based clear (8.0s < stage_seconds * 0.85 = 17.0s, >= min_stage_s = 3.0s).
         s1 = shooter.stage_clear(
             self.worker, run_id, 1,
-            {"shots_fired": 125, "mob_hits": 12, "barrier_hp_after": 100},
-            now=t + timedelta(seconds=17.5),
+            {"mobs_killed": 12, "shots_fired": 36, "mob_hits": 20, "barrier_hp_after": 100},
+            now=t + timedelta(seconds=8.0),
         )
         self.assertEqual((s1["status"], s1["next_phase"], s1["stage_reward_coin"]), ("awaiting_upgrade", "stage", 15))
 
@@ -305,7 +310,7 @@ class WorkShooterTests(unittest.TestCase):
         with self.assertRaises(shooter.ShooterError) as ctx:
             shooter.stage_clear(
                 self.worker, run_id, 1,
-                {"shots_fired": 20, "mob_hits": 10, "barrier_hp_after": 100},
+                {"mobs_killed": 12, "shots_fired": 20, "mob_hits": 12, "barrier_hp_after": 100},
                 now=t + timedelta(seconds=25),
             )
         self.assertEqual(ctx.exception.status, 409)
@@ -325,23 +330,35 @@ class WorkShooterTests(unittest.TestCase):
         u1 = shooter.choose_upgrade(self.worker, run_id, "double_shot", now=t)
         self.assertEqual((u1["status"], u1["current_stage"], u1["double_shot_level"]), ("playing", 2, 1))
 
-        # Stage 2 clear & upgrade -> repair (repair_count=1, max_barrier_hp=144).
+        # Stage 2 clear & upgrade -> repair (hard cap stays barrier_hp=120, no overheal/shield).
         t = t + timedelta(seconds=20)
         s2 = shooter.stage_clear(
             self.worker, run_id, 2,
-            {"shots_fired": 160, "mob_hits": 12, "barrier_hp_after": 115},
+            {"mobs_killed": 12, "shots_fired": 160, "mob_hits": 12, "barrier_hp_after": 115},
             now=t,
         )
         self.assertEqual(s2["next_phase"], "stage")
         t = t + timedelta(seconds=2)
         u2 = shooter.choose_upgrade(self.worker, run_id, "repair", now=t)
-        self.assertEqual((u2["status"], u2["current_stage"], u2["repair_count"], u2["max_barrier_hp"]), ("playing", 3, 1, 144))
+        self.assertEqual(
+            (u2["status"], u2["current_stage"], u2["repair_count"], u2["max_barrier_hp"], u2["barrier_repair_amount"]),
+            ("playing", 3, 1, 120, 35),
+        )
 
-        # Stage 3 clear allows barrier_hp_after up to 144 (shield bonus).
+        # Stage 3 clear MUST reject barrier_hp_after > barrier_hp (even after repair upgrade!).
         t = t + timedelta(seconds=20)
+        with self.assertRaises(shooter.ShooterError) as ctx:
+            shooter.stage_clear(
+                self.worker, run_id, 3,
+                {"mobs_killed": 12, "shots_fired": 180, "mob_hits": 12, "barrier_hp_after": 121},
+                now=t,
+            )
+        self.assertEqual(ctx.exception.status, 400)
+
+        # Stage 3 clear accepts barrier_hp_after == barrier_hp (120).
         s3 = shooter.stage_clear(
             self.worker, run_id, 3,
-            {"shots_fired": 180, "mob_hits": 12, "barrier_hp_after": 144},
+            {"mobs_killed": 12, "shots_fired": 180, "mob_hits": 12, "barrier_hp_after": 120},
             now=t,
         )
         self.assertEqual((s3["next_phase"], s3["paid_partial_reward"]), ("boss", 45))
@@ -414,7 +431,7 @@ class WorkShooterTests(unittest.TestCase):
         r2 = shooter.start(self.worker, "easy", now=t + timedelta(seconds=10))
         shooter.stage_clear(
             self.worker, r2["run_id"], 1,
-            {"shots_fired": 40, "mob_hits": 12, "barrier_hp_after": 90},
+            {"mobs_killed": 12, "shots_fired": 40, "mob_hits": 12, "barrier_hp_after": 90},
             now=t + timedelta(seconds=30),
         )
         f2 = shooter.finish(self.worker, r2["run_id"], "abandoned", now=t + timedelta(seconds=35))
@@ -428,7 +445,7 @@ class WorkShooterTests(unittest.TestCase):
             t3 += timedelta(seconds=20)
             shooter.stage_clear(
                 self.worker, r3["run_id"], st_idx,
-                {"shots_fired": 40, "mob_hits": 12, "barrier_hp_after": 100},
+                {"mobs_killed": 12, "shots_fired": 40, "mob_hits": 12, "barrier_hp_after": 100},
                 now=t3,
             )
             t3 += timedelta(seconds=2)
@@ -459,6 +476,11 @@ class WorkShooterTests(unittest.TestCase):
             ("boss_mobs_count", -1),
             ("boss_mobs_count", 61),
             ("barrier_hp", 19),
+            ("barrier_repair_amount", 0),
+            ("barrier_repair_amount", -5),
+            ("barrier_repair_amount", True),
+            ("barrier_repair_amount", 12.5),
+            ("barrier_repair_amount", 121),
             ("boss_hp", 49),
             ("enabled", "yes"),
             ("entry_cost", 25.5),
@@ -487,6 +509,93 @@ class WorkShooterTests(unittest.TestCase):
         # Starting a disabled difficulty -> 422.
         self.seed_shooter_pool(500)
         self.assertEqual(self.post(self.start_url, self.worker, {"difficulty": "easy"}).status_code, 422)
+
+    def test_barrier_repair_amount_backward_compat_and_relational_validation(self):
+        # Legacy shooter_config without barrier_repair_amount (including small barrier_hp < default repair).
+        legacy_cfg = {
+            "difficulties": {
+                "easy": {
+                    "enabled": True,
+                    "entry_cost": 25,
+                    "stage_count": 3,
+                    "stage_seconds": 20,
+                    "stage_reward": 15,
+                    "boss_reward": 90,
+                    "mobs_per_stage": 12,
+                    "boss_mobs_count": 10,
+                    "barrier_hp": 30,
+                    "boss_hp": 450,
+                },
+                "normal": {
+                    "enabled": True,
+                    "entry_cost": 50,
+                    "stage_count": 4,
+                    "stage_seconds": 25,
+                    "stage_reward": 20,
+                    "boss_reward": 95,
+                    "mobs_per_stage": 18,
+                    "boss_mobs_count": 16,
+                    "barrier_hp": 140,
+                    "boss_hp": 750,
+                },
+                "hard": {
+                    "enabled": True,
+                    "entry_cost": 75,
+                    "stage_count": 5,
+                    "stage_seconds": 30,
+                    "stage_reward": 25,
+                    "boss_reward": 100,
+                    "mobs_per_stage": 24,
+                    "boss_mobs_count": 22,
+                    "barrier_hp": 160,
+                    "boss_hp": 1100,
+                },
+            },
+            "revision": 3,
+        }
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        stored["shooter_config"] = legacy_cfg
+        stored["shooter_pool_balance"] = 500
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
+
+        admin_state = self.get(self.config_url, self.admin).json()
+        self.assertEqual(admin_state["revision"], 3)
+        self.assertEqual(admin_state["difficulties"]["easy"]["barrier_repair_amount"], 30)
+        self.assertEqual(admin_state["difficulties"]["normal"]["barrier_repair_amount"], 45)
+        self.assertEqual(admin_state["difficulties"]["hard"]["barrier_repair_amount"], 55)
+
+        # Save valid custom barrier_repair_amount.
+        valid_payload = self._raw_config_payload()
+        valid_payload["difficulties"]["normal"]["barrier_hp"] = 200
+        valid_payload["difficulties"]["normal"]["barrier_repair_amount"] = 60
+        ok_resp = self.post(self.config_url, self.admin, valid_payload)
+        self.assertEqual(ok_resp.status_code, 200, ok_resp.text)
+        self.assertEqual(ok_resp.json()["difficulties"]["normal"]["barrier_repair_amount"], 60)
+
+        # Lowering barrier_hp below existing barrier_repair_amount (both explicit and omitted) MUST fail 400.
+        lower_explicit = self._raw_config_payload()
+        lower_explicit["difficulties"]["normal"]["barrier_hp"] = 50
+        bad_exp = self.post(self.config_url, self.admin, lower_explicit)
+        self.assertEqual(bad_exp.status_code, 400)
+        self.assertIn("barrier_repair_amount", bad_exp.json()["error"])
+
+        lower_omitted = self._raw_config_payload()
+        lower_omitted["difficulties"]["normal"]["barrier_hp"] = 50
+        del lower_omitted["difficulties"]["normal"]["barrier_repair_amount"]
+        bad_omit = self.post(self.config_url, self.admin, lower_omitted)
+        self.assertEqual(bad_omit.status_code, 400)
+        self.assertIn("barrier_repair_amount", bad_omit.json()["error"])
+
+        # Legacy active run without barrier_repair_amount should still expose a safe fallback.
+        t0 = datetime(2026, 12, 31, 10, 0, 0, tzinfo=timezone.utc)
+        started = shooter.start(self.worker, "normal", now=t0)
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        del stored["shooter_active_runs"][started["run_id"]]["barrier_repair_amount"]
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
+
+        worker_state = self.get(self.state_url, self.worker).json()
+        self.assertEqual(worker_state["active_run"]["barrier_repair_amount"], 45)
+        self.assertEqual(worker_state["active_run"]["max_barrier_hp"], 200)
 
     def test_admin_pool_transfer_lock_order_separation_and_rollback(self):
         # topup before work_coin_pool.json exists must fail 409 and NOT create the file.
@@ -599,7 +708,7 @@ class WorkShooterTests(unittest.TestCase):
         r1 = shooter.start(self.worker, "easy", now=t)
         shooter.stage_clear(
             self.worker, r1["run_id"], 1,
-            {"shots_fired": 30, "mob_hits": 12, "barrier_hp_after": 100},
+            {"mobs_killed": 12, "shots_fired": 30, "mob_hits": 12, "barrier_hp_after": 100},
             now=t + timedelta(seconds=20),
         )
         shooter.choose_upgrade(self.worker, r1["run_id"], "repair", now=t + timedelta(seconds=21))

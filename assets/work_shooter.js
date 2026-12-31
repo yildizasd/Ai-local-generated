@@ -17,6 +17,7 @@
         "mobs_per_stage",
         "boss_mobs_count",
         "barrier_hp",
+        "barrier_repair_amount",
         "boss_hp",
     ];
     let csrf = "";
@@ -160,6 +161,7 @@
         let fireAccMs = 0;
         let barrierHp = 120;
         let barrierFlash = 0;
+        let barrierHitY = 180;
         let healFlash = 0;
         let shakeTime = 0;
         let shakePower = 0;
@@ -167,7 +169,9 @@
         let stageElapsedMs = 0;
         let stageShotsFired = 0;
         let stageMobHits = 0;
+        let stageMobsKilled = 0;
         let stageSpawned = 0;
+        let lastMobSpawnMs = -9999;
         let stageClearSent = false;
 
         let boss = null;
@@ -216,9 +220,13 @@
 
         function saveBarrierSnapshot() {
             if (!run) return;
+            if (barrierHp <= 0) {
+                clearBarrierSnapshot(run.run_id);
+                return;
+            }
             try {
                 sessionStorage.setItem(runStorageKey(run.run_id), JSON.stringify({
-                    barrierHp: clamp(Math.round(barrierHp), 1, run.max_barrier_hp),
+                    barrierHp: clamp(Math.round(barrierHp), 1, run.barrier_hp),
                 }));
             } catch (_) { /* ignore storage restrictions */ }
         }
@@ -229,11 +237,11 @@
                 if (raw) {
                     const parsed = JSON.parse(raw);
                     if (Number.isFinite(parsed?.barrierHp)) {
-                        return clamp(Math.round(parsed.barrierHp), 1, targetRun.max_barrier_hp);
+                        return clamp(Math.round(parsed.barrierHp), 1, targetRun.barrier_hp);
                     }
                 }
             } catch (_) { /* ignore */ }
-            return clamp(targetRun.barrier_hp, 1, targetRun.max_barrier_hp);
+            return clamp(targetRun.barrier_hp, 1, targetRun.barrier_hp);
         }
 
         function clearBarrierSnapshot(runId) {
@@ -265,9 +273,14 @@
                 const sx = W > 0 ? nw / W : 1;
                 const sy = H > 0 ? nh / H : 1;
                 if (run && (W !== nw || H !== nh)) {
-                    aimX = clamp(aimX * sx, nw * 0.18, nw);
+                    aimX = clamp(aimX * sx, nw * 0.14, nw);
                     aimY = clamp(aimY * sy, 10, nh - 10);
-                    mobs.forEach((m) => { m.x *= sx; m.y *= sy; m.targetY *= sy; });
+                    const minMobX = Math.round(nw * 0.175) + 10;
+                    mobs.forEach((m) => {
+                        m.x = clamp(m.x * sx, minMobX + m.radius + 2, nw + m.radius);
+                        m.y = clamp(m.y * sy, 34, Math.max(60, nh - 34));
+                        m.targetY = clamp(m.targetY * sy, 34, Math.max(60, nh - 34));
+                    });
                     bullets.forEach((b) => { b.x *= sx; b.y *= sy; });
                     enemyShots.forEach((s) => { s.x *= sx; s.y *= sy; });
                     if (boss) { boss.x = nw * 0.82; boss.y = clamp(boss.y * sy, 56, nh - 56); }
@@ -290,11 +303,6 @@
 
         function bulletsPerShot() {
             return 1 + (run ? run.double_shot_level : 0);
-        }
-
-        function maxBarrierHardCap(baseHp) {
-            const ratio = weaponSpec?.max_barrier_hp_ratio ?? 1.6;
-            return Math.ceil(baseHp * ratio);
         }
 
         function updateBalanceText() {
@@ -331,7 +339,7 @@
 
                 card.querySelector("[data-sh-entry]").textContent = coin.format(cfg.entry_cost) + " Coin";
                 card.querySelector("[data-sh-stages]").textContent = `${cfg.stage_count} stage`;
-                card.querySelector("[data-sh-duration]").textContent = `${cfg.stage_seconds} dtk / stage`;
+                card.querySelector("[data-sh-duration]").textContent = `${cfg.mobs_per_stage} musuh · ${cfg.stage_seconds} dtk`;
                 card.querySelector("[data-sh-stage-reward]").textContent = `+${coin.format(cfg.stage_reward)} Coin`;
                 card.querySelector("[data-sh-boss-reward]").textContent = `+${coin.format(cfg.boss_reward)} Coin`;
                 card.querySelector("[data-sh-max-reward]").textContent = `${coin.format(cfg.total_max_reward)} Coin`;
@@ -360,7 +368,8 @@
 
                 btn.disabled = busy || Boolean(blockMsg);
                 btn.textContent = blockMsg ? "Tidak Tersedia" : `Mulai ${cfg.label}`;
-                reason.textContent = blockMsg || `Pertahankan benteng ${cfg.barrier_hp} HP dan kalahkan Boss ${cfg.boss_hp} HP.`;
+                const repairVal = Number.isInteger(cfg.barrier_repair_amount) ? cfg.barrier_repair_amount : 0;
+                reason.textContent = blockMsg || `Benteng ${cfg.barrier_hp} HP (pulih +${repairVal}/upgrade) · Boss ${cfg.boss_hp} HP.`;
             });
         }
 
@@ -418,10 +427,11 @@
             hudWeaponEl.textContent = `Lv.${run.double_shot_level} · ${bulletsPerShot()} peluru`;
             hudEarnedEl.textContent = `+${coin.format(run.paid_partial_reward)} Coin`;
 
-            const displayHp = clamp(Math.round(barrierHp), 0, run.max_barrier_hp);
-            hpValueEl.textContent = `${displayHp}/${run.max_barrier_hp}`;
-            hpBox.dataset.shield = String(displayHp > run.barrier_hp);
+            const displayHp = clamp(Math.round(barrierHp), 0, run.barrier_hp);
+            hpValueEl.textContent = `${displayHp}/${run.barrier_hp}`;
+            hpBox.dataset.shield = "false";
             hpBox.dataset.low = String(displayHp <= Math.ceil(run.barrier_hp * 0.3));
+            hpBox.dataset.hit = String(barrierFlash > 0);
 
             const isBossPhase = phase === "boss"
                 || phase === "boss_dying"
@@ -434,15 +444,21 @@
                 bossTextEl.textContent = `${bhp} / ${boss.maxHp} HP`;
                 bossFill.style.width = `${clamp((bhp / boss.maxHp) * 100, 0, 100).toFixed(1)}%`;
             } else {
-                const totalMs = run.stage_seconds * 1000;
-                const remainS = Math.max(0, Math.ceil((totalMs - stageElapsedMs) / 1000));
-                segLabelEl.textContent = `Stage ${run.current_stage}/${run.stage_count}`;
-                segTimerEl.textContent = `00:${String(remainS).padStart(2, "0")}`;
+                const totalMobs = Math.max(1, run.mobs_per_stage);
+                const killed = clamp(stageMobsKilled, 0, totalMobs);
+                const remainMobs = Math.max(0, totalMobs - killed);
+                if (phase === "awaiting_upgrade") {
+                    segLabelEl.textContent = `Stage ${run.cleared_stages}/${run.stage_count} · Lulus`;
+                    segTimerEl.textContent = "Gelombang tuntas";
+                } else {
+                    segLabelEl.textContent = `Stage ${run.current_stage}/${run.stage_count} · ${killed}/${totalMobs} musuh`;
+                    segTimerEl.textContent = remainMobs > 0 ? `Sisa ${remainMobs} musuh` : "Gelombang tuntas";
+                }
                 segFills.forEach((fill, idx) => {
                     if (idx < run.cleared_stages) {
                         fill.style.width = "100%";
                     } else if (idx === run.current_stage - 1 && phase === "playing") {
-                        fill.style.width = `${clamp((stageElapsedMs / totalMs) * 100, 0, 100).toFixed(1)}%`;
+                        fill.style.width = `${clamp((killed / totalMobs) * 100, 0, 100).toFixed(1)}%`;
                     } else {
                         fill.style.width = "0%";
                     }
@@ -510,11 +526,14 @@
             stageElapsedMs = 0;
             stageShotsFired = 0;
             stageMobHits = 0;
+            stageMobsKilled = 0;
             stageSpawned = 0;
+            lastMobSpawnMs = -9999;
             stageClearSent = false;
+            bossFinishSent = false;
+            defeatSent = false;
             boss = null;
             pendingBossVictory = null;
-            defeatSent = false;
             resetEntities();
             buildSegments(run.stage_count);
             setPhase("playing");
@@ -529,9 +548,10 @@
             damageDealtBoss = 0;
             bossMobsSpawned = 0;
             bossCollapseTimer = 0;
+            stageClearSent = false;
             bossFinishSent = false;
-            pendingBossVictory = null;
             defeatSent = false;
+            pendingBossVictory = null;
             resetEntities();
             buildSegments(run.stage_count);
             segFills.forEach((fill) => { fill.style.width = "100%"; });
@@ -572,18 +592,20 @@
             };
             const radiusTable = {drone: 14, crawler: 17, orbiter: 15, brute: 21};
             const dmgTable = {drone: 9, crawler: 13, orbiter: 11, brute: 18};
-            const startY = 34 + Math.random() * Math.max(60, H - 68);
-            const targetY = 44 + Math.random() * Math.max(60, H - 88);
-            const bx = barrierX() + 14;
-            const travelDist = Math.max(180, (W + 28) - bx);
+            const cooldownTable = {drone: 1.0, orbiter: 1.15, crawler: 1.25, brute: 1.5};
+            const safeMaxY = Math.max(60, H - 34);
+            const startY = 34 + Math.random() * (safeMaxY - 34);
+            const targetY = 34 + Math.random() * (safeMaxY - 34);
+            const bx = barrierX() + 10 + radiusTable[kind] + 2;
+            const travelDist = Math.max(160, (W + radiusTable[kind]) - bx);
             const travelSec = (isBossEscort ? 6.4 : clamp(run.stage_seconds * 0.34, 4.8, 8.2))
                 * (kind === "drone" ? 0.85 : kind === "brute" ? 1.24 : 1.0)
                 * (0.9 + Math.random() * 0.22);
-            const speed = travelDist / travelSec;
+            const speed = Math.max(48, travelDist / travelSec);
             mobs.push({
                 id: ++turretIdCounter,
                 kind,
-                x: W + 26 + Math.random() * 14,
+                x: W + radiusTable[kind],
                 y: startY,
                 targetY,
                 startY,
@@ -592,6 +614,10 @@
                 maxHp: Math.max(dmgBase, hpTable[kind]),
                 radius: radiusTable[kind],
                 contactDamage: dmgTable[kind],
+                attackCooldown: cooldownTable[kind],
+                attackTimer: 0,
+                attacking: false,
+                lungeOffset: 0,
                 hitFlash: 0,
                 phase: Math.random() * Math.PI * 2,
                 rot: Math.random() * Math.PI * 2,
@@ -632,11 +658,19 @@
         }
 
         function damageBarrier(amount, hitY) {
-            if (defeatSent || bossFinishSent || stageClearSent) return;
-            barrierHp = Math.max(0, barrierHp - amount);
-            barrierFlash = 0.16;
+            if (!run || defeatSent) return;
+            if (phase !== "playing" && phase !== "boss") return;
+            if (phase === "playing" && stageClearSent) return;
+            if (phase === "boss" && bossFinishSent) return;
+            const dmg = Math.max(1, Math.round(amount));
+            const clampedHitY = clamp(Number.isFinite(hitY) ? hitY : H * 0.5, 16, H - 16);
+            barrierHp = Math.max(0, barrierHp - dmg);
+            barrierFlash = 0.22;
+            barrierHitY = clampedHitY;
             addShake(5.5, 0.16);
-            spawnParticles(barrierX(), hitY, barrierHp > run.barrier_hp ? "#38bdf8" : "#fb923c", 10, 180, 3);
+            spawnParticles(barrierX() + 10, clampedHitY, "#ef4444", 9, 190, 3.2);
+            spawnParticles(barrierX() + 10, clampedHitY, "#fde68a", 5, 150, 2.4);
+            spawnFloat(barrierX() + 26, clampedHitY - 8, `-${dmg}`, "#fca5a5");
             saveBarrierSnapshot();
             updateHud();
             if (barrierHp <= 0) {
@@ -651,9 +685,10 @@
             setPhase("finishing");
             retryOverlay.hidden = true;
             const telemetry = {
+                mobs_killed: Math.trunc(stageMobsKilled),
                 shots_fired: Math.trunc(stageShotsFired),
                 mob_hits: Math.trunc(Math.min(stageMobHits, stageShotsFired)),
-                barrier_hp_after: clamp(Math.round(barrierHp), 1, run.max_barrier_hp),
+                barrier_hp_after: clamp(Math.round(barrierHp), 1, run.barrier_hp),
             };
             const payload = {
                 run_id: run.run_id,
@@ -717,15 +752,18 @@
                 upgradeDoubleSub.textContent = "Menambah proyektil paralel di setiap tembakan otomatis.";
             }
 
-            const healAmt = Math.ceil(run.barrier_hp * (weaponSpec.repair_heal_ratio ?? 0.35));
-            const shieldPct = Math.round((weaponSpec.shield_bonus_ratio ?? 0.2) * 100);
-            const capHp = maxBarrierHardCap(run.barrier_hp);
-            const nextMaxHp = Math.min(capHp, Math.ceil(run.barrier_hp * (1 + (weaponSpec.shield_bonus_ratio ?? 0.2) * (run.repair_count + 1))));
-            const previewHp = Math.min(nextMaxHp, Math.round(barrierHp + healAmt));
-            upgradeRepairMeta.textContent = `+${coin.format(healAmt)} HP → ${previewHp}/${nextMaxHp} HP`;
-            upgradeRepairSub.textContent = barrierHp >= run.barrier_hp
-                ? `Tambah lapisan perisai +${shieldPct}% (maks ${capHp} HP).`
-                : `Pulihkan benteng & buka kapasitas perisai hingga ${nextMaxHp} HP.`;
+            const maxHp = run.barrier_hp;
+            const curHp = clamp(Math.round(barrierHp), 0, maxHp);
+            const repairAmt = Number.isInteger(run.barrier_repair_amount) ? run.barrier_repair_amount : 0;
+            const nextHp = Math.min(maxHp, curHp + repairAmt);
+            const actualGain = Math.max(0, nextHp - curHp);
+            if (curHp >= maxHp) {
+                upgradeRepairMeta.textContent = `Sudah penuh (${maxHp}/${maxHp} HP)`;
+                upgradeRepairSub.textContent = "HP benteng sudah di batas maksimal. Tetap bisa dipilih untuk lanjut.";
+            } else {
+                upgradeRepairMeta.textContent = `+${coin.format(actualGain)} HP (${curHp} → ${nextHp}/${maxHp} HP)`;
+                upgradeRepairSub.textContent = `Pulihkan benteng bertahap hingga batas maksimal ${maxHp} HP.`;
+            }
 
             upgradeDoubleBtn.disabled = false;
             upgradeRepairBtn.disabled = false;
@@ -741,7 +779,6 @@
             upgradeRepairBtn.disabled = true;
             upgradeErrorEl.hidden = true;
             try {
-                const prevBase = run.barrier_hp;
                 const res = await request("/upgrade", {
                     run_id: run.run_id,
                     upgrade_choice: choice,
@@ -750,10 +787,12 @@
                 activeRun = {...res};
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
                 if (choice === "repair") {
-                    const healAmt = Math.ceil(prevBase * (weaponSpec?.repair_heal_ratio ?? 0.35));
-                    barrierHp = clamp(Math.round(barrierHp + healAmt), 1, res.max_barrier_hp);
+                    const beforeHp = clamp(Math.round(barrierHp), 1, res.barrier_hp);
+                    const repairAmt = Number.isInteger(res.barrier_repair_amount) ? res.barrier_repair_amount : 0;
+                    barrierHp = Math.min(res.barrier_hp, beforeHp + repairAmt);
+                    const gained = barrierHp - beforeHp;
                     healFlash = 0.55;
-                    spawnFloat(barrierX() + 18, H * 0.42, `+${healAmt} HP & Perisai`, "#38bdf8");
+                    spawnFloat(barrierX() + 18, H * 0.42, gained > 0 ? `+${gained} HP` : "HP Penuh", "#34d399");
                 } else {
                     spawnFloat(turretPos().x + 34, H * 0.36, `Peluru Ganda Lv.${res.double_shot_level}`, "#fde68a");
                 }
@@ -864,6 +903,12 @@
             boss = null;
             pendingBossVictory = null;
             retryAction = null;
+            stageClearSent = false;
+            bossFinishSent = false;
+            defeatSent = false;
+            stageMobsKilled = 0;
+            stageSpawned = 0;
+            lastMobSpawnMs = -9999;
             resetEntities();
             arenaWrap.hidden = true;
             resultOverlay.hidden = true;
@@ -921,7 +966,7 @@
 
         function updateSimulation(dt) {
             const origin = turretPos();
-            const targetAngle = clamp(Math.atan2(aimY - origin.y, aimX - origin.x), -1.25, 1.25);
+            const targetAngle = clamp(Math.atan2(aimY - origin.y, aimX - origin.x), -1.38, 1.38);
             const blend = 1 - Math.exp(-16 * dt);
             turretAngle += (targetAngle - turretAngle) * blend;
             recoil = Math.max(0, recoil - dt * 28);
@@ -933,15 +978,18 @@
             if (phase === "playing" && run && !stageClearSent && !defeatSent) {
                 stageElapsedMs += dt * 1000;
                 const totalMs = run.stage_seconds * 1000;
-                // Spawn mobs evenly across 4%..84% of stage duration
-                const spawnEndMs = totalMs * 0.84;
-                const spawnStartMs = totalMs * 0.04;
+                // stage_seconds controls wave spawn pacing only (never deletes alive mobs or forces stage clear)
+                const spawnStartMs = Math.min(400, totalMs * 0.04);
+                const spawnEndMs = Math.max(spawnStartMs + 1000, totalMs * 0.72);
+                const minEarlyGapMs = Math.max(360, Math.round(1800 / Math.max(1, run.mobs_per_stage)));
                 while (stageSpawned < run.mobs_per_stage) {
                     const ratio = run.mobs_per_stage === 1 ? 0 : stageSpawned / (run.mobs_per_stage - 1);
                     const dueMs = spawnStartMs + ratio * (spawnEndMs - spawnStartMs);
-                    if (stageElapsedMs >= dueMs) {
+                    const canEarlyPull = mobs.length === 0 && stageSpawned > 0 && (stageElapsedMs - lastMobSpawnMs) >= minEarlyGapMs;
+                    if (stageElapsedMs >= dueMs || canEarlyPull) {
                         spawnMob(false);
                         stageSpawned++;
+                        lastMobSpawnMs = stageElapsedMs;
                     } else {
                         break;
                     }
@@ -955,8 +1003,12 @@
                     fireVolley();
                 }
 
-                if (stageElapsedMs >= totalMs && barrierHp > 0) {
-                    stageElapsedMs = totalMs;
+                if (
+                    stageSpawned >= run.mobs_per_stage
+                    && stageMobsKilled >= run.mobs_per_stage
+                    && mobs.length === 0
+                    && barrierHp > 0
+                ) {
                     updateHud();
                     submitStageClear();
                 }
@@ -1075,7 +1127,7 @@
                 // Check mobs
                 for (let j = mobs.length - 1; j >= 0; j--) {
                     const m = mobs[j];
-                    if (Math.hypot(b.x - m.x, b.y - m.y) <= m.radius + 6) {
+                    if (Math.hypot(b.x - (m.x - (m.lungeOffset || 0)), b.y - m.y) <= m.radius + 6) {
                         m.hp -= b.damage;
                         m.hitFlash = 0.09;
                         if (phase === "playing") stageMobHits += 1;
@@ -1083,6 +1135,7 @@
                         if (m.hp <= 0) {
                             const explodeColor = m.kind === "brute" ? "#f97316" : m.kind === "orbiter" ? "#c084fc" : "#34d399";
                             spawnParticles(m.x, m.y, explodeColor, 14, 190, 3.2);
+                            if (phase === "playing") stageMobsKilled += 1;
                             mobs.splice(j, 1);
                         }
                         hit = true;
@@ -1103,7 +1156,7 @@
                             pendingBossVictory = {
                                 shots_fired: Math.max(1, Math.trunc(bossShotsFired)),
                                 damage_dealt_boss: Math.max(run.boss_hp, Math.trunc(damageDealtBoss)),
-                                barrier_hp_after: clamp(Math.round(barrierHp), 1, run.max_barrier_hp),
+                                barrier_hp_after: clamp(Math.round(barrierHp), 1, run.barrier_hp),
                             };
                             mobs = [];
                             enemyShots = [];
@@ -1117,22 +1170,37 @@
                 }
             }
 
-            // Mobs movement
-            const bx = barrierX() + 12;
+            // Mobs movement & barrier melee attacks with cooldown
+            const wallRight = barrierX() + 10;
             for (let i = mobs.length - 1; i >= 0; i--) {
                 const m = mobs[i];
                 m.hitFlash = Math.max(0, m.hitFlash - dt);
+                m.lungeOffset = Math.max(0, (m.lungeOffset || 0) - dt * 36);
                 m.phase += dt * 3.4;
                 m.rot += dt * (m.kind === "orbiter" ? 2.2 : 0.9);
                 if (phase === "playing" || phase === "boss") {
-                    m.x -= m.speed * dt;
-                    const dy = m.targetY - m.y;
-                    m.y += dy * Math.min(1, dt * 1.4);
-                    if (m.kind === "orbiter") m.y += Math.sin(m.phase) * 42 * dt;
-                    m.y = clamp(m.y, 26, H - 26);
-                    if (m.x - m.radius <= bx) {
-                        damageBarrier(m.contactDamage, m.y);
-                        mobs.splice(i, 1);
+                    const stopX = wallRight + m.radius + 2;
+                    if (!m.attacking) {
+                        m.x -= m.speed * dt;
+                        const dy = m.targetY - m.y;
+                        m.y += dy * Math.min(1, dt * 1.4);
+                        if (m.kind === "orbiter") m.y += Math.sin(m.phase) * 42 * dt;
+                        m.y = clamp(m.y, 34, Math.max(60, H - 34));
+                        if (m.x <= stopX) {
+                            m.x = stopX;
+                            m.attacking = true;
+                            m.attackTimer = m.attackCooldown;
+                            m.lungeOffset = 9;
+                            damageBarrier(m.contactDamage, m.y);
+                        }
+                    } else {
+                        m.x = stopX;
+                        m.attackTimer -= dt;
+                        if (m.attackTimer <= 0) {
+                            m.attackTimer = m.attackCooldown;
+                            m.lungeOffset = 9;
+                            damageBarrier(m.contactDamage, m.y);
+                        }
                     }
                 }
             }
@@ -1144,7 +1212,7 @@
                 if (phase === "playing" || phase === "boss") {
                     es.x += es.vx * dt;
                     es.y += es.vy * dt;
-                    if (es.x - es.r <= barrierX() + 6) {
+                    if (es.x - es.r <= wallRight) {
                         damageBarrier(es.damage, es.y);
                         enemyShots.splice(i, 1);
                     } else if (es.x < -30 || es.y < -30 || es.y > H + 30) {
@@ -1175,7 +1243,7 @@
 
         function drawMob(m) {
             ctx.save();
-            ctx.translate(m.x, m.y);
+            ctx.translate(m.x - (m.lungeOffset || 0), m.y);
             const flash = m.hitFlash > 0;
             const r = m.radius;
 
@@ -1407,19 +1475,22 @@
             const bx = barrierX();
             const baseHp = run ? run.barrier_hp : 100;
             const hpRatio = clamp(barrierHp / baseHp, 0, 1);
-            const hasShield = run && barrierHp > run.barrier_hp;
             const wallW = 20;
 
-            ctx.fillStyle = barrierFlash > 0 ? "#fed7aa" : "#1e293b";
+            ctx.fillStyle = barrierFlash > 0 ? "#7f1d1d" : "#1e293b";
             ctx.fillRect(bx - wallW / 2, 0, wallW, H);
             const blockCount = 10;
             const bh = H / blockCount;
             for (let i = 0; i < blockCount; i++) {
-                ctx.fillStyle = barrierFlash > 0
+                const blockCenterY = (i + 0.5) * bh;
+                const nearImpact = barrierFlash > 0 && Math.abs(blockCenterY - barrierHitY) < bh * 1.4;
+                ctx.fillStyle = nearImpact
                     ? "#ffffff"
-                    : i % 2 === 0 ? "#334155" : "#293548";
+                    : barrierFlash > 0
+                        ? "#ef4444"
+                        : i % 2 === 0 ? "#334155" : "#293548";
                 ctx.fillRect(bx - wallW / 2 + 2, i * bh + 2, wallW - 4, bh - 4);
-                ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+                ctx.strokeStyle = barrierFlash > 0 ? "#fee2e2" : "rgba(148, 163, 184, 0.35)";
                 ctx.lineWidth = 1;
                 ctx.strokeRect(bx - wallW / 2 + 2, i * bh + 2, wallW - 4, bh - 4);
             }
@@ -1438,17 +1509,17 @@
                     ctx.stroke();
                 }
             }
-            // Shield energy arc when repaired above base HP or just healed
-            if (hasShield || healFlash > 0) {
-                const alpha = hasShield ? 0.68 : clamp(healFlash, 0, 0.7);
+            // Brief emerald glow right after repair (no permanent shield above barrier_hp)
+            if (healFlash > 0) {
+                const alpha = clamp(healFlash, 0, 0.7);
                 ctx.save();
-                ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+                ctx.strokeStyle = `rgba(52, 211, 153, ${alpha.toFixed(2)})`;
                 ctx.lineWidth = 4;
-                ctx.shadowColor = "#38bdf8";
+                ctx.shadowColor = "#34d399";
                 ctx.shadowBlur = 12;
                 ctx.beginPath();
                 ctx.moveTo(bx + wallW / 2 + 6, 8);
-                ctx.quadraticCurveTo(bx + wallW / 2 + 18, H * 0.5, bx + wallW / 2 + 6, H - 8);
+                ctx.quadraticCurveTo(bx + wallW / 2 + 16, H * 0.5, bx + wallW / 2 + 6, H - 8);
                 ctx.stroke();
                 ctx.restore();
             }
@@ -1602,8 +1673,10 @@
         function updateAimFromEvent(ev) {
             const rect = canvas.getBoundingClientRect();
             const origin = turretPos();
-            aimX = clamp(ev.clientX - rect.left, origin.x + 28, W);
-            aimY = clamp(ev.clientY - rect.top, 8, H - 8);
+            const sx = rect.width > 0 ? W / rect.width : 1;
+            const sy = rect.height > 0 ? H / rect.height : 1;
+            aimX = clamp((ev.clientX - rect.left) * sx, origin.x + 12, W);
+            aimY = clamp((ev.clientY - rect.top) * sy, 8, H - 8);
         }
 
         canvas.addEventListener("pointermove", (ev) => {
@@ -1860,6 +1933,14 @@
                         return;
                     }
                     entry[field] = val;
+                }
+                if (entry.barrier_repair_amount > entry.barrier_hp) {
+                    setConfigStatus(
+                        `Nilai ${DIFF_LABELS[diff]}: Pemulihan Benteng (${entry.barrier_repair_amount}) tidak boleh melebihi Batas HP Benteng (${entry.barrier_hp}).`,
+                        "error"
+                    );
+                    card.querySelector('[data-field="barrier_repair_amount"]')?.focus();
+                    return;
                 }
                 diffsPayload[diff] = entry;
             }
