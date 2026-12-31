@@ -20,10 +20,10 @@
         top_to_bottom: {spawn: "top", base: "bottom", label: "Atas → Bawah", boss: "BOSS ↓", vertical: true},
     };
     const EDGES = {
-        left: {x: 1, y: 0, angle: 0},
-        right: {x: -1, y: 0, angle: 0, mirror: -1},
-        top: {x: 0, y: 1, angle: Math.PI / 2},
-        bottom: {x: 0, y: -1, angle: -Math.PI / 2},
+        left: {x: 1, y: 0},
+        right: {x: -1, y: 0},
+        top: {x: 0, y: 1},
+        bottom: {x: 0, y: -1},
     };
     const UNIT_ORDER = ["archer", "mage", "cannon", "army"];
     const UNIT_COLORS = {
@@ -267,12 +267,25 @@
             y >= yMargin && y <= LOGICAL_H - yMargin;
     }
 
-    function placeLandmark(point, edge, inset, radius) {
+    // Sprite footprint in canvas coordinates, including its threshold and shadow.
+    function placeLandmark(point, edge, inset, [left, top, right, bottom]) {
+        const x = clamp(point.x + edge.x * inset, 3 - left, LOGICAL_W - 3 - right);
+        const y = clamp(point.y + edge.y * inset, 3 - top, LOGICAL_H - 3 - bottom);
         return {
-            x: clamp(point.x + edge.x * inset, radius, LOGICAL_W - radius),
-            y: clamp(point.y + edge.y * inset, radius, LOGICAL_H - radius),
-            edge,
+            x, y, edge,
+            bounds: {left: x + left, top: y + top, right: x + right, bottom: y + bottom},
         };
+    }
+
+    function rectGap(a, b) {
+        return Math.hypot(
+            Math.max(0, a.left - b.right, b.left - a.right),
+            Math.max(0, a.top - b.bottom, b.top - a.bottom),
+        );
+    }
+
+    function badgeBounds(x, y, width) {
+        return {left: x - width / 2, top: y - 9, right: x + width / 2, bottom: y + 9};
     }
 
     function buildMapPaths(mapData) {
@@ -315,63 +328,94 @@
             : null;
         const primary = lanes[0].helper;
         const basePoint = mapData?.base_point || primary.pts[primary.pts.length - 1];
-        const base = placeLandmark(basePoint, info.baseEdge, 38, 38);
-        const sideOf = (point) => info.vertical
-            ? (point.x < LOGICAL_W / 2 ? -1 : 1)
-            : (point.y < LOGICAL_H / 2 ? -1 : 1);
+        const fortressFootprint = [-30, -37, 30, 31];
+        const base = placeLandmark(basePoint, info.baseEdge, 42, fortressFootprint);
         const slots = mapData?.slots || [];
-        const slotRadius = (Number(mapData?.slot_radius) || 24) + 7;
-        const roadRadius = (Number(mapData?.path_width) || 50) / 2 + 7;
-        const segments = lanes.flatMap((lane) => lane.helper.segs);
-        const occupiedBadges = [];
-        const labelBeside = (point, offset, width, side = sideOf(point)) => ({
-            x: clamp(point.x + (info.vertical ? side * offset : 0), width / 2 + 3, LOGICAL_W - width / 2 - 3),
-            y: clamp(point.y + (info.vertical ? 0 : side * offset), 11, LOGICAL_H - 11),
-            width,
-        });
-        function reserveBadge(preferred) {
-            const half = preferred.width / 2;
-            const step = 7;
-            const span = info.vertical ? LOGICAL_W : LOGICAL_H;
-            // Keep labels on the same edge and try the closest space first.
-            for (let i = 0; i <= Math.ceil(span / step) * 2; i++) {
-                const offset = Math.ceil(i / 2) * step * (i % 2 ? -1 : 1);
-                const x = preferred.x + (info.vertical ? offset : 0);
-                const y = preferred.y + (info.vertical ? 0 : offset);
-                if (x - half < 2 || x + half > LOGICAL_W - 2 || y < 11 || y > LOGICAL_H - 11) continue;
-                if (slots.some((slot) => Math.hypot(
-                    Math.max(0, Math.abs(slot.x - x) - half),
-                    Math.max(0, Math.abs(slot.y - y) - 10),
-                ) < slotRadius)) continue;
-                if (occupiedBadges.some((badge) => Math.abs(badge.x - x) < (badge.width / 2 + half + 4) &&
-                    Math.abs(badge.y - y) < 22)) continue;
-                const onRoad = segments.some(({ax, ay, bx, by}) => Math.hypot(
-                    Math.max(0, Math.min(ax, bx) - x - half, x - half - Math.max(ax, bx)),
-                    Math.max(0, Math.min(ay, by) - y - 10, y - 10 - Math.max(ay, by)),
-                ) < roadRadius);
-                if (onRoad) continue;
-                const badge = {...preferred, x, y};
-                occupiedBadges.push(badge);
-                return badge;
-            }
-            return preferred;
-        }
-        const beforeFinalTurn = primary.pts[primary.pts.length - 3];
-        const baseSide = !info.vertical && beforeFinalTurn && beforeFinalTurn.y !== base.y
-            ? Math.sign(base.y - beforeFinalTurn.y) : sideOf(base);
-        base.badge = reserveBadge(labelBeside(base, info.vertical ? 88 : 48, 66, baseSide));
+        const slotRadius = (Number(mapData?.slot_radius) || 24) + 4;
+        const roadRadius = (Number(mapData?.path_width) || 50) / 2 + 6;
+        const roadBounds = lanes.flatMap((lane) => lane.helper.segs.map(({ax, ay, bx, by}) => ({
+            left: Math.min(ax, bx), right: Math.max(ax, bx), top: Math.min(ay, by), bottom: Math.max(ay, by),
+        })));
         lanes.forEach((lane) => {
-            const gate = placeLandmark({x: lane.spawnX, y: lane.spawnY}, info.spawnEdge, 34, 34);
-            gate.badge = reserveBadge(labelBeside(gate, info.vertical ? 86 : 43, info.vertical ? 96 : 80));
+            const edge = info.spawnEdge;
+            const footprint = info.vertical
+                ? [-34, edge.y > 0 ? -16 : -22, 34, edge.y > 0 ? 22 : 16]
+                : [edge.x > 0 ? -23 : -29, -33, edge.x > 0 ? 29 : 23, 31];
+            lane.gate = placeLandmark({x: lane.spawnX, y: lane.spawnY}, edge, 34, footprint);
             if (mergePoint) lane.mergeDist = lane.helper.closestPoint(mergePoint.x, mergePoint.y).alongDist;
-            lane.gate = gate;
+        });
+        const landmarks = [base, ...lanes.map((lane) => lane.gate)];
+        const occupiedBadges = [];
+        function reserveBadge(mark, width, sides, offsets, gaps, maxDistance = Infinity) {
+            const {left, right, top, bottom} = mark.bounds;
+            for (const gap of gaps) {
+                for (const side of sides) {
+                    const verticalSide = side === "left" || side === "right";
+                    for (const offset of offsets) {
+                        const x = verticalSide
+                            ? (side === "left" ? left - gap - width / 2 : right + gap + width / 2)
+                            : clamp(mark.x + offset, width / 2 + 3, LOGICAL_W - width / 2 - 3);
+                        const y = verticalSide ? mark.y + offset : (side === "top" ? top - gap - 9 : bottom + gap + 9);
+                        const bounds = badgeBounds(x, y, width);
+                        if (bounds.left < 3 || bounds.right > LOGICAL_W - 3 ||
+                            bounds.top < 3 || bounds.bottom > LOGICAL_H - 3 ||
+                            rectGap(bounds, mark.bounds) > maxDistance) continue;
+                        if (slots.some(({x, y}) => rectGap(bounds, {left: x, right: x, top: y, bottom: y}) < slotRadius) ||
+                            occupiedBadges.some((other) => rectGap(bounds, other) < 4) ||
+                            landmarks.some((other) => rectGap(bounds, other.bounds) < 4) ||
+                            roadBounds.some((road) => rectGap(bounds, road) < roadRadius)) continue;
+                        occupiedBadges.push(bounds);
+                        return {x, y, width, bounds};
+                    }
+                }
+            }
+            return null;
+        }
+        const beside = (x) => x < LOGICAL_W / 2 ? ["left", "right"] : ["right", "left"];
+        const baseSides = info.vertical ? beside(base.x) : ["top", "bottom"];
+        const offsets = [0, -8, 8, -16, 16, -24, 24, -32, 32];
+        const horizontalOffsets = [...offsets, -40, 40, -48, 48, -56, 56, -64, 64];
+        base.badge = reserveBadge(base, 54, baseSides, info.vertical ? offsets : horizontalOffsets, [10, 8, 6, 12], 12);
+        if (!base.badge && !info.vertical) {
+            // Move along the same final straight when a slot crowds the sign at the edge.
+            const trunk = primary.segs[primary.segs.length - 1];
+            for (const inset of [50, 58, 66, 74, 82, 90, 98]) {
+                if (inset + 12 > Math.abs(trunk.bx - trunk.ax)) break;
+                const candidate = placeLandmark(basePoint, info.baseEdge, inset, fortressFootprint);
+                const badge = reserveBadge(candidate, 54, baseSides, horizontalOffsets, [10, 8, 6, 12], 12);
+                if (!badge) continue;
+                Object.assign(base, candidate, {badge});
+                break;
+            }
+        }
+        const gateGaps = [8, 4, 12, 16, 20, 24, 30];
+        const bossGaps = [...gateGaps, 36, 42, 48, 54, 60];
+        const compactGaps = [...bossGaps, 68, 76, 84, 92, 100];
+        lanes.forEach(({gate}) => {
+            const sides = info.vertical ? beside(gate.x) : ["top", "bottom"];
+            gate.badge = reserveBadge(gate, info.vertical ? 90 : 82, sides, info.vertical ? offsets : horizontalOffsets,
+                info.vertical ? [8, 12] : gateGaps);
+            if (!gate.badge && !info.vertical) {
+                gate.badge = reserveBadge(gate, 72, sides, horizontalOffsets, compactGaps);
+            }
         });
         lanes.forEach(({gate}) => {
-            gate.bossBadge = reserveBadge(info.vertical ? {
-                x: gate.badge.x,
-                y: gate.badge.y + info.spawnEdge.y * 24,
-                width: 67,
-            } : labelBeside(gate, 64, 67));
+            const sides = info.vertical ? beside(gate.x) : ["bottom", "top"];
+            const step = 22 * gate.edge.y;
+            gate.bossBadge = reserveBadge(gate, 63, sides, info.vertical ? [step, -step, 0] : horizontalOffsets,
+                info.vertical ? [8, 12] : bossGaps);
+            if (!gate.bossBadge && !info.vertical) {
+                gate.bossBadge = reserveBadge(gate, 52, sides, horizontalOffsets, compactGaps);
+            }
+        });
+        lanes.forEach((lane) => {
+            // Keep the simulation endpoint, but stop painting the trunk beneath the fortress.
+            const {segs} = lane.helper;
+            const trunk = segs[segs.length - 1];
+            const {x, y, edge} = base;
+            const approach = ((x + edge.x * 14 - trunk.ax) * trunk.dx +
+                (y + edge.y * 14 - trunk.ay) * trunk.dy) / (trunk.len || 1);
+            lane.roadEnd = trunk.start + clamp(approach, 0, trunk.len);
         });
 
         function getLane(laneIndex, pathId) {
@@ -491,11 +535,9 @@
             if (x < radius || x > LOGICAL_W - radius || y < radius || y > LOGICAL_H - radius) return false;
             if (mapPaths.distToAnyPath(x, y) < halfPath + 8 + radius) return false;
             if (mergePt && Math.hypot(x - mergePt.x, y - mergePt.y) < halfPath + 12 + radius) return false;
-            if (landmarks.some((mark) => Math.hypot(x - mark.x, y - mark.y) < 42 + radius)) return false;
-            if (badges.some((badge) => Math.hypot(
-                Math.max(0, Math.abs(x - badge.x) - badge.width / 2 - 1),
-                Math.max(0, Math.abs(y - badge.y) - 11),
-            ) < radius)) return false;
+            const point = {left: x, right: x, top: y, bottom: y};
+            if (landmarks.some((mark) => rectGap(point, mark.bounds) < radius + 5)) return false;
+            if (badges.some((badge) => rectGap(point, badge.bounds) < radius + 3)) return false;
             return slots.every((slot) => Math.hypot(x - slot.x, y - slot.y) >= slotR + 8 + radius);
         }
 
@@ -619,7 +661,7 @@
         const pebbles = [];
         const addPebblesForLane = (lane, stopBeforeMerge) => {
             const helper = lane.helper;
-            const end = stopBeforeMerge && mergePt ? lane.mergeDist - 10 : helper.total - 28;
+            const end = stopBeforeMerge && mergePt ? lane.mergeDist - 10 : lane.roadEnd - 12;
             for (let d = 28; d < end; d += 18 + rng() * 16) {
                 const p = helper.posAtDist(d);
                 const nx = -Math.sin(p.angle);
@@ -1760,14 +1802,46 @@
             hudActionsEl.insertBefore(speedGroupEl, startWaveBtn);
         }
 
-        // Dynamic Lobby live mob_kill_points chips bar inside .cw-tw-units-box
-        const unitsBoxEl = unitSummaryEl?.parentElement;
+        const lobbyGridEl = lobbyEl.querySelector(".cw-tw-lobby-grid");
+        root.querySelector(".cw-tw-heading p").textContent = "Pertahankan markas dari serbuan musuh.";
+        lobbyGridEl.insertAdjacentHTML("beforebegin", `
+            <ul class="cw-tw-features" aria-label="Fitur arena">
+                <li><strong>3 Arena</strong><span>Hutan · Gurun · Salju</span></li>
+                <li><strong>2 Jalur &amp; 4 Arah Acak</strong></li>
+                <li><strong>Kecepatan 1×–2×</strong></li>
+                <li><strong>Boss di Gelombang 3</strong></li>
+            </ul>
+        `);
+        const entryBox = entryCostEl.parentElement;
+        entryBox.insertAdjacentHTML("beforebegin", '<div class="cw-tw-key-metrics"></div>');
+        entryBox.previousElementSibling.append(entryBox, maxRewardEl.parentElement);
+
+        const specsList = startPtsEl.parentElement;
+        [startPtsEl, baseLivesEl, refundPctEl].forEach((value, index) => {
+            const term = value.previousElementSibling;
+            term.textContent = ["Poin Awal", "Nyawa Markas", "Refund Jual"][index];
+            const item = document.createElement("div");
+            item.append(term, value);
+            specsList.append(item);
+        });
+        const unitsBoxEl = unitSummaryEl.parentElement;
+        unitSummaryEl.insertAdjacentHTML("beforebegin", '<p class="cw-tw-unit-pricing">Harga tier dalam Poin Game</p>');
+        unitsBoxEl.querySelector(".cw-tw-tips").remove();
+
+        const lobbyGuide = document.createElement("section");
+        lobbyGuide.className = "cw-tw-lobby-guide";
         const lobbyKillChipsEl = document.createElement("div");
         lobbyKillChipsEl.className = "cw-tw-kill-chips";
         lobbyKillChipsEl.dataset.twLobbyKillChips = "true";
-        if (unitsBoxEl && unitSummaryEl) {
-            unitSummaryEl.after(lobbyKillChipsEl);
-        }
+        lobbyGuide.append(lobbyKillChipsEl);
+        lobbyGuide.insertAdjacentHTML("beforeend", `
+            <ul class="cw-tw-tips" aria-label="Tips bertahan">
+                <li><span aria-hidden="true">↳</span>Pasang di tikungan</li>
+                <li><span aria-hidden="true">◎</span>Geser rally Army</li>
+                <li><span aria-hidden="true">⇄</span>Jual/beli saat tempur</li>
+            </ul>
+        `);
+        lobbyGridEl.after(lobbyGuide);
 
         function clearRallyMode() {
             rallyPickMode = null;
@@ -2030,36 +2104,30 @@
         }
 
         // ─── LOBBY RENDERING ─────────────────────────────────
-        function renderLobby() {
-            updateBalanceText();
-            if (!serverState) return;
-
-            const enabled = Boolean(serverState.enabled);
-            const poolReady = Boolean(serverState.pool_ready);
-            const entryCost = Number(serverState.entry_cost || 0);
-            const waveRewards = Array.isArray(serverState.wave_rewards) ? serverState.wave_rewards : [0, 0, 0];
-
-            entryCostEl.textContent = `${coin.format(entryCost)} Coin`;
-            startPtsEl.textContent = `${coin.format(serverState.starting_points || 0)} Poin`;
-            baseLivesEl.textContent = `${coin.format(serverState.base_lives || 0)} Nyawa`;
-            refundPctEl.textContent = `${coin.format(serverState.sell_refund_percent || 0)}%`;
-            maxRewardEl.textContent = `${coin.format(serverState.total_max_reward || 0)} Coin`;
-
+        function renderLobbyCards() {
+            const waveRewards = serverState?.wave_rewards || [null, null, null];
             lobbyWaveRewardsEl.replaceChildren(...waveRewards.map((amt, idx) => {
                 const pill = document.createElement("div");
                 pill.className = "cw-tw-reward-pill";
                 const lbl = document.createElement("span");
                 lbl.textContent = `Gelombang ${idx + 1}`;
                 const val = document.createElement("strong");
-                val.textContent = `+${coin.format(amt)} Coin`;
+                val.textContent = amt == null ? "—" : `+${coin.format(amt)} Coin`;
                 pill.append(lbl, val);
                 return pill;
             }));
 
-            // Unit summary cards (from unit_specs)
-            const specs = serverState.unit_specs || {};
-            unitSummaryEl.replaceChildren(...UNIT_ORDER.map((ut) => {
+            const specs = serverState?.unit_specs || {};
+            unitSummaryEl.replaceChildren(...UNIT_ORDER.map((ut, index) => {
                 const u = specs[ut];
+                const tiers = u?.tiers || Array.from({length: [1, 2, 1, 4][index]}, (_, tier) => ({tier: tier + 1}));
+                const firstTier = tiers[0];
+                const summaries = {
+                    archer: `${firstTier?.damage ?? "—"} DMG · Jarak ${firstTier?.range ?? "—"}`,
+                    mage: "Pierce + Slow",
+                    cannon: firstTier?.splash_radius ? `Splash · Radius ${firstTier.splash_radius}` : "Splash · Radius —",
+                    army: `${u?.soldier_count ?? 4} Prajurit · Rally Kustom`,
+                };
                 const card = document.createElement("article");
                 card.className = "cw-tw-unit-card";
                 card.dataset.unit = ut;
@@ -2069,28 +2137,45 @@
                 name.textContent = u?.name || UNIT_COLORS[ut].label;
                 const role = document.createElement("span");
                 role.className = "cw-tw-unit-role";
-                role.textContent = u?.role || "";
-                head.append(name, role);
+                role.textContent = {archer: "Jarak Jauh", mage: "Kontrol", cannon: "Area", army: "Penghadang"}[ut];
+                head.append(createUnitIconSvg(ut), name, role);
 
-                const desc = document.createElement("p");
-                desc.textContent = UNIT_DESC[ut];
+                const stat = document.createElement("p");
+                stat.textContent = summaries[ut];
 
                 const chips = document.createElement("div");
                 chips.className = "cw-tw-tier-chips";
-                const tiers = Array.isArray(u?.tiers) ? u.tiers : [];
                 tiers.forEach((t) => {
                     const chip = document.createElement("span");
                     chip.className = "cw-tw-tier-chip";
-                    chip.textContent = tiers.length > 1
-                        ? `T${t.tier}: ${coin.format(t.cost)} Poin`
-                        : `${coin.format(t.cost)} Poin`;
+                    const tier = document.createElement("span");
+                    tier.textContent = `T${t.tier}`;
+                    const price = document.createElement("strong");
+                    price.textContent = t.cost == null ? "—" : coin.format(t.cost);
+                    chip.append(tier, price);
                     chips.append(chip);
                 });
-                card.append(head, desc, chips);
+                card.append(head, stat, chips);
                 return card;
             }));
 
             renderKillChipsInto(lobbyKillChipsEl);
+        }
+
+        function renderLobby() {
+            updateBalanceText();
+            renderLobbyCards();
+            if (!serverState) return;
+
+            const enabled = Boolean(serverState.enabled);
+            const poolReady = Boolean(serverState.pool_ready);
+            const entryCost = Number(serverState.entry_cost || 0);
+
+            entryCostEl.textContent = `${coin.format(entryCost)} Coin`;
+            startPtsEl.textContent = coin.format(serverState.starting_points || 0);
+            baseLivesEl.textContent = coin.format(serverState.base_lives || 0);
+            refundPctEl.textContent = `${coin.format(serverState.sell_refund_percent || 0)}%`;
+            maxRewardEl.textContent = `${coin.format(serverState.total_max_reward || 0)} Coin`;
 
             // Active run banner
             if (activeRun && (activeRun.status === "prep" || activeRun.status === "wave")) {
@@ -2131,7 +2216,7 @@
 
             startBtn.disabled = busy || Boolean(blockMsg);
             startBtn.textContent = blockMsg ? "Tidak Tersedia" : `Mulai Ronde (${coin.format(entryCost)} Coin)`;
-            lobbyReasonEl.textContent = blockMsg || "Pertahankan markas melalui 3 gelombang musuh dan amankan bonus di tiap gelombang.";
+            lobbyReasonEl.textContent = blockMsg || "Bonus dibayarkan setelah tiap gelombang lulus.";
         }
 
         function applyServerState(state) {
@@ -4070,19 +4155,13 @@
             g.fill();
         }
 
-        function orientLandmark(g, {x, y, edge}) {
-            g.save();
-            g.translate(x, y);
-            g.rotate(edge.angle);
-            g.scale(edge.mirror ?? 1, 1);
-        }
-
-        function drawMapBadge(g, {x, y, width: maxWidth}, label, background, foreground, outline) {
+        function drawMapBadge(g, badge, label, background, foreground, outline) {
+            if (!badge) return;
+            const {x, y, width} = badge;
             g.save();
             g.font = "800 11px system-ui, sans-serif";
             g.textAlign = "center";
             g.textBaseline = "middle";
-            const width = Math.min(maxWidth, Math.ceil(g.measureText(label).width) + 14);
             g.fillStyle = background;
             g.beginPath();
             g.roundRect(x - width / 2, y - 9, width, 18, 5);
@@ -4094,6 +4173,69 @@
             }
             g.fillStyle = foreground;
             g.fillText(label, x, y + 0.5, width - 10);
+            g.restore();
+        }
+
+        function drawEntrance(g, {x, y, edge}) {
+            g.save();
+            g.translate(x, y);
+            const vertical = edge.y !== 0;
+            g.scale(edge.x || 1, edge.y || 1);
+            g.strokeStyle = "#cbd5e1";
+            g.lineWidth = 2;
+            g.fillStyle = "#334155";
+            g.beginPath();
+            if (vertical) {
+                // Local +Y is the arena side. Mirror only this gate for a bottom entrance.
+                g.roundRect(-32, -13, 64, 32, [8, 8, 4, 4]);
+            } else {
+                g.roundRect(-20, -24, 40, 48, [17, 17, 6, 6]);
+            }
+            g.fill();
+            g.stroke();
+
+            const portal = vertical
+                ? g.createLinearGradient(0, -8, 0, 19)
+                : g.createLinearGradient(-12, 0, 20, 0);
+            portal.addColorStop(0, "#2d060a");
+            portal.addColorStop(0.58, "#991b1b");
+            portal.addColorStop(1, "#fb7185");
+            g.fillStyle = portal;
+            g.beginPath();
+            if (vertical) {
+                g.roundRect(-20, -5, 40, 24, [6, 6, 1, 1]);
+            } else {
+                g.roundRect(-12, -15, 32, 34, [12, 6, 1, 3]);
+            }
+            g.fill();
+
+            g.fillStyle = "#94a3b8";
+            g.strokeStyle = "#e2e8f0";
+            g.lineWidth = 1.5;
+            if (vertical) {
+                for (const pier of [-31, 23]) {
+                    g.fillRect(pier, -10, 8, 30);
+                    g.strokeRect(pier, -10, 8, 30);
+                }
+                g.fillRect(-23, -13, 46, 5);
+                g.fillStyle = "#fda4af";
+                g.fillRect(-19, 17, 38, 3);
+            } else {
+                g.beginPath();
+                g.moveTo(-14, -18);
+                g.lineTo(-22, -32);
+                g.lineTo(-6, -22);
+                g.closePath();
+                g.moveTo(14, -18);
+                g.lineTo(22, -32);
+                g.lineTo(6, -22);
+                g.closePath();
+                g.fill();
+                g.fillStyle = "#fda4af";
+                g.fillRect(18, -8, 3, 22);
+                g.fillStyle = "#64748b";
+                g.fillRect(21, -8, 7, 22);
+            }
             g.restore();
         }
 
@@ -4346,10 +4488,13 @@
             if (mapPaths) {
                 const pw = Number(run?.map_data?.path_width || 50);
                 const mergePt = mapPaths.mergePoint;
-                const traceLane = (pts) => {
+                const traceLane = ({helper, roadEnd}) => {
+                    const {pts} = helper;
                     g.beginPath();
                     g.moveTo(pts[0].x, pts[0].y);
-                    for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+                    for (let i = 1; i < pts.length - 1; i++) g.lineTo(pts[i].x, pts[i].y);
+                    const end = helper.posAtDist(roadEnd);
+                    g.lineTo(end.x, end.y);
                 };
                 const strokeAllLanes = (color, width, offsetY = 0) => {
                     g.save();
@@ -4357,7 +4502,7 @@
                     g.strokeStyle = color;
                     g.lineWidth = width;
                     for (let i = 0; i < mapPaths.lanes.length; i++) {
-                        traceLane(mapPaths.lanes[i].helper.pts);
+                        traceLane(mapPaths.lanes[i]);
                         g.stroke();
                     }
                     g.restore();
@@ -4430,7 +4575,7 @@
                 g.lineWidth = 2.2;
                 mapPaths.lanes.forEach((lane, laneIdx) => {
                     const helper = lane.helper;
-                    const end = laneIdx > 0 && mergePt ? lane.mergeDist - 28 : helper.total - 66;
+                    const end = laneIdx > 0 && mergePt ? lane.mergeDist - 28 : lane.roadEnd - 12;
                     for (let d = 76; d < end; d += 104) {
                         const pos = helper.posAtDist(d);
                         if (mergePt && Math.abs(d - lane.mergeDist) < 28) continue;
@@ -4549,52 +4694,24 @@
                 const {base, lanes} = mapPaths;
                 lanes.forEach((lane) => {
                     const {gate} = lane;
-                    orientLandmark(g, gate);
-                    g.fillStyle = "rgba(0, 0, 0, 0.35)";
-                    g.beginPath();
-                    g.ellipse(2, 18, 22, 10, 0, 0, Math.PI * 2);
-                    g.fill();
-                    // Horns
-                    g.fillStyle = "#94a3b8";
-                    g.beginPath();
-                    g.moveTo(-14, -18);
-                    g.lineTo(-22, -32);
-                    g.lineTo(-6, -22);
-                    g.closePath();
-                    g.moveTo(14, -18);
-                    g.lineTo(22, -32);
-                    g.lineTo(6, -22);
-                    g.closePath();
-                    g.fill();
-                    // Stone archway
-                    g.fillStyle = "#334155";
-                    g.strokeStyle = "#cbd5e1";
-                    g.lineWidth = 2;
-                    g.beginPath();
-                    g.roundRect(-20, -24, 40, 48, [18, 18, 6, 6]);
-                    g.fill();
-                    g.stroke();
-                    // Dark portal chasm
-                    const pg = g.createRadialGradient(0, 0, 3, 0, 0, 18);
-                    pg.addColorStop(0, "#fb7185");
-                    pg.addColorStop(0.45, "#991b1b");
-                    pg.addColorStop(1, "#2d060a");
-                    g.fillStyle = pg;
-                    g.beginPath();
-                    g.roundRect(-12, -16, 24, 34, [12, 12, 3, 3]);
-                    g.fill();
-                    g.restore();
+                    drawEntrance(g, gate);
                     const entrance = lane.label.replace(/^Jalur\s*/i, "").toLocaleUpperCase("id-ID");
                     const label = entrance ? "MASUK " + entrance : "MASUK";
                     drawMapBadge(g, gate.badge, label, "#182132", "#ffe0c5");
                 });
 
                 // MARKAS: miniature stone fortress watchtower
-                orientLandmark(g, base);
-                g.fillStyle = "rgba(0, 0, 0, 0.32)";
-                g.beginPath();
-                g.ellipse(2, 22, 26, 10, 0, 0, Math.PI * 2);
-                g.fill();
+                g.save();
+                g.translate(base.x, base.y);
+                fillEllipse(g, "rgba(0, 0, 0, 0.32)", 0, 22, 25, 8);
+                // Lay the threshold on the trunk-facing side of the upright fortress.
+                const {x: baseX, y: baseY} = base.edge;
+                g.fillStyle = dark ? "#64748b" : "#94a3b8";
+                if (baseX) {
+                    g.fillRect(baseX > 0 ? 17 : -30, -9, 13, 18);
+                } else {
+                    g.fillRect(-13, baseY > 0 ? 19 : -36, 26, baseY > 0 ? 12 : 26);
+                }
                 // Fortress walls
                 g.fillStyle = dark ? "#475569" : "#64748b";
                 g.strokeStyle = dark ? "#cbd5e1" : "#334155";
@@ -4625,7 +4742,13 @@
                 g.strokeStyle = "#b45309";
                 g.lineWidth = 1.6;
                 g.beginPath();
-                g.roundRect(-8, 4, 16, 20, [8, 8, 0, 0]);
+                if (baseX) {
+                    g.roundRect(baseX > 0 ? 13 : -23, -10, 10, 20, [4, 4, 1, 1]);
+                } else if (baseY > 0) {
+                    g.roundRect(-8, 4, 16, 20, [8, 8, 0, 0]);
+                } else {
+                    g.roundRect(-8, -19, 16, 17, [1, 1, 5, 5]);
+                }
                 g.fill();
                 g.stroke();
                 g.fillStyle = "#10b981";
@@ -5416,6 +5539,7 @@
             () => phase !== "lobby" || busy
         );
         setPhase("lobby");
+        renderLobbyCards();
         showNotice("");
         refreshState();
     }
