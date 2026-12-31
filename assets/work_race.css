@@ -503,3 +503,93 @@ html[data-ci-theme="dark"] & .cw-race {
 @media (prefers-reduced-motion: reduce) {
     .cw-race-flash, .cw-race-confetti { display: none; }
 }
+
+.cw-race-pool {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 12px;
+    border: 1px solid var(--ci-border);
+    border-radius: 14px;
+    background: var(--ci-surface-subtle);
+}
+.cw-race-pool-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+.cw-race-pool-metric {
+    min-width: 0;
+    padding: 9px 11px;
+    border: 1px solid var(--ci-border);
+    border-radius: 10px;
+    background: var(--ci-surface);
+}
+.cw-race-pool-metric span {
+    display: block;
+    font-size: 0.72rem;
+    color: var(--ci-text-secondary);
+}
+.cw-race-pool-metric strong {
+    display: block;
+    margin-top: 2px;
+    color: var(--race-win);
+    font-size: 1.08rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.cw-race-pool-metric small {
+    display: block;
+    margin-top: 4px;
+    color: var(--ci-text);
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+}
+.cw-race-pool-warning {
+    padding: 8px 11px;
+    border: 1px solid var(--race-finish);
+    border-inline-start: 4px solid var(--race-finish);
+    border-radius: 8px;
+    background: rgb(216 166 50 / 12%);
+    color: var(--ci-text-heading);
+    font-size: 0.8rem;
+    line-height: 1.35;
+}
+.cw-race-pool-forms {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.cw-race-pool-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--ci-border);
+    border-radius: 10px;
+    background: var(--ci-surface);
+}
+.cw-race-pool-status {
+    min-height: 1.4em;
+    font-size: 0.81rem;
+    color: var(--ci-text-secondary);
+}
+.cw-race-pool-status[data-kind="success"] { color: var(--race-win); font-weight: 600; }
+.cw-race-pool-status[data-kind="error"] { color: var(--race-lock); font-weight: 600; }
+.cw-race-pool-hint {
+    margin-block: 0 8px;
+    padding: 7px 9px;
+    border: 1px solid var(--race-finish);
+    border-inline-start: 3px solid var(--race-finish);
+    border-radius: 8px;
+    background: rgb(216 166 50 / 12%);
+    color: var(--ci-text);
+    font-size: 0.76rem;
+    line-height: 1.3;
+}
+@media (max-width: 680px) {
+    .cw-race-pool-metrics,
+    .cw-race-pool-forms { grid-template-columns: minmax(0, 1fr); }
+}

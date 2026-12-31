@@ -6138,6 +6138,7 @@ def _worker_race_html():
                             <select name="amount"><option value="">Memuat…</option></select>
                         </label>
                         <p class="cw-race-payout" data-race-payout>Hadiah menang —</p>
+                        <p class="cw-race-pool-hint" data-race-pool-hint hidden role="status"></p>
                         <button class="cw-race-primary" type="submit">Mulai Balapan</button>
                     </fieldset>
                 </form>
@@ -6160,6 +6161,38 @@ def _admin_race_html():
                 <span>Mode aktif</span>
                 <strong data-race-mode>Memuat…</strong>
             </div>
+            <section class="cw-race-pool" aria-label="Kas Balap Warna">
+                <div class="cw-race-pool-metrics">
+                    <div class="cw-race-pool-metric">
+                        <span>Saldo Kas Balap Warna</span>
+                        <strong data-race-pool-balance>—</strong>
+                    </div>
+                    <div class="cw-race-pool-metric">
+                        <span>Saldo Kas Utama /work</span>
+                        <strong data-race-main-pool-balance>—</strong>
+                    </div>
+                    <div class="cw-race-pool-metric cw-race-pool-metric-wide">
+                        <span>Ringkasan Ronde</span>
+                        <small data-race-pool-summary>Masuk — · Keluar — · Bersih —</small>
+                    </div>
+                </div>
+                <p class="cw-race-pool-warning" data-race-pool-warning hidden role="alert"></p>
+                <div class="cw-race-pool-forms">
+                    <form class="cw-race-pool-form" data-race-pool-form="top_up">
+                        <label class="cw-race-field">Top-Up dari Kas Utama (Coin)
+                            <input type="number" name="amount" min="1" step="1" inputmode="numeric" placeholder="Mis. 100" required>
+                        </label>
+                        <button class="cw-race-primary" type="submit">Top-Up</button>
+                    </form>
+                    <form class="cw-race-pool-form" data-race-pool-form="withdraw">
+                        <label class="cw-race-field">Tarik ke Kas Utama (Coin)
+                            <input type="number" name="amount" min="1" step="1" inputmode="numeric" placeholder="Mis. 50" required>
+                        </label>
+                        <button type="submit">Tarik</button>
+                    </form>
+                </div>
+                <p class="cw-race-pool-status" data-race-pool-status role="status" aria-live="polite"></p>
+            </section>
             <form class="cw-race-admin">
                 <fieldset disabled>
                     <div class="cw-race-admin-grid">

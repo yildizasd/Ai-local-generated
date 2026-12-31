@@ -2,10 +2,12 @@
 
 import json
 import logging
+import os
 import re
 import secrets
 from pathlib import Path
 
+import work_coin_pool
 import work_service as work
 from file_lock import write_json_atomic, write_text_atomic
 
@@ -23,7 +25,17 @@ MAX_PAYOUT_MULTIPLIER = 20
 MAX_DENOMINATION = 10_000_000
 MAX_DENOMINATIONS = 12
 AUDIT_NAME = "work_race_audit.jsonl"
+RACE_POOL_INSUFFICIENT_MSG = (
+    "Kas arena sedang tidak mencukupi untuk hadiah maksimal. "
+    "Pilih nominal lebih kecil atau tunggu pengisian kas."
+)
 _REPLAY_LIMIT = 32
+_DEFAULT_POOL_STATS = {
+    "total_bet_in_coin": 0,
+    "total_payout_out_coin": 0,
+    "total_topup_coin": 0,
+    "total_withdraw_coin": 0,
+}
 _DEFAULT_CONFIG = {
     "denominations": [{"amount": n, "enabled": True} for n in (2, 5, 10)],
     "payout_multiplier": 5,
@@ -92,6 +104,53 @@ def _authorize(token, store, required_role):
     return info
 
 
+def _race_pool_balance(store):
+    value = store.get("race_pool_balance", 0)
+    if type(value) is not int or value < 0:
+        raise work.WorkServiceError("Saldo kas Balap Warna sementara tidak tersedia.")
+    return value
+
+
+def _race_pool_stats(store):
+    raw = store.get("race_pool_stats", {})
+    if not isinstance(raw, dict):
+        raise work.WorkServiceError("Statistik kas Balap Warna sementara tidak tersedia.")
+    stats = {}
+    for key in _DEFAULT_POOL_STATS:
+        val = raw.get(key, 0)
+        if type(val) is not int or val < 0:
+            raise work.WorkServiceError("Statistik kas Balap Warna sementara tidak tersedia.")
+        stats[key] = val
+    stats["net_round_coin"] = stats["total_bet_in_coin"] - stats["total_payout_out_coin"]
+    return stats
+
+
+def _main_pool_balance_readonly():
+    try:
+        data_dir = os.path.dirname(work.WORK_PROFILES_PATH)
+        return work_coin_pool.get_pool_status(data_folder=data_dir)["balance_coin"]
+    except (work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, OSError, ValueError) as exc:
+        _logger.warning("Saldo kas utama /work gagal dibaca (%s).", type(exc).__name__)
+        return None
+
+
+def _admin_state_payload(store, config, *, main_pool_balance=None):
+    pool_balance = _race_pool_balance(store)
+    if main_pool_balance is None:
+        main_pool_balance = _main_pool_balance_readonly()
+    max_active_denomination = max(_active_denominations(config), default=0)
+    max_active_payout = max_active_denomination * config["payout_multiplier"]
+    return {
+        **config,
+        "race_pool_balance": pool_balance,
+        "main_pool_balance": main_pool_balance,
+        "max_active_denomination": max_active_denomination,
+        "max_active_payout": max_active_payout,
+        "pool_low": pool_balance < max_active_payout,
+        "pool_stats": _race_pool_stats(store),
+    }
+
+
 def _commit(store):
     # The ledger, configuration and primary audit entry become visible together.
     write_json_atomic(work.WORK_PROFILES_PATH, store)
@@ -100,7 +159,7 @@ def _commit(store):
         lines = (
             json.dumps(entry, ensure_ascii=False)
             for entry in reversed(store["audit_log"])
-            if isinstance(entry, dict) and entry.get("category") in ("WORK_RACE_ROUND", "WORK_RACE_CONFIG")
+            if isinstance(entry, dict) and entry.get("category") in ("WORK_RACE_ROUND", "WORK_RACE_CONFIG", "WORK_RACE_POOL")
         )
         audit_path = Path(work.WORK_PROFILES_PATH).with_name(AUDIT_NAME)
         write_text_atomic(str(audit_path), "".join(line + "\n" for line in lines))
@@ -121,10 +180,15 @@ def get_state(token, *, admin=False):
         info = _authorize(token, store, "work_admin" if admin else "worker")
         config = _config(store)
         if admin:
-            return config
+            return _admin_state_payload(store, config)
         profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
+        pool_balance = _race_pool_balance(store)
+        active = _active_denominations(config)
         return {
-            "denominations": _active_denominations(config),
+            "denominations": active,
+            "pool_ready_denominations": [
+                amt for amt in active if amt * config["payout_multiplier"] <= pool_balance
+            ],
             "payout_multiplier": config["payout_multiplier"],
             "balance_coin": profile["celeste_coin"],
         }
@@ -141,7 +205,7 @@ def update_config(token, data):
             raise RaceError("Pengaturan telah berubah. Muat ulang sebelum menyimpan.", 409)
         updated = {**_validate_config(data), "revision": revision}
         if updated == current:
-            return current
+            return _admin_state_payload(store, current)
         updated["revision"] += 1
         store["race_config"] = updated
         work._append_audit(store, {
@@ -152,7 +216,7 @@ def update_config(token, data):
             "after": updated,
         })
         _commit(store)
-        return updated
+        return _admin_state_payload(store, updated)
 
 
 def _finish_data(winner):
@@ -206,12 +270,30 @@ def start_race(token, color, amount, request_id):
         if before < amount:
             raise RaceError("Saldo Celeste Coin tidak cukup.", 409)
 
-        profile["celeste_coin"] = before - amount
+        max_payout = amount * config["payout_multiplier"]
+        pool_before = _race_pool_balance(store)
+        if pool_before < max_payout:
+            raise RaceError(RACE_POOL_INSUFFICIENT_MSG, 409)
+
         mode = config["mode"]
         winner = secrets.choice(tuple(LANES)) if mode == "random" else config["winner_color"]
         won = winner == color
-        payout = amount * config["payout_multiplier"] if won else 0
-        profile["celeste_coin"] += payout
+        payout = max_payout if won else 0
+        user_after = before - amount + payout
+        pool_after = pool_before + amount - payout
+        if (
+            user_after < 0
+            or pool_after < 0
+            or (user_after + pool_after) != (before + pool_before)
+        ):
+            raise RaceError(RACE_POOL_INSUFFICIENT_MSG, 409)
+
+        profile["celeste_coin"] = user_after
+        store["race_pool_balance"] = pool_after
+        stats = {**_DEFAULT_POOL_STATS, **{k: v for k, v in _race_pool_stats(store).items() if k in _DEFAULT_POOL_STATS}}
+        stats["total_bet_in_coin"] += amount
+        stats["total_payout_out_coin"] += payout
+        store["race_pool_stats"] = stats
         if mode == "override_once":
             store["race_config"] = {**config, "mode": "random", "winner_color": None, "revision": config["revision"] + 1}
         result = {
@@ -234,6 +316,97 @@ def start_race(token, color, amount, request_id):
             **audit_entry, mode=mode, payout_multiplier=config["payout_multiplier"],
             override_consumed=mode == "override_once", balance_before_coin=before,
             balance_after_coin=profile["celeste_coin"],
+            race_pool_before_coin=pool_before, race_pool_after_coin=pool_after,
+            race_pool_delta_coin=amount - payout,
         )
         _commit(store)
         return result
+
+
+def transfer_race_pool(token, action, amount):
+    work._ensure_work_portal_available()
+    if action not in ("top_up", "withdraw"):
+        raise RaceError("Aksi kas Balap Warna tidak valid.", 400)
+    if type(amount) is not int or amount < 1:
+        raise RaceError("Nominal harus berupa bilangan bulat positif.", 400)
+
+    with work._slot_pool_state_lock() as data_dir:
+        store = work._load_profiles_unlocked()
+        admin = _authorize(token, store, "work_admin")
+        race_before = _race_pool_balance(store)
+        pool_path = work_coin_pool._resolve_pool_path(data_folder=data_dir)
+        pool_exists = os.path.exists(pool_path)
+        prev_pool_bytes = Path(pool_path).read_bytes() if pool_exists else None
+
+        if action == "top_up":
+            if not pool_exists:
+                raise RaceError("Saldo kas utama /work tidak mencukupi.", 409)
+            try:
+                pool_state = work_coin_pool._load_state_unlocked(pool_path)
+            except (work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, OSError) as exc:
+                raise work.WorkServiceError("Kas utama /work sementara tidak tersedia.") from exc
+            main_before = pool_state["balance_coin"]
+            if main_before < amount:
+                raise RaceError("Saldo kas utama /work tidak mencukupi.", 409)
+            pool_delta = -amount
+            race_after = race_before + amount
+        else:
+            if race_before < amount:
+                raise RaceError("Saldo kas Balap Warna tidak mencukupi untuk penarikan.", 409)
+            try:
+                pool_state = work_coin_pool.ensure_pool_initialized_locked(
+                    profiles_snapshot=store, data_folder=data_dir
+                )
+            except (work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, OSError) as exc:
+                raise work.WorkServiceError("Kas utama /work sementara tidak tersedia.") from exc
+            main_before = pool_state["balance_coin"]
+            pool_delta = amount
+            race_after = race_before - amount
+
+        try:
+            work_coin_pool.apply_race_pool_transfer_to_state(
+                pool_state, pool_delta, admin["username"], action
+            )
+        except work_coin_pool.WorkCoinPoolInsufficientBalanceError as exc:
+            raise RaceError(str(exc), 409) from exc
+        except work_coin_pool.WorkCoinPoolError as exc:
+            raise RaceError(str(exc), 400) from exc
+
+        main_after = pool_state["balance_coin"]
+        store["race_pool_balance"] = race_after
+        stats = {**_DEFAULT_POOL_STATS, **{k: v for k, v in _race_pool_stats(store).items() if k in _DEFAULT_POOL_STATS}}
+        if action == "top_up":
+            stats["total_topup_coin"] += amount
+        else:
+            stats["total_withdraw_coin"] += amount
+        store["race_pool_stats"] = stats
+        work._append_audit(store, {
+            "category": "WORK_RACE_POOL",
+            "action": action,
+            "title": "Top-Up Kas Balap Warna" if action == "top_up" else "Tarik Kas Balap Warna",
+            "admin_username": admin["username"],
+            "amount_coin": amount,
+            "race_pool_before_coin": race_before,
+            "race_pool_after_coin": race_after,
+            "main_pool_before_coin": main_before,
+            "main_pool_after_coin": main_after,
+        })
+
+        work_coin_pool.save_pool_state_locked(pool_state, data_folder=data_dir)
+        try:
+            _commit(store)
+        except Exception:
+            try:
+                if prev_pool_bytes is not None:
+                    work.write_bytes_atomic(pool_path, prev_pool_bytes)
+                elif os.path.exists(pool_path):
+                    os.unlink(pool_path)
+            except OSError:
+                _logger.error("Gagal memulihkan work_coin_pool.json setelah gagal komit Balap Warna.", exc_info=True)
+            raise
+
+        return {
+            **_admin_state_payload(store, _config(store), main_pool_balance=main_after),
+            "action": action,
+            "amount_coin": amount,
+        }

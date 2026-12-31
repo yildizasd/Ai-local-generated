@@ -92,3 +92,19 @@ async def race_start(request: Request):
 @router.post("/admin/config")
 async def race_save_admin_config(request: Request):
     return await _mutate(request, race.update_config, admin=True)
+
+
+def _pool_transfer(action):
+    def run(token, data):
+        return race.transfer_race_pool(token, action, data.get("amount"))
+    return run
+
+
+@router.post("/admin/pool/topup")
+async def race_admin_pool_topup(request: Request):
+    return await _mutate(request, _pool_transfer("top_up"), admin=True)
+
+
+@router.post("/admin/pool/withdraw")
+async def race_admin_pool_withdraw(request: Request):
+    return await _mutate(request, _pool_transfer("withdraw"), admin=True)

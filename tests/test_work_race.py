@@ -11,6 +11,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import work_coin_pool
 import work_race_service as race
 import work_service as work
 from work_race_portal import router
@@ -43,6 +44,13 @@ class WorkRaceTests(unittest.TestCase):
             is_work_portal_available=lambda: True,
             gateway_check_card_binding=lambda name, fingerprint: (True, "", cards[name]),
         ))
+        stack.enter_context(patch.multiple(
+            work_coin_pool,
+            DATA_FOLDER=str(self.data),
+            WORK_COIN_POOL_PATH=str(self.data / "work_coin_pool.json"),
+            WORK_COIN_POOL_LOCK_PATH=str(self.data / "work_coin_pool.json.lock"),
+        ))
+        self.pool_path = self.data / "work_coin_pool.json"
         workers = []
         for card in cards.values():
             with patch.object(work, "gateway_verify_debit_card", return_value=(True, "", card)):
@@ -56,8 +64,20 @@ class WorkRaceTests(unittest.TestCase):
         app.include_router(router)
         self.client = stack.enter_context(TestClient(app, base_url="http://testserver"))
         self.config_url = "/work/api/race/admin/config"
+        self.topup_url = "/work/api/race/admin/pool/topup"
+        self.withdraw_url = "/work/api/race/admin/pool/withdraw"
         self.state_url = "/work/api/race/state"
         self.start_url = "/work/api/race/start"
+
+    def seed_main_pool(self, amount):
+        work_coin_pool.admin_adjust_work_coin_pool(
+            self.admin, amount, "Modal awal test", f"seed-{uuid4().hex}", data_folder=self.data
+        )
+
+    def seed_race_pool(self, amount):
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        stored["race_pool_balance"] = amount
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
 
     def get(self, url, token):
         return self.client.get(url, headers={"X-Work-Session": token})
@@ -72,12 +92,18 @@ class WorkRaceTests(unittest.TestCase):
     def config(self):
         response = self.get(self.config_url, self.admin)
         self.assertEqual(response.status_code, 200, response.text)
-        return {key: value for key, value in response.json().items() if key != "csrf"}
+        return {
+            key: value for key, value in response.json().items()
+            if key in ("denominations", "payout_multiplier", "mode", "winner_color", "revision")
+        }
 
     def configure(self, **changes):
         response = self.post(self.config_url, self.admin, {**self.config(), **changes})
         self.assertEqual(response.status_code, 200, response.text)
-        return response.json()
+        return {
+            key: value for key, value in response.json().items()
+            if key in ("denominations", "payout_multiplier", "mode", "winner_color", "revision")
+        }
 
     def start(self, color="marun", amount=2, *, request_id=None):
         return self.post(self.start_url, self.worker, {
@@ -85,10 +111,12 @@ class WorkRaceTests(unittest.TestCase):
         })
 
     def test_balance_random_and_finish_payload(self):
+        self.seed_race_pool(100)
         state = self.get(self.state_url, self.worker).json()
         self.assertEqual(state["denominations"], [2, 5, 10])
         self.assertNotIn("mode", state)
         self.assertNotIn("winner_color", state)
+        self.assertNotIn("race_pool_balance", state)
         with patch.object(race.secrets, "choice", return_value="biru_muda") as choose:
             response = self.start()
         self.assertEqual(response.status_code, 200, response.text)
@@ -109,10 +137,13 @@ class WorkRaceTests(unittest.TestCase):
             sorted(range(6), key=lambda index: order[index]["progress"][1], reverse=True),
         )
         stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        self.assertEqual(stored["race_pool_balance"], 102)
         entry = stored["profiles"]["andi"]["recent_activity"][0]
         self.assertEqual((entry["round_id"], entry["net_coin"]), (result["round_id"], -2))
+        self.assertEqual((entry["race_pool_before_coin"], entry["race_pool_after_coin"]), (100, 102))
 
     def test_denominations_and_insufficient_balance_leave_override_armed(self):
+        self.seed_race_pool(500)
         self.configure(
             mode="override_once", winner_color="merah",
             denominations=[{"amount": 10, "enabled": False}, {"amount": 50, "enabled": True}],
@@ -127,6 +158,7 @@ class WorkRaceTests(unittest.TestCase):
         self.assertEqual(self.config()["mode"], "override_once")
 
     def test_override_once_concurrent_rounds_and_stale_admin_form(self):
+        self.seed_race_pool(100)
         armed = self.configure(mode="override_once", winner_color="kuning", payout_multiplier=7)
         barrier = Barrier(2)
 
@@ -140,6 +172,8 @@ class WorkRaceTests(unittest.TestCase):
         choose.assert_called_once()
         self.assertEqual({item["winner_color"] for item in rounds}, {"kuning", "hijau"})
         self.assertEqual(sorted(item["payout_coin"] for item in rounds), [0, 14])
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        self.assertEqual(stored["race_pool_balance"], 100 + 2 + 2 - 14)
         current = self.config()
         self.assertEqual((current["mode"], current["winner_color"], current["revision"]), ("random", None, armed["revision"] + 1))
         self.assertEqual(self.post(self.config_url, self.admin, armed).status_code, 409)
@@ -152,6 +186,7 @@ class WorkRaceTests(unittest.TestCase):
         self.assertEqual(sum(entry.get("override_consumed", False) for entry in audit), 1)
 
     def test_override_locked_payout_update_and_idempotent_replay(self):
+        self.seed_race_pool(100)
         state = self.get(self.state_url, self.worker).json()
         armed = self.configure(mode="override_locked", winner_color="marun", payout_multiplier=8)
         key = uuid4().hex
@@ -185,6 +220,7 @@ class WorkRaceTests(unittest.TestCase):
         self.assertEqual(self.config(), current)
 
     def test_write_failure_keeps_balance_and_override_unchanged(self):
+        self.seed_race_pool(100)
         armed = self.configure(mode="override_once", winner_color="marun")
         before = self.profiles.read_bytes()
         audit = self.data / race.AUDIT_NAME
@@ -196,6 +232,126 @@ class WorkRaceTests(unittest.TestCase):
         self.assertEqual(audit.read_bytes(), prior_audit)
         self.assertEqual(self.config(), armed)
         self.assertTrue(self.start(request_id=key).json()["won"])
+
+    def test_default_pool_zero_and_anti_minus_leaves_override_armed(self):
+        admin_state = self.get(self.config_url, self.admin).json()
+        self.assertEqual(admin_state["race_pool_balance"], 0)
+        self.assertEqual(admin_state["max_active_payout"], 50)
+        self.assertTrue(admin_state["pool_low"])
+
+        worker_state = self.get(self.state_url, self.worker).json()
+        self.assertEqual(worker_state["pool_ready_denominations"], [])
+        self.assertNotIn("race_pool_balance", worker_state)
+
+        self.configure(mode="override_once", winner_color="marun")
+        before = self.profiles.read_bytes()
+        rejected = self.start(color="marun", amount=2)
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.json()["error"], race.RACE_POOL_INSUFFICIENT_MSG)
+        self.assertEqual(self.profiles.read_bytes(), before)
+        self.assertEqual(self.config()["mode"], "override_once")
+
+        self.seed_race_pool(9)
+        before_nine = self.profiles.read_bytes()
+        rejected_nine = self.start(color="marun", amount=2)
+        self.assertEqual(rejected_nine.status_code, 409)
+        self.assertEqual(self.profiles.read_bytes(), before_nine)
+        self.assertEqual(self.config()["mode"], "override_once")
+
+    def test_win_and_loss_update_race_pool_and_audit(self):
+        self.seed_main_pool(100)
+        topup = self.post(self.topup_url, self.admin, {"amount": 50})
+        self.assertEqual(topup.status_code, 200, topup.text)
+        self.assertEqual(topup.json()["race_pool_balance"], 50)
+        self.assertFalse(topup.json()["pool_low"])
+
+        worker_before = self.get(self.state_url, self.worker).json()["balance_coin"]
+        with patch.object(race.secrets, "choice", return_value="hitam"):
+            loss = self.start(color="marun", amount=2)
+        self.assertEqual(loss.status_code, 200, loss.text)
+        self.assertEqual(loss.json()["balance_coin"], worker_before - 2)
+        self.assertEqual(self.get(self.config_url, self.admin).json()["race_pool_balance"], 52)
+
+        with patch.object(race.secrets, "choice", return_value="marun"):
+            win = self.start(color="marun", amount=5)
+        self.assertEqual(win.status_code, 200, win.text)
+        self.assertEqual(win.json()["payout_coin"], 25)
+        self.assertEqual(win.json()["balance_coin"], worker_before - 2 - 5 + 25)
+
+        admin_after = self.get(self.config_url, self.admin).json()
+        self.assertEqual(admin_after["race_pool_balance"], 32)
+        self.assertTrue(admin_after["pool_low"])
+        self.assertEqual(admin_after["pool_stats"]["total_bet_in_coin"], 7)
+        self.assertEqual(admin_after["pool_stats"]["total_payout_out_coin"], 25)
+        self.assertEqual(admin_after["pool_stats"]["net_round_coin"], -18)
+
+        audit = [
+            json.loads(line)
+            for line in (self.data / race.AUDIT_NAME).read_text(encoding="utf-8").splitlines()
+        ]
+        rounds = [entry for entry in audit if entry["category"] == "WORK_RACE_ROUND"]
+        self.assertEqual(
+            [(r["race_pool_before_coin"], r["race_pool_after_coin"], r["race_pool_delta_coin"]) for r in rounds],
+            [(50, 52, 2), (52, 32, -20)],
+        )
+
+    def test_admin_pool_topup_withdraw_validation_and_rollback(self):
+        self.assertEqual(self.post(self.topup_url, self.admin, {"amount": 10}).status_code, 409)
+        self.assertFalse(self.pool_path.exists())
+
+        for bad in (0, -5, True, 1.5, "10", None):
+            with self.subTest(amount=bad):
+                self.assertEqual(self.post(self.topup_url, self.admin, {"amount": bad}).status_code, 400)
+                self.assertEqual(self.post(self.withdraw_url, self.admin, {"amount": bad}).status_code, 400)
+
+        self.seed_main_pool(40)
+        self.assertEqual(self.post(self.topup_url, self.admin, {"amount": 41}).status_code, 409)
+        self.assertEqual(work_coin_pool.get_pool_status(data_folder=self.data)["balance_coin"], 40)
+
+        res_in = self.post(self.topup_url, self.admin, {"amount": 30})
+        self.assertEqual(res_in.status_code, 200, res_in.text)
+        self.assertEqual((res_in.json()["race_pool_balance"], res_in.json()["main_pool_balance"]), (30, 10))
+        pool_status = work_coin_pool.get_pool_status(data_folder=self.data)
+        self.assertEqual((pool_status["balance_coin"], pool_status["pool_invariant_delta"]), (10, 0))
+
+        self.assertEqual(self.post(self.withdraw_url, self.admin, {"amount": 31}).status_code, 409)
+        res_out = self.post(self.withdraw_url, self.admin, {"amount": 12})
+        self.assertEqual(res_out.status_code, 200, res_out.text)
+        self.assertEqual((res_out.json()["race_pool_balance"], res_out.json()["main_pool_balance"]), (18, 22))
+        pool_status = work_coin_pool.get_pool_status(data_folder=self.data)
+        self.assertEqual((pool_status["balance_coin"], pool_status["pool_invariant_delta"]), (22, 0))
+
+        audit = [
+            json.loads(line)
+            for line in (self.data / race.AUDIT_NAME).read_text(encoding="utf-8").splitlines()
+        ]
+        pool_audit = [entry for entry in audit if entry["category"] == "WORK_RACE_POOL"]
+        self.assertEqual(len(pool_audit), 2)
+        self.assertEqual(pool_audit[0]["action"], "top_up")
+        self.assertEqual((pool_audit[0]["race_pool_before_coin"], pool_audit[0]["race_pool_after_coin"]), (0, 30))
+        self.assertEqual((pool_audit[0]["main_pool_before_coin"], pool_audit[0]["main_pool_after_coin"]), (40, 10))
+        self.assertEqual(pool_audit[0]["admin_username"], "admin_tes")
+        self.assertEqual(pool_audit[1]["action"], "withdraw")
+        self.assertEqual((pool_audit[1]["race_pool_before_coin"], pool_audit[1]["race_pool_after_coin"]), (30, 18))
+        self.assertEqual((pool_audit[1]["main_pool_before_coin"], pool_audit[1]["main_pool_after_coin"]), (10, 22))
+
+        pool_bytes_before = self.pool_path.read_bytes()
+        profiles_bytes_before = self.profiles.read_bytes()
+        with patch.object(race, "write_json_atomic", side_effect=OSError("synthetic topup failure")):
+            self.assertEqual(self.post(self.topup_url, self.admin, {"amount": 5}).status_code, 503)
+        self.assertEqual(self.pool_path.read_bytes(), pool_bytes_before)
+        self.assertEqual(self.profiles.read_bytes(), profiles_bytes_before)
+
+    def test_pool_endpoints_require_admin_role_and_csrf(self):
+        for url in (self.topup_url, self.withdraw_url):
+            with self.subTest(url=url):
+                self.assertEqual(self.post(url, "", {"amount": 5}, with_csrf=False).status_code, 401)
+                self.assertEqual(self.post(url, self.worker, {"amount": 5}).status_code, 403)
+                self.assertEqual(self.post(url, self.admin, {"amount": 5}, with_csrf=False).status_code, 403)
+                self.assertEqual(
+                    self.post(url, self.admin, {"amount": 5}, origin="http://different-origin").status_code,
+                    403,
+                )
 
 
 if __name__ == "__main__":

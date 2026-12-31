@@ -5,7 +5,7 @@
 
     const api = "/work/api/race";
     const coin = new Intl.NumberFormat("id-ID");
-    const form = root.querySelector("form");
+    const form = root.querySelector("form.cw-race-form, form.cw-race-admin");
     const fields = form.querySelector("fieldset");
     let csrf = "";
     let busy = false;
@@ -50,6 +50,7 @@
         const context = canvas.getContext("2d");
         const balance = root.querySelector("[data-race-balance]");
         const payout = root.querySelector("[data-race-payout]");
+        const poolHint = root.querySelector("[data-race-pool-hint]");
         const podium = root.querySelector(".cw-race-result");
         const amount = form.elements.amount;
         const selection = form.elements["race-color"];
@@ -140,6 +141,7 @@
         let runners = new Map();
         let elapsed = 0;
         let multiplier = 0;
+        let readyDenominations = null;
         let loading = false;
         let requestVersion = 0;
         let retry = null;
@@ -214,6 +216,16 @@
             payout.textContent = amount.value
                 ? "Hadiah menang · " + coin.format(Number(amount.value) * multiplier) + " Coin (" + multiplier + "×)"
                 : "Hadiah menang —";
+            if (poolHint) {
+                const selected = Number(amount.value);
+                const insufficient = Boolean(amount.value)
+                    && Array.isArray(readyDenominations)
+                    && !readyDenominations.includes(selected);
+                poolHint.hidden = !insufficient;
+                poolHint.textContent = insufficient
+                    ? "Kas arena sedang tidak mencukupi untuk hadiah maksimal. Pilih nominal lebih kecil atau tunggu pengisian kas."
+                    : "";
+            }
         }
 
         async function refresh() {
@@ -225,6 +237,9 @@
                 if (busy || version !== requestVersion) return;
                 csrf = state.csrf;
                 multiplier = state.payout_multiplier;
+                readyDenominations = Array.isArray(state.pool_ready_denominations)
+                    ? state.pool_ready_denominations
+                    : null;
                 const existing = Array.from(amount.options, (option) => Number(option.value));
                 if (existing.join(",") !== state.denominations.join(",")) {
                     const selected = Number(amount.value);
@@ -670,12 +685,56 @@
         const indicator = root.querySelector(".cw-race-mode");
         const activeMode = root.querySelector("[data-race-mode]");
         const status = root.querySelector(".cw-race-admin-status");
+        const poolBalance = root.querySelector("[data-race-pool-balance]");
+        const mainPoolBalance = root.querySelector("[data-race-main-pool-balance]");
+        const poolSummary = root.querySelector("[data-race-pool-summary]");
+        const poolWarning = root.querySelector("[data-race-pool-warning]");
+        const poolStatus = root.querySelector("[data-race-pool-status]");
+        const poolForms = Array.from(root.querySelectorAll("[data-race-pool-form]"));
         const {mode, winner, multiplier, new_amount: amount} = form.elements;
         const add = form.querySelector("[data-race-add]");
         let committed = null;
         let options = [];
         let dirty = false;
         let pending = false;
+        let poolBusy = false;
+
+        function setPoolFormsDisabled(disabled) {
+            poolForms.forEach((poolForm) => {
+                Array.from(poolForm.elements).forEach((el) => { el.disabled = disabled; });
+            });
+        }
+
+        function renderPool(state) {
+            if (poolBalance && typeof state.race_pool_balance === "number") {
+                poolBalance.textContent = `${coin.format(state.race_pool_balance)} Coin`;
+            }
+            if (mainPoolBalance) {
+                mainPoolBalance.textContent = typeof state.main_pool_balance === "number"
+                    ? `${coin.format(state.main_pool_balance)} Coin`
+                    : "Tidak tersedia";
+            }
+            if (poolSummary && state.pool_stats) {
+                const st = state.pool_stats;
+                const net = st.net_round_coin;
+                const netText = `${net >= 0 ? "+" : ""}${coin.format(net)}`;
+                poolSummary.textContent = `Masuk ${coin.format(st.total_bet_in_coin)} · Keluar ${coin.format(st.total_payout_out_coin)} · Bersih ${netText} Coin`;
+            }
+            if (poolWarning) {
+                const low = Boolean(state.pool_low);
+                poolWarning.hidden = !low;
+                poolWarning.textContent = low
+                    ? `Perhatian: saldo kas (${coin.format(state.race_pool_balance)} Coin) kurang dari hadiah maksimal aktif (${coin.format(state.max_active_denomination)} × ${state.payout_multiplier} = ${coin.format(state.max_active_payout)} Coin).`
+                    : "";
+            }
+        }
+
+        function setPoolStatus(message, kind = "") {
+            if (!poolStatus) return;
+            poolStatus.textContent = message;
+            if (kind) poolStatus.dataset.kind = kind;
+            else delete poolStatus.dataset.kind;
+        }
 
         function renderOptions() {
             list.replaceChildren(...options.map((option) => {
@@ -705,6 +764,7 @@
         }
 
         function apply(state) {
+            renderPool(state);
             const label = Array.from(mode.options).find((item) => item.value === state.mode).text;
             const color = Array.from(winner.options).find((item) => item.value === state.winner_color)?.text;
             const suffix = {
@@ -782,6 +842,34 @@
             }
         });
         form.querySelector("[data-race-reload]").addEventListener("click", () => refresh(true));
+        poolForms.forEach((poolForm) => {
+            poolForm.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                if (poolBusy || !csrf) return;
+                const action = poolForm.dataset.racePoolForm;
+                const input = poolForm.elements.amount;
+                const value = input.valueAsNumber;
+                if (!Number.isInteger(value) || value < 1) {
+                    setPoolStatus("Masukkan nominal bilangan bulat positif.", "error");
+                    return;
+                }
+                const endpoint = action === "top_up" ? "/admin/pool/topup" : "/admin/pool/withdraw";
+                const verb = action === "top_up" ? "Top-Up" : "Penarikan";
+                poolBusy = true;
+                setPoolFormsDisabled(true);
+                try {
+                    const result = await request(endpoint, {amount: value});
+                    renderPool(result);
+                    input.value = "";
+                    setPoolStatus(`${verb} ${coin.format(value)} Coin berhasil. Kas Balap Warna: ${coin.format(result.race_pool_balance)} Coin.`, "success");
+                } catch (error) {
+                    setPoolStatus(error.message, "error");
+                } finally {
+                    setPoolFormsDisabled(false);
+                    poolBusy = false;
+                }
+            });
+        });
         form.addEventListener("submit", async (event) => {
             event.preventDefault();
             if (busy || !committed) return;

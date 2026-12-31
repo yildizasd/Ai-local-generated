@@ -322,7 +322,10 @@ def compute_pool_invariant_delta(state: Mapping[str, Any]) -> int:
     total_wagers = _require_strict_int(
         state.get("total_wagers_in_coin"), "total_wagers_in_coin"
     )
-    return balance + manual_contra + cb_contra + cb_burn + (total_payouts - total_wagers)
+    race_transfer_net = _require_strict_int(
+        state.get("race_pool_transfer_net_coin", 0), "race_pool_transfer_net_coin"
+    )
+    return balance + manual_contra + cb_contra + cb_burn + (total_payouts - total_wagers) + race_transfer_net
 
 
 def _assert_pool_invariants(state: Mapping[str, Any]) -> None:
@@ -333,6 +336,10 @@ def _assert_pool_invariants(state: Mapping[str, Any]) -> None:
         val = state.get(key)
         if isinstance(val, bool) or isinstance(val, float) or type(val) is not int:
             raise WorkCoinPoolInvariantError(f"Field '{key}' bukan integer murni.")
+    if "race_pool_transfer_net_coin" in state:
+        race_net = state.get("race_pool_transfer_net_coin")
+        if isinstance(race_net, bool) or isinstance(race_net, float) or type(race_net) is not int:
+            raise WorkCoinPoolInvariantError("Field 'race_pool_transfer_net_coin' bukan integer murni.")
 
     if state["balance_coin"] < 0:
         raise WorkCoinPoolInvariantError("balance_coin tidak boleh negatif.")
@@ -391,6 +398,10 @@ def _validate_loaded_state(raw: Any) -> Dict[str, Any]:
         val = raw.get(key)
         if isinstance(val, bool) or isinstance(val, float) or type(val) is not int:
             raise WorkCoinPoolStorageError(f"Field '{key}' harus berupa integer murni.")
+    if "race_pool_transfer_net_coin" in raw:
+        race_net = raw.get("race_pool_transfer_net_coin")
+        if isinstance(race_net, bool) or isinstance(race_net, float) or type(race_net) is not int:
+            raise WorkCoinPoolStorageError("Field 'race_pool_transfer_net_coin' harus berupa integer murni.")
     for key in _IDEMPOTENCY_STORE_KEYS:
         if not isinstance(raw.get(key), dict):
             raise WorkCoinPoolStorageError(f"Store idempotensi '{key}' harus berupa objek JSON.")
@@ -1178,3 +1189,61 @@ def apply_slot_round_to_pool_state(
         "idempotent_replay": False,
         "pool_invariant_delta": 0,
     }
+
+
+# ═══════════════════════════════════════════════════════════════
+# HELPER ATOMIK TRANSFER KAS BALAP WARNA <-> POOL UTAMA /WORK
+# ═══════════════════════════════════════════════════════════════
+
+def apply_race_pool_transfer_to_state(
+    state: Dict[str, Any],
+    delta_coin: int,
+    actor: str,
+    action: str,
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Catat transfer kas utama /work <-> kas Balap Warna di memori (lock harus sudah dipegang)."""
+    _assert_pool_invariants(state)
+    delta = _require_strict_int(delta_coin, "delta_coin", allow_zero=False)
+    clean_actor = _validate_non_empty_text(actor, "actor", max_len=64)
+    if action not in ("top_up", "withdraw"):
+        raise WorkCoinPoolValidationError("Aksi transfer kas Balap Warna tidak valid.")
+    if action == "top_up" and delta >= 0:
+        raise WorkCoinPoolValidationError("Top-Up ke Balap Warna harus mengurangi kas utama.")
+    if action == "withdraw" and delta <= 0:
+        raise WorkCoinPoolValidationError("Penarikan dari Balap Warna harus menambah kas utama.")
+
+    balance_before = state["balance_coin"]
+    balance_after = balance_before + delta
+    if balance_after < 0:
+        raise WorkCoinPoolInsufficientBalanceError("Saldo kas utama /work tidak mencukupi.")
+
+    state["balance_coin"] = balance_after
+    state["race_pool_transfer_net_coin"] = state.get("race_pool_transfer_net_coin", 0) - delta
+
+    ts_wib = _format_wib_iso(_now_wib(now))
+    receipt: Dict[str, Any] = {
+        "action": action,
+        "actor": clean_actor,
+        "amount_coin": abs(delta),
+        "delta_coin": delta,
+        "balance_before_coin": balance_before,
+        "balance_after_coin": balance_after,
+        "executed_at_wib": ts_wib,
+    }
+    _append_audit_log(
+        state,
+        event="RACE_POOL_TOPUP" if action == "top_up" else "RACE_POOL_WITHDRAW",
+        actor=clean_actor,
+        timestamp_wib=ts_wib,
+        details={
+            "action": action,
+            "amount_coin": abs(delta),
+            "delta_coin": delta,
+            "balance_before_coin": balance_before,
+            "balance_after_coin": balance_after,
+        },
+    )
+    _assert_pool_invariants(state)
+    return receipt
