@@ -8,6 +8,23 @@
     const coin = new Intl.NumberFormat("id-ID");
     const LOGICAL_W = 960;
     const LOGICAL_H = 540;
+    const BIOMES = {
+        forest: {label: "Hutan", ink: "#372819"},
+        desert: {label: "Gurun", ink: "#633416"},
+        snow: {label: "Salju", ink: "#25435d"},
+    };
+    const DIRECTIONS = {
+        left_to_right: {spawn: "left", base: "right", label: "Kiri → Kanan", boss: "BOSS →"},
+        right_to_left: {spawn: "right", base: "left", label: "Kanan → Kiri", boss: "← BOSS"},
+        bottom_to_top: {spawn: "bottom", base: "top", label: "Bawah → Atas", boss: "BOSS ↑", vertical: true},
+        top_to_bottom: {spawn: "top", base: "bottom", label: "Atas → Bawah", boss: "BOSS ↓", vertical: true},
+    };
+    const EDGES = {
+        left: {x: 1, y: 0, angle: 0},
+        right: {x: -1, y: 0, angle: 0, mirror: -1},
+        top: {x: 0, y: 1, angle: Math.PI / 2},
+        bottom: {x: 0, y: -1, angle: -Math.PI / 2},
+    };
     const UNIT_ORDER = ["archer", "mage", "cannon", "army"];
     const UNIT_COLORS = {
         archer: {main: "#10b981", dark: "#065f46", accent: "#fde68a", label: "Pemanah"},
@@ -60,8 +77,16 @@
     };
     const DEFAULT_ALLOWED_SPEEDS = [1, 1.5, 2];
     const DEFAULT_ARMY_COMMAND_RANGE = 150;
-    const NEAREST_PATH_X_MIN = 60;
-    const NEAREST_PATH_X_MAX = 900;
+    const TRACK_LIMIT = 240;
+    const TRACK_LIFE = 7;
+    const TRACK_STYLES = {
+        swarm: {step: 23, length: 1.8, width: 1.3, stride: 3},
+        standard: {step: 18, length: 3.2, width: 2, stride: 5},
+        runner: {step: 20, length: 3.4, width: 1.6, stride: 5},
+        armored: {step: 18, length: 4.8, width: 3.1, stride: 7},
+        heavy: {step: 18, length: 5.5, width: 3.6, stride: 8},
+        boss: {step: 20, length: 7.3, width: 4.8, stride: 11},
+    };
     const FALLBACK_WAVE_COUNTS = [
         {wave_index: 1, counts: {standard: 8, runner: 6}},
         {wave_index: 2, counts: {swarm: 12, armored: 6}},
@@ -221,7 +246,38 @@
         return {pts, segs, total: safeTotal, posAtDist, closestPoint, distToPath};
     }
 
+    function getMapInfo(mapData) {
+        const biome = Object.hasOwn(BIOMES, mapData?.biome) ? mapData.biome : "forest";
+        const direction = Object.hasOwn(DIRECTIONS, mapData?.direction) ? mapData.direction : "left_to_right";
+        const facing = DIRECTIONS[direction];
+        return {
+            biome,
+            direction,
+            vertical: Boolean(facing.vertical),
+            spawnEdge: EDGES[mapData?.spawn_edge] || EDGES[facing.spawn],
+            baseEdge: EDGES[mapData?.base_edge] || EDGES[facing.base],
+            label: `${mapData?.biome_label || BIOMES[biome].label} · ${facing.label}`,
+        };
+    }
+
+    function isSafeRallyPoint(x, y, vertical) {
+        const xMargin = vertical ? 28 : 60;
+        const yMargin = vertical ? 60 : 28;
+        return x >= xMargin && x <= LOGICAL_W - xMargin &&
+            y >= yMargin && y <= LOGICAL_H - yMargin;
+    }
+
+    function placeLandmark(point, edge, inset, radius) {
+        return {
+            x: clamp(point.x + edge.x * inset, radius, LOGICAL_W - radius),
+            y: clamp(point.y + edge.y * inset, radius, LOGICAL_H - radius),
+            edge,
+        };
+    }
+
     function buildMapPaths(mapData) {
+        const info = getMapInfo(mapData);
+        const labels = info.vertical ? ["Jalur Kiri", "Jalur Kanan"] : ["Jalur Atas", "Jalur Bawah"];
         const lanes = [];
         const rawPaths = mapData?.paths;
         if (Array.isArray(rawPaths) && rawPaths.length > 0) {
@@ -233,7 +289,7 @@
                 lanes.push({
                     pathId,
                     laneIndex: idx,
-                    label: String(p.label || (idx === 0 ? "Jalur Atas" : "Jalur Bawah")),
+                    label: String(p.label || labels[idx]),
                     helper,
                     spawnX: typeof p.spawn_x === "number" ? p.spawn_x : Number(firstPt.x),
                     spawnY: typeof p.spawn_y === "number" ? p.spawn_y : Number(firstPt.y),
@@ -257,6 +313,66 @@
         const mergePoint = (rawMerge && typeof rawMerge.x === "number" && typeof rawMerge.y === "number")
             ? {x: Number(rawMerge.x), y: Number(rawMerge.y)}
             : null;
+        const primary = lanes[0].helper;
+        const basePoint = mapData?.base_point || primary.pts[primary.pts.length - 1];
+        const base = placeLandmark(basePoint, info.baseEdge, 38, 38);
+        const sideOf = (point) => info.vertical
+            ? (point.x < LOGICAL_W / 2 ? -1 : 1)
+            : (point.y < LOGICAL_H / 2 ? -1 : 1);
+        const slots = mapData?.slots || [];
+        const slotRadius = (Number(mapData?.slot_radius) || 24) + 7;
+        const roadRadius = (Number(mapData?.path_width) || 50) / 2 + 7;
+        const segments = lanes.flatMap((lane) => lane.helper.segs);
+        const occupiedBadges = [];
+        const labelBeside = (point, offset, width, side = sideOf(point)) => ({
+            x: clamp(point.x + (info.vertical ? side * offset : 0), width / 2 + 3, LOGICAL_W - width / 2 - 3),
+            y: clamp(point.y + (info.vertical ? 0 : side * offset), 11, LOGICAL_H - 11),
+            width,
+        });
+        function reserveBadge(preferred) {
+            const half = preferred.width / 2;
+            const step = 7;
+            const span = info.vertical ? LOGICAL_W : LOGICAL_H;
+            // Keep labels on the same edge and try the closest space first.
+            for (let i = 0; i <= Math.ceil(span / step) * 2; i++) {
+                const offset = Math.ceil(i / 2) * step * (i % 2 ? -1 : 1);
+                const x = preferred.x + (info.vertical ? offset : 0);
+                const y = preferred.y + (info.vertical ? 0 : offset);
+                if (x - half < 2 || x + half > LOGICAL_W - 2 || y < 11 || y > LOGICAL_H - 11) continue;
+                if (slots.some((slot) => Math.hypot(
+                    Math.max(0, Math.abs(slot.x - x) - half),
+                    Math.max(0, Math.abs(slot.y - y) - 10),
+                ) < slotRadius)) continue;
+                if (occupiedBadges.some((badge) => Math.abs(badge.x - x) < (badge.width / 2 + half + 4) &&
+                    Math.abs(badge.y - y) < 22)) continue;
+                const onRoad = segments.some(({ax, ay, bx, by}) => Math.hypot(
+                    Math.max(0, Math.min(ax, bx) - x - half, x - half - Math.max(ax, bx)),
+                    Math.max(0, Math.min(ay, by) - y - 10, y - 10 - Math.max(ay, by)),
+                ) < roadRadius);
+                if (onRoad) continue;
+                const badge = {...preferred, x, y};
+                occupiedBadges.push(badge);
+                return badge;
+            }
+            return preferred;
+        }
+        const beforeFinalTurn = primary.pts[primary.pts.length - 3];
+        const baseSide = !info.vertical && beforeFinalTurn && beforeFinalTurn.y !== base.y
+            ? Math.sign(base.y - beforeFinalTurn.y) : sideOf(base);
+        base.badge = reserveBadge(labelBeside(base, info.vertical ? 88 : 48, 66, baseSide));
+        lanes.forEach((lane) => {
+            const gate = placeLandmark({x: lane.spawnX, y: lane.spawnY}, info.spawnEdge, 34, 34);
+            gate.badge = reserveBadge(labelBeside(gate, info.vertical ? 86 : 43, info.vertical ? 96 : 80));
+            if (mergePoint) lane.mergeDist = lane.helper.closestPoint(mergePoint.x, mergePoint.y).alongDist;
+            lane.gate = gate;
+        });
+        lanes.forEach(({gate}) => {
+            gate.bossBadge = reserveBadge(info.vertical ? {
+                x: gate.badge.x,
+                y: gate.badge.y + info.spawnEdge.y * 24,
+                width: 67,
+            } : labelBeside(gate, 64, 67));
+        });
 
         function getLane(laneIndex, pathId) {
             if (pathId && byId.has(pathId)) return byId.get(pathId);
@@ -303,8 +419,10 @@
         }
 
         return {
+            ...info,
             lanes,
             byId,
+            base,
             mergePoint,
             isDual: lanes.length >= 2,
             getLane,
@@ -362,25 +480,23 @@
     function buildEnvironment(mapData, mapPaths) {
         const rng = mulberry32(mapData.map_seed || 42);
         const slots = Array.isArray(mapData.slots) ? mapData.slots : [];
-        const primaryPts = mapPaths.lanes[0].helper.pts;
-        const basePt = primaryPts[primaryPts.length - 1];
         const halfPath = (Number(mapData.path_width) || 50) / 2;
         const slotR = Number(mapData.slot_radius) || 24;
         const mergePt = mapPaths.mergePoint;
+        const {biome, base} = mapPaths;
+        const landmarks = [base, ...mapPaths.lanes.map((lane) => lane.gate)];
+        const badges = landmarks.flatMap((mark) => [mark.badge, mark.bossBadge].filter(Boolean));
 
-        function isClear(x, y, pad = 16) {
-            if (x < 18 || x > LOGICAL_W - 18 || y < 18 || y > LOGICAL_H - 18) return false;
-            if (mapPaths.distToAnyPath(x, y) < halfPath + pad) return false;
-            for (let i = 0; i < mapPaths.lanes.length; i++) {
-                const lane = mapPaths.lanes[i];
-                if (Math.hypot(x - (lane.spawnX + 24), y - lane.spawnY) < 64 + pad * 0.6) return false;
-            }
-            if (mergePt && Math.hypot(x - mergePt.x, y - mergePt.y) < halfPath + 26 + pad * 0.5) return false;
-            if (Math.hypot(x - (basePt.x - 28), y - basePt.y) < 66 + pad * 0.6) return false;
-            for (let j = 0; j < slots.length; j++) {
-                if (Math.hypot(x - slots[j].x, y - slots[j].y) < slotR + pad + 8) return false;
-            }
-            return true;
+        function isClear(x, y, radius) {
+            if (x < radius || x > LOGICAL_W - radius || y < radius || y > LOGICAL_H - radius) return false;
+            if (mapPaths.distToAnyPath(x, y) < halfPath + 8 + radius) return false;
+            if (mergePt && Math.hypot(x - mergePt.x, y - mergePt.y) < halfPath + 12 + radius) return false;
+            if (landmarks.some((mark) => Math.hypot(x - mark.x, y - mark.y) < 42 + radius)) return false;
+            if (badges.some((badge) => Math.hypot(
+                Math.max(0, Math.abs(x - badge.x) - badge.width / 2 - 1),
+                Math.max(0, Math.abs(y - badge.y) - 11),
+            ) < radius)) return false;
+            return slots.every((slot) => Math.hypot(x - slot.x, y - slot.y) >= slotR + 8 + radius);
         }
 
         // Organic grass patches across the battlefield
@@ -420,20 +536,28 @@
             {x: 260, y: 68},
             {x: LOGICAL_W - 260, y: LOGICAL_H - 68},
         ];
-        for (const c of corners) {
+        for (const c of biome === "desert" ? [] : corners) {
             const px = c.x + (rng() - 0.5) * 44;
             const py = c.y + (rng() - 0.5) * 28;
-            if (isClear(px, py, 44)) {
+            if (isClear(px, py, 65)) {
                 pond = {
                     x: px,
                     y: py,
                     rx: 42 + rng() * 14,
                     ry: 24 + rng() * 8,
+                    radius: 65,
                     rot: (rng() - 0.5) * 0.45,
                     lily1: {dx: -12 + rng() * 8, dy: -4 + rng() * 8, r: 4.5},
                     lily2: {dx: 10 + rng() * 10, dy: -2 + rng() * 9, r: 3.6},
                 };
                 break;
+            }
+        }
+        if (!pond && biome === "snow") {
+            for (let i = 0; i < 140 && !pond; i++) {
+                const x = 40 + rng() * (LOGICAL_W - 80);
+                const y = 40 + rng() * (LOGICAL_H - 80);
+                if (isClear(x, y, 40)) pond = {x, y, rx: 33, ry: 19, rot: -0.32, radius: 40};
             }
         }
 
@@ -442,7 +566,7 @@
         for (let i = 0; i < 80; i++) {
             const x = 14 + rng() * (LOGICAL_W - 28);
             const y = 14 + rng() * (LOGICAL_H - 28);
-            if (mapPaths.distToAnyPath(x, y) < halfPath + 10) continue;
+            if (!isClear(x, y, 10)) continue;
             if (pond && Math.hypot((x - pond.x) / pond.rx, (y - pond.y) / pond.ry) < 1.15) continue;
             tufts.push({x, y, s: 2.8 + rng() * 3.2, shade: rng()});
         }
@@ -450,21 +574,26 @@
         // Deterministic props (pine trees, flowering bushes, mossy stones, crates)
         const props = [];
         function isClearForProp(x, y, radius) {
-            if (!isClear(x, y, radius + 10)) return false;
-            if (pond && Math.hypot((x - pond.x) / (pond.rx + radius + 12), (y - pond.y) / (pond.ry + radius + 12)) < 1.0) return false;
+            if (!isClear(x, y, radius)) return false;
+            if (pond && Math.hypot(x - pond.x, y - pond.y) < pond.radius + radius) return false;
             for (const other of props) {
                 if (Math.hypot(x - other.x, y - other.y) < radius + other.r + 8) return false;
             }
             return true;
         }
 
-        // Layered pine/cypress clusters first (higher visual presence)
-        for (let i = 0; i < 55 && props.filter((p) => p.kind === "tree").length < 18; i++) {
-            const x = 28 + rng() * (LOGICAL_W - 56);
-            const y = 28 + rng() * (LOGICAL_H - 56);
-            const r = 13 + rng() * 9;
-            if (!isClearForProp(x, y, r)) continue;
-            props.push({kind: "tree", x, y, r, shade: rng(), variant: rng() < 0.55 ? 0 : 1});
+        // Place the signature props before filling in the smaller details.
+        const tallProps = biome === "snow" ? [["snowman", 3], ["pine", 15]]
+            : biome === "desert" ? [["cactus", 16]] : [["tree", 18]];
+        for (const [kind, target] of tallProps) {
+            for (let i = 0, count = 0; i < 160 && count < target; i++) {
+                const x = 30 + rng() * (LOGICAL_W - 60);
+                const y = 30 + rng() * (LOGICAL_H - 60);
+                const r = 18 + rng() * 9;
+                if (!isClearForProp(x, y, r + (kind === "tree" ? 5 : 0))) continue;
+                props.push({kind, x, y, r, shade: rng(), variant: Math.floor(rng() * 3)});
+                count++;
+            }
         }
 
         // Flowering bushes, mossy boulders & outpost wooden crates
@@ -472,9 +601,9 @@
             const x = 24 + rng() * (LOGICAL_W - 48);
             const y = 24 + rng() * (LOGICAL_H - 48);
             const roll = rng();
-            const kind = roll < 0.48 ? "bush" : roll < 0.80 ? "stone" : "crate";
-            const r = kind === "bush" ? 8 + rng() * 7 : kind === "stone" ? 7 + rng() * 6 : 9;
-            if (!isClearForProp(x, y, r)) continue;
+            const kind = roll < 0.48 ? "bush" : roll < 0.85 || biome !== "forest" ? "stone" : "crate";
+            const r = kind === "crate" ? 14 : 12 + rng() * 6;
+            if (!isClearForProp(x, y, r + (biome === "forest" ? 5 : 0))) continue;
             props.push({
                 kind,
                 x,
@@ -490,9 +619,9 @@
         const pebbles = [];
         const addPebblesForLane = (lane, stopBeforeMerge) => {
             const helper = lane.helper;
-            for (let d = 28; d < helper.total - 28; d += 18 + rng() * 16) {
+            const end = stopBeforeMerge && mergePt ? lane.mergeDist - 10 : helper.total - 28;
+            for (let d = 28; d < end; d += 18 + rng() * 16) {
                 const p = helper.posAtDist(d);
-                if (stopBeforeMerge && mergePt && p.x >= mergePt.x - 10) break;
                 const nx = -Math.sin(p.angle);
                 const ny = Math.cos(p.angle);
                 const off = (rng() - 0.5) * (halfPath * 1.45);
@@ -524,7 +653,37 @@
             });
         }
 
-        return {patches, contours, pond, tufts, props, pebbles, motes};
+        // Sample both axes. The extra half-step keeps the whole crossing clear between samples.
+        const critterRoutes = [];
+        if (biome !== "forest") {
+            const radius = 24;
+            const stride = 8;
+            for (const vertical of [false, true]) {
+                // Side-on silhouettes stay legible on narrow screens.
+                if (critterRoutes.length) break;
+                const extent = vertical ? LOGICAL_H : LOGICAL_W;
+                const across = vertical ? LOGICAL_W : LOGICAL_H;
+                for (let fixed = 32; fixed < across - 28; fixed += 24) {
+                    let start = null;
+                    for (let d = 32; d <= extent - 24; d += stride) {
+                        const x = vertical ? fixed : d;
+                        const y = vertical ? d : fixed;
+                        const clear = d < extent - 28 && isClear(x, y, radius) &&
+                            props.every((p) => Math.hypot(x - p.x, y - p.y) >= p.r + radius) &&
+                            (!pond || Math.hypot(x - pond.x, y - pond.y) >= pond.radius + radius);
+                        if (clear) {
+                            start ??= d;
+                        } else if (start !== null) {
+                            const length = d - stride - start;
+                            if (length >= 72) critterRoutes.push({vertical, fixed, start, length});
+                            start = null;
+                        }
+                    }
+                }
+            }
+        }
+
+        return {patches, contours, pond, tufts, props, pebbles, motes, critterRoutes};
     }
 
     const SFX_MUTE_KEY = "cw_tower_sfx_muted";
@@ -1445,6 +1604,17 @@
         const hudLivesEl = root.querySelector("[data-tw-hud-lives]");
         const hudRewardEl = root.querySelector("[data-tw-hud-reward]");
         const hudMobsEl = root.querySelector("[data-tw-hud-mobs]");
+        const hudMapEl = document.createElement("div");
+        hudMapEl.className = "cw-tw-hud-chip cw-tw-map-chip";
+        const hudMapTitle = document.createElement("span");
+        hudMapTitle.textContent = "Arena";
+        const hudMapBadge = document.createElement("strong");
+        hudMapBadge.className = "cw-tw-map-badge";
+        hudMapEl.append(hudMapTitle, hudMapBadge);
+        hudMobsEl.parentElement.after(hudMapEl);
+        const resumeMapBadge = document.createElement("span");
+        resumeMapBadge.className = "cw-tw-map-badge";
+        resumeTitleEl.after(resumeMapBadge);
         const startWaveBtn = root.querySelector("[data-tw-start-wave-btn]");
         const quitBtn = root.querySelector("[data-tw-quit-btn]");
         const quitConfirmEl = root.querySelector("[data-tw-quit-confirm]");
@@ -1518,6 +1688,11 @@
         let killSyncInFlight = false;
         let killSyncPromise = null;
         let animClock = 0;
+        const mobTracks = new Array(TRACK_LIMIT);
+        let trackHead = 0;
+        let trackCount = 0;
+        const ambientCritters = [];
+        let nextCritterIn = 3;
 
         // Dynamic Speed segmented control (1× / 1.5× / 2×) inside HUD actions
         const hudActionsEl = startWaveBtn?.parentElement;
@@ -1638,6 +1813,7 @@
         });
 
         function resetWaveKillTrackers() {
+            resetMobTracks();
             pendingKills = Object.create(null);
             waveKillsByType = Object.create(null);
             waveLeaksByType = Object.create(null);
@@ -1922,6 +2098,7 @@
                     ? `Gelombang ${activeRun.current_wave}/3 sedang berlangsung`
                     : `Fase persiapan Gelombang ${activeRun.current_wave}/3`;
                 resumeTitleEl.textContent = `Ronde Aktif — ${statusLabel}`;
+                resumeMapBadge.textContent = getMapInfo(activeRun.map_data).label;
                 resumeDescEl.textContent = `Poin Game: ${coin.format(activeRun.game_points)} · Nyawa: ${activeRun.lives_remaining}/${activeRun.base_lives} · Bonus diterima: +${coin.format(activeRun.paid_partial_reward)} Coin.`;
                 resumeEl.hidden = false;
             } else {
@@ -2003,7 +2180,7 @@
                     rallyX: Number(placement.rally_x),
                     rallyY: Number(placement.rally_y),
                     rallyPathId: lane ? lane.pathId : pathId,
-                    label: lane ? lane.label : (pathId === "lane_1" ? "Jalur Bawah" : "Jalur Atas"),
+                    label: lane?.label || "Jalur",
                 };
             }
             const defaultPathId = String(slot.nearest_path_id || mapPaths?.lanes?.[0]?.pathId || "lane_0");
@@ -2012,7 +2189,7 @@
                 rallyX: Number(slot.nearest_path_x ?? slot.x),
                 rallyY: Number(slot.nearest_path_y ?? slot.y),
                 rallyPathId: lane ? lane.pathId : defaultPathId,
-                label: lane ? lane.label : (defaultPathId === "lane_1" ? "Jalur Bawah" : "Jalur Atas"),
+                label: lane?.label || "Jalur",
             };
         }
 
@@ -2024,11 +2201,8 @@
                 const cp = lane.helper.closestPoint(slot.x, slot.y);
                 const rx = Math.round(cp.x * 10) / 10;
                 const ry = Math.round(cp.y * 10) / 10;
-                if (
-                    cp.dist <= cmdRange - 0.5 &&
-                    rx >= NEAREST_PATH_X_MIN &&
-                    rx <= NEAREST_PATH_X_MAX
-                ) {
+                if (Math.hypot(rx - slot.x, ry - slot.y) <= cmdRange + 0.5 &&
+                    isSafeRallyPoint(rx, ry, mapPaths.vertical)) {
                     out.push({
                         pathId: lane.pathId,
                         label: lane.label,
@@ -2048,17 +2222,17 @@
             const snap = mapPaths.closestPointAny(lx, ly, preferredPathId);
             if (!snap) return {valid: false, reason: "Titik jalur tidak ditemukan."};
             const halfPath = (Number(run.map_data?.path_width) || 50) / 2;
-            const maxTapDist = halfPath + 14;
+            const maxTapDist = halfPath + 6;
             if (snap.dist > maxTapDist) {
                 return {valid: false, reason: "Klik/tap tepat di atas jalur musuh."};
             }
             const rx = Math.round(snap.x * 10) / 10;
             const ry = Math.round(snap.y * 10) / 10;
-            if (rx < NEAREST_PATH_X_MIN || rx > NEAREST_PATH_X_MAX) {
-                return {valid: false, reason: "Titik kumpul harus berada dalam rentang aman jalur (x: 60–900)."};
+            if (!isSafeRallyPoint(lx, ly, mapPaths.vertical) || !isSafeRallyPoint(rx, ry, mapPaths.vertical)) {
+                return {valid: false, reason: "Titik kumpul harus berada di bagian jalur yang aman, jauh dari tepi arena."};
             }
             const cmdRange = getArmyCommandRange();
-            if (Math.hypot(rx - slot.x, ry - slot.y) > cmdRange - 0.5) {
+            if (Math.hypot(rx - slot.x, ry - slot.y) > cmdRange + 0.5) {
                 return {valid: false, reason: `Titik kumpul melebihi jangkauan komando Army (${Math.round(cmdRange)}px).`};
             }
             return {
@@ -2791,6 +2965,9 @@
             clearRallyMode();
             mapPaths = buildMapPaths(serverRun.map_data || {});
             mapEnv = buildEnvironment(serverRun.map_data || {}, mapPaths);
+            hudMapBadge.textContent = mapPaths.label;
+            ambientCritters.length = 0;
+            nextCritterIn = 3;
             invalidateBgCache();
             rebuildSpeedButtons();
             resetWaveKillTrackers();
@@ -2819,6 +2996,7 @@
                 updateHud();
                 renderSlotPanel();
                 drawFrame();
+                if (mapEnv.critterRoutes.length && !reducedMotion.matches) ensureRaf();
                 showNotice(noticeText || `Persiapan Gelombang ${serverRun.current_wave}/3. Pasang unit lalu klik Mulai Gelombang.`, "info");
             }
         }
@@ -3226,6 +3404,8 @@
             }
             resetPhaseFlags();
             run = null;
+            resetMobTracks();
+            ambientCritters.length = 0;
             selectedSlotId = null;
             hoveredSlotId = null;
             previewUnit = null;
@@ -3256,8 +3436,10 @@
             const lane = mapPaths.getLane(entry.laneIndex, entry.pathId);
             const helper = lane.helper;
             const startPos = helper.posAtDist(0);
+            const id = ++mobIdSeq;
+            const trackStyle = TRACK_STYLES[entry.mobType] || TRACK_STYLES.standard;
             mobs.push({
-                id: ++mobIdSeq,
+                id,
                 type: entry.mobType,
                 name: spec.name || entry.mobType,
                 laneIndex: lane.laneIndex,
@@ -3273,6 +3455,9 @@
                 atkMs: style.atkMs,
                 atkCdMs: 0,
                 dist: 0,
+                trackStyle,
+                nextTrackDist: 66 + (id * 7) % trackStyle.step,
+                trackSide: id % 2 ? 1 : -1,
                 x: startPos.x,
                 y: startPos.y,
                 angle: startPos.angle,
@@ -3600,13 +3785,15 @@
 
                     const effSpeed = m.speed * (1 - m.slowRatio);
                     const helper = m.helper || mapPaths.lanes[0].helper;
+                    const previousDist = m.dist;
                     m.dist += effSpeed * dtSec;
+                    if (m.dist > previousDist) leaveMobTracks(m, helper);
                     if (m.dist >= helper.total) {
                         m.leaked = true;
                         mobsLeaked += 1;
                         waveLeaksByType[m.type] = (waveLeaksByType[m.type] || 0) + 1;
                         livesRemaining = Math.max(0, livesRemaining - m.lifeCost);
-                        spawnFloat(LOGICAL_W - 42, m.y, `-${m.lifeCost} Nyawa`, "#f87171", "dmg");
+                        spawnFloat(mapPaths.base.x, mapPaths.base.y, `-${m.lifeCost} Nyawa`, "#f87171", "dmg");
                         sfx.playMobLeak();
                         updateHud();
                         if (livesRemaining <= 0 && !finishSent) {
@@ -3752,18 +3939,280 @@
         }
 
         // ─── 2D CANVAS RENDERING (OFFSCREEN CACHED BACKGROUND) ─
-        function renderStaticBackgroundTo(g, dark) {
-            // 1. Rich textured meadow/tactical terrain gradient
-            const grad = g.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
-            if (dark) {
-                grad.addColorStop(0, "#122b22");
-                grad.addColorStop(0.5, "#17372a");
-                grad.addColorStop(1, "#0f241c");
-            } else {
-                grad.addColorStop(0, "#c8dfb8");
-                grad.addColorStop(0.5, "#b7d4a5");
-                grad.addColorStop(1, "#a5c894");
+        function resetMobTracks() {
+            mobTracks.fill(undefined);
+            trackHead = 0;
+            trackCount = 0;
+        }
+
+        function leaveMobTracks(mob, helper) {
+            const style = mob.trackStyle;
+            while (mob.nextTrackDist <= Math.min(mob.dist, helper.total - 66)) {
+                const pos = helper.posAtDist(mob.nextTrackDist);
+                const side = mob.trackSide;
+                const offset = side * style.stride;
+                const index = (trackHead + trackCount) % TRACK_LIMIT;
+                mobTracks[index] = {
+                    x: pos.x - Math.sin(pos.angle) * offset,
+                    y: pos.y + Math.cos(pos.angle) * offset,
+                    angle: pos.angle + side * 0.12,
+                    born: animClock,
+                    style,
+                };
+                if (trackCount < TRACK_LIMIT) trackCount++;
+                else trackHead = (trackHead + 1) % TRACK_LIMIT;
+                mob.nextTrackDist += style.step;
+                mob.trackSide = -side;
             }
+        }
+
+        function drawMobTracks() {
+            while (trackCount && animClock - mobTracks[trackHead].born >= TRACK_LIFE) {
+                mobTracks[trackHead] = undefined;
+                trackHead = (trackHead + 1) % TRACK_LIMIT;
+                trackCount--;
+            }
+            const ink = BIOMES[mapPaths.biome].ink;
+            for (let i = 0; i < trackCount; i++) {
+                const track = mobTracks[(trackHead + i) % TRACK_LIMIT];
+                const {length, width} = track.style;
+                const opacity = 1 - (animClock - track.born) / TRACK_LIFE;
+                ctx.save();
+                ctx.translate(track.x, track.y);
+                ctx.rotate(track.angle);
+                ctx.globalAlpha = opacity * opacity * (length < 2 ? 0.3 : 0.58);
+                fillEllipse(ctx, ink, 0, 0, length, width);
+                if (length >= 3) {
+                    ctx.globalAlpha *= 0.66;
+                    fillEllipse(ctx, ink, length * 0.85, 0, length * 0.45, width * 0.73);
+                }
+                ctx.restore();
+            }
+        }
+
+        function updateAmbientCritters(dt) {
+            if (reducedMotion.matches || !mapEnv.critterRoutes.length) {
+                ambientCritters.length = 0;
+                return;
+            }
+            const critter = ambientCritters[0];
+            if (critter) {
+                critter.age += dt;
+                if (critter.age * critter.speed >= critter.route.length) ambientCritters.length = 0;
+            } else {
+                nextCritterIn -= dt;
+                if (nextCritterIn > 0) return;
+                const routes = mapEnv.critterRoutes;
+                const route = routes[Math.floor(Math.random() * routes.length)];
+                ambientCritters.push({
+                    route,
+                    reverse: Math.random() < 0.5,
+                    age: 0,
+                    speed: mapPaths.biome === "snow" ? 23 : 29,
+                });
+                nextCritterIn = 7 + Math.random() * 7;
+            }
+        }
+
+        function drawAmbientCritters() {
+            if (reducedMotion.matches) return;
+            for (const {route, reverse, age, speed} of ambientCritters) {
+                const distance = age * speed;
+                const position = route.start + (reverse ? route.length - distance : distance);
+                const gait = age * 8;
+                const g = ctx;
+                g.save();
+                g.translate(route.vertical ? route.fixed : position, route.vertical ? position : route.fixed);
+                g.rotate(route.vertical ? Math.PI / 2 : 0);
+                g.scale(reverse ? -1 : 1, route.vertical && reverse ? -1 : 1);
+                g.globalAlpha = clamp(Math.min(distance, route.length - distance) / 12, 0, 1);
+                if (mapPaths.biome === "snow") {
+                    fillEllipse(g, "#20374760", 0, 7, 19, 6);
+                    for (let i = 0; i < 4; i++) {
+                        const swing = Math.sin(gait + i * Math.PI * 0.9);
+                        fillEllipse(g, i < 2 ? "#879fad" : "#c6d9e5", (i % 2 ? 7 : -9) + swing * 3, 6, 3.2, 7);
+                    }
+                    fillEllipse(g, "#b9ccd8", -3, -2, 15, 10);
+                    fillEllipse(g, "#f4f4eb", -4, -4, 14, 9);
+                    fillEllipse(g, "#edeee6", 12, -5, 8, 7);
+                    fillEllipse(g, "#bacbd3", 10, -11, 3, 2.7);
+                    fillEllipse(g, "#d6e1e7", 17, -3, 5, 3.5);
+                    fillEllipse(g, "#263b4d", 21, -4, 1.6, 1.4);
+                    fillEllipse(g, "#263b4d", 15, -6, 0.9);
+                } else {
+                    fillEllipse(g, "#41271555", -1, 4, 17, 4);
+                    g.strokeStyle = "#50512c";
+                    g.lineCap = "round";
+                    g.lineWidth = 2.5;
+                    g.beginPath();
+                    g.moveTo(-4, 0);
+                    g.bezierCurveTo(-10, Math.sin(gait) * 7, -15, -Math.sin(gait + 1) * 8, -21, Math.sin(gait + 2) * 4);
+                    for (const x of [-4, 5]) {
+                        for (const side of [-1, 1]) {
+                            g.moveTo(x, side);
+                            g.lineTo(x + Math.sin(gait + x * side) * 3 - 2, side * 5);
+                        }
+                    }
+                    g.stroke();
+                    fillEllipse(g, "#59623b", 1, 0, 9, 4);
+                    fillEllipse(g, "#88935c", 2, -1, 6, 2);
+                    fillEllipse(g, "#687449", 10, -1, 4, 3);
+                    fillEllipse(g, "#f1d78b", 11, -2, 0.9);
+                }
+                g.restore();
+            }
+        }
+
+        function fillEllipse(g, color, x, y, rx, ry = rx) {
+            g.fillStyle = color;
+            g.beginPath();
+            g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+            g.fill();
+        }
+
+        function orientLandmark(g, {x, y, edge}) {
+            g.save();
+            g.translate(x, y);
+            g.rotate(edge.angle);
+            g.scale(edge.mirror ?? 1, 1);
+        }
+
+        function drawMapBadge(g, {x, y, width: maxWidth}, label, background, foreground, outline) {
+            g.save();
+            g.font = "800 11px system-ui, sans-serif";
+            g.textAlign = "center";
+            g.textBaseline = "middle";
+            const width = Math.min(maxWidth, Math.ceil(g.measureText(label).width) + 14);
+            g.fillStyle = background;
+            g.beginPath();
+            g.roundRect(x - width / 2, y - 9, width, 18, 5);
+            g.fill();
+            if (outline) {
+                g.strokeStyle = outline;
+                g.lineWidth = 1.2;
+                g.stroke();
+            }
+            g.fillStyle = foreground;
+            g.fillText(label, x, y + 0.5, width - 10);
+            g.restore();
+        }
+
+        function drawBiomeProp(g, prop, biome, dark) {
+            const {kind, x, y, r, shade, variant} = prop;
+            g.save();
+            g.translate(x, y);
+            g.scale(r / 25, r / 25);
+            g.lineCap = "round";
+            fillEllipse(g, biome === "snow" ? "#304e694a" : "#43221055", 5, 14, 15, 5);
+
+            if (kind === "cactus") {
+                const height = 14 + shade * 7;
+                for (const [color, width, shift] of [["#234431", 8, 0], [dark ? "#52895d" : "#6f9d54", 3, -1]]) {
+                    g.strokeStyle = color;
+                    g.lineWidth = width;
+                    g.beginPath();
+                    g.moveTo(shift, 14);
+                    g.lineTo(shift, -height);
+                    g.moveTo(shift, 3);
+                    g.quadraticCurveTo(-13 + shift, 3, -13 + shift, -8);
+                    if (variant !== 0) {
+                        g.moveTo(shift, -3);
+                        g.quadraticCurveTo(12 + shift, -3, 12 + shift, -13 - variant);
+                    }
+                    g.stroke();
+                }
+            } else if (kind === "snowman") {
+                g.strokeStyle = "#61483f";
+                g.lineWidth = 2;
+                g.beginPath();
+                g.moveTo(-15, -8);
+                g.lineTo(-5, 2);
+                g.moveTo(6, 2);
+                g.lineTo(15, -7);
+                g.stroke();
+                fillEllipse(g, "#bacfdd", 0, 9, 10);
+                fillEllipse(g, "#eaf5fb", -1, 8, 8);
+                fillEllipse(g, "#f2f9ff", 0, -2, 7);
+                g.fillStyle = variant === 0 ? "#0e7490" : "#be3753";
+                g.fillRect(-6, -8, 12, 4);
+                g.fillRect(3, -7, 3, 9);
+                fillEllipse(g, "#fffaf0", 0, -12, 5.7);
+                g.fillStyle = "#25364b";
+                g.fillRect(-6, -19, 12, 2);
+                g.fillRect(-4, -23, 8, 5);
+                for (const [dotX, dotY] of [[-2, -13], [2, -13], [0, -1], [0, 4], [0, 9]]) {
+                    fillEllipse(g, "#26374b", dotX, dotY, 0.9);
+                }
+                g.fillStyle = "#ea722e";
+                g.beginPath();
+                g.moveTo(0, -12);
+                g.lineTo(7, -10);
+                g.lineTo(0, -9);
+                g.fill();
+            } else if (kind === "pine") {
+                g.fillStyle = "#65524d";
+                g.fillRect(-2, 8, 4, 10);
+                for (let tier = 2; tier >= 0; tier--) {
+                    const top = -23 + tier * 7;
+                    const width = 8 + tier * 3;
+                    g.fillStyle = dark ? "#24544f" : "#286457";
+                    g.beginPath();
+                    g.moveTo(0, top);
+                    g.lineTo(width, top + 22);
+                    g.quadraticCurveTo(0, top + 26, -width, top + 22);
+                    g.fill();
+                    g.fillStyle = tier === 0 ? "#f1faff" : "#cfe3ef";
+                    g.beginPath();
+                    g.moveTo(0, top);
+                    g.lineTo(width * 0.74, top + 16);
+                    g.quadraticCurveTo(2, top + 12, -width * 0.74, top + 17);
+                    g.fill();
+                }
+            } else if (kind === "stone") {
+                const snow = biome === "snow";
+                g.fillStyle = snow ? "#60798a" : (dark ? "#95633c" : "#af794c");
+                g.beginPath();
+                g.moveTo(-15, 10);
+                g.lineTo(-19, 2);
+                g.lineTo(-8, -11);
+                g.lineTo(7, -14);
+                g.lineTo(17, -4);
+                g.lineTo(14, 9);
+                g.fill();
+                g.fillStyle = snow ? "#d8edf6" : (dark ? "#c3915f" : "#e1b380");
+                g.beginPath();
+                g.moveTo(-19, 2);
+                g.lineTo(-8, -11);
+                g.lineTo(7, -14);
+                g.lineTo(17, -4);
+                g.lineTo(4, -2);
+                g.lineTo(-6, -5);
+                g.fill();
+            } else {
+                g.strokeStyle = biome === "snow" ? "#50677c" : (dark ? "#b29654" : "#806332");
+                g.lineWidth = 2;
+                for (let i = -2; i <= 2; i++) {
+                    g.beginPath();
+                    g.moveTo(0, 12);
+                    g.quadraticCurveTo(i * 2, -6, i * 8, -10 + Math.abs(i * 3));
+                    g.stroke();
+                }
+                if (biome === "snow") fillEllipse(g, "#e6f3fa", 0, 13, 11, 4);
+            }
+            g.restore();
+        }
+
+        function renderStaticBackgroundTo(g, dark) {
+            const biome = mapPaths?.biome || "forest";
+            const sand = biome === "desert";
+            const snow = biome === "snow";
+            const ground = sand
+                ? (dark ? ["#775638", "#654431", "#4a342b"] : ["#f3d7a2", "#ddba81", "#c7965e"])
+                : snow
+                    ? (dark ? ["#527083", "#425b70", "#324957"] : ["#eef7fc", "#d7e8f3", "#adc9df"])
+                    : (dark ? ["#122b22", "#17372a", "#0f241c"] : ["#c8dfb8", "#b7d4a5", "#a5c894"]);
+            const grad = g.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
+            ground.forEach((color, i) => grad.addColorStop(i / 2, color));
             g.fillStyle = grad;
             g.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
@@ -3773,24 +4222,40 @@
                     g.save();
                     g.translate(pa.x, pa.y);
                     g.rotate(pa.rot);
-                    if (dark) {
+                    if (sand || snow) {
+                        g.fillStyle = pa.tone > 0.5
+                            ? (sand ? "#ffe2a126" : "#f7fdff3b")
+                            : (sand ? "#75472820" : "#294f731c");
+                    } else if (dark) {
                         g.fillStyle = pa.tone > 0.5 ? "rgba(32, 86, 61, 0.24)" : "rgba(10, 32, 24, 0.26)";
                     } else {
                         g.fillStyle = pa.tone > 0.5 ? "rgba(134, 179, 107, 0.28)" : "rgba(217, 237, 192, 0.30)";
                     }
                     g.beginPath();
-                    g.ellipse(0, 0, pa.rx, pa.ry, 0, 0, Math.PI * 2);
+                    g.ellipse(0, 0, pa.rx, pa.ry * (sand || snow ? 0.52 : 1), 0, 0, Math.PI * 2);
                     g.fill();
                     g.restore();
                 });
 
                 // Subtle topographic contours
-                g.strokeStyle = dark ? "rgba(110, 231, 183, 0.06)" : "rgba(63, 98, 45, 0.09)";
+                g.strokeStyle = sand ? "#ffe1a947" : snow ? "#f2faff55"
+                    : (dark ? "rgba(110, 231, 183, 0.06)" : "rgba(63, 98, 45, 0.09)");
                 g.lineWidth = 1.4;
                 mapEnv.contours.forEach((ct) => {
                     g.save();
                     g.translate(ct.cx, ct.cy);
                     g.rotate(ct.rot);
+                    if (sand || snow) {
+                        for (let i = 0; i < 3; i++) {
+                            const y = i * 8;
+                            g.beginPath();
+                            g.moveTo(-ct.rx, y);
+                            g.bezierCurveTo(-ct.rx / 2, y - ct.ry * 0.65, ct.rx / 2, y + ct.ry * 0.2, ct.rx, y - 10);
+                            g.stroke();
+                        }
+                        g.restore();
+                        return;
+                    }
                     g.beginPath();
                     g.ellipse(0, 0, ct.rx, ct.ry, 0, 0, Math.PI * 2);
                     g.stroke();
@@ -3806,12 +4271,15 @@
                     g.save();
                     g.translate(pd.x, pd.y);
                     g.rotate(pd.rot);
-                    g.fillStyle = dark ? "rgba(30, 58, 46, 0.65)" : "rgba(148, 132, 102, 0.45)";
+                    g.fillStyle = snow ? "#e1f1f996" : (dark ? "rgba(30, 58, 46, 0.65)" : "rgba(148, 132, 102, 0.45)");
                     g.beginPath();
                     g.ellipse(0, 0, pd.rx + 5, pd.ry + 4, 0, 0, Math.PI * 2);
                     g.fill();
                     const wg = g.createRadialGradient(-pd.rx * 0.25, -pd.ry * 0.25, 4, 0, 0, pd.rx);
-                    if (dark) {
+                    if (snow) {
+                        wg.addColorStop(0, "#d9f5ff");
+                        wg.addColorStop(1, dark ? "#73a2c0" : "#91bedb");
+                    } else if (dark) {
                         wg.addColorStop(0, "#1d6f8a");
                         wg.addColorStop(1, "#0f3d52");
                     } else {
@@ -3827,7 +4295,21 @@
                     g.beginPath();
                     g.ellipse(-6, -3, pd.rx * 0.52, pd.ry * 0.42, 0, 0.3, 2.2);
                     g.stroke();
-                    [pd.lily1, pd.lily2].forEach((ly) => {
+                    if (snow) {
+                        g.strokeStyle = "#41698776";
+                        g.beginPath();
+                        g.moveTo(-pd.rx * 0.72, 5);
+                        g.lineTo(-10, -4);
+                        g.lineTo(3, 3);
+                        g.lineTo(13, -1);
+                        g.lineTo(pd.rx * 0.75, 6);
+                        g.moveTo(3, 3);
+                        g.lineTo(-2, 13);
+                        g.moveTo(-10, -4);
+                        g.lineTo(-6, -pd.ry * 0.72);
+                        g.stroke();
+                    }
+                    (snow ? [] : [pd.lily1, pd.lily2]).forEach((ly) => {
                         g.fillStyle = dark ? "#166534" : "#3f7d32";
                         g.beginPath();
                         g.arc(ly.dx, ly.dy, ly.r, 0.3, Math.PI * 2 - 0.3);
@@ -3839,10 +4321,19 @@
                 }
 
                 // Fine grass tufts
-                g.strokeStyle = dark ? "rgba(74, 222, 128, 0.14)" : "rgba(54, 102, 42, 0.24)";
+                g.strokeStyle = sand ? "#60371f4a" : snow ? "#e8f6ff7a"
+                    : (dark ? "rgba(74, 222, 128, 0.14)" : "rgba(54, 102, 42, 0.24)");
                 g.lineWidth = 1.1;
                 mapEnv.tufts.forEach((tf) => {
                     g.beginPath();
+                    if (sand || snow) {
+                        g.moveTo(tf.x - tf.s, tf.y + 1);
+                        g.lineTo(tf.x, tf.y - 2);
+                        g.lineTo(tf.x + tf.s, tf.y);
+                        if (sand) g.lineTo(tf.x + tf.s * 1.4, tf.y + 3);
+                        g.stroke();
+                        return;
+                    }
                     g.moveTo(tf.x, tf.y);
                     g.lineTo(tf.x - tf.s * 0.5, tf.y - tf.s);
                     g.moveTo(tf.x, tf.y);
@@ -3874,16 +4365,24 @@
                 g.lineCap = "round";
                 g.lineJoin = "round";
 
+                const road = sand
+                    ? (dark ? ["#b08252", "#97613b", "#a26a45", "#db9d6655"]
+                        : ["#f5d9a4", "#dbaf76", "#bc8752", "#f6c88870"])
+                    : snow
+                        ? (dark ? ["#b1cada", "#819eb7", "#647e96", "#b0c5d94b"]
+                            : ["#f8fdff", "#d3e6f1", "#9eb8cc", "#e4f2fb89"])
+                        : (dark ? ["#2a3529", "#4b463d", "#6e614e", "#ad987947"]
+                            : ["#8b7b5d", "#a89879", "#c7b28f", "#f1e5cc73"]);
+                const chevronColor = sand ? (dark ? "#ffdb9b9e" : "#6d371ca8")
+                    : snow ? (dark ? "#eefaffad" : "#324e6d9c")
+                        : (dark ? "#fef3c994" : "#5c44268c");
                 strokeAllLanes(dark ? "rgba(0, 0, 0, 0.36)" : "rgba(38, 48, 28, 0.24)", pw + 12, 4);
-                strokeAllLanes(dark ? "#2a3529" : "#8b7b5d", pw + 12);
-                strokeAllLanes(dark ? "#4b463d" : "#a89879", pw + 5);
-                strokeAllLanes(dark ? "#6e614e" : "#c7b28f", pw - 2);
-                strokeAllLanes(dark ? "rgba(173, 152, 121, 0.28)" : "rgba(241, 229, 204, 0.45)", pw * 0.52);
+                [pw + 12, pw + 5, pw - 2, pw * 0.52].forEach((width, i) => strokeAllLanes(road[i], width));
 
                 // Merge point tactical stone junction medallion
                 if (mapPaths.isDual && mergePt) {
                     g.save();
-                    g.fillStyle = dark ? "#5b5142" : "#b8a381";
+                    g.fillStyle = sand || snow ? road[2] : (dark ? "#5b5142" : "#b8a381");
                     g.strokeStyle = dark ? "#94a3b8" : "#6b5b43";
                     g.lineWidth = 2.4;
                     g.beginPath();
@@ -3897,13 +4396,15 @@
                     g.arc(mergePt.x, mergePt.y, pw * 0.31, 0, Math.PI * 2);
                     g.stroke();
                     g.setLineDash([]);
-                    // Converging chevron arrow pointing right into trunk
-                    g.strokeStyle = dark ? "rgba(254, 243, 199, 0.6)" : "rgba(74, 52, 26, 0.62)";
+                    const lane = mapPaths.lanes[0];
+                    g.translate(mergePt.x, mergePt.y);
+                    g.rotate(lane.helper.posAtDist(lane.mergeDist + 1).angle);
+                    g.strokeStyle = chevronColor;
                     g.lineWidth = 2.4;
                     g.beginPath();
-                    g.moveTo(mergePt.x - 5, mergePt.y - 6);
-                    g.lineTo(mergePt.x + 6, mergePt.y);
-                    g.lineTo(mergePt.x - 5, mergePt.y + 6);
+                    g.moveTo(-5, -6);
+                    g.lineTo(6, 0);
+                    g.lineTo(-5, 6);
                     g.stroke();
                     g.restore();
                 }
@@ -3914,7 +4415,7 @@
                         g.save();
                         g.translate(pb.x, pb.y);
                         g.rotate(pb.rot);
-                        g.fillStyle = dark
+                        g.fillStyle = sand || snow ? (pb.shade > 0.5 ? road[3] : chevronColor) : dark
                             ? (pb.shade > 0.5 ? "rgba(148, 134, 114, 0.34)" : "rgba(66, 56, 44, 0.38)")
                             : (pb.shade > 0.5 ? "rgba(161, 140, 108, 0.35)" : "rgba(255, 248, 232, 0.42)");
                         g.beginPath();
@@ -3925,16 +4426,14 @@
                 }
 
                 // Subtle integrated directional chevrons along all lanes
-                g.strokeStyle = dark ? "rgba(254, 243, 199, 0.34)" : "rgba(92, 68, 38, 0.40)";
+                g.strokeStyle = chevronColor;
                 g.lineWidth = 2.2;
                 mapPaths.lanes.forEach((lane, laneIdx) => {
                     const helper = lane.helper;
-                    for (let d = 76; d < helper.total - 66; d += 126) {
+                    const end = laneIdx > 0 && mergePt ? lane.mergeDist - 28 : helper.total - 66;
+                    for (let d = 76; d < end; d += 104) {
                         const pos = helper.posAtDist(d);
-                        if (mergePt) {
-                            if (laneIdx > 0 && pos.x >= mergePt.x - 22) break;
-                            if (Math.hypot(pos.x - mergePt.x, pos.y - mergePt.y) < 28) continue;
-                        }
+                        if (mergePt && Math.abs(d - lane.mergeDist) < 28) continue;
                         g.save();
                         g.translate(pos.x, pos.y);
                         g.rotate(pos.angle);
@@ -3951,7 +4450,9 @@
             // 3. Environmental props (trees, bushes, stones, crates)
             if (mapEnv) {
                 mapEnv.props.forEach((pr) => {
-                    if (pr.kind === "tree") {
+                    if (biome !== "forest") {
+                        drawBiomeProp(g, pr, biome, dark);
+                    } else if (pr.kind === "tree") {
                         // Ground shadow
                         g.fillStyle = dark ? "rgba(0, 0, 0, 0.32)" : "rgba(30, 50, 20, 0.2)";
                         g.beginPath();
@@ -4045,14 +4546,10 @@
 
             // 4. Characterful MASUK portal gate(s) & shared MARKAS fortress
             if (mapPaths) {
-                const primaryPts = mapPaths.lanes[0].helper.pts;
-                const ep = primaryPts[primaryPts.length - 1];
-
-                mapPaths.lanes.forEach((lane, laneIdx) => {
-                    const sp = lane.helper.pts[0];
-                    const gateX = sp.x + 20;
-                    g.save();
-                    g.translate(gateX, sp.y);
+                const {base, lanes} = mapPaths;
+                lanes.forEach((lane) => {
+                    const {gate} = lane;
+                    orientLandmark(g, gate);
                     g.fillStyle = "rgba(0, 0, 0, 0.35)";
                     g.beginPath();
                     g.ellipse(2, 18, 22, 10, 0, 0, Math.PI * 2);
@@ -4086,27 +4583,14 @@
                     g.beginPath();
                     g.roundRect(-12, -16, 24, 34, [12, 12, 3, 3]);
                     g.fill();
-                    // Compact non-overlapping badge label clamped inside canvas bounds
-                    const labelText = mapPaths.isDual
-                        ? (laneIdx === 0 ? "MASUK ATAS" : "MASUK BAWAH")
-                        : "MASUK";
-                    const bw = mapPaths.isDual ? (laneIdx === 0 ? 74 : 82) : 46;
-                    const badgeX = Math.max(6 - gateX, -14);
-                    const badgeY = sp.y < 64 ? 28 : -44;
-                    g.fillStyle = "rgba(15, 23, 42, 0.9)";
-                    g.beginPath();
-                    g.roundRect(badgeX, badgeY, bw, 15, 4);
-                    g.fill();
-                    g.fillStyle = laneIdx === 0 ? "#fecaca" : "#fed7aa";
-                    g.font = "800 9px system-ui, sans-serif";
-                    g.textAlign = "center";
-                    g.fillText(labelText, badgeX + bw / 2, badgeY + 11);
                     g.restore();
+                    const entrance = lane.label.replace(/^Jalur\s*/i, "").toLocaleUpperCase("id-ID");
+                    const label = entrance ? "MASUK " + entrance : "MASUK";
+                    drawMapBadge(g, gate.badge, label, "#182132", "#ffe0c5");
                 });
 
                 // MARKAS: miniature stone fortress watchtower
-                g.save();
-                g.translate(ep.x - 28, ep.y);
+                orientLandmark(g, base);
                 g.fillStyle = "rgba(0, 0, 0, 0.32)";
                 g.beginPath();
                 g.ellipse(2, 22, 26, 10, 0, 0, Math.PI * 2);
@@ -4144,16 +4628,12 @@
                 g.roundRect(-8, 4, 16, 20, [8, 8, 0, 0]);
                 g.fill();
                 g.stroke();
-                // Badge label
-                g.fillStyle = "rgba(6, 78, 59, 0.92)";
-                g.beginPath();
-                g.roundRect(-24, 28, 48, 15, 4);
-                g.fill();
-                g.fillStyle = "#a7f3d0";
-                g.font = "800 9px system-ui, sans-serif";
-                g.textAlign = "center";
-                g.fillText("MARKAS", 0, 39);
+                g.fillStyle = "#10b981";
+                g.fillRect(1, -34, 13, 7);
+                g.fillStyle = "#e2e8f0";
+                g.fillRect(0, -34, 2, 12);
                 g.restore();
+                drawMapBadge(g, base.badge, "MARKAS", "#064e3b", "#c6f8e1");
             }
 
             // 5. Soft edge vignette for focus
@@ -4170,8 +4650,9 @@
         function ensureStaticBgCache() {
             const dark = isDarkTheme();
             const dpr = Math.min(2, window.devicePixelRatio || 1);
-            const laneCount = mapPaths?.lanes?.length || 1;
-            const key = `${run?.map_seed || 0}_${laneCount}_${dark ? "dark" : "light"}_${dpr}`;
+            const key = JSON.stringify([
+                run?.map_data?.map_seed ?? run?.map_seed, dark, mapPaths?.biome, mapPaths?.direction, dpr,
+            ]);
             if (bgCacheCanvas && bgCacheKey === key) return bgCacheCanvas;
 
             const off = document.createElement("canvas");
@@ -4190,72 +4671,23 @@
             ctx.drawImage(bg, 0, 0, LOGICAL_W, LOGICAL_H);
 
             if (!mapPaths) return;
-            const primaryPts = mapPaths.lanes[0].helper.pts;
-            const ep = primaryPts[primaryPts.length - 1];
             const pulse = reducedMotion.matches ? 0.5 : (0.5 + 0.5 * Math.sin(animClock * 3.2));
-
-            // Subtle portal aura at ALL MASUK gates
-            mapPaths.lanes.forEach((lane) => {
-                const sp = lane.helper.pts[0];
-                ctx.save();
-                ctx.globalAlpha = 0.18 + pulse * 0.18;
-                ctx.fillStyle = "#f87171";
-                ctx.beginPath();
-                ctx.arc(sp.x + 20, sp.y, 18 + pulse * 7, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
+            ctx.save();
+            ctx.globalAlpha = 0.18 + pulse * 0.18;
+            mapPaths.lanes.forEach(({gate}) => {
+                fillEllipse(ctx, "#f87171", gate.x, gate.y, 13 + pulse * 3);
             });
+            ctx.restore();
 
-            // Wave 3 Boss lane direction preview at its spawn gate
-            const curWave = Number(run?.current_wave || 1);
-            const w3 = run?.wave_specs?.[2];
-            const hasBossIdx = w3?.has_boss && w3.boss_lane_index !== null && w3.boss_lane_index !== undefined;
-            if (curWave === 3 && hasBossIdx && (phase === "prep" || phase === "wave")) {
-                const showBossHint = phase === "prep" ||
-                    bossSpawnedAtMs === null ||
+            const w3 = run.wave_specs?.[2];
+            if (Number(run.current_wave) === 3 && w3?.has_boss && (phase === "prep" || phase === "wave")) {
+                const showBossHint = phase === "prep" || bossSpawnedAtMs === null ||
                     (waveElapsedMs - bossSpawnedAtMs <= 3000 && mobs.some((m) => m.type === "boss" && !m.dead && !m.leaked));
                 if (showBossHint) {
-                    const bossLane = mapPaths.getLane(Number(w3.boss_lane_index), w3.boss_path_id);
-                    if (bossLane) {
-                        const bx = bossLane.spawnX + 48;
-                        const by = clamp(bossLane.spawnY, 24, LOGICAL_H - 24);
-                        const bob = reducedMotion.matches ? 0 : Math.sin(animClock * 5.0) * 3.0;
-                        ctx.save();
-                        ctx.translate(bx + bob, by);
-                        ctx.fillStyle = "rgba(127, 29, 29, 0.94)";
-                        ctx.strokeStyle = "#fde047";
-                        ctx.lineWidth = 2;
-                        ctx.beginPath();
-                        ctx.roundRect(0, -11, 58, 22, 6);
-                        ctx.fill();
-                        ctx.stroke();
-                        ctx.fillStyle = "#fef08a";
-                        ctx.font = "900 10px system-ui, sans-serif";
-                        ctx.textAlign = "center";
-                        ctx.fillText("BOSS →", 29, 4);
-                        ctx.restore();
-                    }
+                    const lane = mapPaths.getLane(w3.boss_lane_index, w3.boss_path_id);
+                    drawMapBadge(ctx, lane.gate.bossBadge, DIRECTIONS[mapPaths.direction].boss, "#7f1d1d", "#fef08a", "#facc15");
                 }
             }
-
-            // Waving flag atop MARKAS
-            ctx.save();
-            ctx.translate(ep.x - 28, ep.y - 35);
-            ctx.strokeStyle = "#e2e8f0";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            ctx.lineTo(0, -16);
-            ctx.stroke();
-            const wave = reducedMotion.matches ? 0 : Math.sin(animClock * 5.2) * 2.2;
-            ctx.fillStyle = "#10b981";
-            ctx.beginPath();
-            ctx.moveTo(1, -16);
-            ctx.quadraticCurveTo(9, -15 + wave, 16, -12 - wave * 0.5);
-            ctx.lineTo(1, -7);
-            ctx.closePath();
-            ctx.fill();
-            ctx.restore();
 
             // Very subtle atmospheric motes (disabled on reduced motion)
             if (!reducedMotion.matches && mapEnv) {
@@ -4776,6 +5208,8 @@
             if (!run) return;
             syncCanvasSize();
             drawTerrainAndPath();
+            drawMobTracks();
+            drawAmbientCritters();
             drawRangePreview();
             drawSlots();
             drawSoldiers();
@@ -4791,6 +5225,7 @@
             const rawDt = clamp((now - lastFrameAt) / 1000, 0, 0.05);
             lastFrameAt = now;
             if (phase === "wave" || phase === "finishing") {
+                updateAmbientCritters(rawDt);
                 let remaining = rawDt * gameSpeed;
                 const MAX_SUBSTEP = 0.025;
                 while (remaining > 1e-6 && (phase === "wave" || phase === "finishing")) {
@@ -4801,6 +5236,7 @@
                 drawFrame();
                 rafId = requestAnimationFrame(tick);
             } else if (phase === "prep") {
+                updateAmbientCritters(rawDt);
                 const simDt = rawDt * gameSpeed;
                 const stillMoving = updatePrepSoldiers(simDt);
                 animClock += simDt;
@@ -4811,7 +5247,7 @@
                 });
                 shockwaves = shockwaves.filter((sw) => sw.life > 0);
                 drawFrame();
-                if (stillMoving || shockwaves.length > 0) {
+                if (stillMoving || shockwaves.length > 0 || (!reducedMotion.matches && mapEnv.critterRoutes.length)) {
                     rafId = requestAnimationFrame(tick);
                 } else {
                     rafId = 0;
@@ -4827,6 +5263,12 @@
                 rafId = requestAnimationFrame(tick);
             }
         }
+
+        reducedMotion.addEventListener("change", () => {
+            if (!root.isConnected || !run || (phase !== "prep" && phase !== "wave")) return;
+            if (reducedMotion.matches) ambientCritters.length = 0;
+            ensureRaf();
+        });
 
         // Canvas pointer interactions (desktop click & mobile tap)
         canvas.addEventListener("pointerdown", (ev) => {
