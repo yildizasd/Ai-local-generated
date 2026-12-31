@@ -7586,12 +7586,14 @@ if __name__ == "__main__":
     from config import DATA_FOLDER
     from work_race_portal import router as work_race_router
     from work_shooter_portal import router as work_shooter_router
+    from work_tower_portal import router as work_tower_router
 
     display_host = "<IP-Laptop>" if ENABLE_LAN else "127.0.0.1"
     print(f"Celeste Work Hub : http://{display_host}:{WORK_PORT}/")
     app = FastAPI(title="Celeste Work Hub")
     app.include_router(work_race_router)
     app.include_router(work_shooter_router)
+    app.include_router(work_tower_router)
     mount_kwargs = {"blocked_paths": [DATA_FOLDER]}
     if "theme" in inspect.signature(gr.mount_gradio_app).parameters:
         mount_kwargs.update(theme=WORK_THEME, css=WORK_CSS, js=WORK_JS, head=DARK_MODE_HEAD)

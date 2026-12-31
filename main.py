@@ -546,6 +546,7 @@ def _create_portal_app():
     from work_portal import WORK_JS, work_demo
     from work_race_portal import router as work_race_router
     from work_shooter_portal import router as work_shooter_router
+    from work_tower_portal import router as work_tower_router
 
     for portal in (demo, bank_demo, work_demo, vault_demo):
         portal.queue()
@@ -557,6 +558,7 @@ def _create_portal_app():
     install_work_office_routes(app)
     app.include_router(work_race_router)
     app.include_router(work_shooter_router)
+    app.include_router(work_tower_router)
 
     mount_params = inspect.signature(gr.mount_gradio_app).parameters
     blocked_sensitive_paths = [DATA_FOLDER]

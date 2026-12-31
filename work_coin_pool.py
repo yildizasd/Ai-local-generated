@@ -328,6 +328,9 @@ def compute_pool_invariant_delta(state: Mapping[str, Any]) -> int:
     shooter_transfer_net = _require_strict_int(
         state.get("shooter_pool_transfer_net_coin", 0), "shooter_pool_transfer_net_coin"
     )
+    tower_transfer_net = _require_strict_int(
+        state.get("tower_pool_transfer_net_coin", 0), "tower_pool_transfer_net_coin"
+    )
     return (
         balance
         + manual_contra
@@ -336,6 +339,7 @@ def compute_pool_invariant_delta(state: Mapping[str, Any]) -> int:
         + (total_payouts - total_wagers)
         + race_transfer_net
         + shooter_transfer_net
+        + tower_transfer_net
     )
 
 
@@ -355,6 +359,10 @@ def _assert_pool_invariants(state: Mapping[str, Any]) -> None:
         shooter_net = state.get("shooter_pool_transfer_net_coin")
         if isinstance(shooter_net, bool) or isinstance(shooter_net, float) or type(shooter_net) is not int:
             raise WorkCoinPoolInvariantError("Field 'shooter_pool_transfer_net_coin' bukan integer murni.")
+    if "tower_pool_transfer_net_coin" in state:
+        tower_net = state.get("tower_pool_transfer_net_coin")
+        if isinstance(tower_net, bool) or isinstance(tower_net, float) or type(tower_net) is not int:
+            raise WorkCoinPoolInvariantError("Field 'tower_pool_transfer_net_coin' bukan integer murni.")
 
     if state["balance_coin"] < 0:
         raise WorkCoinPoolInvariantError("balance_coin tidak boleh negatif.")
@@ -421,6 +429,10 @@ def _validate_loaded_state(raw: Any) -> Dict[str, Any]:
         shooter_net = raw.get("shooter_pool_transfer_net_coin")
         if isinstance(shooter_net, bool) or isinstance(shooter_net, float) or type(shooter_net) is not int:
             raise WorkCoinPoolStorageError("Field 'shooter_pool_transfer_net_coin' harus berupa integer murni.")
+    if "tower_pool_transfer_net_coin" in raw:
+        tower_net = raw.get("tower_pool_transfer_net_coin")
+        if isinstance(tower_net, bool) or isinstance(tower_net, float) or type(tower_net) is not int:
+            raise WorkCoinPoolStorageError("Field 'tower_pool_transfer_net_coin' harus berupa integer murni.")
     for key in _IDEMPOTENCY_STORE_KEYS:
         if not isinstance(raw.get(key), dict):
             raise WorkCoinPoolStorageError(f"Store idempotensi '{key}' harus berupa objek JSON.")
@@ -1316,6 +1328,68 @@ def apply_shooter_pool_transfer_to_state(
     _append_audit_log(
         state,
         event="SHOOTER_POOL_TOPUP" if norm_action == "topup" else "SHOOTER_POOL_WITHDRAW",
+        actor=clean_actor,
+        timestamp_wib=ts_wib,
+        details={
+            "action": norm_action,
+            "amount_coin": abs(delta),
+            "delta_coin": delta,
+            "balance_before_coin": balance_before,
+            "balance_after_coin": balance_after,
+        },
+    )
+    _assert_pool_invariants(state)
+    return receipt
+
+
+# ═══════════════════════════════════════════════════════════════
+# HELPER ATOMIK TRANSFER KAS MENARA TAKTIS <-> POOL UTAMA
+# ═══════════════════════════════════════════════════════════════
+
+def apply_tower_pool_transfer_to_state(
+    state: Dict[str, Any],
+    delta_coin: int,
+    actor: str,
+    action: str,
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Catat transfer kas utama /work <-> kas Menara Taktis di memori (lock harus sudah dipegang)."""
+    _assert_pool_invariants(state)
+    delta = _require_strict_int(delta_coin, "delta_coin", allow_zero=False)
+    clean_actor = _validate_non_empty_text(actor, "actor", max_len=64)
+    if action == "top_up":
+        norm_action = "topup"
+    elif action in ("topup", "withdraw"):
+        norm_action = action
+    else:
+        raise WorkCoinPoolValidationError("Aksi transfer kas Menara Taktis tidak valid.")
+    if norm_action == "topup" and delta >= 0:
+        raise WorkCoinPoolValidationError("Top-Up ke Menara Taktis harus mengurangi kas utama.")
+    if norm_action == "withdraw" and delta <= 0:
+        raise WorkCoinPoolValidationError("Penarikan dari Menara Taktis harus menambah kas utama.")
+
+    balance_before = state["balance_coin"]
+    balance_after = balance_before + delta
+    if balance_after < 0:
+        raise WorkCoinPoolInsufficientBalanceError("Saldo kas utama /work tidak mencukupi.")
+
+    state["balance_coin"] = balance_after
+    state["tower_pool_transfer_net_coin"] = state.get("tower_pool_transfer_net_coin", 0) - delta
+
+    ts_wib = _format_wib_iso(_now_wib(now))
+    receipt: Dict[str, Any] = {
+        "action": norm_action,
+        "actor": clean_actor,
+        "amount_coin": abs(delta),
+        "delta_coin": delta,
+        "balance_before_coin": balance_before,
+        "balance_after_coin": balance_after,
+        "executed_at_wib": ts_wib,
+    }
+    _append_audit_log(
+        state,
+        event="TOWER_POOL_TOPUP" if norm_action == "topup" else "TOWER_POOL_WITHDRAW",
         actor=clean_actor,
         timestamp_wib=ts_wib,
         details={
