@@ -79,7 +79,35 @@ def _start(token, _data):
 def _place(token, data):
     tier = data["tier"] if "tier" in data else 1
     return tower.place_unit(
-        token, data.get("run_id"), data.get("slot_id"), data.get("unit_type"), tier
+        token,
+        data.get("run_id"),
+        data.get("slot_id"),
+        data.get("unit_type"),
+        tier,
+        claim_kills=data.get("claim_kills"),
+        rally_x=data.get("rally_x"),
+        rally_y=data.get("rally_y"),
+        rally_path_id=data.get("rally_path_id"),
+    )
+
+
+def _rally(token, data):
+    return tower.set_army_rally(
+        token,
+        data.get("run_id"),
+        data.get("slot_id"),
+        data.get("rally_x"),
+        data.get("rally_y"),
+        rally_path_id=data.get("rally_path_id"),
+    )
+
+
+def _wave_kills(token, data):
+    return tower.claim_wave_kills(
+        token,
+        data.get("run_id"),
+        data.get("wave_index"),
+        data.get("kills"),
     )
 
 
@@ -117,6 +145,11 @@ async def tower_place(request: Request):
     return await _mutate(request, _place)
 
 
+@router.post("/rally")
+async def tower_rally(request: Request):
+    return await _mutate(request, _rally)
+
+
 @router.post("/sell")
 async def tower_sell(request: Request):
     return await _mutate(request, _sell)
@@ -125,6 +158,11 @@ async def tower_sell(request: Request):
 @router.post("/wave-start")
 async def tower_wave_start(request: Request):
     return await _mutate(request, _wave_start)
+
+
+@router.post("/wave-kills")
+async def tower_wave_kills(request: Request):
+    return await _mutate(request, _wave_kills)
 
 
 @router.post("/wave-clear")

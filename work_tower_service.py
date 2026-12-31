@@ -45,20 +45,36 @@ TOWER_POOL_INSUFFICIENT_MSG = (
     "Tunggu pengisian kas oleh Admin."
 )
 
-# Konstanta generator peta prosedural (rasio 16:9)
+# Konstanta generator peta prosedural (rasio 16:9) — 2 jalur bercabang yang menyatu
 MAP_WIDTH = 960
 MAP_HEIGHT = 540
-PATH_WIDTH = 56
+PATH_WIDTH = 50
 SLOT_RADIUS = 24
-MIN_PATH_LENGTH = 1080.0
-MIN_SLOTS = 5
-MAX_SLOTS = 8
-MIN_SLOT_PATH_DIST = float(PATH_WIDTH / 2 + SLOT_RADIUS + 14)  # 66.0
-MAX_SLOT_PATH_DIST = 115.0
-MIN_SLOT_SEPARATION = float(SLOT_RADIUS * 2 + 34)  # 82.0
+MIN_PATH_LENGTH = 920.0
+MIN_SLOTS = 6
+MAX_SLOTS = 9
+MIN_SLOT_PATH_DIST = float(PATH_WIDTH / 2 + SLOT_RADIUS + 13)  # 62.0
+MAX_SLOT_PATH_DIST = 122.0
+MIN_SLOT_SEPARATION = float(SLOT_RADIUS * 2 + 30)  # 78.0
 SLOT_CANVAS_MARGIN = 48.0
 NEAREST_PATH_X_MIN = 60.0
 NEAREST_PATH_X_MAX = 900.0
+
+# Konstanta kecepatan simulasi & jangkauan komando Army
+MAX_GAME_SPEED = 2.0
+ALLOWED_SPEEDS = (1.0, 1.5, 2.0)
+ARMY_RALLY_COMMAND_RANGE = 150.0
+
+MOB_TYPES = ("standard", "runner", "swarm", "armored", "heavy", "boss")
+DEFAULT_MOB_KILL_POINTS = {
+    "standard": 2,
+    "runner": 2,
+    "swarm": 1,
+    "armored": 4,
+    "heavy": 5,
+    "boss": 15,
+}
+_MOB_KILL_POINTS_MAX = 100_000
 
 _DEFAULT_CONFIG = {
     "enabled": True,
@@ -71,6 +87,7 @@ _DEFAULT_CONFIG = {
     "mage_tier_costs": [15, 20],
     "cannon_cost": 25,
     "army_tier_costs": [15, 20, 25, 30],
+    "mob_kill_points": copy.deepcopy(DEFAULT_MOB_KILL_POINTS),
     "revision": 0,
 }
 
@@ -87,7 +104,12 @@ _CONFIG_LIST_SPECS = {
     "mage_tier_costs": (2, 1, 100_000, True),
     "army_tier_costs": (4, 1, 100_000, True),
 }
-_CONFIG_DATA_KEYS = frozenset({"enabled", *_CONFIG_INT_BOUNDS.keys(), *_CONFIG_LIST_SPECS.keys()})
+_CONFIG_DATA_KEYS = frozenset({
+    "enabled",
+    *_CONFIG_INT_BOUNDS.keys(),
+    *_CONFIG_LIST_SPECS.keys(),
+    "mob_kill_points",
+})
 
 _STAT_COUNTER_KEYS = (
     "total_in",
@@ -109,6 +131,7 @@ MOB_SPECS = {
         "speed": 58,
         "armor": 0,
         "life_cost": 1,
+        "kill_points": DEFAULT_MOB_KILL_POINTS["standard"],
     },
     "runner": {
         "type": "runner",
@@ -117,6 +140,7 @@ MOB_SPECS = {
         "speed": 96,
         "armor": 0,
         "life_cost": 1,
+        "kill_points": DEFAULT_MOB_KILL_POINTS["runner"],
     },
     "swarm": {
         "type": "swarm",
@@ -125,6 +149,7 @@ MOB_SPECS = {
         "speed": 74,
         "armor": 0,
         "life_cost": 1,
+        "kill_points": DEFAULT_MOB_KILL_POINTS["swarm"],
     },
     "armored": {
         "type": "armored",
@@ -133,6 +158,7 @@ MOB_SPECS = {
         "speed": 46,
         "armor": 12,
         "life_cost": 1,
+        "kill_points": DEFAULT_MOB_KILL_POINTS["armored"],
     },
     "heavy": {
         "type": "heavy",
@@ -141,6 +167,7 @@ MOB_SPECS = {
         "speed": 38,
         "armor": 14,
         "life_cost": 1,
+        "kill_points": DEFAULT_MOB_KILL_POINTS["heavy"],
     },
     "boss": {
         "type": "boss",
@@ -149,33 +176,40 @@ MOB_SPECS = {
         "speed": 34,
         "armor": 16,
         "life_cost": 1,
+        "kill_points": DEFAULT_MOB_KILL_POINTS["boss"],
     },
 }
 
 _WAVE_TEMPLATES = (
     {
         "wave_index": 1,
-        "title": "Gelombang 1 — Penyerbu Awal",
+        "title": "Gelombang 1 — Penyerbu Dua Arah",
         "groups": (
-            {"mob_type": "standard", "count": 8, "spawn_interval_ms": 900, "start_delay_ms": 0},
-            {"mob_type": "runner", "count": 6, "spawn_interval_ms": 700, "start_delay_ms": 4500},
+            {"mob_type": "standard", "count": 4, "lane_index": 0, "spawn_interval_ms": 1700, "start_delay_ms": 0},
+            {"mob_type": "standard", "count": 4, "lane_index": 1, "spawn_interval_ms": 1700, "start_delay_ms": 850},
+            {"mob_type": "runner", "count": 3, "lane_index": 0, "spawn_interval_ms": 1350, "start_delay_ms": 4500},
+            {"mob_type": "runner", "count": 3, "lane_index": 1, "spawn_interval_ms": 1350, "start_delay_ms": 5150},
         ),
     },
     {
         "wave_index": 2,
         "title": "Gelombang 2 — Gerombolan & Zirah",
         "groups": (
-            {"mob_type": "swarm", "count": 12, "spawn_interval_ms": 480, "start_delay_ms": 0},
-            {"mob_type": "armored", "count": 6, "spawn_interval_ms": 1250, "start_delay_ms": 3200},
+            {"mob_type": "swarm", "count": 6, "lane_index": 0, "spawn_interval_ms": 920, "start_delay_ms": 0},
+            {"mob_type": "swarm", "count": 6, "lane_index": 1, "spawn_interval_ms": 920, "start_delay_ms": 460},
+            {"mob_type": "armored", "count": 3, "lane_index": 0, "spawn_interval_ms": 2400, "start_delay_ms": 3200},
+            {"mob_type": "armored", "count": 3, "lane_index": 1, "spawn_interval_ms": 2400, "start_delay_ms": 4400},
         ),
     },
     {
         "wave_index": 3,
         "title": "Gelombang 3 — Serangan Boss",
         "groups": (
-            {"mob_type": "heavy", "count": 6, "spawn_interval_ms": 1400, "start_delay_ms": 0},
-            {"mob_type": "runner", "count": 6, "spawn_interval_ms": 750, "start_delay_ms": 3600},
-            {"mob_type": "boss", "count": 1, "spawn_interval_ms": 0, "start_delay_ms": 8500},
+            {"mob_type": "heavy", "count": 3, "lane_index": 0, "spawn_interval_ms": 2600, "start_delay_ms": 0},
+            {"mob_type": "heavy", "count": 3, "lane_index": 1, "spawn_interval_ms": 2600, "start_delay_ms": 1300},
+            {"mob_type": "runner", "count": 3, "lane_index": 0, "spawn_interval_ms": 1400, "start_delay_ms": 3600},
+            {"mob_type": "runner", "count": 3, "lane_index": 1, "spawn_interval_ms": 1400, "start_delay_ms": 4300},
+            {"mob_type": "boss", "count": 1, "lane_index": None, "spawn_interval_ms": 0, "start_delay_ms": 8500},
         ),
     },
 )
@@ -239,6 +273,15 @@ def _require_strict_int(
     if max_val is not None and value > max_val:
         raise TowerError(f"{field_name} maksimal {max_val}.", 400)
     return value
+
+
+def _require_finite_number(value, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TowerError(f"{field_name} harus berupa angka finite.", 400)
+    num = float(value)
+    if not math.isfinite(num):
+        raise TowerError(f"{field_name} harus berupa angka finite.", 400)
+    return num
 
 
 def _require_run_id(run_id) -> str:
@@ -328,6 +371,7 @@ def _build_unit_specs(cfg: dict) -> dict:
             "role": "Penghadang Jalur",
             "max_tier": 4,
             "soldier_count": 4,
+            "rally_command_range": int(ARMY_RALLY_COMMAND_RANGE),
             "tiers": [
                 {
                     "tier": 1,
@@ -374,8 +418,24 @@ def _build_unit_specs(cfg: dict) -> dict:
     }
 
 
-def _build_wave_specs(cfg: dict) -> list[dict]:
+def _boss_lane_for_seed(map_seed) -> int:
+    if map_seed is None:
+        return 0
+    return _normalize_seed_int(map_seed) % 2
+
+
+def _build_mob_specs(cfg: dict) -> dict:
+    kill_pts = cfg.get("mob_kill_points") or DEFAULT_MOB_KILL_POINTS
+    specs = copy.deepcopy(MOB_SPECS)
+    for mob_type, spec in specs.items():
+        spec["kill_points"] = int(kill_pts.get(mob_type, DEFAULT_MOB_KILL_POINTS[mob_type]))
+    return specs
+
+
+def _build_wave_specs(cfg: dict, *, map_seed=None) -> list[dict]:
     rewards = cfg["wave_rewards"]
+    mob_specs = _build_mob_specs(cfg)
+    boss_lane = _boss_lane_for_seed(map_seed)
     waves = []
     for idx, template in enumerate(_WAVE_TEMPLATES):
         groups = []
@@ -385,10 +445,11 @@ def _build_wave_specs(cfg: dict) -> list[dict]:
         has_boss = False
         for grp in template["groups"]:
             mob_type = grp["mob_type"]
-            mob = MOB_SPECS[mob_type]
+            mob = mob_specs[mob_type]
             count = grp["count"]
             interval_ms = grp["spawn_interval_ms"]
             start_delay_ms = grp["start_delay_ms"]
+            lane_idx = boss_lane if grp.get("lane_index") is None else int(grp["lane_index"])
             total_mobs += count
             last_spawn_ms = start_delay_ms + max(0, count - 1) * interval_ms
             if last_spawn_ms > spawn_span_ms:
@@ -401,14 +462,17 @@ def _build_wave_specs(cfg: dict) -> list[dict]:
                 "mob_type": mob_type,
                 "name": mob["name"],
                 "count": count,
+                "lane_index": lane_idx,
+                "path_id": f"lane_{lane_idx}",
                 "spawn_interval_ms": interval_ms,
                 "start_delay_ms": start_delay_ms,
                 "hp": mob["hp"],
                 "speed": mob["speed"],
                 "armor": mob["armor"],
                 "life_cost": mob["life_cost"],
+                "kill_points": int(mob.get("kill_points", 0)),
             })
-        min_duration_s = round((spawn_span_ms / 1000.0) * _MIN_DURATION_RATIO, 2)
+        min_duration_s = round(((spawn_span_ms / 1000.0) / MAX_GAME_SPEED) * _MIN_DURATION_RATIO, 2)
         waves.append({
             "wave_index": template["wave_index"],
             "title": template["title"],
@@ -418,6 +482,8 @@ def _build_wave_specs(cfg: dict) -> list[dict]:
             "min_duration_s": min_duration_s,
             "max_speed": max_speed,
             "has_boss": has_boss,
+            "boss_lane_index": boss_lane if has_boss else None,
+            "boss_path_id": f"lane_{boss_lane}" if has_boss else None,
             "groups": groups,
         })
     return waves
@@ -442,6 +508,126 @@ def _unit_tier_cost(unit_specs: dict, unit_type: str, tier: int) -> int:
             400,
         )
     return int(tiers[tier - 1]["cost"])
+
+
+def _kill_points_for_mob(run: dict, mob_type: str) -> int:
+    mob_specs = run.get("mob_specs")
+    if isinstance(mob_specs, dict):
+        spec = mob_specs.get(mob_type)
+        if isinstance(spec, dict):
+            return int(spec.get("kill_points", 0))
+    return 0
+
+
+def _wave_expected_counts(wave_spec: dict) -> dict[str, int]:
+    expected: dict[str, int] = {}
+    for grp in wave_spec.get("groups", []):
+        m = grp["mob_type"]
+        expected[m] = expected.get(m, 0) + int(grp["count"])
+    return expected
+
+
+def _wave_spawned_by_elapsed(wave_spec: dict, elapsed_ms: float) -> dict[str, int]:
+    spawned: dict[str, int] = {}
+    for grp in wave_spec.get("groups", []):
+        m = grp["mob_type"]
+        count = int(grp["count"])
+        start_delay_ms = float(grp.get("start_delay_ms", 0))
+        interval_ms = float(grp.get("spawn_interval_ms", 0))
+        if elapsed_ms < start_delay_ms:
+            grp_spawned = 0
+        elif interval_ms <= 0:
+            grp_spawned = count
+        else:
+            grp_spawned = min(count, int((elapsed_ms - start_delay_ms) // interval_ms) + 1)
+        spawned[m] = spawned.get(m, 0) + grp_spawned
+    return spawned
+
+
+def _claim_wave_kills_unlocked(
+    run: dict,
+    wave_index: int,
+    claim_kills,
+    now_dt: datetime,
+) -> dict:
+    if not isinstance(claim_kills, dict):
+        raise TowerError("claim_kills harus berupa objek {mob_type: count}.", 400)
+    if run["status"] != "wave":
+        raise TowerError("Klaim poin kill hanya dapat dilakukan selama fase gelombang.", 409)
+    expected_wave = run["cleared_waves"] + 1
+    if wave_index != expected_wave:
+        raise TowerError(
+            f"Urutan gelombang tidak valid (harus gelombang {expected_wave}).",
+            409,
+        )
+
+    wave_spec = run["wave_specs"][wave_index - 1]
+    expected_counts = _wave_expected_counts(wave_spec)
+    clean: dict[str, int] = {}
+    for mob_type, raw_delta in claim_kills.items():
+        if type(mob_type) is not str or mob_type not in expected_counts:
+            raise TowerError(
+                f"Jenis musuh '{mob_type}' tidak ada pada gelombang {wave_index}.",
+                400,
+            )
+        clean[mob_type] = _require_strict_int(
+            raw_delta, f"claim_kills[{mob_type}]", min_val=0
+        )
+
+    if sum(clean.values()) == 0:
+        return {"earned_points": 0, "claimed_delta": {}}
+
+    if not run.get("had_unit_in_wave", False):
+        raise TowerError(
+            "Tidak dapat mengklaim poin kill tanpa unit terpasang selama gelombang.",
+            400,
+        )
+
+    claimed = run.get("wave_kills_claimed")
+    if not isinstance(claimed, dict):
+        claimed = {}
+        run["wave_kills_claimed"] = claimed
+
+    wave_started_at = run.get("wave_started_at")
+    if not wave_started_at:
+        raise work.WorkServiceError("Waktu mulai gelombang tidak tersedia.")
+    elapsed_wall_s = (now_dt - _parse_ts(wave_started_at)).total_seconds()
+    elapsed_game_ms = (elapsed_wall_s * MAX_GAME_SPEED + 1.0) * 1000.0
+    spawned_max = _wave_spawned_by_elapsed(wave_spec, elapsed_game_ms)
+
+    earned = 0
+    applied_delta: dict[str, int] = {}
+    for mob_type, delta in clean.items():
+        if delta == 0:
+            continue
+        prev = int(claimed.get(mob_type, 0))
+        new_total = prev + delta
+        if new_total > expected_counts[mob_type]:
+            raise TowerError(
+                f"Klaim kill '{mob_type}' ({new_total}) melebihi jumlah musuh gelombang ({expected_counts[mob_type]}).",
+                400,
+            )
+        max_spawned = spawned_max.get(mob_type, 0)
+        if new_total > max_spawned:
+            raise TowerError(
+                f"Klaim kill '{mob_type}' ({new_total}) melampaui jadwal spawn gelombang ({max_spawned}).",
+                400,
+            )
+
+    for mob_type, delta in clean.items():
+        if delta == 0:
+            continue
+        prev = int(claimed.get(mob_type, 0))
+        claimed[mob_type] = prev + delta
+        earned += delta * _kill_points_for_mob(run, mob_type)
+        applied_delta[mob_type] = delta
+
+    run["game_points"] += earned
+    run["wave_points_earned"] = int(run.get("wave_points_earned", 0)) + earned
+    now_iso = _format_ts(now_dt)
+    run["last_action_at"] = now_iso
+    run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
+    return {"earned_points": earned, "claimed_delta": applied_delta}
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -499,54 +685,97 @@ def _closest_point_on_polyline(
     return best_dist, best_seg, best_x, best_y
 
 
-def _generate_path_points(rng: random.Random) -> list[tuple[float, float]]:
-    bend_count = rng.choice((4, 5))
-    go_up_first = rng.choice((True, False))
+def _generate_dual_lane_paths(
+    rng: random.Random,
+) -> tuple[list[tuple[float, float]], list[tuple[float, float]], dict]:
+    merge_x = round(rng.uniform(540.0, 650.0), 1)
+    merge_y = round(rng.uniform(235.0, 305.0), 1)
 
-    y_start = float(rng.randint(190, 350))
-    y_end = float(rng.randint(190, 350))
+    # lane_0: Jalur Atas (tetap di belahan atas sebelum merge_point)
+    l0_x1 = round(rng.uniform(115.0, 185.0), 1)
+    l0_x2 = round(rng.uniform(290.0, 385.0), 1)
+    if rng.choice((True, False)):
+        l0_y0 = float(rng.randint(76, 118))
+        l0_y1 = float(rng.randint(166, 206))
+        l0_y2 = float(rng.randint(76, 118))
+    else:
+        l0_y0 = float(rng.randint(166, 206))
+        l0_y1 = float(rng.randint(76, 118))
+        l0_y2 = float(rng.randint(166, 206))
+    lane0_pre = [
+        (0.0, l0_y0),
+        (l0_x1, l0_y0),
+        (l0_x1, l0_y1),
+        (l0_x2, l0_y1),
+        (l0_x2, l0_y2),
+        (merge_x, l0_y2),
+        (merge_x, merge_y),
+    ]
 
-    # Bagi rentang horizontal menjadi kolom teratur agar jalur selalu S-curve tanpa berpotongan.
-    usable_left = 110.0
-    usable_right = float(MAP_WIDTH - 110)
-    span = usable_right - usable_left
-    step = span / bend_count
+    # lane_1: Jalur Bawah (tetap di belahan bawah sebelum merge_point)
+    l1_x1 = round(rng.uniform(115.0, 185.0), 1)
+    l1_x2 = round(rng.uniform(290.0, 385.0), 1)
+    if rng.choice((True, False)):
+        l1_y0 = float(rng.randint(334, 374))
+        l1_y1 = float(rng.randint(422, 464))
+        l1_y2 = float(rng.randint(334, 374))
+    else:
+        l1_y0 = float(rng.randint(422, 464))
+        l1_y1 = float(rng.randint(334, 374))
+        l1_y2 = float(rng.randint(422, 464))
+    lane1_pre = [
+        (0.0, l1_y0),
+        (l1_x1, l1_y0),
+        (l1_x1, l1_y1),
+        (l1_x2, l1_y1),
+        (l1_x2, l1_y2),
+        (merge_x, l1_y2),
+        (merge_x, merge_y),
+    ]
 
-    pts: list[tuple[float, float]] = [(0.0, y_start)]
-    prev_x = 0.0
-    for i in range(bend_count):
-        col_left = usable_left + i * step
-        col_right = col_left + step
-        is_up = go_up_first if (i % 2 == 0) else (not go_up_first)
-        y_band = float(rng.randint(88, 170) if is_up else rng.randint(370, 452))
+    # Ruas akhir bersama (trunk) dari merge_point ke MARKAS (x = 960)
+    tx1 = round(merge_x + rng.uniform(72.0, 110.0), 1)
+    tx2 = round(min(float(MAP_WIDTH - 68), tx1 + rng.uniform(78.0, 115.0)), 1)
+    trunk_y = float(rng.randint(115, 180) if merge_y >= 270.0 else rng.randint(360, 425))
+    y_end = float(rng.randint(215, 325))
+    trunk = [
+        (tx1, merge_y),
+        (tx1, trunk_y),
+        (tx2, trunk_y),
+        (tx2, y_end),
+        (float(MAP_WIDTH), y_end),
+    ]
 
-        entry_x = col_left + rng.uniform(0.05, 0.22) * step
-        exit_x = col_right - rng.uniform(0.05, 0.22) * step
-        entry_x = max(prev_x + 36.0, min(entry_x, float(MAP_WIDTH - 130)))
-        exit_x = max(entry_x + 44.0, min(exit_x, float(MAP_WIDTH - 80)))
+    lane0 = [(round(x, 1), round(y, 1)) for x, y in (lane0_pre + trunk)]
+    lane1 = [(round(x, 1), round(y, 1)) for x, y in (lane1_pre + trunk)]
+    return lane0, lane1, {"x": merge_x, "y": merge_y}
 
-        pts.append((entry_x, pts[-1][1]))
-        pts.append((entry_x, y_band))
-        pts.append((exit_x, y_band))
-        prev_x = exit_x
 
-    pts.append((float(MAP_WIDTH), y_end))
-    # Pastikan segmen akhir berbentuk L-turn rapi (bukan diagonal tajam).
-    last_plateau_x = pts[-2][0]
-    last_plateau_y = pts[-2][1]
-    exit_turn_x = min(float(MAP_WIDTH - 52), last_plateau_x + max(24.0, (MAP_WIDTH - last_plateau_x) * 0.45))
-    if exit_turn_x > last_plateau_x and abs(y_end - last_plateau_y) > 1.0:
-        pts[-1] = (exit_turn_x, last_plateau_y)
-        pts.append((exit_turn_x, y_end))
-        pts.append((float(MAP_WIDTH), y_end))
-
-    return pts
+def _closest_point_on_polylines(
+    px: float,
+    py: float,
+    polylines: list[tuple[str, list[tuple[float, float]]]],
+) -> tuple[str, float, int, float, float]:
+    best_id = polylines[0][0]
+    best_dist = float("inf")
+    best_seg = 0
+    best_x = polylines[0][1][0][0]
+    best_y = polylines[0][1][0][1]
+    for path_id, pts in polylines:
+        dist, seg_idx, qx, qy = _closest_point_on_polyline(px, py, pts)
+        if dist < best_dist:
+            best_id = path_id
+            best_dist = dist
+            best_seg = seg_idx
+            best_x = qx
+            best_y = qy
+    return best_id, best_dist, best_seg, best_x, best_y
 
 
 def _is_valid_slot(
     x: float,
     y: float,
-    pts: list[tuple[float, float]],
+    polylines: list[tuple[str, list[tuple[float, float]]]],
     accepted: list[dict],
 ) -> dict | None:
     rx = round(x, 1)
@@ -555,7 +784,7 @@ def _is_valid_slot(
         return None
     if not (SLOT_CANVAS_MARGIN <= ry <= MAP_HEIGHT - SLOT_CANVAS_MARGIN):
         return None
-    dist, seg_idx, qx, qy = _closest_point_on_polyline(rx, ry, pts)
+    best_id, dist, seg_idx, qx, qy = _closest_point_on_polylines(rx, ry, polylines)
     if dist < MIN_SLOT_PATH_DIST or dist > MAX_SLOT_PATH_DIST:
         return None
     if not (NEAREST_PATH_X_MIN <= qx <= NEAREST_PATH_X_MAX):
@@ -566,6 +795,7 @@ def _is_valid_slot(
     return {
         "x": rx,
         "y": ry,
+        "nearest_path_id": best_id,
         "nearest_path_index": seg_idx,
         "nearest_path_x": round(qx, 1),
         "nearest_path_y": round(qy, 1),
@@ -573,57 +803,72 @@ def _is_valid_slot(
 
 
 def generate_tower_map(map_seed) -> dict:
-    """Bangkitkan peta Tower Defense deterministik pada ruang koordinat logis 960x540."""
+    """Bangkitkan peta Tower Defense 2 jalur bercabang yang menyatu secara deterministik (960x540)."""
     seed_int = _normalize_seed_int(map_seed)
     rng = random.Random(seed_int)
 
-    pts = [(round(x, 1), round(y, 1)) for x, y in _generate_path_points(rng)]
-    path_length = _polyline_length(pts)
+    lane0_pts, lane1_pts, merge_point = _generate_dual_lane_paths(rng)
+    len0 = _polyline_length(lane0_pts)
+    len1 = _polyline_length(lane1_pts)
     attempts = 0
-    while path_length < MIN_PATH_LENGTH and attempts < 8:
-        pts = [(round(x, 1), round(y, 1)) for x, y in _generate_path_points(rng)]
-        path_length = _polyline_length(pts)
+    while (len0 < MIN_PATH_LENGTH or len1 < MIN_PATH_LENGTH) and attempts < 8:
+        lane0_pts, lane1_pts, merge_point = _generate_dual_lane_paths(rng)
+        len0 = _polyline_length(lane0_pts)
+        len1 = _polyline_length(lane1_pts)
         attempts += 1
 
-    target_slots = rng.randint(6, MAX_SLOTS)
+    polylines = [("lane_0", lane0_pts), ("lane_1", lane1_pts)]
+    target_slots = rng.randint(7, MAX_SLOTS)
     candidates: list[tuple[float, float]] = []
 
-    # 1. Kandidat strategis dekat titik tengah segmen (offset tegak lurus).
-    for i in range(len(pts) - 1):
-        ax, ay = pts[i]
-        bx, by = pts[i + 1]
-        dx = bx - ax
-        dy = by - ay
-        seg_len = math.hypot(dx, dy)
-        if seg_len < 40.0:
-            continue
-        nx = -dy / seg_len
-        ny = dx / seg_len
-        for frac in (0.35, 0.5, 0.65):
-            mx = ax + dx * frac
-            my = ay + dy * frac
-            offset = rng.uniform(74.0, 92.0)
-            candidates.append((mx + nx * offset, my + ny * offset))
-            candidates.append((mx - nx * offset, my - ny * offset))
+    # 1. Kandidat strategis dekat segmen kedua jalur.
+    for _, pts in polylines:
+        for i in range(len(pts) - 1):
+            ax, ay = pts[i]
+            bx, by = pts[i + 1]
+            dx = bx - ax
+            dy = by - ay
+            seg_len = math.hypot(dx, dy)
+            if seg_len < 40.0:
+                continue
+            nx = -dy / seg_len
+            ny = dx / seg_len
+            for frac in (0.35, 0.5, 0.65):
+                mx = ax + dx * frac
+                my = ay + dy * frac
+                offset = rng.uniform(70.0, 96.0)
+                candidates.append((mx + nx * offset, my + ny * offset))
+                candidates.append((mx - nx * offset, my - ny * offset))
 
     # 2. Kandidat dekat sudut tikungan.
-    for i in range(1, len(pts) - 1):
-        vx, vy = pts[i]
-        for angle_deg in (45, 135, 225, 315):
-            rad = math.radians(angle_deg)
-            dist = rng.uniform(78.0, 98.0)
-            candidates.append((vx + math.cos(rad) * dist, vy + math.sin(rad) * dist))
+    for _, pts in polylines:
+        for i in range(1, len(pts) - 1):
+            vx, vy = pts[i]
+            for angle_deg in (45, 135, 225, 315):
+                rad = math.radians(angle_deg)
+                dist = rng.uniform(74.0, 102.0)
+                candidates.append((vx + math.cos(rad) * dist, vy + math.sin(rad) * dist))
 
+    # 3. Kandidat prioritas di sekitar merge_point.
+    mx0 = merge_point["x"]
+    my0 = merge_point["y"]
+    merge_candidates: list[tuple[float, float]] = []
+    for angle_deg in range(0, 360, 30):
+        rad = math.radians(angle_deg)
+        dist = rng.uniform(72.0, 108.0)
+        merge_candidates.append((mx0 + math.cos(rad) * dist, my0 + math.sin(rad) * dist))
+
+    rng.shuffle(merge_candidates)
     rng.shuffle(candidates)
     accepted: list[dict] = []
-    for cx, cy in candidates:
+    for cx, cy in merge_candidates + candidates:
         if len(accepted) >= target_slots:
             break
-        slot = _is_valid_slot(cx, cy, pts, accepted)
+        slot = _is_valid_slot(cx, cy, polylines, accepted)
         if slot is not None:
             accepted.append(slot)
 
-    # 3. Fallback scan grid deterministik agar selalu mencapai minimal 5 slot.
+    # 4. Fallback scan grid deterministik agar selalu mencapai minimal MIN_SLOTS slot.
     if len(accepted) < MIN_SLOTS:
         grid: list[tuple[float, float]] = []
         y_val = 52.0
@@ -631,13 +876,13 @@ def generate_tower_map(map_seed) -> dict:
             x_val = 52.0
             while x_val <= MAP_WIDTH - 52.0:
                 grid.append((x_val, y_val))
-                x_val += 24.0
-            y_val += 24.0
+                x_val += 20.0
+            y_val += 20.0
         rng.shuffle(grid)
         for gx, gy in grid:
             if len(accepted) >= MIN_SLOTS:
                 break
-            slot = _is_valid_slot(gx, gy, pts, accepted)
+            slot = _is_valid_slot(gx, gy, polylines, accepted)
             if slot is not None:
                 accepted.append(slot)
 
@@ -647,15 +892,128 @@ def generate_tower_map(map_seed) -> dict:
         for idx, entry in enumerate(accepted[:MAX_SLOTS], start=1)
     ]
 
+    paths = [
+        {
+            "path_id": "lane_0",
+            "label": "Jalur Atas",
+            "path_points": [{"x": round(x, 1), "y": round(y, 1)} for x, y in lane0_pts],
+            "path_length": round(len0, 1),
+            "spawn_x": round(lane0_pts[0][0], 1),
+            "spawn_y": round(lane0_pts[0][1], 1),
+        },
+        {
+            "path_id": "lane_1",
+            "label": "Jalur Bawah",
+            "path_points": [{"x": round(x, 1), "y": round(y, 1)} for x, y in lane1_pts],
+            "path_length": round(len1, 1),
+            "spawn_x": round(lane1_pts[0][0], 1),
+            "spawn_y": round(lane1_pts[0][1], 1),
+        },
+    ]
+
     return {
         "map_seed": map_seed,
         "width": MAP_WIDTH,
         "height": MAP_HEIGHT,
         "path_width": PATH_WIDTH,
         "slot_radius": SLOT_RADIUS,
-        "path_length": round(path_length, 1),
-        "path_points": [{"x": round(x, 1), "y": round(y, 1)} for x, y in pts],
+        "merge_point": merge_point,
+        "paths": paths,
+        "path_length": paths[0]["path_length"],
+        "path_points": copy.deepcopy(paths[0]["path_points"]),
         "slots": slots,
+    }
+
+
+def _map_polylines(map_data: dict) -> list[tuple[str, list[tuple[float, float]]]]:
+    paths = map_data.get("paths")
+    if isinstance(paths, list) and paths:
+        out: list[tuple[str, list[tuple[float, float]]]] = []
+        for idx, p in enumerate(paths):
+            if not isinstance(p, dict):
+                continue
+            pts_raw = p.get("path_points")
+            if isinstance(pts_raw, list) and len(pts_raw) >= 2:
+                pid = str(p.get("path_id") or f"lane_{idx}")
+                pts = [(float(pt["x"]), float(pt["y"])) for pt in pts_raw]
+                out.append((pid, pts))
+        if out:
+            return out
+    pts_raw = map_data.get("path_points")
+    if isinstance(pts_raw, list) and len(pts_raw) >= 2:
+        pts = [(float(pt["x"]), float(pt["y"])) for pt in pts_raw]
+        return [("lane_0", pts)]
+    raise work.WorkServiceError("Data jalur peta Menara Taktis tidak valid.")
+
+
+def _resolve_army_rally_point(
+    map_data: dict,
+    slot: dict,
+    rally_x,
+    rally_y,
+    rally_path_id,
+    *,
+    require_coords: bool = False,
+) -> dict:
+    polylines = _map_polylines(map_data)
+    poly_map = {pid: pts for pid, pts in polylines}
+
+    if rally_path_id is not None:
+        if type(rally_path_id) is not str or rally_path_id not in poly_map:
+            raise TowerError("rally_path_id tidak valid pada peta ronde ini.", 400)
+
+    sx = float(slot["x"])
+    sy = float(slot["y"])
+
+    if rally_x is None and rally_y is None:
+        if require_coords:
+            raise TowerError("rally_x dan rally_y wajib diisi.", 400)
+        if rally_path_id is None:
+            default_pid = str(slot.get("nearest_path_id") or polylines[0][0])
+            if default_pid not in poly_map:
+                default_pid = polylines[0][0]
+            return {
+                "rally_x": round(float(slot["nearest_path_x"]), 1),
+                "rally_y": round(float(slot["nearest_path_y"]), 1),
+                "rally_path_id": default_pid,
+            }
+        dist, _, qx, qy = _closest_point_on_polyline(sx, sy, poly_map[rally_path_id])
+        if not (NEAREST_PATH_X_MIN <= qx <= NEAREST_PATH_X_MAX):
+            raise TowerError("Titik kumpul Army harus berada dalam rentang aman jalur.", 400)
+        if dist > ARMY_RALLY_COMMAND_RANGE + 0.5:
+            raise TowerError("Jalur tersebut berada di luar jangkauan komando Army.", 400)
+        return {
+            "rally_x": round(qx, 1),
+            "rally_y": round(qy, 1),
+            "rally_path_id": rally_path_id,
+        }
+
+    if (rally_x is None) != (rally_y is None):
+        raise TowerError("rally_x dan rally_y harus dikirim bersamaan.", 400)
+
+    rx = _require_finite_number(rally_x, "rally_x")
+    ry = _require_finite_number(rally_y, "rally_y")
+
+    if rally_path_id is not None:
+        chosen_pid = rally_path_id
+        dist, _, qx, qy = _closest_point_on_polyline(rx, ry, poly_map[chosen_pid])
+    else:
+        chosen_pid, dist, _, qx, qy = _closest_point_on_polylines(rx, ry, polylines)
+
+    max_path_snap = float(map_data.get("path_width", PATH_WIDTH)) / 2.0 + 6.0
+    if dist > max_path_snap:
+        raise TowerError("Titik kumpul Army harus berada di atas jalur musuh.", 400)
+    if not (NEAREST_PATH_X_MIN <= qx <= NEAREST_PATH_X_MAX):
+        raise TowerError("Titik kumpul Army harus berada dalam rentang aman jalur (60–900).", 400)
+    if math.hypot(qx - sx, qy - sy) > ARMY_RALLY_COMMAND_RANGE + 0.5:
+        raise TowerError(
+            f"Titik kumpul Army melebihi jangkauan komando ({int(ARMY_RALLY_COMMAND_RANGE)} px).",
+            400,
+        )
+    return {
+        "rally_x": round(qx, 1),
+        "rally_y": round(qy, 1),
+        "rally_path_id": chosen_pid,
     }
 
 
@@ -702,6 +1060,32 @@ def _validate_config(raw: dict) -> dict:
                         400,
                     )
         cleaned[key] = items
+
+    mob_kp_raw = raw["mob_kill_points"]
+    if not isinstance(mob_kp_raw, dict):
+        raise TowerError("mob_kill_points harus berupa objek.", 400)
+    expected_kp_keys = set(MOB_TYPES)
+    unknown_kp = set(mob_kp_raw.keys()) - expected_kp_keys
+    if unknown_kp:
+        raise TowerError(
+            f"Jenis musuh mob_kill_points tidak dikenal: {', '.join(sorted(unknown_kp))}.",
+            400,
+        )
+    missing_kp = expected_kp_keys - set(mob_kp_raw.keys())
+    if missing_kp:
+        raise TowerError(
+            f"Jenis musuh mob_kill_points wajib hilang: {', '.join(sorted(missing_kp))}.",
+            400,
+        )
+    cleaned["mob_kill_points"] = {
+        mob_type: _require_strict_int(
+            mob_kp_raw[mob_type],
+            f"mob_kill_points[{mob_type}]",
+            min_val=0,
+            max_val=_MOB_KILL_POINTS_MAX,
+        )
+        for mob_type in MOB_TYPES
+    }
     return cleaned
 
 
@@ -805,8 +1189,12 @@ def _public_config_fields(cfg: dict) -> dict:
         "mage_tier_costs": list(cfg["mage_tier_costs"]),
         "cannon_cost": cfg["cannon_cost"],
         "army_tier_costs": list(cfg["army_tier_costs"]),
+        "mob_kill_points": dict(cfg["mob_kill_points"]),
+        "max_game_speed": MAX_GAME_SPEED,
+        "allowed_speeds": list(ALLOWED_SPEEDS),
         "unit_specs": _build_unit_specs(cfg),
         "wave_specs": _build_wave_specs(cfg),
+        "mob_specs": _build_mob_specs(cfg),
     }
 
 
@@ -826,6 +1214,7 @@ def _public_run(run: dict | None) -> dict | None:
         "total_max_reward": run["total_max_reward"],
         "unit_specs": copy.deepcopy(run["unit_specs"]),
         "wave_specs": copy.deepcopy(run["wave_specs"]),
+        "mob_specs": copy.deepcopy(run.get("mob_specs") or {}),
         "current_wave": run["current_wave"],
         "cleared_waves": run["cleared_waves"],
         "game_points": run["game_points"],
@@ -835,6 +1224,8 @@ def _public_run(run: dict | None) -> dict | None:
         "paid_partial_reward": run["paid_partial_reward"],
         "remaining_reservation": _remaining_reservation(run),
         "had_unit_in_wave": bool(run.get("had_unit_in_wave", False)),
+        "wave_kills_claimed": copy.deepcopy(run.get("wave_kills_claimed") or {}),
+        "wave_points_earned": int(run.get("wave_points_earned", 0)),
         "wave_started_at": run.get("wave_started_at"),
         "last_action_at": run["last_action_at"],
         "expires_at": run["expires_at"],
@@ -1173,7 +1564,8 @@ def start(token: str, *, now: datetime | None = None) -> dict:
             "wave_rewards": list(config["wave_rewards"]),
             "total_max_reward": total_max,
             "unit_specs": _build_unit_specs(config),
-            "wave_specs": _build_wave_specs(config),
+            "wave_specs": _build_wave_specs(config, map_seed=map_seed),
+            "mob_specs": _build_mob_specs(config),
             "current_wave": 1,
             "cleared_waves": 0,
             "game_points": config["starting_points"],
@@ -1182,6 +1574,8 @@ def start(token: str, *, now: datetime | None = None) -> dict:
             "wave_payouts": [],
             "paid_partial_reward": 0,
             "had_unit_in_wave": False,
+            "wave_kills_claimed": {},
+            "wave_points_earned": 0,
             "units_placed_count": 0,
             "units_sold_count": 0,
             "wave_started_at": None,
@@ -1217,6 +1611,10 @@ def place_unit(
     unit_type: str,
     tier: int = 1,
     *,
+    claim_kills: dict | None = None,
+    rally_x=None,
+    rally_y=None,
+    rally_path_id=None,
     now: datetime | None = None,
 ) -> dict:
     work._ensure_work_portal_available()
@@ -1226,6 +1624,12 @@ def place_unit(
     if type(unit_type) is not str or unit_type not in UNIT_TYPES:
         raise TowerError("unit_type harus salah satu dari archer, mage, cannon, atau army.", 400)
     clean_tier = _require_strict_int(tier, "tier", min_val=1)
+    if claim_kills is not None and not isinstance(claim_kills, dict):
+        raise TowerError("claim_kills harus berupa objek {mob_type: count}.", 400)
+    if unit_type != "army" and (
+        rally_x is not None or rally_y is not None or rally_path_id is not None
+    ):
+        raise TowerError("Titik kumpul hanya berlaku untuk unit Army.", 400)
     now_dt = _now_dt(now)
 
     with work._profile_state_lock():
@@ -1239,8 +1643,9 @@ def place_unit(
                 _commit(store)
             raise TowerError("Ronde Menara Taktis tidak sedang aktif.", 409)
 
-        valid_slots = {slot["slot_id"] for slot in run["map_data"]["slots"]}
-        if clean_slot_id not in valid_slots:
+        slot_map = {slot["slot_id"]: slot for slot in run["map_data"]["slots"]}
+        slot_obj = slot_map.get(clean_slot_id)
+        if slot_obj is None:
             if expired:
                 _commit(store)
             raise TowerError("slot_id tidak valid pada peta ronde ini.", 400)
@@ -1252,10 +1657,39 @@ def place_unit(
 
         try:
             cost = _unit_tier_cost(run["unit_specs"], unit_type, clean_tier)
+            rally_info = (
+                _resolve_army_rally_point(
+                    run["map_data"],
+                    slot_obj,
+                    rally_x,
+                    rally_y,
+                    rally_path_id,
+                    require_coords=False,
+                )
+                if unit_type == "army"
+                else None
+            )
         except TowerError:
             if expired:
                 _commit(store)
             raise
+
+        earned_points = 0
+        if claim_kills:
+            has_nonzero = any(
+                (isinstance(v, bool) or isinstance(v, float) or type(v) is not int or v != 0)
+                for v in claim_kills.values()
+            )
+            if has_nonzero or run["status"] == "wave":
+                try:
+                    claim_res = _claim_wave_kills_unlocked(
+                        run, run["current_wave"], claim_kills, now_dt
+                    )
+                    earned_points = claim_res["earned_points"]
+                except TowerError:
+                    if expired:
+                        _commit(store)
+                    raise
 
         if run["game_points"] < cost:
             if expired:
@@ -1270,6 +1704,8 @@ def place_unit(
             "purchase_cost": cost,
             "placed_wave": run["current_wave"],
         }
+        if rally_info is not None:
+            placement.update(rally_info)
         run["game_points"] -= cost
         run["placements"][clean_slot_id] = placement
         run["units_placed_count"] = int(run.get("units_placed_count", 0)) + 1
@@ -1284,6 +1720,126 @@ def place_unit(
             **_public_run(run),
             "placed_unit": copy.deepcopy(placement),
             "cost_points": cost,
+            "earned_points": earned_points,
+            "game_points": run["game_points"],
+            "wave_kills_claimed": copy.deepcopy(run.get("wave_kills_claimed") or {}),
+            "wave_points_earned": int(run.get("wave_points_earned", 0)),
+            "balance_coin": profile["celeste_coin"],
+        }
+
+
+def set_army_rally(
+    token: str,
+    run_id: str,
+    slot_id: str,
+    rally_x,
+    rally_y,
+    *,
+    rally_path_id=None,
+    now: datetime | None = None,
+) -> dict:
+    work._ensure_work_portal_available()
+    work._ensure_worker_bank_gateway()
+    clean_run_id = _require_run_id(run_id)
+    clean_slot_id = _require_slot_id(slot_id)
+    now_dt = _now_dt(now)
+
+    with work._profile_state_lock():
+        store = work._load_profiles_unlocked()
+        info = _authorize(token, store, "worker")
+        expired = _expire_stale_runs_unlocked(store, now=now_dt)
+        run = _lookup_owned_active_run(store, clean_run_id, info["bank_username"], expired)
+
+        if run["status"] not in ACTIVE_STATUSES:
+            if expired:
+                _commit(store)
+            raise TowerError("Ronde Menara Taktis tidak sedang aktif.", 409)
+
+        slot_map = {slot["slot_id"]: slot for slot in run["map_data"]["slots"]}
+        slot_obj = slot_map.get(clean_slot_id)
+        if slot_obj is None:
+            if expired:
+                _commit(store)
+            raise TowerError("slot_id tidak valid pada peta ronde ini.", 400)
+
+        placement = run["placements"].get(clean_slot_id)
+        if placement is None:
+            if expired:
+                _commit(store)
+            raise TowerError("Slot tersebut kosong.", 409)
+
+        if placement.get("unit_type") != "army":
+            if expired:
+                _commit(store)
+            raise TowerError("Titik kumpul hanya dapat diatur untuk unit Army.", 400)
+
+        try:
+            rally_info = _resolve_army_rally_point(
+                run["map_data"],
+                slot_obj,
+                rally_x,
+                rally_y,
+                rally_path_id,
+                require_coords=True,
+            )
+        except TowerError:
+            if expired:
+                _commit(store)
+            raise
+
+        now_iso = _format_ts(now_dt)
+        placement.update(rally_info)
+        run["last_action_at"] = now_iso
+        run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
+
+        profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
+        _commit(store)
+        return {
+            **_public_run(run),
+            "updated_unit": copy.deepcopy(placement),
+            "balance_coin": profile["celeste_coin"],
+        }
+
+
+def claim_wave_kills(
+    token: str,
+    run_id: str,
+    wave_index: int,
+    kills: dict,
+    *,
+    now: datetime | None = None,
+) -> dict:
+    work._ensure_work_portal_available()
+    work._ensure_worker_bank_gateway()
+    clean_run_id = _require_run_id(run_id)
+    idx = _require_strict_int(wave_index, "wave_index", min_val=1, max_val=WAVE_COUNT)
+    if not isinstance(kills, dict):
+        raise TowerError("kills harus berupa objek {mob_type: count}.", 400)
+    now_dt = _now_dt(now)
+
+    with work._profile_state_lock():
+        store = work._load_profiles_unlocked()
+        info = _authorize(token, store, "worker")
+        expired = _expire_stale_runs_unlocked(store, now=now_dt)
+        run = _lookup_owned_active_run(store, clean_run_id, info["bank_username"], expired)
+
+        try:
+            res = _claim_wave_kills_unlocked(run, idx, kills, now_dt)
+        except TowerError:
+            if expired:
+                _commit(store)
+            raise
+
+        profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
+        if res["claimed_delta"] or expired:
+            _commit(store)
+        return {
+            **_public_run(run),
+            "earned_points": res["earned_points"],
+            "claimed_delta": res["claimed_delta"],
+            "game_points": run["game_points"],
+            "wave_kills_claimed": copy.deepcopy(run.get("wave_kills_claimed") or {}),
+            "wave_points_earned": int(run.get("wave_points_earned", 0)),
             "balance_coin": profile["celeste_coin"],
         }
 
@@ -1376,6 +1932,8 @@ def start_wave(
         run["current_wave"] = idx
         run["wave_started_at"] = now_iso
         run["had_unit_in_wave"] = bool(run["placements"])
+        run["wave_kills_claimed"] = {}
+        run["wave_points_earned"] = 0
         run["last_action_at"] = now_iso
         run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
 
@@ -1422,6 +1980,9 @@ def wave_clear(
 
         wave_spec = run["wave_specs"][idx - 1]
         total_mobs = int(wave_spec["total_mobs"])
+        expected_counts = _wave_expected_counts(wave_spec)
+        raw_kills_by_type = telemetry.get("kills_by_type")
+        raw_leaks_by_type = telemetry.get("leaks_by_type")
 
         try:
             mobs_killed = _require_strict_int(telemetry.get("mobs_killed"), "mobs_killed", min_val=0)
@@ -1442,6 +2003,52 @@ def wave_clear(
                     "Tidak dapat membunuh mob tanpa unit terpasang selama gelombang.",
                     400,
                 )
+
+            reconcile_kills: dict[str, int] | None = None
+            if raw_kills_by_type is not None or raw_leaks_by_type is not None:
+                if not isinstance(raw_kills_by_type, dict) or not isinstance(raw_leaks_by_type, dict):
+                    raise TowerError(
+                        "kills_by_type dan leaks_by_type wajib dikirim bersama sebagai objek.",
+                        400,
+                    )
+                unknown_k = set(raw_kills_by_type.keys()) - set(expected_counts.keys())
+                unknown_l = set(raw_leaks_by_type.keys()) - set(expected_counts.keys())
+                if unknown_k or unknown_l:
+                    raise TowerError("Jenis musuh pada rincian gelombang tidak valid.", 400)
+                claimed_so_far = run.get("wave_kills_claimed") if isinstance(run.get("wave_kills_claimed"), dict) else {}
+                clean_k: dict[str, int] = {}
+                clean_l: dict[str, int] = {}
+                for mob_type, exp_count in expected_counts.items():
+                    k_val = _require_strict_int(
+                        raw_kills_by_type.get(mob_type, 0),
+                        f"kills_by_type[{mob_type}]",
+                        min_val=0,
+                    )
+                    l_val = _require_strict_int(
+                        raw_leaks_by_type.get(mob_type, 0),
+                        f"leaks_by_type[{mob_type}]",
+                        min_val=0,
+                    )
+                    if k_val + l_val != exp_count:
+                        raise TowerError(
+                            f"kills_by_type + leaks_by_type untuk '{mob_type}' ({k_val + l_val}) "
+                            f"harus sama dengan {exp_count}.",
+                            400,
+                        )
+                    prev_claimed = int(claimed_so_far.get(mob_type, 0))
+                    if prev_claimed > k_val:
+                        raise TowerError(
+                            f"Jumlah klaim '{mob_type}' ({prev_claimed}) melebihi kills_by_type ({k_val}).",
+                            400,
+                        )
+                    clean_k[mob_type] = k_val
+                    clean_l[mob_type] = l_val
+                if sum(clean_k.values()) != mobs_killed or sum(clean_l.values()) != mobs_leaked:
+                    raise TowerError(
+                        "Total kills_by_type / leaks_by_type tidak sesuai mobs_killed / mobs_leaked.",
+                        400,
+                    )
+                reconcile_kills = clean_k
         except TowerError:
             if expired:
                 _commit(store)
@@ -1456,9 +2063,14 @@ def wave_clear(
         elapsed_s = (now_dt - _parse_ts(wave_started_at)).total_seconds()
         base_min_s = float(wave_spec["min_duration_s"])
         if mobs_killed == 0:
-            path_length = float(run["map_data"]["path_length"])
+            paths = run["map_data"].get("paths")
+            if isinstance(paths, list) and paths:
+                shortest_path_length = min(float(p["path_length"]) for p in paths)
+            else:
+                shortest_path_length = float(run["map_data"]["path_length"])
             max_speed = max(1.0, float(wave_spec["max_speed"]))
-            min_s = max(base_min_s, round(base_min_s + (path_length / max_speed) * _LEAK_TRAVERSAL_RATIO, 2))
+            traversal_s = (shortest_path_length / (max_speed * MAX_GAME_SPEED)) * _LEAK_TRAVERSAL_RATIO
+            min_s = max(base_min_s, round(base_min_s + traversal_s, 2))
         else:
             min_s = base_min_s
         if elapsed_s < min_s:
@@ -1484,6 +2096,25 @@ def wave_clear(
         stats["total_out"] += reward
         stats["net"] = stats["total_in"] - stats["total_out"]
 
+        if reconcile_kills is not None:
+            claimed_map = run.get("wave_kills_claimed")
+            if not isinstance(claimed_map, dict):
+                claimed_map = {}
+                run["wave_kills_claimed"] = claimed_map
+            extra_pts = 0
+            for mob_type, k_total in reconcile_kills.items():
+                prev_claimed = int(claimed_map.get(mob_type, 0))
+                delta = k_total - prev_claimed
+                if delta > 0:
+                    claimed_map[mob_type] = k_total
+                    extra_pts += delta * _kill_points_for_mob(run, mob_type)
+            if extra_pts > 0:
+                run["game_points"] += extra_pts
+                run["wave_points_earned"] = int(run.get("wave_points_earned", 0)) + extra_pts
+
+        cleared_claims = copy.deepcopy(run.get("wave_kills_claimed") or {})
+        cleared_wave_pts = int(run.get("wave_points_earned", 0))
+
         now_iso = _format_ts(now_dt)
         run["lives_remaining"] -= mobs_leaked
         run["paid_partial_reward"] += reward
@@ -1494,6 +2125,7 @@ def wave_clear(
             "mobs_killed": mobs_killed,
             "mobs_leaked": mobs_leaked,
             "lives_after": run["lives_remaining"],
+            "wave_points_earned": cleared_wave_pts,
         }
         run["wave_payouts"].append(payout_record)
         run["last_action_at"] = now_iso
@@ -1505,6 +2137,7 @@ def wave_clear(
             run_id=clean_run_id,
             wave_index=idx,
             wave_reward_coin=reward,
+            wave_points_earned=cleared_wave_pts,
             mobs_killed=mobs_killed,
             mobs_leaked=mobs_leaked,
             lives_remaining=run["lives_remaining"],
@@ -1525,11 +2158,16 @@ def wave_clear(
             run["current_wave"] = run["cleared_waves"] + 1
             run["wave_started_at"] = None
             run["had_unit_in_wave"] = False
+            run["wave_kills_claimed"] = {}
+            run["wave_points_earned"] = 0
             store["tower_pool_stats"] = stats
             _commit(store)
             return {
                 **_public_run(run),
                 "wave_reward_coin": reward,
+                "game_points": run["game_points"],
+                "wave_kills_claimed": cleared_claims,
+                "wave_points_earned": cleared_wave_pts,
                 "next_phase": "prep",
                 "balance_coin": user_after,
             }
@@ -1576,6 +2214,9 @@ def wave_clear(
             "next_phase": "victory",
             "cleared_waves": run["cleared_waves"],
             "lives_remaining": run["lives_remaining"],
+            "game_points": run["game_points"],
+            "wave_kills_claimed": cleared_claims,
+            "wave_points_earned": cleared_wave_pts,
             "wave_reward_coin": reward,
             "wave_payouts": copy.deepcopy(run["wave_payouts"]),
             "paid_partial_reward": total_reward,

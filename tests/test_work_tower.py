@@ -79,8 +79,10 @@ class WorkTowerTests(unittest.TestCase):
         self.state_url = "/work/api/tower/state"
         self.start_url = "/work/api/tower/start"
         self.place_url = "/work/api/tower/place"
+        self.rally_url = "/work/api/tower/rally"
         self.sell_url = "/work/api/tower/sell"
         self.wave_start_url = "/work/api/tower/wave-start"
+        self.wave_kills_url = "/work/api/tower/wave-kills"
         self.wave_clear_url = "/work/api/tower/wave-clear"
         self.finish_url = "/work/api/tower/finish"
         self.config_url = "/work/api/tower/admin/config"
@@ -123,6 +125,7 @@ class WorkTowerTests(unittest.TestCase):
             "mage_tier_costs",
             "cannon_cost",
             "army_tier_costs",
+            "mob_kill_points",
         )
         payload = {k: admin_state[k] for k in keys}
         payload["revision"] = admin_state["revision"] if revision is None else revision
@@ -145,52 +148,95 @@ class WorkTowerTests(unittest.TestCase):
         m2 = tower.generate_tower_map(123456)
         m3 = tower.generate_tower_map(654321)
         self.assertEqual(m1, m2)
-        self.assertNotEqual(m1["path_points"], m3["path_points"])
+        self.assertNotEqual(m1["paths"], m3["paths"])
 
         ms1 = tower.generate_tower_map("seed-alpha")
         ms2 = tower.generate_tower_map("seed-alpha")
         ms3 = tower.generate_tower_map("seed-beta")
         self.assertEqual(ms1, ms2)
-        self.assertNotEqual(ms1["path_points"], ms3["path_points"])
+        self.assertNotEqual(ms1["paths"], ms3["paths"])
 
         with self.assertRaises(tower.TowerError) as ctx:
             tower.generate_tower_map(True)
         self.assertEqual(ctx.exception.status, 400)
 
-        for seed in list(range(1, 51)) + [f"str-{i}" for i in range(15)]:
+        boss_lanes_seen = set()
+        for seed in list(range(1, 55)) + [f"str-{i}" for i in range(15)]:
             with self.subTest(seed=seed):
                 mp = tower.generate_tower_map(seed)
                 self.assertEqual(mp["width"], 960)
                 self.assertEqual(mp["height"], 540)
-                self.assertEqual(mp["path_width"], 56)
+                self.assertEqual(mp["path_width"], tower.PATH_WIDTH)
                 self.assertEqual(mp["slot_radius"], 24)
-                self.assertGreaterEqual(mp["path_length"], 1080.0)
-                self.assertTrue(5 <= len(mp["slots"]) <= 8, f"slot count={len(mp['slots'])}")
+                self.assertEqual(len(mp["paths"]), 2)
+                self.assertEqual([p["path_id"] for p in mp["paths"]], ["lane_0", "lane_1"])
+                self.assertEqual(mp["paths"][0]["label"], "Jalur Atas")
+                self.assertEqual(mp["paths"][1]["label"], "Jalur Bawah")
 
-                pts = [(p["x"], p["y"]) for p in mp["path_points"]]
-                self.assertEqual(pts[0][0], 0.0)
-                self.assertEqual(pts[-1][0], 960.0)
-                for px, py in pts:
-                    self.assertTrue(0.0 <= px <= 960.0)
-                    self.assertTrue(40.0 <= py <= 500.0)
+                merge = mp["merge_point"]
+                self.assertTrue(520.0 <= merge["x"] <= 680.0)
+                self.assertTrue(120.0 <= merge["y"] <= 420.0)
 
+                # Backward-compatible fallback matches paths[0].
+                self.assertEqual(mp["path_points"], mp["paths"][0]["path_points"])
+                self.assertEqual(mp["path_length"], mp["paths"][0]["path_length"])
+
+                polylines = []
+                for p in mp["paths"]:
+                    pts = [(pt["x"], pt["y"]) for pt in p["path_points"]]
+                    self.assertGreaterEqual(p["path_length"], 920.0)
+                    self.assertEqual(pts[0][0], 0.0)
+                    self.assertEqual(pts[-1][0], 960.0)
+                    self.assertEqual(p["spawn_x"], pts[0][0])
+                    self.assertEqual(p["spawn_y"], pts[0][1])
+                    self.assertIn((merge["x"], merge["y"]), pts)
+                    for px, py in pts:
+                        self.assertTrue(0.0 <= px <= 960.0)
+                        self.assertTrue(40.0 <= py <= 500.0)
+                    polylines.append((p["path_id"], pts))
+
+                # Both lanes share the exact trunk starting at merge_point.
+                l0_pts = polylines[0][1]
+                l1_pts = polylines[1][1]
+                self.assertLess(l0_pts[0][1], merge["y"])
+                self.assertGreater(l1_pts[0][1], merge["y"])
+                m0_idx = l0_pts.index((merge["x"], merge["y"]))
+                m1_idx = l1_pts.index((merge["x"], merge["y"]))
+                self.assertEqual(l0_pts[m0_idx:], l1_pts[m1_idx:])
+
+                self.assertTrue(6 <= len(mp["slots"]) <= 9, f"slot count={len(mp['slots'])}")
                 slots = mp["slots"]
                 for i, slot in enumerate(slots):
                     sx, sy = slot["x"], slot["y"]
                     self.assertTrue(48.0 <= sx <= 912.0)
                     self.assertTrue(48.0 <= sy <= 492.0)
+                    self.assertIn(slot["nearest_path_id"], ("lane_0", "lane_1"))
                     self.assertTrue(60.0 <= slot["nearest_path_x"] <= 900.0)
-                    self.assertTrue(0 <= slot["nearest_path_index"] < len(pts) - 1)
-                    dist, _, qx, qy = tower._closest_point_on_polyline(sx, sy, pts)
-                    self.assertGreaterEqual(dist, 66.0 - 0.2)
-                    self.assertLessEqual(dist, 115.0 + 0.2)
+                    best_id, best_dist, best_seg, qx, qy = tower._closest_point_on_polylines(sx, sy, polylines)
+                    self.assertEqual(slot["nearest_path_id"], best_id)
+                    self.assertEqual(slot["nearest_path_index"], best_seg)
+                    self.assertGreaterEqual(best_dist, tower.MIN_SLOT_PATH_DIST - 0.2)
+                    self.assertLessEqual(best_dist, tower.MAX_SLOT_PATH_DIST + 0.2)
                     self.assertAlmostEqual(slot["nearest_path_x"], round(qx, 1), places=1)
                     self.assertAlmostEqual(slot["nearest_path_y"], round(qy, 1), places=1)
+                    # Verify safe clearance from BOTH lanes, not just the nearest one.
+                    for _, pts in polylines:
+                        lane_dist, _, _, _ = tower._closest_point_on_polyline(sx, sy, pts)
+                        self.assertGreaterEqual(lane_dist, tower.MIN_SLOT_PATH_DIST - 0.2)
                     for other in slots[i + 1:]:
                         self.assertGreaterEqual(
                             math.hypot(sx - other["x"], sy - other["y"]),
-                            82.0 - 0.2,
+                            tower.MIN_SLOT_SEPARATION - 0.2,
                         )
+
+                ws = tower._build_wave_specs(tower._DEFAULT_CONFIG, map_seed=seed)
+                for w in ws:
+                    lane_set = {g["lane_index"] for g in w["groups"]}
+                    self.assertEqual(lane_set, {0, 1})
+                    for g in w["groups"]:
+                        self.assertEqual(g["path_id"], f"lane_{g['lane_index']}")
+                boss_lanes_seen.add(ws[2]["boss_lane_index"])
+        self.assertEqual(boss_lanes_seen, {0, 1})
 
     # ═══════════════════════════════════════════════════════════════
     # 2. KAS DEFAULT 0, ANTI-MINUS & 1 RONDE AKTIF
@@ -213,12 +259,16 @@ class WorkTowerTests(unittest.TestCase):
         self.assertEqual(worker_state["wave_rewards"], [20, 30, 70])
         self.assertEqual(worker_state["total_max_reward"], 120)
         self.assertEqual(worker_state["unit_specs"]["army"]["soldier_count"], 4)
+        self.assertEqual(worker_state["unit_specs"]["army"]["rally_command_range"], 150)
+        self.assertEqual(worker_state["max_game_speed"], 2.0)
+        self.assertEqual(worker_state["allowed_speeds"], [1.0, 1.5, 2.0])
+        self.assertEqual(worker_state["mob_kill_points"], tower.DEFAULT_MOB_KILL_POINTS)
         self.assertEqual(len(worker_state["wave_specs"]), 3)
-        # Uniform ~85% min_duration_s across waves 1, 2, 3
+        # Uniform ~85% min_duration_s at 2x speed across waves 1, 2, 3
         for ws in worker_state["wave_specs"]:
             self.assertAlmostEqual(
                 ws["min_duration_s"],
-                round((ws["spawn_span_ms"] / 1000.0) * 0.85, 2),
+                round(((ws["spawn_span_ms"] / 1000.0) / 2.0) * 0.85, 2),
                 places=2,
             )
 
@@ -242,7 +292,7 @@ class WorkTowerTests(unittest.TestCase):
         self.assertEqual(run["game_points"], 100)
         self.assertEqual(run["lives_remaining"], 10)
         self.assertEqual(run["balance_coin"], 960)
-        self.assertTrue(5 <= len(run["map_data"]["slots"]) <= 8)
+        self.assertTrue(6 <= len(run["map_data"]["slots"]) <= 9)
 
         # Single active run per account.
         dup = self.post(self.start_url, self.worker, {})
@@ -473,10 +523,11 @@ class WorkTowerTests(unittest.TestCase):
             tower.start_wave(self.worker, run_id, 1, now=t_w1 + timedelta(seconds=1))
         self.assertEqual(ctx.exception.status, 409)
 
-        # Reject instant fake clear (< min_duration_s = 6.8s).
+        # Reject instant fake clear (< min_duration_s at 2x speed).
+        w1_min = run["wave_specs"][0]["min_duration_s"]
         with self.assertRaises(tower.TowerError) as ctx:
             tower.wave_clear(
-                self.worker, run_id, 1, {"mobs_killed": 14, "mobs_leaked": 0}, now=t_w1 + timedelta(seconds=6.0)
+                self.worker, run_id, 1, {"mobs_killed": 14, "mobs_leaked": 0}, now=t_w1 + timedelta(seconds=w1_min - 0.5)
             )
         self.assertEqual(ctx.exception.status, 400)
 
@@ -494,9 +545,9 @@ class WorkTowerTests(unittest.TestCase):
                     tower.wave_clear(self.worker, run_id, 1, bad, now=t_w1 + timedelta(seconds=12))
                 self.assertEqual(ctx.exception.status, 400)
 
-        # Wave 1 valid clear (2 leaked -> lives = 8, reward = 20).
+        # Wave 1 valid clear at 2x speed (2 leaked -> lives = 8, reward = 20).
         c1 = tower.wave_clear(
-            self.worker, run_id, 1, {"mobs_killed": 12, "mobs_leaked": 2}, now=t_w1 + timedelta(seconds=8)
+            self.worker, run_id, 1, {"mobs_killed": 12, "mobs_leaked": 2}, now=t_w1 + timedelta(seconds=w1_min + 0.2)
         )
         self.assertEqual((c1["status"], c1["next_phase"], c1["current_wave"], c1["lives_remaining"]), ("prep", "prep", 2, 8))
         self.assertEqual((c1["wave_reward_coin"], c1["paid_partial_reward"], c1["balance_coin"]), (20, 20, 980))
@@ -524,17 +575,17 @@ class WorkTowerTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status, 400)
 
         # Placing a unit during wave 3 flips had_unit_in_wave = True.
-        tower.place_unit(self.worker, run_id, slot_id, "cannon", 1, now=t_w3 + timedelta(seconds=2))
-        # Wave 3 min_duration_s = round(8.5 * 0.85, 2) = 7.23s -> 6.5s rejected, 7.5s accepted.
+        tower.place_unit(self.worker, run_id, slot_id, "cannon", 1, now=t_w3 + timedelta(seconds=1))
+        # Wave 3 min_duration_s = round((8.5 / 2.0) * 0.85, 2) = 3.61s -> 3.0s rejected, 3.8s accepted.
         with self.assertRaises(tower.TowerError) as ctx:
             tower.wave_clear(
-                self.worker, run_id, 3, {"mobs_killed": 13, "mobs_leaked": 0}, now=t_w3 + timedelta(seconds=6.5)
+                self.worker, run_id, 3, {"mobs_killed": 13, "mobs_leaked": 0}, now=t_w3 + timedelta(seconds=3.0)
             )
         self.assertEqual(ctx.exception.status, 400)
 
         # Wave 3 clear closes run directly as victory!
         win = tower.wave_clear(
-            self.worker, run_id, 3, {"mobs_killed": 12, "mobs_leaked": 1}, now=t_w3 + timedelta(seconds=7.5)
+            self.worker, run_id, 3, {"mobs_killed": 12, "mobs_leaked": 1}, now=t_w3 + timedelta(seconds=3.8)
         )
         self.assertEqual(win["outcome"], "victory")
         self.assertEqual(win["next_phase"], "victory")
@@ -590,7 +641,7 @@ class WorkTowerTests(unittest.TestCase):
         self.assertEqual(f1["net_coin"], -20)
         self.assertEqual(f1["balance_coin"], 1000 - 40 - 40 + 20)
 
-        # Zero-kill leak-only wave clear uses traversal duration floor.
+        # Zero-kill leak-only wave clear uses traversal duration floor scaled by 2x speed.
         t3 = t2 + timedelta(seconds=30)
         r2 = tower.start(self.worker, now=t3)
         tower.start_wave(self.worker, r2["run_id"], 1, now=t3 + timedelta(seconds=1))
@@ -598,14 +649,14 @@ class WorkTowerTests(unittest.TestCase):
         stored = json.loads(self.profiles.read_text(encoding="utf-8"))
         stored["tower_active_runs"][r2["run_id"]]["lives_remaining"] = 20
         self.profiles.write_text(json.dumps(stored), encoding="utf-8")
-        # 8.0s passes base_min (6.8s) but fails zero-kill traversal floor.
+        # 4.0s passes base_min (3.34s) but fails zero-kill traversal floor at 2x speed (~7s+).
         with self.assertRaises(tower.TowerError) as ctx:
             tower.wave_clear(
-                self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14}, now=t3 + timedelta(seconds=9)
+                self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14}, now=t3 + timedelta(seconds=5)
             )
         self.assertEqual(ctx.exception.status, 400)
         ok_leak = tower.wave_clear(
-            self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14}, now=t3 + timedelta(seconds=35)
+            self.worker, r2["run_id"], 1, {"mobs_killed": 0, "mobs_leaked": 14}, now=t3 + timedelta(seconds=15)
         )
         self.assertEqual(ok_leak["lives_remaining"], 6)
 
@@ -624,6 +675,7 @@ class WorkTowerTests(unittest.TestCase):
         self.assertEqual(loaded["archer_cost"], 10)
         self.assertEqual(loaded["mage_tier_costs"], [15, 20])
         self.assertEqual(loaded["army_tier_costs"], [15, 20, 25, 30])
+        self.assertEqual(loaded["mob_kill_points"], tower.DEFAULT_MOB_KILL_POINTS)
 
         invalid_updates = [
             {"enabled": "yes"},
@@ -644,6 +696,12 @@ class WorkTowerTests(unittest.TestCase):
             {"mage_tier_costs": [15]},
             {"army_tier_costs": [15, 25, 20, 30]},  # decreasing
             {"army_tier_costs": [15, 20, 25]},
+            {"mob_kill_points": "invalid"},
+            {"mob_kill_points": {**tower.DEFAULT_MOB_KILL_POINTS, "standard": -1}},
+            {"mob_kill_points": {**tower.DEFAULT_MOB_KILL_POINTS, "runner": True}},
+            {"mob_kill_points": {**tower.DEFAULT_MOB_KILL_POINTS, "boss": 15.5}},
+            {"mob_kill_points": {"standard": 2}},  # missing keys
+            {"mob_kill_points": {**tower.DEFAULT_MOB_KILL_POINTS, "ghost": 5}},  # unknown key
             {"unknown_field": 1},
         ]
         for bad in invalid_updates:
@@ -746,8 +804,8 @@ class WorkTowerTests(unittest.TestCase):
         self.assertEqual(self.get(self.state_url, "").status_code, 401)
         self.assertEqual(self.get(self.config_url, "").status_code, 401)
         for url in (
-            self.start_url, self.place_url, self.sell_url,
-            self.wave_start_url, self.wave_clear_url, self.finish_url,
+            self.start_url, self.place_url, self.rally_url, self.sell_url,
+            self.wave_start_url, self.wave_kills_url, self.wave_clear_url, self.finish_url,
             self.config_url, self.topup_url, self.withdraw_url,
         ):
             with self.subTest(unauth_url=url):
@@ -814,6 +872,491 @@ class WorkTowerTests(unittest.TestCase):
             self.assertIn("tower_pool_before_coin", entry)
             self.assertIn("tower_pool_after_coin", entry)
             self.assertIn("tower_pool_delta_coin", entry)
+
+    # ═══════════════════════════════════════════════════════════════
+    # 7. EKONOMI POIN KILL MUSUH (SERVER-AUTHORITATIVE) & ANTI-CHEAT
+    # ═══════════════════════════════════════════════════════════════
+
+    def test_mob_kill_points_snapshot_and_legacy_fallback(self):
+        expected_kp = {
+            "standard": 2,
+            "runner": 2,
+            "swarm": 1,
+            "armored": 4,
+            "heavy": 5,
+            "boss": 15,
+        }
+        for mob_type, kp in expected_kp.items():
+            self.assertEqual(tower.MOB_SPECS[mob_type]["kill_points"], kp)
+
+        ws_state = self.get(self.state_url, self.worker).json()
+        admin_state = self.get(self.config_url, self.admin).json()
+        self.assertEqual(ws_state["mob_kill_points"], expected_kp)
+        self.assertEqual(admin_state["mob_kill_points"], expected_kp)
+        for mob_type, kp in expected_kp.items():
+            self.assertEqual(ws_state["mob_specs"][mob_type]["kill_points"], kp)
+
+        self.seed_tower_pool(500)
+        t0 = datetime.now(timezone.utc) - timedelta(seconds=30)
+        run = tower.start(self.worker, now=t0)
+        run_id = run["run_id"]
+        for mob_type, kp in expected_kp.items():
+            self.assertEqual(run["mob_specs"][mob_type]["kill_points"], kp)
+        self.assertEqual(run["wave_kills_claimed"], {})
+        self.assertEqual(run["wave_points_earned"], 0)
+
+        # Verify wave_specs groups also carry kill_points.
+        for ws in run["wave_specs"]:
+            for grp in ws["groups"]:
+                self.assertEqual(grp["kill_points"], expected_kp[grp["mob_type"]])
+
+        # Admin updates mob_kill_points mid-run -> active run MUST keep snapshot values!
+        new_kp = {
+            "standard": 9,
+            "runner": 8,
+            "swarm": 5,
+            "armored": 12,
+            "heavy": 20,
+            "boss": 50,
+        }
+        cfg_res = self.post(self.config_url, self.admin, self._raw_config_payload(mob_kill_points=new_kp))
+        self.assertEqual(cfg_res.status_code, 200, cfg_res.text)
+        self.assertEqual(self.get(self.state_url, self.worker).json()["mob_kill_points"], new_kp)
+
+        slot_id = run["map_data"]["slots"][0]["slot_id"]
+        tower.place_unit(self.worker, run_id, slot_id, "archer", 1, now=t0 + timedelta(seconds=1))
+        tower.start_wave(self.worker, run_id, 1, now=t0 + timedelta(seconds=2))
+        snap_claim = tower.claim_wave_kills(
+            self.worker, run_id, 1, {"standard": 2}, now=t0 + timedelta(seconds=6)
+        )
+        # Uses snapshot standard=2 (NOT new admin standard=9) => +4 points.
+        self.assertEqual(snap_claim["earned_points"], 4)
+        self.assertEqual(snap_claim["game_points"], 94)
+
+        # Legacy snapshot without mob_specs / kill_points safely falls back to 0.
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        stored["tower_active_runs"][run_id].pop("mob_specs", None)
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
+
+        res_legacy = tower.claim_wave_kills(
+            self.worker, run_id, 1, {"standard": 1}, now=t0 + timedelta(seconds=8)
+        )
+        self.assertEqual(res_legacy["earned_points"], 0)
+        self.assertEqual(res_legacy["game_points"], 94)
+        self.assertEqual(res_legacy["wave_kills_claimed"], {"standard": 3})
+
+    def test_wave_kills_claim_atomic_place_and_wave_clear_reconciliation(self):
+        self.seed_tower_pool(500)
+        t = datetime.now(timezone.utc) - timedelta(seconds=30)
+        run = tower.start(self.worker, now=t)
+        run_id = run["run_id"]
+        slots = [s["slot_id"] for s in run["map_data"]["slots"]]
+
+        # Start wave 1 with 1 archer placed (100 - 10 = 90 points).
+        tower.place_unit(self.worker, run_id, slots[0], "archer", 1, now=t + timedelta(seconds=1))
+        t_w1 = t + timedelta(seconds=2)
+        tower.start_wave(self.worker, run_id, 1, now=t_w1)
+
+        # Periodic claim via /wave-kills at 2x speed after 3s (game time = 7s w/ +1s tol).
+        k_res = tower.claim_wave_kills(
+            self.worker,
+            run_id,
+            1,
+            {"standard": 3, "runner": 1},
+            now=t_w1 + timedelta(seconds=3),
+        )
+        # 3 * 2 + 1 * 2 = 8 points
+        self.assertEqual(k_res["earned_points"], 8)
+        self.assertEqual(k_res["game_points"], 98)
+        self.assertEqual(k_res["wave_kills_claimed"], {"standard": 3, "runner": 1})
+        self.assertEqual(k_res["wave_points_earned"], 8)
+
+        # HTTP POST /wave-kills endpoint works and respects CSRF / auth / ownership.
+        self.assertEqual(
+            self.post(self.wave_kills_url, self.worker, {"run_id": run_id, "wave_index": 1, "kills": {}}, with_csrf=False).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.post(self.wave_kills_url, self.other_worker, {"run_id": run_id, "wave_index": 1, "kills": {"standard": 1}}).status_code,
+            403,
+        )
+        http_wk = self.post(
+            self.wave_kills_url,
+            self.worker,
+            {"run_id": run_id, "wave_index": 1, "kills": {"runner": 1}},
+        )
+        self.assertEqual(http_wk.status_code, 200, http_wk.text)
+        self.assertEqual(http_wk.json()["earned_points"], 2)
+        self.assertEqual(http_wk.json()["wave_kills_claimed"], {"standard": 3, "runner": 2})
+
+        # Atomic claim_kills inside place_unit: drain game_points to 8, buy archer (cost 10)
+        # using 1 newly killed standard (+2) => 8 + 2 - 10 = 0 (no 409!).
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        stored["tower_active_runs"][run_id]["game_points"] = 8
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
+
+        placed = self.post(
+            self.place_url,
+            self.worker,
+            {
+                "run_id": run_id,
+                "slot_id": slots[1],
+                "unit_type": "archer",
+                "tier": 1,
+                "claim_kills": {"standard": 1},
+            },
+        )
+        self.assertEqual(placed.status_code, 200, placed.text)
+        placed_json = placed.json()
+        self.assertEqual(placed_json["earned_points"], 2)
+        self.assertEqual(placed_json["game_points"], 0)
+        self.assertEqual(placed_json["wave_kills_claimed"], {"standard": 4, "runner": 2})
+        self.assertEqual(placed_json["wave_points_earned"], 12)
+
+        # Reconcile remaining kills via wave_clear with kills_by_type & leaks_by_type.
+        # Wave 1 composition: 8 standard, 6 runner. Suppose 7 standard killed (1 leaked), 5 runner killed (1 leaked).
+        # Already claimed: 4 standard, 2 runner => remaining delta: 3 standard (+6) + 3 runner (+6) = +12.
+        cleared = self.post(
+            self.wave_clear_url,
+            self.worker,
+            {
+                "run_id": run_id,
+                "wave_index": 1,
+                "telemetry": {
+                    "mobs_killed": 12,
+                    "mobs_leaked": 2,
+                    "kills_by_type": {"standard": 7, "runner": 5},
+                    "leaks_by_type": {"standard": 1, "runner": 1},
+                },
+            },
+        )
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        cleared_json = cleared.json()
+        self.assertEqual(cleared_json["game_points"], 12)
+        self.assertEqual(cleared_json["wave_kills_claimed"], {"standard": 7, "runner": 5})
+        self.assertEqual(cleared_json["wave_points_earned"], 24)
+
+        # HTTP wave-kills after entering prep is rejected (409).
+        http_prep_claim = self.post(
+            self.wave_kills_url,
+            self.worker,
+            {"run_id": run_id, "wave_index": 2, "kills": {"swarm": 1}},
+        )
+        self.assertEqual(http_prep_claim.status_code, 409)
+
+        # Legacy wave_clear without kills_by_type / leaks_by_type awards 0 extra kill points.
+        t_w2 = datetime.now(timezone.utc) - timedelta(seconds=12)
+        tower.start_wave(self.worker, run_id, 2, now=t_w2)
+        cleared2 = tower.wave_clear(
+            self.worker,
+            run_id,
+            2,
+            {"mobs_killed": 18, "mobs_leaked": 0},
+            now=t_w2 + timedelta(seconds=5),
+        )
+        self.assertEqual(cleared2["game_points"], 12)
+        self.assertEqual(cleared2["wave_points_earned"], 0)
+
+    def test_kill_point_anti_cheat_rejections(self):
+        self.seed_tower_pool(500)
+        t = datetime(2026, 12, 31, 10, 0, 0, tzinfo=timezone.utc)
+        run = tower.start(self.worker, now=t)
+        run_id = run["run_id"]
+        slots = [s["slot_id"] for s in run["map_data"]["slots"]]
+
+        # Start wave 1 WITHOUT any unit placed.
+        t_w1 = t + timedelta(seconds=1)
+        tower.start_wave(self.worker, run_id, 1, now=t_w1)
+
+        # Reject claim without had_unit_in_wave (400).
+        with self.assertRaises(tower.TowerError) as ctx:
+            tower.claim_wave_kills(self.worker, run_id, 1, {"standard": 1}, now=t_w1 + timedelta(seconds=5))
+        self.assertEqual(ctx.exception.status, 400)
+
+        # Place unit mid-wave (flips had_unit_in_wave = True).
+        tower.place_unit(self.worker, run_id, slots[0], "archer", 1, now=t_w1 + timedelta(seconds=0.5))
+
+        # Reject claim before spawn schedule even at 2x speed:
+        # runner start_delay_ms=4500; at elapsed=1.0s => game_ms=(1.0*2+1.0)*1000=3000 < 4500.
+        with self.assertRaises(tower.TowerError) as ctx:
+            tower.claim_wave_kills(self.worker, run_id, 1, {"runner": 1}, now=t_w1 + timedelta(seconds=1.0))
+        self.assertEqual(ctx.exception.status, 400)
+
+        # At elapsed=2.0s => game_ms=(2.0*2+1.0)*1000=5000 >= 4500 -> runner claim allowed!
+        ok_2x = tower.claim_wave_kills(self.worker, run_id, 1, {"runner": 1}, now=t_w1 + timedelta(seconds=2.0))
+        self.assertEqual(ok_2x["earned_points"], 2)
+
+        # Reject unknown mob_type in wave 1 (400).
+        with self.assertRaises(tower.TowerError) as ctx:
+            tower.claim_wave_kills(self.worker, run_id, 1, {"boss": 1}, now=t_w1 + timedelta(seconds=20))
+        self.assertEqual(ctx.exception.status, 400)
+
+        # Reject non-strict int values (400).
+        for bad_val in (True, -1, 1.5, "1"):
+            with self.subTest(bad_kill_val=bad_val):
+                with self.assertRaises(tower.TowerError) as ctx:
+                    tower.claim_wave_kills(self.worker, run_id, 1, {"standard": bad_val}, now=t_w1 + timedelta(seconds=20))
+                self.assertEqual(ctx.exception.status, 400)
+
+        # Reject over-claim exceeding wave composition (standard max is 8).
+        tower.claim_wave_kills(self.worker, run_id, 1, {"standard": 5}, now=t_w1 + timedelta(seconds=20))
+        with self.assertRaises(tower.TowerError) as ctx:
+            tower.claim_wave_kills(self.worker, run_id, 1, {"standard": 4}, now=t_w1 + timedelta(seconds=22))
+        self.assertEqual(ctx.exception.status, 400)
+
+        # Reject atomic claim_kills rollback if points still insufficient (does NOT mutate wave_kills_claimed).
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        stored["tower_active_runs"][run_id]["game_points"] = 0
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
+        with self.assertRaises(tower.TowerError) as ctx:
+            tower.place_unit(
+                self.worker,
+                run_id,
+                slots[1],
+                "cannon",
+                1,
+                claim_kills={"standard": 1},
+                now=t_w1 + timedelta(seconds=23),
+            )
+        self.assertEqual(ctx.exception.status, 409)
+        state_after_fail = tower.get_state(self.worker, admin=False, now=t_w1 + timedelta(seconds=23))
+        self.assertEqual(state_after_fail["active_run"]["wave_kills_claimed"], {"runner": 1, "standard": 5})
+        self.assertEqual(state_after_fail["active_run"]["game_points"], 0)
+
+        # Reject wave_clear with mismatched kills_by_type + leaks_by_type or claimed > kills_by_type.
+        bad_clears = (
+            {"mobs_killed": 14, "mobs_leaked": 0, "kills_by_type": {"standard": 8, "runner": 6}},  # missing leaks
+            {"mobs_killed": 14, "mobs_leaked": 0, "kills_by_type": {"standard": 7, "runner": 7}, "leaks_by_type": {"standard": 1, "runner": 0}},
+            {"mobs_killed": 10, "mobs_leaked": 4, "kills_by_type": {"standard": 4, "runner": 6}, "leaks_by_type": {"standard": 4, "runner": 0}},  # claimed standard=5 > 4
+            {"mobs_killed": 13, "mobs_leaked": 1, "kills_by_type": {"standard": 8, "runner": 6}, "leaks_by_type": {"standard": 0, "runner": 0}},  # sum mismatch
+        )
+        for bad_tel in bad_clears:
+            with self.subTest(bad_clear=bad_tel):
+                with self.assertRaises(tower.TowerError) as ctx:
+                    tower.wave_clear(self.worker, run_id, 1, bad_tel, now=t_w1 + timedelta(seconds=25))
+                self.assertEqual(ctx.exception.status, 400)
+
+    # ═══════════════════════════════════════════════════════════════
+    # 8. RALLY POINT KUSTOM ARMY (PLACE & POST /rally) + LEGACY COMPAT
+    # ═══════════════════════════════════════════════════════════════
+
+    def _find_valid_rally_target(self, map_data: dict, slot: dict, *, min_shift: float = 10.0):
+        sx, sy = float(slot["x"]), float(slot["y"])
+        best = None
+        for p in map_data["paths"]:
+            pts = [(float(pt["x"]), float(pt["y"])) for pt in p["path_points"]]
+            for i in range(len(pts) - 1):
+                ax, ay = pts[i]
+                bx, by = pts[i + 1]
+                for step in range(0, 11):
+                    frac = step / 10.0
+                    qx = round(ax + (bx - ax) * frac, 1)
+                    qy = round(ay + (by - ay) * frac, 1)
+                    if not (60.0 <= qx <= 900.0):
+                        continue
+                    d_slot = math.hypot(qx - sx, qy - sy)
+                    d_def = math.hypot(qx - float(slot["nearest_path_x"]), qy - float(slot["nearest_path_y"]))
+                    if d_slot <= tower.ARMY_RALLY_COMMAND_RANGE - 4.0 and d_def >= min_shift:
+                        if best is None or d_def > best[0]:
+                            best = (d_def, qx, qy, p["path_id"])
+        self.assertIsNotNone(best)
+        return best[1], best[2], best[3]
+
+    def test_army_custom_rally_on_place_and_reposition(self):
+        self.seed_tower_pool(500)
+        run = self.post(self.start_url, self.worker, {}).json()
+        run_id = run["run_id"]
+        slots = run["map_data"]["slots"]
+        slot0, slot1, slot2 = slots[0], slots[1], slots[2]
+
+        # Non-army unit rejects rally params (400).
+        bad_archer = self.post(
+            self.place_url,
+            self.worker,
+            {
+                "run_id": run_id,
+                "slot_id": slot0["slot_id"],
+                "unit_type": "archer",
+                "rally_x": slot0["nearest_path_x"],
+                "rally_y": slot0["nearest_path_y"],
+            },
+        )
+        self.assertEqual(bad_archer.status_code, 400)
+
+        # Default rally when omitted on army placement.
+        p_def = self.post(
+            self.place_url,
+            self.worker,
+            {"run_id": run_id, "slot_id": slot0["slot_id"], "unit_type": "army", "tier": 1},
+        )
+        self.assertEqual(p_def.status_code, 200, p_def.text)
+        placed0 = p_def.json()["placed_unit"]
+        self.assertEqual(placed0["rally_x"], slot0["nearest_path_x"])
+        self.assertEqual(placed0["rally_y"], slot0["nearest_path_y"])
+        self.assertEqual(placed0["rally_path_id"], slot0["nearest_path_id"])
+
+        # Custom rally point on place within command range.
+        tx1, ty1, pid1 = self._find_valid_rally_target(run["map_data"], slot1)
+        p_custom = self.post(
+            self.place_url,
+            self.worker,
+            {
+                "run_id": run_id,
+                "slot_id": slot1["slot_id"],
+                "unit_type": "army",
+                "tier": 1,
+                "rally_x": tx1,
+                "rally_y": ty1,
+                "rally_path_id": pid1,
+            },
+        )
+        self.assertEqual(p_custom.status_code, 200, p_custom.text)
+        self.assertEqual(p_custom.json()["placed_unit"]["rally_x"], tx1)
+        self.assertEqual(p_custom.json()["placed_unit"]["rally_y"], ty1)
+        self.assertEqual(p_custom.json()["placed_unit"]["rally_path_id"], pid1)
+
+        # Place archer on slot2 to verify POST /rally rejects non-army units (400).
+        self.assertEqual(
+            self.post(
+                self.place_url,
+                self.worker,
+                {"run_id": run_id, "slot_id": slot2["slot_id"], "unit_type": "archer"},
+            ).status_code,
+            200,
+        )
+
+        # Invalid rally updates (off-path, out-of-range, out of safe x bounds, bool/non-finite, wrong path_id).
+        invalid_rallies = [
+            {"rally_x": slot0["x"], "rally_y": slot0["y"]},  # on slot, off road
+            {"rally_x": 950.0, "rally_y": run["map_data"]["paths"][0]["path_points"][-1]["y"]},  # x > 900
+            {"rally_x": 20.0, "rally_y": run["map_data"]["paths"][0]["spawn_y"]},  # x < 60
+            {"rally_x": True, "rally_y": slot0["nearest_path_y"]},
+            {"rally_x": slot0["nearest_path_x"], "rally_y": "bad"},
+            {"rally_x": slot0["nearest_path_x"]},  # missing rally_y
+            {"rally_x": slot0["nearest_path_x"], "rally_y": slot0["nearest_path_y"], "rally_path_id": "lane_99"},
+        ]
+        # Also test an actual on-road point definitely beyond ARMY_RALLY_COMMAND_RANGE.
+        far_pt = None
+        for p in run["map_data"]["paths"]:
+            pts = [(float(pt["x"]), float(pt["y"])) for pt in p["path_points"]]
+            for i in range(len(pts) - 1):
+                ax, ay = pts[i]
+                bx, by = pts[i + 1]
+                for step in range(0, 11):
+                    frac = step / 10.0
+                    qx = round(ax + (bx - ax) * frac, 1)
+                    qy = round(ay + (by - ay) * frac, 1)
+                    if 60.0 <= qx <= 900.0 and math.hypot(qx - slot0["x"], qy - slot0["y"]) > tower.ARMY_RALLY_COMMAND_RANGE + 20.0:
+                        far_pt = (qx, qy)
+                        break
+                if far_pt is not None:
+                    break
+            if far_pt is not None:
+                break
+        self.assertIsNotNone(far_pt)
+        invalid_rallies.append({"rally_x": far_pt[0], "rally_y": far_pt[1]})
+
+        for bad in invalid_rallies:
+            with self.subTest(bad_rally=bad):
+                resp = self.post(
+                    self.rally_url,
+                    self.worker,
+                    {"run_id": run_id, "slot_id": slot0["slot_id"], **bad},
+                )
+                self.assertEqual(resp.status_code, 400, resp.text)
+
+        # Non-army unit / empty slot / wrong owner.
+        self.assertEqual(
+            self.post(
+                self.rally_url,
+                self.worker,
+                {
+                    "run_id": run_id,
+                    "slot_id": slot2["slot_id"],
+                    "rally_x": slot2["nearest_path_x"],
+                    "rally_y": slot2["nearest_path_y"],
+                },
+            ).status_code,
+            400,
+        )
+        if len(slots) > 3:
+            self.assertEqual(
+                self.post(
+                    self.rally_url,
+                    self.worker,
+                    {
+                        "run_id": run_id,
+                        "slot_id": slots[3]["slot_id"],
+                        "rally_x": slots[3]["nearest_path_x"],
+                        "rally_y": slots[3]["nearest_path_y"],
+                    },
+                ).status_code,
+                409,
+            )
+        tx0, ty0, pid0 = self._find_valid_rally_target(run["map_data"], slot0)
+        self.assertEqual(
+            self.post(
+                self.rally_url,
+                self.other_worker,
+                {"run_id": run_id, "slot_id": slot0["slot_id"], "rally_x": tx0, "rally_y": ty0},
+            ).status_code,
+            403,
+        )
+
+        # Valid reposition in prep phase.
+        moved_prep = self.post(
+            self.rally_url,
+            self.worker,
+            {"run_id": run_id, "slot_id": slot0["slot_id"], "rally_x": tx0, "rally_y": ty0, "rally_path_id": pid0},
+        )
+        self.assertEqual(moved_prep.status_code, 200, moved_prep.text)
+        self.assertEqual(moved_prep.json()["updated_unit"]["rally_x"], tx0)
+        self.assertEqual(moved_prep.json()["updated_unit"]["rally_y"], ty0)
+        self.assertEqual(moved_prep.json()["updated_unit"]["rally_path_id"], pid0)
+
+        # Valid reposition in wave phase.
+        self.assertEqual(self.post(self.wave_start_url, self.worker, {"run_id": run_id, "wave_index": 1}).status_code, 200)
+        moved_wave = self.post(
+            self.rally_url,
+            self.worker,
+            {
+                "run_id": run_id,
+                "slot_id": slot0["slot_id"],
+                "rally_x": slot0["nearest_path_x"],
+                "rally_y": slot0["nearest_path_y"],
+            },
+        )
+        self.assertEqual(moved_wave.status_code, 200, moved_wave.text)
+        self.assertEqual(moved_wave.json()["updated_unit"]["rally_x"], slot0["nearest_path_x"])
+        self.assertEqual(moved_wave.json()["updated_unit"]["rally_y"], slot0["nearest_path_y"])
+
+        # Legacy active_run with 1-lane path_points (no 'paths') & army placement without rally_x/y.
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        legacy_run = stored["tower_active_runs"][run_id]
+        matching_path = next(
+            p for p in legacy_run["map_data"]["paths"] if p["path_id"] == slot0["nearest_path_id"]
+        )
+        legacy_run["map_data"]["path_points"] = matching_path["path_points"]
+        legacy_run["map_data"]["path_length"] = matching_path["path_length"]
+        legacy_run["map_data"].pop("paths", None)
+        legacy_run["map_data"]["slots"][0].pop("nearest_path_id", None)
+        legacy_run["placements"][slot0["slot_id"]].pop("rally_x", None)
+        legacy_run["placements"][slot0["slot_id"]].pop("rally_y", None)
+        legacy_run["placements"][slot0["slot_id"]].pop("rally_path_id", None)
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
+
+        legacy_moved = self.post(
+            self.rally_url,
+            self.worker,
+            {
+                "run_id": run_id,
+                "slot_id": slot0["slot_id"],
+                "rally_x": slot0["nearest_path_x"],
+                "rally_y": slot0["nearest_path_y"],
+            },
+        )
+        self.assertEqual(legacy_moved.status_code, 200, legacy_moved.text)
+        self.assertEqual(legacy_moved.json()["updated_unit"]["rally_path_id"], "lane_0")
 
 
 if __name__ == "__main__":
