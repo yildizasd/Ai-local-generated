@@ -1,0 +1,1894 @@
+(() => {
+    const host = typeof element !== "undefined" ? element : document;
+    const root = host.querySelector("[data-shooter-view]");
+    if (!root || root.dataset.ready) return;
+    root.dataset.ready = "true";
+
+    const api = "/work/api/shooter";
+    const coin = new Intl.NumberFormat("id-ID");
+    const DIFF_KEYS = ["easy", "normal", "hard"];
+    const DIFF_LABELS = {easy: "Mudah", normal: "Normal", hard: "Sulit"};
+    const CONFIG_FIELDS = [
+        "entry_cost",
+        "stage_count",
+        "stage_seconds",
+        "stage_reward",
+        "boss_reward",
+        "mobs_per_stage",
+        "boss_mobs_count",
+        "barrier_hp",
+        "boss_hp",
+    ];
+    let csrf = "";
+
+    function notifyPortalRefresh() {
+        if (typeof trigger === "function") {
+            try { trigger("click", {}); } catch (_) { /* ignore */ }
+        }
+    }
+
+    async function request(path, data) {
+        const options = data !== undefined ? {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-Office-CSRF": csrf},
+            body: JSON.stringify(data),
+        } : {};
+        const response = await fetch(api + path, {
+            ...options,
+            cache: "no-store",
+            credentials: "same-origin",
+        });
+        if (!response.ok) {
+            const payload = await response.json().catch(() => ({}));
+            const error = new Error(payload.error || "Layanan Pertahanan Benteng sementara tidak tersedia.");
+            error.status = response.status;
+            throw error;
+        }
+        return response.json();
+    }
+
+    function refreshWhileVisible(refresh, dispose, shouldSkip) {
+        let visible = false;
+        const observer = new IntersectionObserver(([entry]) => {
+            visible = entry.isIntersecting;
+            if (visible && !shouldSkip?.()) refresh();
+        });
+        observer.observe(root);
+        const timer = setInterval(() => {
+            if (!root.isConnected) {
+                clearInterval(timer);
+                observer.disconnect();
+                dispose?.();
+            } else if (visible && !document.hidden && !shouldSkip?.()) {
+                refresh();
+            }
+        }, 5000);
+    }
+
+    function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    function sleep(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function mountWorker() {
+        const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+        const balanceEl = root.querySelector("[data-sh-balance]");
+        const noticeEl = root.querySelector("[data-sh-notice]");
+        const lobbyEl = root.querySelector("[data-sh-lobby]");
+        const resumeEl = root.querySelector("[data-sh-resume]");
+        const resumeTitleEl = root.querySelector("[data-sh-resume-title]");
+        const resumeDescEl = root.querySelector("[data-sh-resume-desc]");
+        const resumeBtn = root.querySelector("[data-sh-resume-btn]");
+        const resumeAbandonBtn = root.querySelector("[data-sh-resume-abandon]");
+        const resumeConfirmEl = root.querySelector("[data-sh-resume-confirm]");
+        const resumeConfirmYes = root.querySelector("[data-sh-resume-confirm-yes]");
+        const resumeConfirmNo = root.querySelector("[data-sh-resume-confirm-no]");
+
+        const arenaWrap = root.querySelector("[data-sh-arena]");
+        const hudDiffEl = root.querySelector("[data-sh-hud-diff]");
+        const hudWeaponEl = root.querySelector("[data-sh-hud-weapon]");
+        const hudEarnedEl = root.querySelector("[data-sh-hud-earned]");
+        const segWrap = root.querySelector("[data-sh-segments-wrap]");
+        const segLabelEl = root.querySelector("[data-sh-stage-label]");
+        const segTimerEl = root.querySelector("[data-sh-stage-timer]");
+        const segGrid = root.querySelector("[data-sh-segments]");
+        const bossWrap = root.querySelector("[data-sh-bossbar-wrap]");
+        const bossTextEl = root.querySelector("[data-sh-boss-hp-text]");
+        const bossFill = root.querySelector("[data-sh-boss-fill]");
+        const hpBox = root.querySelector("[data-sh-hp-box]");
+        const hpValueEl = root.querySelector("[data-sh-hp-value]");
+        const quitBtn = root.querySelector("[data-sh-quit-btn]");
+        const quitConfirmEl = root.querySelector("[data-sh-quit-confirm]");
+        const quitConfirmYes = root.querySelector("[data-sh-quit-confirm-yes]");
+        const quitConfirmNo = root.querySelector("[data-sh-quit-confirm-no]");
+
+        const stageEl = root.querySelector("[data-sh-stage]");
+        const canvas = root.querySelector("[data-sh-canvas]");
+        const ctx = canvas.getContext("2d");
+        const upgradeOverlay = root.querySelector("[data-sh-upgrade-overlay]");
+        const upgradeRewardEl = root.querySelector("[data-sh-upgrade-reward]");
+        const upgradeTitleEl = root.querySelector("[data-sh-upgrade-title]");
+        const upgradeDoubleBtn = root.querySelector("[data-sh-upgrade-double]");
+        const upgradeDoubleMeta = root.querySelector("[data-sh-upgrade-double-meta]");
+        const upgradeDoubleSub = root.querySelector("[data-sh-upgrade-double-sub]");
+        const upgradeRepairBtn = root.querySelector("[data-sh-upgrade-repair]");
+        const upgradeRepairMeta = root.querySelector("[data-sh-upgrade-repair-meta]");
+        const upgradeRepairSub = root.querySelector("[data-sh-upgrade-repair-sub]");
+        const upgradeErrorEl = root.querySelector("[data-sh-upgrade-error]");
+
+        const retryOverlay = root.querySelector("[data-sh-retry-overlay]");
+        const retryMsgEl = root.querySelector("[data-sh-retry-msg]");
+        const retryBtn = root.querySelector("[data-sh-retry-btn]");
+        const retryCancelBtn = root.querySelector("[data-sh-retry-cancel]");
+
+        const resultOverlay = root.querySelector("[data-sh-result-overlay]");
+        const resultModal = root.querySelector("[data-sh-result-modal]");
+        const resultTitleEl = root.querySelector("[data-sh-result-title]");
+        const resultSubEl = root.querySelector("[data-sh-result-sub]");
+        const resultGridEl = root.querySelector("[data-sh-result-grid]");
+        const resultLobbyBtn = root.querySelector("[data-sh-result-lobby]");
+        const announceEl = root.querySelector("[data-sh-announce]");
+
+        const cardEls = new Map(
+            Array.from(root.querySelectorAll("[data-sh-card]"), (el) => [el.dataset.shCard, el])
+        );
+
+        let phase = "lobby"; // lobby | playing | awaiting_upgrade | boss | boss_dying | finishing | result
+        let loading = false;
+        let busy = false;
+        let balanceCoin = 0;
+        let difficulties = {};
+        let poolReady = {};
+        let weaponSpec = null;
+        let activeRun = null;
+        let run = null;
+        let retryAction = null;
+
+        // Arena logical metrics & entities
+        let W = 640;
+        let H = 360;
+        let rafId = 0;
+        let lastFrameAt = 0;
+        let aimX = 480;
+        let aimY = 180;
+        let turretAngle = 0;
+        let recoil = 0;
+        let muzzleFlash = 0;
+        let fireAccMs = 0;
+        let barrierHp = 120;
+        let barrierFlash = 0;
+        let healFlash = 0;
+        let shakeTime = 0;
+        let shakePower = 0;
+
+        let stageElapsedMs = 0;
+        let stageShotsFired = 0;
+        let stageMobHits = 0;
+        let stageSpawned = 0;
+        let stageClearSent = false;
+
+        let boss = null;
+        let bossElapsedMs = 0;
+        let bossShotsFired = 0;
+        let damageDealtBoss = 0;
+        let bossMobsSpawned = 0;
+        let bossCollapseTimer = 0;
+        let bossFinishSent = false;
+        let defeatSent = false;
+        let pendingBossVictory = null;
+
+        let bullets = [];
+        let mobs = [];
+        let enemyShots = [];
+        let particles = [];
+        let floats = [];
+        let stars = [];
+        let segFills = [];
+        let turretIdCounter = 0;
+
+        function setPhase(nextPhase) {
+            phase = nextPhase;
+            root.dataset.phase = nextPhase;
+        }
+
+        function showNotice(text, kind = "info") {
+            if (!text) {
+                noticeEl.hidden = true;
+                noticeEl.textContent = "";
+                delete noticeEl.dataset.kind;
+                return;
+            }
+            noticeEl.hidden = false;
+            noticeEl.textContent = text;
+            noticeEl.dataset.kind = kind;
+        }
+
+        function announce(text) {
+            if (announceEl) announceEl.textContent = text;
+        }
+
+        function runStorageKey(runId) {
+            return "cw_shooter_run_" + runId;
+        }
+
+        function saveBarrierSnapshot() {
+            if (!run) return;
+            try {
+                sessionStorage.setItem(runStorageKey(run.run_id), JSON.stringify({
+                    barrierHp: clamp(Math.round(barrierHp), 1, run.max_barrier_hp),
+                }));
+            } catch (_) { /* ignore storage restrictions */ }
+        }
+
+        function loadBarrierSnapshot(targetRun) {
+            try {
+                const raw = sessionStorage.getItem(runStorageKey(targetRun.run_id));
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Number.isFinite(parsed?.barrierHp)) {
+                        return clamp(Math.round(parsed.barrierHp), 1, targetRun.max_barrier_hp);
+                    }
+                }
+            } catch (_) { /* ignore */ }
+            return clamp(targetRun.barrier_hp, 1, targetRun.max_barrier_hp);
+        }
+
+        function clearBarrierSnapshot(runId) {
+            if (!runId) return;
+            try { sessionStorage.removeItem(runStorageKey(runId)); } catch (_) { /* ignore */ }
+        }
+
+        function initStars() {
+            stars = [];
+            for (let i = 0; i < 42; i++) {
+                stars.push({
+                    x: Math.random(),
+                    y: Math.random() * 0.85,
+                    r: 0.7 + Math.random() * 1.4,
+                    a: 0.18 + Math.random() * 0.45,
+                    p: Math.random() * Math.PI * 2,
+                });
+            }
+        }
+
+        function syncCanvasSize() {
+            const rect = stageEl.getBoundingClientRect();
+            const nw = Math.max(280, Math.round(rect.width));
+            const nh = Math.max(220, Math.round(rect.height));
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const pw = Math.round(nw * dpr);
+            const ph = Math.round(nh * dpr);
+            if (canvas.width !== pw || canvas.height !== ph || W !== nw || H !== nh) {
+                const sx = W > 0 ? nw / W : 1;
+                const sy = H > 0 ? nh / H : 1;
+                if (run && (W !== nw || H !== nh)) {
+                    aimX = clamp(aimX * sx, nw * 0.18, nw);
+                    aimY = clamp(aimY * sy, 10, nh - 10);
+                    mobs.forEach((m) => { m.x *= sx; m.y *= sy; m.targetY *= sy; });
+                    bullets.forEach((b) => { b.x *= sx; b.y *= sy; });
+                    enemyShots.forEach((s) => { s.x *= sx; s.y *= sy; });
+                    if (boss) { boss.x = nw * 0.82; boss.y = clamp(boss.y * sy, 56, nh - 56); }
+                }
+                W = nw;
+                H = nh;
+                canvas.width = pw;
+                canvas.height = ph;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
+        }
+
+        function barrierX() {
+            return Math.round(W * 0.175);
+        }
+
+        function turretPos() {
+            return {x: Math.round(W * 0.082), y: Math.round(H * 0.5)};
+        }
+
+        function bulletsPerShot() {
+            return 1 + (run ? run.double_shot_level : 0);
+        }
+
+        function maxBarrierHardCap(baseHp) {
+            const ratio = weaponSpec?.max_barrier_hp_ratio ?? 1.6;
+            return Math.ceil(baseHp * ratio);
+        }
+
+        function updateBalanceText() {
+            balanceEl.textContent = coin.format(balanceCoin) + " Coin";
+        }
+
+        function renderResumeBanner() {
+            if (!activeRun || phase !== "lobby") {
+                resumeEl.hidden = true;
+                resumeConfirmEl.hidden = true;
+                return;
+            }
+            const statusText = {
+                playing: `Stage ${activeRun.current_stage}/${activeRun.stage_count} sedang berlangsung`,
+                awaiting_upgrade: `Stage ${activeRun.cleared_stages}/${activeRun.stage_count} lulus — menunggu pilihan upgrade`,
+                boss: "Fase Boss siap dilanjutkan",
+            }[activeRun.status] || "Ronde aktif";
+            resumeTitleEl.textContent = `Ronde Aktif: ${activeRun.difficulty_label}`;
+            resumeDescEl.textContent = `${statusText} · Hadiah partial diterima: +${coin.format(activeRun.paid_partial_reward)} Coin.`;
+            resumeEl.hidden = false;
+        }
+
+        function renderLobbyCards() {
+            updateBalanceText();
+            renderResumeBanner();
+            DIFF_KEYS.forEach((key) => {
+                const card = cardEls.get(key);
+                const cfg = difficulties[key];
+                if (!card || !cfg) return;
+                const ready = Boolean(poolReady[key] && cfg.pool_ready);
+                const badge = card.querySelector("[data-sh-badge]");
+                const btn = card.querySelector("[data-sh-start]");
+                const reason = card.querySelector("[data-sh-reason]");
+
+                card.querySelector("[data-sh-entry]").textContent = coin.format(cfg.entry_cost) + " Coin";
+                card.querySelector("[data-sh-stages]").textContent = `${cfg.stage_count} stage`;
+                card.querySelector("[data-sh-duration]").textContent = `${cfg.stage_seconds} dtk / stage`;
+                card.querySelector("[data-sh-stage-reward]").textContent = `+${coin.format(cfg.stage_reward)} Coin`;
+                card.querySelector("[data-sh-boss-reward]").textContent = `+${coin.format(cfg.boss_reward)} Coin`;
+                card.querySelector("[data-sh-max-reward]").textContent = `${coin.format(cfg.total_max_reward)} Coin`;
+
+                let blockMsg = "";
+                if (!cfg.enabled) {
+                    badge.textContent = "Nonaktif";
+                    badge.dataset.state = "off";
+                    blockMsg = "Tingkat kesulitan sedang dinonaktifkan sementara waktu.";
+                } else if (!ready) {
+                    badge.textContent = "Belum Siap";
+                    badge.dataset.state = "off";
+                    blockMsg = "Hadiah untuk tingkat ini belum siap sementara waktu. Pilih tingkat lain atau coba lagi nanti.";
+                } else if (balanceCoin < cfg.entry_cost) {
+                    badge.textContent = "Saldo Kurang";
+                    badge.dataset.state = "off";
+                    blockMsg = "Saldo Celeste Coin Anda belum mencukupi biaya masuk tingkat ini.";
+                } else if (activeRun) {
+                    badge.textContent = "Ada Ronde Aktif";
+                    badge.dataset.state = "off";
+                    blockMsg = "Lanjutkan atau batalkan ronde yang sedang aktif terlebih dahulu.";
+                } else {
+                    badge.textContent = "Siap Dimainkan";
+                    badge.dataset.state = "ready";
+                }
+
+                btn.disabled = busy || Boolean(blockMsg);
+                btn.textContent = blockMsg ? "Tidak Tersedia" : `Mulai ${cfg.label}`;
+                reason.textContent = blockMsg || `Pertahankan benteng ${cfg.barrier_hp} HP dan kalahkan Boss ${cfg.boss_hp} HP.`;
+            });
+        }
+
+        function applyServerState(state) {
+            if (state.csrf) csrf = state.csrf;
+            if (state.weapon_spec) weaponSpec = state.weapon_spec;
+            if (state.difficulties) difficulties = state.difficulties;
+            if (state.pool_ready) poolReady = state.pool_ready;
+            if (typeof state.balance_coin === "number") balanceCoin = state.balance_coin;
+            if ("active_run" in state) activeRun = state.active_run;
+            if (phase === "lobby") {
+                renderLobbyCards();
+            } else {
+                updateBalanceText();
+            }
+        }
+
+        async function refreshState() {
+            if (loading || busy || phase !== "lobby") return;
+            loading = true;
+            try {
+                const state = await request("/state");
+                showNotice("");
+                applyServerState(state);
+            } catch (error) {
+                showNotice(error.message, "error");
+                if (error.status === 401 || error.status === 403) {
+                    cardEls.forEach((card) => {
+                        const btn = card.querySelector("[data-sh-start]");
+                        if (btn) btn.disabled = true;
+                    });
+                }
+            } finally {
+                loading = false;
+            }
+        }
+
+        function buildSegments(stageCount) {
+            segGrid.style.setProperty("--sh-stages", String(stageCount));
+            segGrid.replaceChildren();
+            segFills = [];
+            for (let i = 0; i < stageCount; i++) {
+                const seg = document.createElement("div");
+                seg.className = "cw-sh-seg";
+                const fill = document.createElement("i");
+                seg.append(fill);
+                segGrid.append(seg);
+                segFills.push(fill);
+            }
+        }
+
+        function updateHud() {
+            if (!run) return;
+            hudDiffEl.textContent = `${run.difficulty_label}`;
+            hudWeaponEl.textContent = `Lv.${run.double_shot_level} · ${bulletsPerShot()} peluru`;
+            hudEarnedEl.textContent = `+${coin.format(run.paid_partial_reward)} Coin`;
+
+            const displayHp = clamp(Math.round(barrierHp), 0, run.max_barrier_hp);
+            hpValueEl.textContent = `${displayHp}/${run.max_barrier_hp}`;
+            hpBox.dataset.shield = String(displayHp > run.barrier_hp);
+            hpBox.dataset.low = String(displayHp <= Math.ceil(run.barrier_hp * 0.3));
+
+            const isBossPhase = phase === "boss"
+                || phase === "boss_dying"
+                || ((phase === "finishing" || phase === "result") && boss !== null);
+            segWrap.hidden = isBossPhase;
+            bossWrap.hidden = !isBossPhase;
+
+            if (isBossPhase && boss) {
+                const bhp = Math.max(0, Math.round(boss.hp));
+                bossTextEl.textContent = `${bhp} / ${boss.maxHp} HP`;
+                bossFill.style.width = `${clamp((bhp / boss.maxHp) * 100, 0, 100).toFixed(1)}%`;
+            } else {
+                const totalMs = run.stage_seconds * 1000;
+                const remainS = Math.max(0, Math.ceil((totalMs - stageElapsedMs) / 1000));
+                segLabelEl.textContent = `Stage ${run.current_stage}/${run.stage_count}`;
+                segTimerEl.textContent = `00:${String(remainS).padStart(2, "0")}`;
+                segFills.forEach((fill, idx) => {
+                    if (idx < run.cleared_stages) {
+                        fill.style.width = "100%";
+                    } else if (idx === run.current_stage - 1 && phase === "playing") {
+                        fill.style.width = `${clamp((stageElapsedMs / totalMs) * 100, 0, 100).toFixed(1)}%`;
+                    } else {
+                        fill.style.width = "0%";
+                    }
+                });
+            }
+        }
+
+        function spawnParticles(x, y, color, count, speed = 150, size = 3) {
+            const actual = reducedMotion.matches ? Math.min(3, Math.ceil(count * 0.25)) : count;
+            for (let i = 0; i < actual; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const spd = speed * (0.28 + Math.random() * 0.82);
+                particles.push({
+                    x, y,
+                    vx: Math.cos(angle) * spd,
+                    vy: Math.sin(angle) * spd,
+                    life: 0.25 + Math.random() * 0.42,
+                    maxLife: 0.67,
+                    color,
+                    size: size * (0.6 + Math.random() * 0.8),
+                });
+            }
+        }
+
+        function spawnFloat(x, y, text, color) {
+            if (reducedMotion.matches && floats.length > 3) return;
+            floats.push({x, y, text, color, life: 1.05, maxLife: 1.05});
+        }
+
+        function addShake(power, duration = 0.14) {
+            if (reducedMotion.matches) return;
+            shakePower = Math.max(shakePower, power);
+            shakeTime = Math.max(shakeTime, duration);
+        }
+
+        function showArena() {
+            lobbyEl.hidden = true;
+            arenaWrap.hidden = false;
+            quitConfirmEl.hidden = true;
+            upgradeOverlay.hidden = true;
+            retryOverlay.hidden = true;
+            resultOverlay.hidden = true;
+            syncCanvasSize();
+            if (!stars.length) initStars();
+            aimX = W * 0.78;
+            aimY = H * 0.5;
+        }
+
+        function resetEntities() {
+            bullets = [];
+            mobs = [];
+            enemyShots = [];
+            particles = [];
+            floats = [];
+            fireAccMs = 0;
+            muzzleFlash = 0;
+            recoil = 0;
+            barrierFlash = 0;
+            healFlash = 0;
+            shakeTime = 0;
+            shakePower = 0;
+        }
+
+        function startStageLoop() {
+            stageElapsedMs = 0;
+            stageShotsFired = 0;
+            stageMobHits = 0;
+            stageSpawned = 0;
+            stageClearSent = false;
+            boss = null;
+            pendingBossVictory = null;
+            defeatSent = false;
+            resetEntities();
+            buildSegments(run.stage_count);
+            setPhase("playing");
+            updateHud();
+            announce(`Stage ${run.current_stage} dimulai.`);
+            ensureRaf();
+        }
+
+        function startBossLoop() {
+            bossElapsedMs = 0;
+            bossShotsFired = 0;
+            damageDealtBoss = 0;
+            bossMobsSpawned = 0;
+            bossCollapseTimer = 0;
+            bossFinishSent = false;
+            pendingBossVictory = null;
+            defeatSent = false;
+            resetEntities();
+            buildSegments(run.stage_count);
+            segFills.forEach((fill) => { fill.style.width = "100%"; });
+            boss = {
+                x: W + 70,
+                targetX: W * 0.81,
+                y: H * 0.5,
+                baseY: H * 0.5,
+                hp: run.boss_hp,
+                maxHp: run.boss_hp,
+                radius: clamp(Math.min(W, H) * 0.135, 34, 54),
+                hitFlash: 0,
+                attackTimer: 2.2,
+                telegraph: 0,
+                telegraphTargetY: H * 0.5,
+                bobPhase: 0,
+            };
+            setPhase("boss");
+            updateHud();
+            spawnFloat(W * 0.5, H * 0.24, "PERINGATAN: BOSS DATANG!", "#f87171");
+            announce("Fase Boss dimulai!");
+            ensureRaf();
+        }
+
+        function spawnMob(isBossEscort = false) {
+            const types = ["drone", "crawler", "orbiter", "brute"];
+            const kind = isBossEscort
+                ? types[(bossMobsSpawned) % types.length]
+                : types[(stageSpawned + run.current_stage - 1) % types.length];
+            const dmgBase = weaponSpec?.base_bullet_damage ?? 15;
+            const diffScale = run.difficulty === "hard" ? 1.35 : run.difficulty === "normal" ? 1.12 : 1;
+            const stageScale = 1 + (run.current_stage - 1) * 0.18;
+            const hpTable = {
+                drone: Math.round(dmgBase * 1.4 * diffScale * stageScale),
+                crawler: Math.round(dmgBase * 2.1 * diffScale * stageScale),
+                orbiter: Math.round(dmgBase * 1.7 * diffScale * stageScale),
+                brute: Math.round(dmgBase * 3.1 * diffScale * stageScale),
+            };
+            const radiusTable = {drone: 14, crawler: 17, orbiter: 15, brute: 21};
+            const dmgTable = {drone: 9, crawler: 13, orbiter: 11, brute: 18};
+            const startY = 34 + Math.random() * Math.max(60, H - 68);
+            const targetY = 44 + Math.random() * Math.max(60, H - 88);
+            const bx = barrierX() + 14;
+            const travelDist = Math.max(180, (W + 28) - bx);
+            const travelSec = (isBossEscort ? 6.4 : clamp(run.stage_seconds * 0.34, 4.8, 8.2))
+                * (kind === "drone" ? 0.85 : kind === "brute" ? 1.24 : 1.0)
+                * (0.9 + Math.random() * 0.22);
+            const speed = travelDist / travelSec;
+            mobs.push({
+                id: ++turretIdCounter,
+                kind,
+                x: W + 26 + Math.random() * 14,
+                y: startY,
+                targetY,
+                startY,
+                speed,
+                hp: Math.max(dmgBase, hpTable[kind]),
+                maxHp: Math.max(dmgBase, hpTable[kind]),
+                radius: radiusTable[kind],
+                contactDamage: dmgTable[kind],
+                hitFlash: 0,
+                phase: Math.random() * Math.PI * 2,
+                rot: Math.random() * Math.PI * 2,
+            });
+        }
+
+        function fireVolley() {
+            if (!weaponSpec || !run) return;
+            const count = bulletsPerShot();
+            const origin = turretPos();
+            const barrelLen = 30;
+            const spreadRad = count === 1 ? 0 : 0.085;
+            const speed = 780;
+            const mx = origin.x + Math.cos(turretAngle) * barrelLen;
+            const my = origin.y + Math.sin(turretAngle) * barrelLen;
+
+            for (let i = 0; i < count; i++) {
+                const offset = count === 1 ? 0 : (i - (count - 1) / 2) * spreadRad;
+                const ang = turretAngle + offset;
+                bullets.push({
+                    x: mx,
+                    y: my,
+                    px: mx,
+                    py: my,
+                    vx: Math.cos(ang) * speed,
+                    vy: Math.sin(ang) * speed,
+                    damage: weaponSpec.base_bullet_damage,
+                    life: 1.5,
+                });
+            }
+            if (phase === "playing") {
+                stageShotsFired += count;
+            } else if (phase === "boss") {
+                bossShotsFired += count;
+            }
+            recoil = 6;
+            muzzleFlash = 0.075;
+        }
+
+        function damageBarrier(amount, hitY) {
+            if (defeatSent || bossFinishSent || stageClearSent) return;
+            barrierHp = Math.max(0, barrierHp - amount);
+            barrierFlash = 0.16;
+            addShake(5.5, 0.16);
+            spawnParticles(barrierX(), hitY, barrierHp > run.barrier_hp ? "#38bdf8" : "#fb923c", 10, 180, 3);
+            saveBarrierSnapshot();
+            updateHud();
+            if (barrierHp <= 0) {
+                defeatSent = true;
+                triggerFinish("defeat");
+            }
+        }
+
+        async function submitStageClear() {
+            if (!run || stageClearSent) return;
+            stageClearSent = true;
+            setPhase("finishing");
+            retryOverlay.hidden = true;
+            const telemetry = {
+                shots_fired: Math.trunc(stageShotsFired),
+                mob_hits: Math.trunc(Math.min(stageMobHits, stageShotsFired)),
+                barrier_hp_after: clamp(Math.round(barrierHp), 1, run.max_barrier_hp),
+            };
+            const payload = {
+                run_id: run.run_id,
+                stage_index: run.current_stage,
+                telemetry,
+            };
+
+            let attempt = 0;
+            while (attempt < 3) {
+                try {
+                    const res = await request("/stage-clear", payload);
+                    balanceCoin = res.balance_coin;
+                    run = {...res};
+                    activeRun = {...res};
+                    updateBalanceText();
+                    updateHud();
+                    notifyPortalRefresh();
+                    saveBarrierSnapshot();
+                    spawnFloat(W * 0.45, H * 0.34, `+${coin.format(res.stage_reward_coin)} Coin`, "#6ee7b7");
+                    openUpgradeOverlay(res.stage_reward_coin);
+                    return;
+                } catch (error) {
+                    if (error.status === 400 && /terlalu cepat/i.test(error.message) && attempt < 2) {
+                        attempt++;
+                        await sleep(400);
+                        continue;
+                    }
+                    retryAction = () => {
+                        stageClearSent = false;
+                        submitStageClear();
+                    };
+                    retryMsgEl.textContent = error.message;
+                    retryOverlay.hidden = false;
+                    return;
+                }
+            }
+        }
+
+        function openUpgradeOverlay(rewardCoin) {
+            if (!run || !weaponSpec) return;
+            setPhase("awaiting_upgrade");
+            upgradeErrorEl.hidden = true;
+            upgradeRewardEl.textContent = rewardCoin > 0
+                ? `+${coin.format(rewardCoin)} Coin Diterima`
+                : `Total partial: +${coin.format(run.paid_partial_reward)} Coin`;
+            const isBeforeBoss = run.cleared_stages >= run.stage_count;
+            upgradeTitleEl.textContent = isBeforeBoss
+                ? "Stage Terakhir Lulus! Pilih Bekal Melawan Boss"
+                : `Stage ${run.cleared_stages}/${run.stage_count} Lulus! Pilih Upgrade`;
+
+            const maxLv = weaponSpec.max_double_shot_level ?? 3;
+            const curLv = run.double_shot_level;
+            const nextLv = Math.min(curLv + 1, maxLv);
+            const curBullets = 1 + curLv;
+            const nextBullets = 1 + nextLv;
+            if (curLv >= maxLv) {
+                upgradeDoubleMeta.textContent = `Level Maks (Lv. ${curLv} · ${curBullets} peluru)`;
+                upgradeDoubleSub.textContent = "Daya tembak sudah maksimal — tetap dapat dipilih untuk lanjut.";
+            } else {
+                upgradeDoubleMeta.textContent = `Lv. ${curLv} → Lv. ${nextLv} (${curBullets} → ${nextBullets} peluru)`;
+                upgradeDoubleSub.textContent = "Menambah proyektil paralel di setiap tembakan otomatis.";
+            }
+
+            const healAmt = Math.ceil(run.barrier_hp * (weaponSpec.repair_heal_ratio ?? 0.35));
+            const shieldPct = Math.round((weaponSpec.shield_bonus_ratio ?? 0.2) * 100);
+            const capHp = maxBarrierHardCap(run.barrier_hp);
+            const nextMaxHp = Math.min(capHp, Math.ceil(run.barrier_hp * (1 + (weaponSpec.shield_bonus_ratio ?? 0.2) * (run.repair_count + 1))));
+            const previewHp = Math.min(nextMaxHp, Math.round(barrierHp + healAmt));
+            upgradeRepairMeta.textContent = `+${coin.format(healAmt)} HP → ${previewHp}/${nextMaxHp} HP`;
+            upgradeRepairSub.textContent = barrierHp >= run.barrier_hp
+                ? `Tambah lapisan perisai +${shieldPct}% (maks ${capHp} HP).`
+                : `Pulihkan benteng & buka kapasitas perisai hingga ${nextMaxHp} HP.`;
+
+            upgradeDoubleBtn.disabled = false;
+            upgradeRepairBtn.disabled = false;
+            upgradeOverlay.hidden = false;
+            announce(`Pilih upgrade: Peluru Ganda atau Perbaikan Benteng.`);
+            updateHud();
+        }
+
+        async function selectUpgrade(choice) {
+            if (!run || busy) return;
+            busy = true;
+            upgradeDoubleBtn.disabled = true;
+            upgradeRepairBtn.disabled = true;
+            upgradeErrorEl.hidden = true;
+            try {
+                const prevBase = run.barrier_hp;
+                const res = await request("/upgrade", {
+                    run_id: run.run_id,
+                    upgrade_choice: choice,
+                });
+                run = {...res};
+                activeRun = {...res};
+                if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
+                if (choice === "repair") {
+                    const healAmt = Math.ceil(prevBase * (weaponSpec?.repair_heal_ratio ?? 0.35));
+                    barrierHp = clamp(Math.round(barrierHp + healAmt), 1, res.max_barrier_hp);
+                    healFlash = 0.55;
+                    spawnFloat(barrierX() + 18, H * 0.42, `+${healAmt} HP & Perisai`, "#38bdf8");
+                } else {
+                    spawnFloat(turretPos().x + 34, H * 0.36, `Peluru Ganda Lv.${res.double_shot_level}`, "#fde68a");
+                }
+                saveBarrierSnapshot();
+                upgradeOverlay.hidden = true;
+                updateHud();
+                if (res.status === "boss") {
+                    startBossLoop();
+                } else {
+                    startStageLoop();
+                }
+            } catch (error) {
+                upgradeErrorEl.textContent = error.message;
+                upgradeErrorEl.hidden = false;
+                upgradeDoubleBtn.disabled = false;
+                upgradeRepairBtn.disabled = false;
+            } finally {
+                busy = false;
+            }
+        }
+
+        async function triggerFinish(outcome, victoryTelemetry = null) {
+            const targetRun = run || activeRun;
+            if (!targetRun) return;
+            setPhase("finishing");
+            retryOverlay.hidden = true;
+            quitConfirmEl.hidden = true;
+            const payload = {
+                run_id: targetRun.run_id,
+                outcome,
+            };
+            if (outcome === "victory" && victoryTelemetry) {
+                payload.telemetry = victoryTelemetry;
+            }
+            let attempt = 0;
+            while (attempt < 3) {
+                try {
+                    const res = await request("/finish", payload);
+                    clearBarrierSnapshot(targetRun.run_id);
+                    balanceCoin = res.balance_coin;
+                    activeRun = null;
+                    updateBalanceText();
+                    notifyPortalRefresh();
+                    showResultOverlay(res, targetRun);
+                    return;
+                } catch (error) {
+                    if (outcome === "victory" && error.status === 400 && /terlalu cepat/i.test(error.message) && attempt < 2) {
+                        attempt++;
+                        await sleep(450);
+                        continue;
+                    }
+                    retryAction = () => triggerFinish(outcome, victoryTelemetry);
+                    retryMsgEl.textContent = error.message;
+                    retryOverlay.hidden = false;
+                    return;
+                }
+            }
+        }
+
+        function showResultOverlay(res, targetRun) {
+            setPhase("result");
+            upgradeOverlay.hidden = true;
+            retryOverlay.hidden = true;
+            resultModal.dataset.outcome = res.outcome;
+            const headings = {
+                victory: "MENANG! Boss Berhasil Dikalahkan",
+                defeat: "KALAH — Benteng Runtuh",
+                abandoned: "Ronde Dibatalkan",
+            };
+            const subs = {
+                victory: `Seluruh ${targetRun.stage_count} stage dan Boss berhasil ditaklukkan.`,
+                defeat: "Hadiah partial dari stage yang sudah lulus tetap masuk ke saldo Anda.",
+                abandoned: "Hadiah partial yang sudah diterima tetap tersimpan.",
+            };
+            resultTitleEl.textContent = headings[res.outcome] || "Hasil Ronde";
+            resultSubEl.textContent = subs[res.outcome] || "";
+            const net = res.total_reward_coin - targetRun.entry_cost;
+            const netText = `${net >= 0 ? "+" : ""}${coin.format(net)} Coin`;
+            const items = [
+                {label: "Stage Tercapai", value: `${res.cleared_stages} / ${targetRun.stage_count}`},
+                {label: "Biaya Masuk", value: `-${coin.format(targetRun.entry_cost)} Coin`},
+                {label: "Hadiah Partial Stage", value: `+${coin.format(res.paid_partial_reward)} Coin`},
+                {label: "Bonus Boss", value: `+${coin.format(res.boss_reward_coin)} Coin`},
+                {label: "Total Hadiah", value: `+${coin.format(res.total_reward_coin)} Coin`},
+                {label: "Untung / Rugi Bersih", value: netText, net: net >= 0 ? "pos" : "neg"},
+                {label: "Saldo Terbaru", value: `${coin.format(res.balance_coin)} Coin`},
+                {label: "Kesulitan", value: targetRun.difficulty_label || DIFF_LABELS[res.difficulty]},
+            ];
+            resultGridEl.replaceChildren(...items.map((item) => {
+                const box = document.createElement("div");
+                box.className = "cw-sh-result-item";
+                if (item.net) box.dataset.net = item.net;
+                const sp = document.createElement("span");
+                sp.textContent = item.label;
+                const st = document.createElement("strong");
+                st.textContent = item.value;
+                box.append(sp, st);
+                return box;
+            }));
+            // Update HUD before showing result so Boss bar stays crisp on victory
+            updateHud();
+            resultOverlay.hidden = false;
+            announce(`${resultTitleEl.textContent}. Total hadiah ${coin.format(res.total_reward_coin)} Coin. Saldo ${coin.format(res.balance_coin)} Coin.`);
+        }
+
+        function returnToLobby() {
+            run = null;
+            boss = null;
+            pendingBossVictory = null;
+            retryAction = null;
+            resetEntities();
+            arenaWrap.hidden = true;
+            resultOverlay.hidden = true;
+            upgradeOverlay.hidden = true;
+            retryOverlay.hidden = true;
+            lobbyEl.hidden = false;
+            setPhase("lobby");
+            renderLobbyCards();
+            refreshState();
+        }
+
+        async function startGame(diff) {
+            if (busy || phase !== "lobby") return;
+            busy = true;
+            showNotice("");
+            renderLobbyCards();
+            try {
+                const res = await request("/start", {difficulty: diff});
+                if (res.weapon_spec) weaponSpec = res.weapon_spec;
+                if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
+                run = {...res};
+                activeRun = {...res};
+                barrierHp = res.barrier_hp;
+                saveBarrierSnapshot();
+                updateBalanceText();
+                notifyPortalRefresh();
+                showArena();
+                startStageLoop();
+            } catch (error) {
+                showNotice(error.message, "error");
+                await refreshState();
+            } finally {
+                busy = false;
+                if (phase === "lobby") renderLobbyCards();
+            }
+        }
+
+        function resumeActiveRun() {
+            if (!activeRun || busy) return;
+            run = {...activeRun};
+            barrierHp = loadBarrierSnapshot(run);
+            showArena();
+            if (run.status === "awaiting_upgrade") {
+                buildSegments(run.stage_count);
+                stageElapsedMs = 0;
+                updateHud();
+                openUpgradeOverlay(0);
+                ensureRaf();
+            } else if (run.status === "boss") {
+                startBossLoop();
+            } else {
+                startStageLoop();
+            }
+        }
+
+        function updateSimulation(dt) {
+            const origin = turretPos();
+            const targetAngle = clamp(Math.atan2(aimY - origin.y, aimX - origin.x), -1.25, 1.25);
+            const blend = 1 - Math.exp(-16 * dt);
+            turretAngle += (targetAngle - turretAngle) * blend;
+            recoil = Math.max(0, recoil - dt * 28);
+            muzzleFlash = Math.max(0, muzzleFlash - dt);
+            barrierFlash = Math.max(0, barrierFlash - dt);
+            healFlash = Math.max(0, healFlash - dt);
+            if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
+
+            if (phase === "playing" && run && !stageClearSent && !defeatSent) {
+                stageElapsedMs += dt * 1000;
+                const totalMs = run.stage_seconds * 1000;
+                // Spawn mobs evenly across 4%..84% of stage duration
+                const spawnEndMs = totalMs * 0.84;
+                const spawnStartMs = totalMs * 0.04;
+                while (stageSpawned < run.mobs_per_stage) {
+                    const ratio = run.mobs_per_stage === 1 ? 0 : stageSpawned / (run.mobs_per_stage - 1);
+                    const dueMs = spawnStartMs + ratio * (spawnEndMs - spawnStartMs);
+                    if (stageElapsedMs >= dueMs) {
+                        spawnMob(false);
+                        stageSpawned++;
+                    } else {
+                        break;
+                    }
+                }
+
+                // Auto-fire
+                const interval = weaponSpec?.base_fire_interval_ms ?? 200;
+                fireAccMs += dt * 1000;
+                while (fireAccMs >= interval) {
+                    fireAccMs -= interval;
+                    fireVolley();
+                }
+
+                if (stageElapsedMs >= totalMs && barrierHp > 0) {
+                    stageElapsedMs = totalMs;
+                    updateHud();
+                    submitStageClear();
+                }
+            }
+
+            if (phase === "boss" && boss && run && !bossFinishSent && !defeatSent) {
+                bossElapsedMs += dt * 1000;
+                boss.bobPhase += dt * 1.65;
+                boss.hitFlash = Math.max(0, boss.hitFlash - dt);
+                if (boss.x > boss.targetX) {
+                    boss.x = Math.max(boss.targetX, boss.x - dt * 130);
+                }
+                boss.y = boss.baseY + Math.sin(boss.bobPhase) * Math.min(72, H * 0.22);
+
+                // Boss escort mobs wave
+                if (bossMobsSpawned < run.boss_mobs_count) {
+                    const intervalSec = Math.max(1.1, 22 / Math.max(1, run.boss_mobs_count));
+                    if (bossElapsedMs >= (bossMobsSpawned + 0.6) * intervalSec * 1000) {
+                        spawnMob(true);
+                        bossMobsSpawned++;
+                    }
+                }
+
+                // Boss telegraph & attack
+                if (boss.telegraph > 0) {
+                    boss.telegraph -= dt;
+                    if (boss.telegraph <= 0) {
+                        const bx = barrierX();
+                        const dy = boss.telegraphTargetY - boss.y;
+                        const dx = bx - (boss.x - boss.radius * 0.7);
+                        const len = Math.hypot(dx, dy) || 1;
+                        const spd = 250;
+                        enemyShots.push({
+                            x: boss.x - boss.radius * 0.7,
+                            y: boss.y,
+                            vx: (dx / len) * spd,
+                            vy: (dy / len) * spd,
+                            r: 11,
+                            damage: run.difficulty === "hard" ? 26 : run.difficulty === "normal" ? 22 : 18,
+                            hp: (weaponSpec?.base_bullet_damage ?? 15) * 2,
+                            hitFlash: 0,
+                        });
+                        addShake(3.5, 0.12);
+                        spawnParticles(boss.x - boss.radius * 0.7, boss.y, "#f97316", 12, 160, 4);
+                        boss.attackTimer = run.difficulty === "hard" ? 2.6 : run.difficulty === "normal" ? 3.1 : 3.6;
+                    }
+                } else {
+                    boss.attackTimer -= dt;
+                    if (boss.attackTimer <= 0 && boss.x <= boss.targetX + 4) {
+                        boss.telegraph = 1.05;
+                        boss.telegraphTargetY = clamp(H * 0.28 + Math.random() * H * 0.44, 40, H - 40);
+                    }
+                }
+
+                // Auto-fire during boss
+                const interval = weaponSpec?.base_fire_interval_ms ?? 200;
+                fireAccMs += dt * 1000;
+                while (fireAccMs >= interval) {
+                    fireAccMs -= interval;
+                    fireVolley();
+                }
+            }
+
+            if (phase === "boss_dying" && boss && run && !bossFinishSent) {
+                bossElapsedMs += dt * 1000;
+                bossCollapseTimer += dt;
+                if (Math.random() < (reducedMotion.matches ? 0.2 : 0.7)) {
+                    const ox = boss.x + (Math.random() - 0.5) * boss.radius * 1.8;
+                    const oy = boss.y + (Math.random() - 0.5) * boss.radius * 1.8;
+                    spawnParticles(ox, oy, Math.random() < 0.5 ? "#fde047" : "#f97316", 6, 200, 4);
+                }
+                const maxDps = bulletsPerShot() * (1000 / (weaponSpec?.base_fire_interval_ms ?? 200)) * (weaponSpec?.base_bullet_damage ?? 15);
+                const minFloor = weaponSpec?.boss_min_duration_floor_s ?? 3;
+                const minRatio = weaponSpec?.boss_min_duration_ratio ?? 0.75;
+                const minBossMs = Math.max(minFloor, (run.boss_hp / maxDps) * minRatio) * 1000;
+                if (bossCollapseTimer >= 0.7 && bossElapsedMs >= minBossMs + 250) {
+                    bossFinishSent = true;
+                    spawnParticles(boss.x, boss.y, "#fbbf24", 34, 280, 5);
+                    triggerFinish("victory", pendingBossVictory);
+                }
+            }
+
+            // Bullets movement & collisions
+            const isActiveCombat = phase === "playing" || phase === "boss";
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const b = bullets[i];
+                b.px = b.x;
+                b.py = b.y;
+                b.x += b.vx * dt;
+                b.y += b.vy * dt;
+                b.life -= dt;
+                if (b.life <= 0 || b.x > W + 30 || b.x < -30 || b.y < -30 || b.y > H + 30) {
+                    bullets.splice(i, 1);
+                    continue;
+                }
+                if (!isActiveCombat) continue;
+
+                let hit = false;
+                // Check enemy boss bolts first (interceptable!)
+                for (let j = enemyShots.length - 1; j >= 0; j--) {
+                    const es = enemyShots[j];
+                    if (Math.hypot(b.x - es.x, b.y - es.y) <= es.r + 7) {
+                        es.hp -= b.damage;
+                        es.hitFlash = 0.08;
+                        spawnParticles(b.x, b.y, "#fde047", 4, 110, 2);
+                        if (es.hp <= 0) {
+                            spawnParticles(es.x, es.y, "#f97316", 12, 170, 3);
+                            enemyShots.splice(j, 1);
+                        }
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) { bullets.splice(i, 1); continue; }
+
+                // Check mobs
+                for (let j = mobs.length - 1; j >= 0; j--) {
+                    const m = mobs[j];
+                    if (Math.hypot(b.x - m.x, b.y - m.y) <= m.radius + 6) {
+                        m.hp -= b.damage;
+                        m.hitFlash = 0.09;
+                        if (phase === "playing") stageMobHits += 1;
+                        spawnParticles(b.x, b.y, "#7dd3fc", 5, 130, 2.4);
+                        if (m.hp <= 0) {
+                            const explodeColor = m.kind === "brute" ? "#f97316" : m.kind === "orbiter" ? "#c084fc" : "#34d399";
+                            spawnParticles(m.x, m.y, explodeColor, 14, 190, 3.2);
+                            mobs.splice(j, 1);
+                        }
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) { bullets.splice(i, 1); continue; }
+
+                // Check Boss
+                if (phase === "boss" && boss && boss.hp > 0) {
+                    if (Math.hypot(b.x - boss.x, b.y - boss.y) <= boss.radius + 6) {
+                        boss.hp = Math.max(0, boss.hp - b.damage);
+                        boss.hitFlash = 0.08;
+                        damageDealtBoss += b.damage;
+                        spawnParticles(b.x, b.y, "#fde047", 5, 150, 2.5);
+                        bullets.splice(i, 1);
+                        if (boss.hp <= 0) {
+                            pendingBossVictory = {
+                                shots_fired: Math.max(1, Math.trunc(bossShotsFired)),
+                                damage_dealt_boss: Math.max(run.boss_hp, Math.trunc(damageDealtBoss)),
+                                barrier_hp_after: clamp(Math.round(barrierHp), 1, run.max_barrier_hp),
+                            };
+                            mobs = [];
+                            enemyShots = [];
+                            boss.telegraph = 0;
+                            bossCollapseTimer = 0;
+                            addShake(7, 0.28);
+                            spawnFloat(boss.x, boss.y - boss.radius - 10, "BOSS TUMBANG!", "#fde047");
+                            setPhase("boss_dying");
+                        }
+                    }
+                }
+            }
+
+            // Mobs movement
+            const bx = barrierX() + 12;
+            for (let i = mobs.length - 1; i >= 0; i--) {
+                const m = mobs[i];
+                m.hitFlash = Math.max(0, m.hitFlash - dt);
+                m.phase += dt * 3.4;
+                m.rot += dt * (m.kind === "orbiter" ? 2.2 : 0.9);
+                if (phase === "playing" || phase === "boss") {
+                    m.x -= m.speed * dt;
+                    const dy = m.targetY - m.y;
+                    m.y += dy * Math.min(1, dt * 1.4);
+                    if (m.kind === "orbiter") m.y += Math.sin(m.phase) * 42 * dt;
+                    m.y = clamp(m.y, 26, H - 26);
+                    if (m.x - m.radius <= bx) {
+                        damageBarrier(m.contactDamage, m.y);
+                        mobs.splice(i, 1);
+                    }
+                }
+            }
+
+            // Enemy boss shots movement
+            for (let i = enemyShots.length - 1; i >= 0; i--) {
+                const es = enemyShots[i];
+                es.hitFlash = Math.max(0, es.hitFlash - dt);
+                if (phase === "playing" || phase === "boss") {
+                    es.x += es.vx * dt;
+                    es.y += es.vy * dt;
+                    if (es.x - es.r <= barrierX() + 6) {
+                        damageBarrier(es.damage, es.y);
+                        enemyShots.splice(i, 1);
+                    } else if (es.x < -30 || es.y < -30 || es.y > H + 30) {
+                        enemyShots.splice(i, 1);
+                    }
+                }
+            }
+
+            // Particles & floating texts
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.life -= dt;
+                if (p.life <= 0) { particles.splice(i, 1); continue; }
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.vx *= 0.95;
+                p.vy *= 0.95;
+            }
+            for (let i = floats.length - 1; i >= 0; i--) {
+                const f = floats[i];
+                f.life -= dt;
+                if (f.life <= 0) { floats.splice(i, 1); continue; }
+                f.y -= 28 * dt;
+            }
+
+            updateHud();
+        }
+
+        function drawMob(m) {
+            ctx.save();
+            ctx.translate(m.x, m.y);
+            const flash = m.hitFlash > 0;
+            const r = m.radius;
+
+            if (m.kind === "drone") {
+                // Twin-wing diamond drone with thruster glow
+                ctx.fillStyle = flash ? "#ffffff" : "#10b981";
+                ctx.strokeStyle = flash ? "#ffffff" : "#a7f3d0";
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.moveTo(-r * 1.15, 0);
+                ctx.lineTo(0, -r * 0.6);
+                ctx.lineTo(r * 0.9, -r * 0.95);
+                ctx.lineTo(r * 0.55, 0);
+                ctx.lineTo(r * 0.9, r * 0.95);
+                ctx.lineTo(0, r * 0.6);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = flash ? "#ffffff" : "#022c22";
+                ctx.beginPath();
+                ctx.arc(-r * 0.15, 0, r * 0.28, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (m.kind === "crawler") {
+                // Segmented armored hexagonal carapace with pincers
+                ctx.fillStyle = flash ? "#ffffff" : "#0ea5e9";
+                ctx.strokeStyle = flash ? "#ffffff" : "#bae6fd";
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                for (let k = 0; k < 6; k++) {
+                    const a = (Math.PI / 3) * k;
+                    const px = Math.cos(a) * r;
+                    const py = Math.sin(a) * r * 0.85;
+                    if (k === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                // Pincers facing left
+                ctx.strokeStyle = flash ? "#ffffff" : "#e0f2fe";
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.moveTo(-r * 0.8, -r * 0.4);
+                ctx.lineTo(-r * 1.28, -r * 0.15);
+                ctx.moveTo(-r * 0.8, r * 0.4);
+                ctx.lineTo(-r * 1.28, r * 0.15);
+                ctx.stroke();
+                ctx.fillStyle = "#fef08a";
+                ctx.beginPath();
+                ctx.arc(-r * 0.28, -r * 0.22, 2.2, 0, Math.PI * 2);
+                ctx.arc(-r * 0.28, r * 0.22, 2.2, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (m.kind === "orbiter") {
+                // Plasma core with 3 orbiting energy shards
+                const grad = ctx.createRadialGradient(-2, -2, 1, 0, 0, r * 0.72);
+                grad.addColorStop(0, flash ? "#ffffff" : "#f5d0fe");
+                grad.addColorStop(0.55, flash ? "#ffffff" : "#a855f7");
+                grad.addColorStop(1, "#4c1d95");
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(0, 0, r * 0.68, 0, Math.PI * 2);
+                ctx.fill();
+                for (let k = 0; k < 3; k++) {
+                    const a = m.rot + k * ((Math.PI * 2) / 3);
+                    const ox = Math.cos(a) * r * 1.02;
+                    const oy = Math.sin(a) * r * 1.02;
+                    ctx.fillStyle = flash ? "#ffffff" : "#e879f9";
+                    ctx.beginPath();
+                    ctx.arc(ox, oy, 3.6, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            } else {
+                // Heavy octagonal siege brute
+                ctx.fillStyle = flash ? "#ffffff" : "#ea580c";
+                ctx.strokeStyle = flash ? "#ffffff" : "#fed7aa";
+                ctx.lineWidth = 2.2;
+                ctx.beginPath();
+                for (let k = 0; k < 8; k++) {
+                    const a = (Math.PI / 4) * k + Math.PI / 8;
+                    const px = Math.cos(a) * r;
+                    const py = Math.sin(a) * r * 0.92;
+                    if (k === 0) ctx.moveTo(px, py);
+                    else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                ctx.fillStyle = flash ? "#ffffff" : "#7c2d12";
+                ctx.fillRect(-r * 0.55, -r * 0.42, r * 0.45, r * 0.84);
+                ctx.fillStyle = "#fde047";
+                ctx.fillRect(-r * 0.9, -r * 0.25, 4, r * 0.5);
+            }
+
+            // Tiny HP bar when damaged
+            if (m.hp < m.maxHp) {
+                const bw = r * 1.9;
+                ctx.fillStyle = "rgb(15 23 42 / 80%)";
+                ctx.fillRect(-bw / 2, -r - 8, bw, 4);
+                ctx.fillStyle = "#34d399";
+                ctx.fillRect(-bw / 2, -r - 8, bw * clamp(m.hp / m.maxHp, 0, 1), 4);
+            }
+            ctx.restore();
+        }
+
+        function drawBoss() {
+            if (!boss) return;
+            const bx = barrierX();
+            // Telegraph laser line
+            if (boss.telegraph > 0) {
+                const pulse = 0.45 + 0.55 * Math.abs(Math.sin(boss.telegraph * 14));
+                ctx.save();
+                ctx.strokeStyle = `rgba(248, 113, 113, ${pulse.toFixed(2)})`;
+                ctx.lineWidth = 2 + (1 - boss.telegraph) * 4;
+                ctx.setLineDash([8, 6]);
+                ctx.beginPath();
+                ctx.moveTo(boss.x - boss.radius * 0.72, boss.y);
+                ctx.lineTo(bx, boss.telegraphTargetY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = `rgba(248, 113, 113, ${(pulse * 0.55).toFixed(2)})`;
+                ctx.beginPath();
+                ctx.arc(boss.x - boss.radius * 0.75, boss.y, 10 + (1 - boss.telegraph) * 14, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+
+            ctx.save();
+            ctx.translate(boss.x, boss.y);
+            const r = boss.radius;
+            const flash = boss.hitFlash > 0;
+
+            // Side weapon pods with vents
+            ctx.fillStyle = flash ? "#ffffff" : "#334155";
+            ctx.strokeStyle = flash ? "#ffffff" : "#f87171";
+            ctx.lineWidth = 2;
+            ctx.fillRect(-r * 0.62, -r * 1.18, r * 1.0, r * 0.44);
+            ctx.strokeRect(-r * 0.62, -r * 1.18, r * 1.0, r * 0.44);
+            ctx.fillRect(-r * 0.62, r * 0.74, r * 1.0, r * 0.44);
+            ctx.strokeRect(-r * 0.62, r * 0.74, r * 1.0, r * 0.44);
+            ctx.fillStyle = "#fde047";
+            ctx.fillRect(-r * 0.7, -r * 1.03, r * 0.14, r * 0.14);
+            ctx.fillRect(-r * 0.7, r * 0.89, r * 0.14, r * 0.14);
+
+            // Outer armored chassis
+            ctx.fillStyle = flash ? "#ffffff" : "#7f1d1d";
+            ctx.strokeStyle = flash ? "#ffffff" : "#fca5a5";
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(-r * 1.02, -r * 0.25);
+            ctx.lineTo(-r * 0.48, -r * 0.88);
+            ctx.lineTo(r * 0.68, -r * 0.75);
+            ctx.lineTo(r * 0.98, 0);
+            ctx.lineTo(r * 0.68, r * 0.75);
+            ctx.lineTo(-r * 0.48, r * 0.88);
+            ctx.lineTo(-r * 1.02, r * 0.25);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Inner glowing reactor core
+            const cg = ctx.createRadialGradient(-4, 0, 2, 0, 0, r * 0.48);
+            cg.addColorStop(0, "#fef08a");
+            cg.addColorStop(0.55, flash ? "#ffffff" : "#ef4444");
+            cg.addColorStop(1, "#450a0a");
+            ctx.fillStyle = cg;
+            ctx.beginPath();
+            ctx.arc(-r * 0.08, 0, r * 0.42, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Armor jaw plates
+            ctx.fillStyle = flash ? "#ffffff" : "#1e293b";
+            ctx.fillRect(-r * 1.08, -r * 0.42, r * 0.36, r * 0.24);
+            ctx.fillRect(-r * 1.08, r * 0.18, r * 0.36, r * 0.24);
+
+            ctx.restore();
+        }
+
+        function drawFrame() {
+            const dark = document.documentElement.dataset.ciTheme !== "light";
+            ctx.save();
+            if (shakeTime > 0 && !reducedMotion.matches) {
+                const ox = (Math.random() - 0.5) * shakePower * 2;
+                const oy = (Math.random() - 0.5) * shakePower * 2;
+                ctx.translate(ox, oy);
+            }
+
+            // Atmospheric sky/backdrop
+            const bg = ctx.createLinearGradient(0, 0, W, H);
+            if (dark) {
+                bg.addColorStop(0, "#0b1526");
+                bg.addColorStop(0.55, "#102136");
+                bg.addColorStop(1, "#181d2f");
+            } else {
+                bg.addColorStop(0, "#14263b");
+                bg.addColorStop(0.6, "#1f3751");
+                bg.addColorStop(1, "#2a3347");
+            }
+            ctx.fillStyle = bg;
+            ctx.fillRect(0, 0, W, H);
+
+            // Subtle tactical grid
+            ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+            ctx.lineWidth = 1;
+            const step = 42;
+            for (let gx = step; gx < W; gx += step) {
+                ctx.beginPath();
+                ctx.moveTo(gx, 0);
+                ctx.lineTo(gx, H);
+                ctx.stroke();
+            }
+            for (let gy = step; gy < H; gy += step) {
+                ctx.beginPath();
+                ctx.moveTo(0, gy);
+                ctx.lineTo(W, gy);
+                ctx.stroke();
+            }
+
+            // Ambient stars
+            const nowSec = performance.now() / 1000;
+            stars.forEach((s) => {
+                const alpha = s.a * (0.7 + 0.3 * Math.sin(nowSec * 1.6 + s.p));
+                ctx.fillStyle = `rgba(226, 232, 240, ${alpha.toFixed(2)})`;
+                ctx.beginPath();
+                ctx.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Vertical Fortress Barrier
+            const bx = barrierX();
+            const baseHp = run ? run.barrier_hp : 100;
+            const hpRatio = clamp(barrierHp / baseHp, 0, 1);
+            const hasShield = run && barrierHp > run.barrier_hp;
+            const wallW = 20;
+
+            ctx.fillStyle = barrierFlash > 0 ? "#fed7aa" : "#1e293b";
+            ctx.fillRect(bx - wallW / 2, 0, wallW, H);
+            const blockCount = 10;
+            const bh = H / blockCount;
+            for (let i = 0; i < blockCount; i++) {
+                ctx.fillStyle = barrierFlash > 0
+                    ? "#ffffff"
+                    : i % 2 === 0 ? "#334155" : "#293548";
+                ctx.fillRect(bx - wallW / 2 + 2, i * bh + 2, wallW - 4, bh - 4);
+                ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+                ctx.lineWidth = 1;
+                ctx.strokeRect(bx - wallW / 2 + 2, i * bh + 2, wallW - 4, bh - 4);
+            }
+            // Damage cracks proportional to missing HP
+            const damageLevel = 1 - hpRatio;
+            if (damageLevel > 0.15) {
+                ctx.strokeStyle = damageLevel > 0.6 ? "#fca5a5" : "#94a3b8";
+                ctx.lineWidth = 1.6;
+                const cracks = Math.ceil(damageLevel * 8);
+                for (let c = 0; c < cracks; c++) {
+                    const cy = ((c + 0.5) / cracks) * H;
+                    ctx.beginPath();
+                    ctx.moveTo(bx + wallW / 2 - 1, cy - 6);
+                    ctx.lineTo(bx - 1, cy + 2);
+                    ctx.lineTo(bx + 4, cy + 9);
+                    ctx.stroke();
+                }
+            }
+            // Shield energy arc when repaired above base HP or just healed
+            if (hasShield || healFlash > 0) {
+                const alpha = hasShield ? 0.68 : clamp(healFlash, 0, 0.7);
+                ctx.save();
+                ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+                ctx.lineWidth = 4;
+                ctx.shadowColor = "#38bdf8";
+                ctx.shadowBlur = 12;
+                ctx.beginPath();
+                ctx.moveTo(bx + wallW / 2 + 6, 8);
+                ctx.quadraticCurveTo(bx + wallW / 2 + 18, H * 0.5, bx + wallW / 2 + 6, H - 8);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // Defender Guardian & Rotating Weapon
+            const t = turretPos();
+            ctx.fillStyle = "#0f172a";
+            ctx.fillRect(0, t.y - 34, t.x + 8, 68);
+            ctx.fillStyle = "#1e293b";
+            ctx.strokeStyle = "#475569";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(t.x, t.y, 24, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.save();
+            ctx.translate(t.x, t.y);
+            ctx.rotate(turretAngle);
+            // Twin/quad barrels scale visually with double_shot_level
+            const lv = run ? run.double_shot_level : 0;
+            const recoilShift = -recoil;
+            ctx.fillStyle = "#64748b";
+            ctx.fillRect(4 + recoilShift, -7, 26, 14);
+            ctx.fillStyle = "#38bdf8";
+            ctx.fillRect(10 + recoilShift, -4, 18, 3);
+            ctx.fillRect(10 + recoilShift, 1, 18, 3);
+            if (lv >= 1) {
+                ctx.fillStyle = "#fde68a";
+                ctx.fillRect(12 + recoilShift, -10, 14, 3);
+                ctx.fillRect(12 + recoilShift, 7, 14, 3);
+            }
+            if (muzzleFlash > 0) {
+                ctx.fillStyle = "rgba(254, 240, 138, 0.92)";
+                ctx.beginPath();
+                ctx.arc(33 + recoilShift, 0, 9 + lv * 1.5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+
+            // Guardian helmet/visor core
+            ctx.fillStyle = "#0d9488";
+            ctx.beginPath();
+            ctx.arc(t.x, t.y, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#a7f3d0";
+            ctx.beginPath();
+            ctx.arc(t.x + 3, t.y - 2, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Subtle aim guide line
+            if (phase === "playing" || phase === "boss") {
+                ctx.save();
+                ctx.strokeStyle = "rgba(56, 189, 248, 0.2)";
+                ctx.lineWidth = 1.2;
+                ctx.setLineDash([5, 7]);
+                ctx.beginPath();
+                ctx.moveTo(t.x + Math.cos(turretAngle) * 32, t.y + Math.sin(turretAngle) * 32);
+                ctx.lineTo(aimX, aimY);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.strokeStyle = "rgba(125, 211, 252, 0.65)";
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(aimX, aimY, 8, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // Player projectiles with sharp trails
+            bullets.forEach((b) => {
+                ctx.strokeStyle = "#38bdf8";
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(b.px - (b.vx * 0.015), b.py - (b.vy * 0.015));
+                ctx.lineTo(b.x, b.y);
+                ctx.stroke();
+                ctx.fillStyle = "#fef9c3";
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, 2.8, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Boss interceptable plasma bolts
+            enemyShots.forEach((es) => {
+                ctx.fillStyle = es.hitFlash > 0 ? "#ffffff" : "#f97316";
+                ctx.strokeStyle = "#fde68a";
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.arc(es.x, es.y, es.r, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            });
+
+            // Mobs & Boss
+            mobs.forEach(drawMob);
+            drawBoss();
+
+            // Particles
+            particles.forEach((p) => {
+                const alpha = clamp(p.life / p.maxLife, 0, 1);
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+
+            // Floating labels
+            ctx.font = "800 14px system-ui, sans-serif";
+            ctx.textAlign = "center";
+            floats.forEach((f) => {
+                const alpha = clamp(f.life / f.maxLife, 0, 1);
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = "#0b1422";
+                ctx.fillText(f.text, f.x + 1, f.y + 1);
+                ctx.fillStyle = f.color;
+                ctx.fillText(f.text, f.x, f.y);
+            });
+            ctx.globalAlpha = 1;
+            ctx.restore();
+        }
+
+        function tick(now) {
+            if (!root.isConnected) {
+                rafId = 0;
+                return;
+            }
+            const dt = clamp((now - lastFrameAt) / 1000, 0, 0.05);
+            lastFrameAt = now;
+            if (phase !== "lobby") {
+                updateSimulation(dt);
+                drawFrame();
+            }
+            if (phase === "playing" || phase === "boss" || phase === "boss_dying" || phase === "awaiting_upgrade" || phase === "finishing") {
+                rafId = requestAnimationFrame(tick);
+            } else {
+                rafId = 0;
+            }
+        }
+
+        function ensureRaf() {
+            if (!rafId) {
+                lastFrameAt = performance.now();
+                rafId = requestAnimationFrame(tick);
+            }
+        }
+
+        // Pointer aiming (desktop hover auto-aim + mobile drag)
+        function updateAimFromEvent(ev) {
+            const rect = canvas.getBoundingClientRect();
+            const origin = turretPos();
+            aimX = clamp(ev.clientX - rect.left, origin.x + 28, W);
+            aimY = clamp(ev.clientY - rect.top, 8, H - 8);
+        }
+
+        canvas.addEventListener("pointermove", (ev) => {
+            if (phase === "playing" || phase === "boss") updateAimFromEvent(ev);
+        });
+        canvas.addEventListener("pointerdown", (ev) => {
+            if (phase === "playing" || phase === "boss") {
+                updateAimFromEvent(ev);
+                if (canvas.setPointerCapture) {
+                    try { canvas.setPointerCapture(ev.pointerId); } catch (_) { /* ignore */ }
+                }
+            }
+        });
+
+        // Wire lobby buttons
+        cardEls.forEach((card, key) => {
+            const btn = card.querySelector("[data-sh-start]");
+            btn?.addEventListener("click", () => startGame(key));
+        });
+
+        resumeBtn.addEventListener("click", resumeActiveRun);
+        resumeAbandonBtn.addEventListener("click", () => { resumeConfirmEl.hidden = false; });
+        resumeConfirmNo.addEventListener("click", () => { resumeConfirmEl.hidden = true; });
+        resumeConfirmYes.addEventListener("click", async () => {
+            if (!activeRun || busy) return;
+            busy = true;
+            resumeConfirmEl.hidden = true;
+            run = {...activeRun};
+            showArena();
+            await triggerFinish("abandoned");
+            busy = false;
+        });
+
+        quitBtn.addEventListener("click", () => { quitConfirmEl.hidden = !quitConfirmEl.hidden; });
+        quitConfirmNo.addEventListener("click", () => { quitConfirmEl.hidden = true; });
+        quitConfirmYes.addEventListener("click", () => {
+            quitConfirmEl.hidden = true;
+            triggerFinish("abandoned");
+        });
+
+        upgradeDoubleBtn.addEventListener("click", () => selectUpgrade("double_shot"));
+        upgradeRepairBtn.addEventListener("click", () => selectUpgrade("repair"));
+
+        retryBtn.addEventListener("click", () => {
+            if (typeof retryAction === "function") {
+                const fn = retryAction;
+                retryAction = null;
+                fn();
+            }
+        });
+        retryCancelBtn.addEventListener("click", () => returnToLobby());
+        resultLobbyBtn.addEventListener("click", () => returnToLobby());
+
+        const resizeObserver = new ResizeObserver(() => {
+            if (phase !== "lobby") {
+                syncCanvasSize();
+                drawFrame();
+            }
+        });
+        resizeObserver.observe(stageEl);
+
+        refreshWhileVisible(
+            refreshState,
+            () => {
+                if (rafId) cancelAnimationFrame(rafId);
+                resizeObserver.disconnect();
+            },
+            () => phase !== "lobby" || busy
+        );
+        setPhase("lobby");
+        refreshState();
+    }
+
+    function mountAdmin() {
+        const poolBalanceEl = root.querySelector("[data-sh-pool-balance]");
+        const reservedEl = root.querySelector("[data-sh-reserved-pool]");
+        const activeRunsEl = root.querySelector("[data-sh-active-runs-count]");
+        const availableEl = root.querySelector("[data-sh-available-pool]");
+        const mainPoolEl = root.querySelector("[data-sh-main-pool-balance]");
+        const gameStatsEl = root.querySelector("[data-sh-game-stats]");
+        const roundStatsEl = root.querySelector("[data-sh-round-stats]");
+        const transferStatsEl = root.querySelector("[data-sh-transfer-stats]");
+        const poolWarningEl = root.querySelector("[data-sh-pool-warning]");
+        const poolStatusEl = root.querySelector("[data-sh-pool-status]");
+        const poolForms = Array.from(root.querySelectorAll("[data-sh-pool-form]"));
+
+        const configForm = root.querySelector("[data-sh-admin-form]");
+        const fieldset = configForm.querySelector("fieldset");
+        const reloadBtn = configForm.querySelector("[data-sh-reload]");
+        const statusEl = configForm.querySelector("[data-sh-admin-status]");
+        const revEl = configForm.querySelector("[data-sh-revision]");
+
+        let committed = null;
+        let dirty = false;
+        let loading = false;
+        let saving = false;
+        let poolBusy = false;
+
+        function setPoolStatus(msg, kind = "") {
+            poolStatusEl.textContent = msg;
+            if (kind) poolStatusEl.dataset.kind = kind;
+            else delete poolStatusEl.dataset.kind;
+        }
+
+        function setConfigStatus(msg, kind = "") {
+            statusEl.textContent = msg;
+            if (kind) statusEl.dataset.kind = kind;
+            else delete statusEl.dataset.kind;
+        }
+
+        function setPoolFormsDisabled(disabled) {
+            poolForms.forEach((pf) => {
+                Array.from(pf.elements).forEach((el) => { el.disabled = disabled; });
+            });
+        }
+
+        function updateMaxPreview(diff) {
+            const card = configForm.querySelector(`[data-sh-admin-diff="${diff}"]`);
+            if (!card) return;
+            const sc = Number(card.querySelector('[data-field="stage_count"]').value);
+            const sr = Number(card.querySelector('[data-field="stage_reward"]').value);
+            const br = Number(card.querySelector('[data-field="boss_reward"]').value);
+            const preview = card.querySelector("[data-sh-max-preview]");
+            if (Number.isInteger(sc) && Number.isInteger(sr) && Number.isInteger(br) && sc >= 0 && sr >= 0 && br >= 0) {
+                preview.textContent = `${coin.format(sc * sr + br)} Coin`;
+            } else {
+                preview.textContent = "—";
+            }
+        }
+
+        function renderPool(state) {
+            poolBalanceEl.textContent = `${coin.format(state.shooter_pool_balance)} Coin`;
+            reservedEl.textContent = `${coin.format(state.reserved_pool)} Coin`;
+            activeRunsEl.textContent = `${coin.format(state.active_runs_count || 0)} ronde aktif`;
+            availableEl.textContent = `${coin.format(state.available_pool)} Coin`;
+            mainPoolEl.textContent = typeof state.main_pool_balance === "number"
+                ? `${coin.format(state.main_pool_balance)} Coin`
+                : "Tidak tersedia";
+
+            const st = state.pool_stats || {};
+            const net = st.net || 0;
+            const netStr = `${net >= 0 ? "+" : ""}${coin.format(net)}`;
+            gameStatsEl.textContent = `Masuk ${coin.format(st.total_in || 0)} · Keluar ${coin.format(st.total_out || 0)} · Bersih ${netStr} Coin`;
+            roundStatsEl.textContent = `Mulai ${coin.format(st.rounds_started || 0)} · Menang ${coin.format(st.rounds_victory || 0)} · Kalah ${coin.format(st.rounds_defeat || 0)} · Batal ${coin.format(st.rounds_abandoned || 0)} · Kedaluwarsa ${coin.format(st.rounds_expired || 0)}`;
+            transferStatsEl.textContent = `Total Top-Up ${coin.format(st.total_topup || 0)} Coin · Total Tarik ${coin.format(st.total_withdraw || 0)} Coin`;
+
+            const low = Boolean(state.pool_low);
+            poolWarningEl.hidden = false;
+            poolWarningEl.dataset.low = String(low);
+            poolWarningEl.setAttribute("role", low ? "alert" : "status");
+            poolWarningEl.textContent = low
+                ? `Perhatian: kas tersedia (${coin.format(state.available_pool)} Coin) lebih kecil dari hadiah maksimal tingkat aktif (${coin.format(state.max_active_payout)} Coin). Segera lakukan Top-Up kas.`
+                : `Status kas sehat: kas tersedia (${coin.format(state.available_pool)} Coin) mencukupi hadiah maksimal tingkat aktif (${coin.format(state.max_active_payout)} Coin).`;
+        }
+
+        function applyConfig(state) {
+            renderPool(state);
+            if (dirty) {
+                if (committed && state.revision !== committed.revision) {
+                    setConfigStatus(`Konfigurasi aktif berubah (rev ${committed.revision} → rev ${state.revision}). Klik Muat Ulang sebelum menyimpan.`, "error");
+                }
+                return;
+            }
+            committed = state;
+            revEl.textContent = `Revisi ${state.revision}`;
+            DIFF_KEYS.forEach((diff) => {
+                const cfg = state.difficulties?.[diff];
+                const card = configForm.querySelector(`[data-sh-admin-diff="${diff}"]`);
+                if (!cfg || !card) return;
+                card.querySelector('[data-field="enabled"]').checked = Boolean(cfg.enabled);
+                CONFIG_FIELDS.forEach((field) => {
+                    const input = card.querySelector(`[data-field="${field}"]`);
+                    if (input) input.value = String(cfg[field]);
+                });
+                updateMaxPreview(diff);
+            });
+        }
+
+        async function refresh(reset = false) {
+            if (loading || saving) return;
+            loading = true;
+            try {
+                const state = await request("/admin/config");
+                if (saving) return;
+                csrf = state.csrf;
+                if (reset) {
+                    dirty = false;
+                    committed = null;
+                    setConfigStatus("Konfigurasi terbaru dimuat ulang.", "success");
+                }
+                applyConfig(state);
+                fieldset.disabled = false;
+            } catch (error) {
+                setConfigStatus(error.message, "error");
+            } finally {
+                loading = false;
+            }
+        }
+
+        configForm.addEventListener("input", (ev) => {
+            dirty = true;
+            const card = ev.target.closest("[data-sh-admin-diff]");
+            if (card) updateMaxPreview(card.dataset.shAdminDiff);
+        });
+        configForm.addEventListener("change", (ev) => {
+            dirty = true;
+            const card = ev.target.closest("[data-sh-admin-diff]");
+            if (card) updateMaxPreview(card.dataset.shAdminDiff);
+        });
+        reloadBtn.addEventListener("click", () => refresh(true));
+
+        poolForms.forEach((pf) => {
+            pf.addEventListener("submit", async (ev) => {
+                ev.preventDefault();
+                if (poolBusy || !csrf) return;
+                const action = pf.dataset.shPoolForm;
+                const input = pf.elements.amount;
+                const value = input.valueAsNumber;
+                if (!Number.isInteger(value) || value < 1) {
+                    setPoolStatus("Masukkan nominal bilangan bulat positif.", "error");
+                    return;
+                }
+                const endpoint = action === "topup" ? "/admin/pool/topup" : "/admin/pool/withdraw";
+                const verb = action === "topup" ? "Top-Up" : "Penarikan";
+                poolBusy = true;
+                setPoolFormsDisabled(true);
+                try {
+                    const result = await request(endpoint, {amount: value});
+                    renderPool(result);
+                    input.value = "";
+                    setPoolStatus(`${verb} ${coin.format(value)} Coin berhasil. Kas tersedia: ${coin.format(result.available_pool)} Coin.`, "success");
+                } catch (error) {
+                    setPoolStatus(error.message, "error");
+                } finally {
+                    setPoolFormsDisabled(false);
+                    poolBusy = false;
+                }
+            });
+        });
+
+        configForm.addEventListener("submit", async (ev) => {
+            ev.preventDefault();
+            if (saving || !committed) return;
+            const diffsPayload = {};
+            for (const diff of DIFF_KEYS) {
+                const card = configForm.querySelector(`[data-sh-admin-diff="${diff}"]`);
+                const entry = {enabled: Boolean(card.querySelector('[data-field="enabled"]').checked)};
+                for (const field of CONFIG_FIELDS) {
+                    const input = card.querySelector(`[data-field="${field}"]`);
+                    const val = input.valueAsNumber;
+                    if (!Number.isInteger(val) || !input.checkValidity()) {
+                        setConfigStatus(`Nilai ${DIFF_LABELS[diff]} (${field}) harus berupa bilangan bulat valid sesuai batas.`, "error");
+                        input.focus();
+                        return;
+                    }
+                    entry[field] = val;
+                }
+                diffsPayload[diff] = entry;
+            }
+            saving = true;
+            fieldset.disabled = true;
+            try {
+                const result = await request("/admin/config", {
+                    revision: committed.revision,
+                    difficulties: diffsPayload,
+                });
+                dirty = false;
+                committed = result;
+                applyConfig(result);
+                setConfigStatus(`Konfigurasi Pertahanan Benteng tersimpan (revisi ${result.revision}).`, "success");
+            } catch (error) {
+                if (error.status === 409) {
+                    setConfigStatus("Konflik revisi (409): konfigurasi telah diubah di sesi lain. Klik Muat Ulang sebelum menyimpan kembali.", "error");
+                } else {
+                    setConfigStatus(error.message, "error");
+                }
+            } finally {
+                fieldset.disabled = false;
+                saving = false;
+            }
+        });
+
+        refreshWhileVisible(refresh, null, () => saving);
+    }
+
+    if (root.dataset.shooterView === "worker") mountWorker();
+    else mountAdmin();
+})();

@@ -41,6 +41,11 @@ from config import ENABLE_LAN
 from numeric_input import parse_whole_number
 from shop_service import SHOP_TITLES, confirm_shop, get_shop_snapshot, preview_shop
 from work_race_service import LANES as RACE_LANES, MODES as RACE_MODES, MAX_DENOMINATION, MAX_PAYOUT_MULTIPLIER
+from work_shooter_service import (
+    DIFFICULTIES as SHOOTER_DIFFICULTIES,
+    DIFFICULTY_LABELS as SHOOTER_DIFFICULTY_LABELS,
+    _CONFIG_INT_BOUNDS as SHOOTER_CONFIG_BOUNDS,
+)
 from account_dropdown import AccountDropdown, account_choices_update
 from ui_theme import DARK_MODE_HEAD, UI_ENHANCE_JS, WORK_CSS, WORK_THEME, format_status_html, render_empty_state_html, render_status_html
 from work_service import (
@@ -6234,6 +6239,281 @@ def _refresh_worker_after_race(token, bet, package_id):
     return _worker_values(snapshot, bet, package_id) if ok else tuple(gr.skip() for _ in worker_outputs)
 
 
+_SHOOTER_CSS = (_RACE_ASSETS / "work_shooter.css").read_text(encoding="utf-8")
+_SHOOTER_JS = (_RACE_ASSETS / "work_shooter.js").read_text(encoding="utf-8")
+_SHOOTER_TAB_CSS = """
+@media (max-width: 680px) {
+    .gradio-container .cw-shooter-tab { padding-inline: 0 !important; }
+}
+"""
+_SHOOTER_FIELD_LABELS = (
+    ("entry_cost", "Biaya Masuk (Coin)"),
+    ("stage_reward", "Hadiah / Stage (Coin)"),
+    ("boss_reward", "Bonus Boss (Coin)"),
+    ("stage_count", "Jumlah Stage"),
+    ("stage_seconds", "Durasi / Stage (dtk)"),
+    ("mobs_per_stage", "Mob / Stage"),
+    ("boss_mobs_count", "Mob Fase Boss"),
+    ("barrier_hp", "HP Benteng"),
+    ("boss_hp", "HP Boss"),
+)
+
+
+def _worker_shooter_html():
+    cards = "".join(
+        f"""
+        <article class="cw-sh-card" data-sh-card="{diff}" data-diff="{diff}">
+            <div class="cw-sh-card-head">
+                <h3>{SHOOTER_DIFFICULTY_LABELS[diff]}</h3>
+                <span class="cw-sh-badge" data-sh-badge data-state="off">Memuat…</span>
+            </div>
+            <div class="cw-sh-entry">
+                <span>Biaya Masuk</span>
+                <strong data-sh-entry>—</strong>
+            </div>
+            <dl class="cw-sh-specs">
+                <dt>Jumlah stage</dt><dd data-sh-stages>—</dd>
+                <dt>Durasi / stage</dt><dd data-sh-duration>—</dd>
+                <dt>Hadiah / stage</dt><dd data-sh-stage-reward>—</dd>
+                <dt>Bonus Boss</dt><dd data-sh-boss-reward>—</dd>
+            </dl>
+            <div class="cw-sh-max-reward">
+                <span>Total Hadiah Maks</span>
+                <strong data-sh-max-reward>—</strong>
+            </div>
+            <p class="cw-sh-card-reason" data-sh-reason>Menunggu status arena…</p>
+            <button class="cw-sh-primary" type="button" data-sh-start disabled>Memuat…</button>
+        </article>
+        """
+        for diff in SHOOTER_DIFFICULTIES
+    )
+    return f"""
+        <section class="cw-shooter" data-shooter-view="worker" data-phase="lobby">
+            <div class="cw-sh-heading">
+                <div>
+                    <h2>Pertahanan Benteng</h2>
+                    <p>Bertahan dari gelombang musuh, pilih upgrade antar stage, lalu kalahkan Boss.</p>
+                </div>
+                <div class="cw-sh-balance">
+                    <span>Saldo Celeste Coin</span>
+                    <strong data-sh-balance>—</strong>
+                </div>
+            </div>
+            <p class="cw-sh-notice" data-sh-notice hidden role="status" aria-live="polite"></p>
+            <div data-sh-lobby>
+                <section class="cw-sh-resume" data-sh-resume hidden aria-label="Ronde aktif">
+                    <div class="cw-sh-resume-info">
+                        <strong data-sh-resume-title>Ronde Aktif</strong>
+                        <p data-sh-resume-desc>—</p>
+                    </div>
+                    <div class="cw-sh-resume-actions">
+                        <button class="cw-sh-primary" type="button" data-sh-resume-btn>Lanjutkan</button>
+                        <button class="cw-sh-danger-btn" type="button" data-sh-resume-abandon>Menyerah / Batalkan</button>
+                    </div>
+                    <div class="cw-sh-abandon-confirm" data-sh-resume-confirm hidden>
+                        <span>Yakin ingin menyerah dan membatalkan ronde aktif ini? Hadiah partial yang sudah masuk tetap disimpan.</span>
+                        <div>
+                            <button class="cw-sh-danger-btn" type="button" data-sh-resume-confirm-yes>Ya, Batalkan</button>
+                            <button type="button" data-sh-resume-confirm-no>Kembali</button>
+                        </div>
+                    </div>
+                </section>
+                <div class="cw-sh-cards">{cards}</div>
+                <p class="cw-sh-tips">Kontrol: arahkan kursor mouse (desktop) atau tahan &amp; geser jari di arena (mobile) untuk membidik. Senjata menembak otomatis.</p>
+            </div>
+            <div class="cw-sh-arena-wrap" data-sh-arena hidden>
+                <div class="cw-sh-hud">
+                    <div class="cw-sh-hud-main">
+                        <div class="cw-sh-hud-meta">
+                            <span class="cw-sh-pill" data-sh-hud-diff>—</span>
+                            <span class="cw-sh-pill" data-tone="weapon" data-sh-hud-weapon>Lv.0 · 1 peluru</span>
+                            <span class="cw-sh-pill" data-tone="coin" data-sh-hud-earned>+0 Coin</span>
+                        </div>
+                        <div class="cw-sh-segments-wrap" data-sh-segments-wrap>
+                            <div class="cw-sh-segments-label">
+                                <span data-sh-stage-label>Stage 1/3</span>
+                                <span data-sh-stage-timer>00:20</span>
+                            </div>
+                            <div class="cw-sh-segments" data-sh-segments aria-label="Progres stage"></div>
+                        </div>
+                        <div class="cw-sh-bossbar-wrap" data-sh-bossbar-wrap hidden>
+                            <div class="cw-sh-bossbar-label">
+                                <span>BOSS</span>
+                                <span data-sh-boss-hp-text>0 / 0 HP</span>
+                            </div>
+                            <div class="cw-sh-bossbar"><i data-sh-boss-fill></i></div>
+                        </div>
+                    </div>
+                    <div class="cw-sh-hud-side">
+                        <div class="cw-sh-hp-box" data-sh-hp-box>
+                            <span>HP Benteng</span>
+                            <strong data-sh-hp-value>—</strong>
+                        </div>
+                        <button type="button" data-sh-quit-btn>Menyerah</button>
+                    </div>
+                </div>
+                <div class="cw-sh-inline-confirm" data-sh-quit-confirm hidden>
+                    <span>Yakin ingin menyerah? Hadiah partial dari stage yang sudah lulus tetap masuk ke saldo Anda.</span>
+                    <div>
+                        <button class="cw-sh-danger-btn" type="button" data-sh-quit-confirm-yes>Ya, Menyerah</button>
+                        <button type="button" data-sh-quit-confirm-no>Lanjut Main</button>
+                    </div>
+                </div>
+                <div class="cw-sh-stage" data-sh-stage>
+                    <canvas data-sh-canvas aria-label="Arena permainan Pertahanan Benteng"></canvas>
+                    <span class="cw-sh-stage-hint" aria-hidden="true">Arahkan kursor / geser jari · Auto-Fire aktif</span>
+                    <div class="cw-sh-overlay" data-sh-upgrade-overlay hidden role="dialog" aria-modal="true" aria-label="Pilihan upgrade antar stage">
+                        <div class="cw-sh-modal">
+                            <span class="cw-sh-reward-chip" data-sh-upgrade-reward>+0 Coin</span>
+                            <h3 data-sh-upgrade-title>Stage Lulus! Pilih Upgrade</h3>
+                            <p>Pilih satu peningkatan sebelum ronde berikutnya otomatis dimulai.</p>
+                            <div class="cw-sh-upgrade-grid">
+                                <button class="cw-sh-upgrade-btn" type="button" data-sh-upgrade-double data-choice="double_shot">
+                                    <strong>Peluru Ganda</strong>
+                                    <small data-sh-upgrade-double-meta>—</small>
+                                    <span class="cw-sh-up-sub" data-sh-upgrade-double-sub>—</span>
+                                </button>
+                                <button class="cw-sh-upgrade-btn" type="button" data-sh-upgrade-repair data-choice="repair">
+                                    <strong>Perbaikan Benteng</strong>
+                                    <small data-sh-upgrade-repair-meta>—</small>
+                                    <span class="cw-sh-up-sub" data-sh-upgrade-repair-sub>—</span>
+                                </button>
+                            </div>
+                            <p class="cw-sh-notice" data-sh-upgrade-error data-kind="error" hidden role="alert"></p>
+                        </div>
+                    </div>
+                    <div class="cw-sh-overlay" data-sh-retry-overlay hidden role="alertdialog" aria-label="Kendala koneksi">
+                        <div class="cw-sh-modal">
+                            <h3>Sinkronisasi Server Tertunda</h3>
+                            <p data-sh-retry-msg>Gagal menghubungi server. Coba lagi untuk melanjutkan.</p>
+                            <div class="cw-sh-modal-actions">
+                                <button class="cw-sh-primary" type="button" data-sh-retry-btn>Coba Lagi</button>
+                                <button class="cw-sh-secondary-dark" type="button" data-sh-retry-cancel>Kembali ke Lobi</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="cw-sh-overlay" data-sh-result-overlay hidden role="dialog" aria-modal="true" aria-label="Hasil ronde">
+                        <div class="cw-sh-modal" data-sh-result-modal data-outcome="victory">
+                            <h3 data-sh-result-title>Hasil Ronde</h3>
+                            <p data-sh-result-sub>—</p>
+                            <div class="cw-sh-result-grid" data-sh-result-grid></div>
+                            <div class="cw-sh-modal-actions">
+                                <button class="cw-sh-primary" type="button" data-sh-result-lobby>Kembali ke Lobi</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <span class="cw-sh-sr" data-sh-announce role="status" aria-live="polite" aria-atomic="true"></span>
+        </section>
+    """
+
+
+def _admin_shooter_html():
+    diff_cards = []
+    for diff in SHOOTER_DIFFICULTIES:
+        fields_html = []
+        for field_key, field_label in _SHOOTER_FIELD_LABELS:
+            low, high = SHOOTER_CONFIG_BOUNDS[field_key]
+            fields_html.append(
+                f'<label class="cw-sh-field">{field_label}'
+                f'<input type="number" data-field="{field_key}" min="{low}" max="{high}" step="1" inputmode="numeric" required>'
+                f'</label>'
+            )
+        diff_cards.append(
+            f"""
+            <article class="cw-sh-diff-card" data-sh-admin-diff="{diff}" data-diff="{diff}">
+                <div class="cw-sh-diff-head">
+                    <h3>{SHOOTER_DIFFICULTY_LABELS[diff]}</h3>
+                    <label class="cw-sh-toggle">
+                        <input type="checkbox" data-field="enabled">
+                        <span>Aktif</span>
+                    </label>
+                </div>
+                <div class="cw-sh-fields-grid">{''.join(fields_html)}</div>
+                <div class="cw-sh-max-preview">
+                    <span>Pratinjau Hadiah Maks</span>
+                    <strong data-sh-max-preview>—</strong>
+                </div>
+            </article>
+            """
+        )
+    return f"""
+        <section class="cw-shooter" data-shooter-view="admin">
+            <div class="cw-sh-heading">
+                <div>
+                    <h2>Pengaturan Pertahanan Benteng</h2>
+                    <p>Kelola kas terpisah, reservasi hadiah aktif, dan parameter 3 tingkat kesulitan.</p>
+                </div>
+            </div>
+            <section class="cw-sh-pool-panel" aria-label="Kas Pertahanan Benteng">
+                <div class="cw-sh-pool-metrics">
+                    <div class="cw-sh-metric" data-tone="win">
+                        <span>Saldo Kas Pertahanan Benteng</span>
+                        <strong data-sh-pool-balance>—</strong>
+                    </div>
+                    <div class="cw-sh-metric" data-tone="warn">
+                        <span>Dana Direservasi</span>
+                        <strong data-sh-reserved-pool>—</strong>
+                        <small data-sh-active-runs-count>0 ronde aktif</small>
+                    </div>
+                    <div class="cw-sh-metric" data-tone="shield">
+                        <span>Kas Tersedia</span>
+                        <strong data-sh-available-pool>—</strong>
+                    </div>
+                    <div class="cw-sh-metric">
+                        <span>Saldo Kas Utama /work</span>
+                        <strong data-sh-main-pool-balance>—</strong>
+                    </div>
+                </div>
+                <div class="cw-sh-stats-grid">
+                    <div class="cw-sh-stats-box">
+                        <h4>Statistik Permainan</h4>
+                        <p data-sh-game-stats>Masuk — · Keluar — · Bersih —</p>
+                        <p data-sh-round-stats>Mulai — · Menang — · Kalah — · Batal — · Kedaluwarsa —</p>
+                    </div>
+                    <div class="cw-sh-stats-box">
+                        <h4>Mutasi Modal Kas (Terpisah)</h4>
+                        <p data-sh-transfer-stats>Total Top-Up — · Total Tarik —</p>
+                    </div>
+                </div>
+                <p class="cw-sh-pool-warning" data-sh-pool-warning data-low="false" role="status">Memeriksa kecukupan kas arena…</p>
+                <div class="cw-sh-pool-forms">
+                    <form class="cw-sh-pool-form" data-sh-pool-form="topup">
+                        <label class="cw-sh-field">Top-Up dari Kas Utama (Coin)
+                            <input type="number" name="amount" min="1" step="1" inputmode="numeric" placeholder="Mis. 500" required>
+                        </label>
+                        <button class="cw-sh-primary" type="submit">Top-Up</button>
+                    </form>
+                    <form class="cw-sh-pool-form" data-sh-pool-form="withdraw">
+                        <label class="cw-sh-field">Tarik ke Kas Utama (Coin)
+                            <input type="number" name="amount" min="1" step="1" inputmode="numeric" placeholder="Mis. 200" required>
+                        </label>
+                        <button type="submit">Tarik</button>
+                    </form>
+                </div>
+                <p class="cw-sh-pool-status" data-sh-pool-status role="status" aria-live="polite"></p>
+            </section>
+            <form class="cw-sh-admin-form" data-sh-admin-form>
+                <fieldset disabled>
+                    <div class="cw-sh-diff-grid">{''.join(diff_cards)}</div>
+                    <div class="cw-sh-admin-actions">
+                        <button class="cw-sh-primary" type="submit">Simpan Pengaturan</button>
+                        <button type="button" data-sh-reload>Muat Ulang</button>
+                        <span class="cw-sh-rev-tag" data-sh-revision>Revisi —</span>
+                    </div>
+                </fieldset>
+                <p class="cw-sh-admin-status" data-sh-admin-status role="status" aria-live="polite"></p>
+            </form>
+        </section>
+    """
+
+
+def _refresh_worker_after_shooter(token, bet, package_id):
+    ok, _, snapshot = get_worker_snapshot(token)
+    return _worker_values(snapshot, bet, package_id) if ok else tuple(gr.skip() for _ in worker_outputs)
+
+
 _blocks_kwargs = {"title": "Celeste Work Hub — Portal Kerja, Karier & Bonus"}
 if "theme" not in inspect.signature(gr.mount_gradio_app).parameters:
     _blocks_kwargs["theme"] = WORK_THEME
@@ -6252,7 +6532,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     with gr.Column(elem_classes=["cw-shell"]):
         work_topbar_html = gr.HTML(
             _render_topbar_html(_init_settings),
-            head=f"<style>{_WORK_THEME_STYLE}{_RACE_BALANCE_CSS}</style>",
+            head=f"<style>{_WORK_THEME_STYLE}{_RACE_BALANCE_CSS}{_SHOOTER_TAB_CSS}</style>",
             js_on_load=_WORK_THEME_JS,
         )
 
@@ -6373,6 +6653,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
 
                     with gr.TabItem("Balap Warna", elem_classes=["cw-race-tab"]):
                         worker_race_html = gr.HTML(_worker_race_html(), css_template=_RACE_CSS, js_on_load=_RACE_JS)
+
+                    with gr.TabItem("Pertahanan Benteng", elem_classes=["cw-shooter-tab"]):
+                        worker_shooter_html = gr.HTML(_worker_shooter_html(), css_template=_SHOOTER_CSS, js_on_load=_SHOOTER_JS)
 
                     # TAB 2: TUGAS CEPAT (1-KLIK)
                     with gr.TabItem("Tugas Cepat"):
@@ -6788,6 +7071,9 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                     with gr.TabItem("Balap Warna", elem_classes=["cw-race-tab"]):
                         gr.HTML(_admin_race_html(), css_template=_RACE_CSS, js_on_load=_RACE_JS)
 
+                    with gr.TabItem("Pertahanan Benteng", elem_classes=["cw-shooter-tab"]):
+                        gr.HTML(_admin_shooter_html(), css_template=_SHOOTER_CSS, js_on_load=_SHOOTER_JS)
+
                     with gr.TabItem("Monitoring Pekerja & Audit"):
                         with gr.Column(elem_classes=["ci-card"]):
                             with gr.Row():
@@ -6989,6 +7275,10 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
     )
     worker_race_html.click(
         fn=_refresh_worker_after_race, inputs=slot_inputs, outputs=worker_outputs,
+        api_visibility="private", show_progress="hidden",
+    )
+    worker_shooter_html.click(
+        fn=_refresh_worker_after_shooter, inputs=slot_inputs, outputs=worker_outputs,
         api_visibility="private", show_progress="hidden",
     )
 
