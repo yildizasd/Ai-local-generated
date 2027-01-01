@@ -47,7 +47,7 @@
   .setting { justify-content: space-between; }
   .setting select { padding: 3px 6px; max-width: 58%; }
   .toolset { display: grid; grid-template-columns: repeat(4, auto); gap: 4px; }
-  .toolset.character { grid-template-columns: repeat(3, 1fr); }
+  .toolset.character { grid-template-columns: repeat(4, 1fr); }
   .toolset button { min-height: 30px; padding: 3px 4px; font-size: 11px; }
   .toolset [aria-pressed=true] { color: #24160e; background: #f7b67e; border-color: #f7b67e; font-weight: 700; }
   .slider { display: grid; grid-template-columns: 80px minmax(45px, 1fr) 43px; align-items: center; gap: 5px; font-size: 12px; }
@@ -85,6 +85,9 @@
   .metrics.compact { width: max-content; padding: 5px; }
   .metrics.compact .header { align-items: center; }
   .loadout { position: fixed; bottom: 21px; left: 50%; transform: translateX(-50%); width: min(330px, calc(100% - 24px)); padding: 8px; }
+  .loadout.free { width: auto; }
+  .loadout.free .toolset { display: block; }
+  .loadout.free [data-slot], .loadout.free .tank, .loadout.free .exploration { display: none; }
   .tank { display: grid; grid-template-columns: auto 1fr auto; gap: 9px; align-items: center; padding: 7px 3px 1px; color: var(--muted); font-size: 11px; }
   .tank progress { width: 100%; height: 5px; border: 0; accent-color: var(--gold); }
   .tank output { font: 11px ui-monospace, monospace; color: var(--gold); }
@@ -181,6 +184,20 @@
     <label class="toggle"><input id="bubble" type="checkbox" checked>Lingkaran Aktif</label>
     <label class="slider" for="bubbleRadius">Radius Aktif <input id="bubbleRadius" type="range" min="15" max="45" value="27"><output id="bubbleValue" for="bubbleRadius">27%</output></label>
   </fieldset>
+  <fieldset class="group rows">
+    <legend>Fisika &amp; Ledakan</legend>
+    <div class="pair">
+      <button id="dropProps" class="action" type="button">Jatuhkan 12 Properti</button>
+      <button id="clearProps" class="action" type="button">Bersihkan Properti</button>
+    </div>
+    <label class="toggle"><input id="propPhysics" type="checkbox" checked>Fisika Properti</label>
+    <label class="toggle"><input id="potatoHash" type="checkbox" checked>Tumpukan kentang lokal</label>
+    <label class="setting" for="blastPower">Kekuatan Ledakan
+      <select id="blastPower"><option value="1.8">Kecil 1,8 m</option><option value="3" selected>Sedang 3,0 m</option><option value="4.5">Besar 4,5 m</option></select>
+    </label>
+    <label class="toggle"><input id="blastShake" type="checkbox" checked>Guncangan kamera</label>
+    <label class="toggle"><input id="blastSound" type="checkbox">Suara ledakan (synth)</label>
+  </fieldset>
   <fieldset class="group">
     <legend>Kontrol</legend>
     <dl class="key-guide">
@@ -188,6 +205,7 @@
       <dt>Shift / Spasi</dt><dd>Lari / lompat</dd>
       <dt>Mouse / Roda</dt><dd>Lihat sekitar / zoom. Seret kanan saat kunci mouse lepas.</dd>
       <dt>Klik kiri / 1–3</dt><dd>Gunakan / pilih alat</dd>
+      <dt>B Batu · K Peti · G/4 Bom</dt><dd>Lempar ke titik bidik</dd>
       <dt>V / Esc / M</dt><dd>Kamera / menu / metrik</dd>
     </dl>
   </fieldset>
@@ -225,6 +243,11 @@
         <label class="setting" for="potatoCullMode">Backface Culling <select id="potatoCullMode"><option value="on" selected>ON (Default)</option><option value="off">OFF (Overdraw)</option></select></label>
         <label class="toggle" title="Pangkas kentang jauh dengan proyeksi layar di bawah ~2 piksel sebelum baca heightmap."><input id="potatoSubpixelCull" type="checkbox" checked>Cull sub-piksel (&lt;2 px)</label>
       </div>
+      <label class="toggle"><input id="potatoHashBench" type="checkbox" checked>Tumpukan kentang lokal</label>
+      <dl class="stats">
+        <div><dt>Properti (aktif/total)</dt><dd id="propsBenchStat">0/0</dd></div>
+        <div><dt>CPU physics ms</dt><dd id="physicsBenchStat">0,00</dd></div>
+      </dl>
       <label class="setting" for="fboMode">Backend FBO <select id="fboMode"><option value="auto">Auto</option><option>RGBA32F</option><option>RGBA16F</option><option>RGBA8</option></select></label>
       <label class="toggle" title="Saat aktif, perubahan alat disimpan selama sesi dan dimuat saat area masuk jendela simulasi."><input id="persistence" type="checkbox" checked>Persistensi Galian</label>
       <label class="toggle" title="Tampilkan galian dan gundukan tersimpan di luar jendela simulasi."><input id="farChunks" type="checkbox" checked>Chunk mati jarak jauh</label>
@@ -241,6 +264,9 @@
     <dl class="headline"><div><dt>FPS</dt><dd id="fps">—</dd></div><div><dt>Rata-rata / p95 (ms)</dt><dd id="frameTime">— / —</dd></div></dl>
     <dl class="stats">
       <div title="Waktu simulasi dan render pada GPU. Anggaran 60 fps adalah 16,67 ms per frame."><dt>GPU ms</dt><dd id="gpuMs">—</dd></div>
+      <div><dt>Properti (aktif/total)</dt><dd id="propsStat">0/0</dd></div>
+      <div title="Total waktu stepRigidbodies dan spatialHashPotatoes per frame"><dt>CPU physics ms</dt><dd id="physicsStat">0,00</dd></div>
+      <div class="potato-metric" hidden><dt>Tumpukan kentang lokal</dt><dd id="potatoHashStat">ON</dd></div>
       <div><dt>Mode Dunia</dt><dd id="worldModeStatus">Pasir</dd></div>
       <div><dt>Tahap</dt><dd id="phase">Dunia kosong</dd></div>
       <div><dt>Render · DPR</dt><dd id="renderSize">—</dd></div>
@@ -278,6 +304,7 @@
     <button data-slot="dig" type="button">1 Sedot</button>
     <button data-slot="pour" type="button">2 Tuang</button>
     <button data-slot="level" type="button">3 Ratakan</button>
+    <button id="bombSlot" type="button" title="B Batu · K Peti · G/4 Bom">4 · Bom</button>
   </div>
   <div id="tank" class="tank"><label id="tankLabel" for="tankBar">Pasir Terkumpul</label><progress id="tankBar" max="100" value="0"></progress><output id="tankVolume">0,00 m³</output></div>
   <output id="exploration" class="exploration" aria-label="Posisi dan jarak jelajah"></output>
@@ -1500,6 +1527,159 @@
       color = vec4(mix(col, haze, fog), 1.0);
     }`;
 
+  const rigidVertex = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec3 aPosition;
+    layout(location=1) in vec3 aNormal;
+    layout(location=2) in vec4 aCenter;
+    layout(location=3) in vec4 aRotation;
+    layout(location=4) in vec4 aMaterial;
+    out vec3 vLocal, vNormal, vLocalNormal, vWorld;
+    flat out vec3 vMaterial;
+    ${cameraCode}
+    vec3 rotate(vec3 v, vec4 q) {
+      return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+    }
+    void main() {
+      vLocal = aPosition;
+      vLocalNormal = aNormal;
+      vNormal = rotate(aNormal, aRotation);
+      vWorld = aCenter.xyz + rotate(aPosition * aCenter.w, aRotation);
+      vMaterial = aMaterial.xyz;
+      gl_Position = project(vWorld);
+    }`;
+
+  const rigidFragment = `#version 300 es
+    precision highp float;
+    in vec3 vLocal, vNormal, vLocalNormal, vWorld;
+    flat in vec3 vMaterial;
+    uniform vec3 uEye;
+    out vec4 color;
+    void main() {
+      vec3 n = normalize(vNormal);
+      vec3 light = normalize(vec3(-0.81, 0.39, 0.46));
+      float sun = max(0.0, dot(n, light));
+      vec3 albedo;
+      if (vMaterial.x > 1.5) {
+        float band = 1.0 - smoothstep(0.43, 0.58, abs(vLocal.y));
+        albedo = mix(vec3(0.17, 0.13, 0.12), vec3(0.52, 0.07, 0.035), band);
+      } else if (vMaterial.x > 0.5) {
+        vec3 face = abs(vLocalNormal);
+        vec2 uv = face.y > 0.5 ? vLocal.xz : face.x > 0.5 ? vLocal.zy : vLocal.xy;
+        vec2 panel = uv / vec2(0.78, face.y > 0.5 ? 0.78 : 0.69);
+        float edge = max(abs(panel.x), abs(panel.y));
+        float frame = smoothstep(0.71, 0.76, edge);
+        float seam = smoothstep(0.455, 0.50, abs(fract((panel.y + 1.0) * 2.5) - 0.5));
+        float slat = sin(panel.y * 137.0 + 2.4 * sin(panel.x * 5.0 + panel.y * 8.0));
+        float diagonal = 1.0 - smoothstep(0.085, 0.125, abs(panel.x - panel.y));
+        float nail = 1.0 - smoothstep(0.039, 0.061, length(abs(panel) - vec2(0.86)));
+        vec3 wood = vec3(0.64, 0.35, 0.165) * (0.98 + slat * 0.047 - seam * 0.32);
+        albedo = mix(wood, vec3(0.38, 0.197, 0.096) * (1.0 + slat * 0.06), max(frame, diagonal * 0.83));
+        albedo = mix(albedo, vec3(0.15, 0.13, 0.11), nail * 0.8);
+      } else {
+        vec3 facet = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+        n = normalize(mix(n, facet, 0.76));
+        sun = max(0.0, dot(n, light));
+        float mineral = sin(dot(vLocal, vec3(12.0, 24.0, -7.0))) * sin(vLocal.x * 35.0 + vLocal.z * 21.0);
+        albedo = mix(vec3(0.36, 0.31, 0.27), vec3(0.54, 0.46, 0.38), vMaterial.y);
+        albedo *= 1.0 + mineral * 0.075;
+      }
+      vec3 lit = albedo * (vec3(0.58, 0.47, 0.40) + sun * vec3(0.98, 0.83, 0.68));
+      lit *= mix(0.69, 1.0, smoothstep(-0.8, 0.45, n.y));
+      if (vMaterial.x > 1.5) lit += vec3(1.0, 0.13, 0.04) * vMaterial.z *
+        (1.0 - smoothstep(0.43, 0.62, abs(vLocal.y)));
+      color = vec4(mix(lit, vec3(0.99, 0.75, 0.55), smoothstep(14.0, 95.0, length(uEye - vWorld))), 1.0);
+    }`;
+
+  const effectVertex = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec4 aCenterSize;
+    layout(location=1) in vec4 aEffect;
+    uniform highp sampler2D uHeight;
+    uniform bool uPacked, uOnGround;
+    out vec2 vUv;
+    flat out vec4 vEffect;
+    ${cameraCode}
+    ${heightCode}
+    ${worldCode}
+    ${mapCode}
+    ${farCode}
+    const vec2 QUAD[6] = vec2[6](vec2(0,0), vec2(1,0), vec2(0,1), vec2(0,1), vec2(1,0), vec2(1,1));
+    float ground(vec2 p) {
+      vec2 cell = mapCell(p);
+      float last = float(textureSize(uHeight, 0).x - 1);
+      float w = liveWeight(cell, last);
+      float h = w < 1.0 ? frozenHeight(p) : 0.0;
+      if (w > 0.0) h = mix(h, sampleHeight(uHeight, cell / last, uPacked), w);
+      return h + ${groundY};
+    }
+    void main() {
+      vec2 uv = QUAD[gl_VertexID % 6];
+      vec3 center = aCenterSize.xyz;
+      float size = aCenterSize.w;
+      vEffect = aEffect;
+      if (!uOnGround) {
+        vUv = uv * 2.0 - 1.0;
+        gl_Position = project(center + size * (vUv.x * uRight + vUv.y * uUp));
+        return;
+      }
+      int tile = gl_VertexID / 6;
+      vec2 p;
+      if (aEffect.x < 0.5) {
+        if (tile >= 16) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        vUv = (vec2(tile % 4, tile / 4) + uv) * 0.5 - 1.0;
+        p = center.xz + vUv * size;
+      } else {
+        float angle = (float(tile) + uv.x) * (6.2831853 / 48.0);
+        vUv = vec2(angle, uv.y * 2.0 - 1.0);
+        p = center.xz + vec2(cos(angle), sin(angle)) * (size + vUv.y * aEffect.z);
+      }
+      gl_Position = project(vec3(p.x, ground(p) + (aEffect.x < 0.5 ? 0.025 : 0.085), p.y));
+    }`;
+
+  const effectFragment = `#version 300 es
+    precision highp float;
+    in vec2 vUv;
+    flat in vec4 vEffect;
+    out vec4 color;
+    void main() {
+      float kind = vEffect.x, opacity = vEffect.y;
+      float t = dot(vUv, vUv);
+      if (kind < 0.5) {
+        color = vec4(0.19, 0.11, 0.075, opacity * (1.0 - smoothstep(0.02, 1.0, t)));
+      } else if (kind < 1.5) {
+        float edge = 1.0 - smoothstep(0.05, 1.0, abs(vUv.y));
+        color = vec4(1.0, 0.81, 0.51, opacity * edge * (0.86 + 0.14 * sin(vUv.x * 23.0)));
+      } else if (kind < 2.5) {
+        float lobe = sin(vUv.x * 9.0 + vUv.y * 5.0) * cos(vUv.x * 4.0 - vUv.y * 11.0);
+        float cloud = 1.0 - smoothstep(0.22, 0.87, t + lobe * 0.11);
+        vec3 dust = mix(vec3(0.34, 0.19, 0.12), vec3(0.83, 0.56, 0.34), clamp(vUv.y * 0.7 - vUv.x * 0.29 + 0.62 + lobe * 0.12, 0.0, 1.0));
+        color = vec4(dust, opacity * cloud);
+      } else if (kind < 3.5) {
+        vec3 flame = mix(vec3(1.0, 0.94, 0.65), vec3(1.0, 0.32, 0.067), smoothstep(0.045, 0.76, t));
+        color = vec4(flame, opacity * (1.0 - smoothstep(0.0, 1.0, t)));
+      } else {
+        vec2 p = abs(vUv);
+        float chip = max(p.x * 0.82 + p.y * 0.39, p.x * 0.39 + p.y * 0.90);
+        vec3 grit = mix(vec3(0.46, 0.24, 0.11), vec3(1.0, 0.68, 0.34), clamp(0.35 + vUv.y * 0.38 + vEffect.z, 0.0, 1.0));
+        color = vec4(grit, opacity * (1.0 - smoothstep(0.70, 0.98, chip)));
+      }
+      if (color.a < 0.004) discard;
+    }`;
+
+  const stampFragment = `#version 300 es
+    precision highp float;
+    uniform highp sampler2D uStamp;
+    uniform ivec2 uOrigin;
+    uniform bool uPacked;
+    out vec4 color;
+    ${heightCode}
+    void main() {
+      float h = texelFetch(uStamp, ivec2(gl_FragCoord.xy) - uOrigin, 0).r;
+      if (h < 0.0) discard;
+      color = encodeHeight(h, uPacked);
+    }`;
+
   let gl, gpu, terrain, snapshot, gpuTimer, raf = 0, ready = false, lost = false;
   let gridIndex = 0, grains = 0, flowing = false, detailed = false, concealTerrain = false;
   let tool = 'pile', radius = 1.4, strength = 0.65, preset = null;
@@ -1567,6 +1747,43 @@
   const farMap = {x: -farSize / 2, z: -farSize / 2, next: 0, rebuild: false, dirty: new Set(), populated: new Set(), bounds: [0, 0, 0, 0]};
   const instanceData = new Float32Array(streamCap * 4);
   const dropData = new Float32Array(maxDrops * 4);
+
+  const propLimit = 128, propStride = 19;
+  // Position, velocity, quaternion, angular velocity, scale, inverse mass,
+  // collision radius, quiet time, ground clearance, and material seed.
+  const bodies = new Float32Array(propLimit * propStride);
+  const bodyKind = new Uint8Array(propLimit), bodyAwake = new Uint8Array(propLimit);
+  const bodyActiveStep = new Uint8Array(propLimit);
+  const propUpload = new Float32Array((propLimit + 4) * 12);
+  const groundContact = new Float64Array(4);
+  const contactBasis = new Float64Array(9);
+  const aimCenter = {x: 0, y: 0};
+  const rockBatches = new Float32Array([0.92, 0.76, 0.86, 0.83, 0.91, 0.75]);
+  let bodyCount = 0, awakeBodies = 0, propPhysics = true, physicsMs = 0;
+
+  const potatoHashLimit = 448, potatoHashSide = 24, potatoHashStep = 0.27, potatoCellChecks = 12;
+  const potatoHashHead = new Int32Array(potatoHashSide ** 2);
+  const potatoHashNext = new Int32Array(potatoHashLimit);
+  const potatoHashIndex = new Int32Array(potatoHashLimit);
+  const potatoHashCell = new Int32Array(potatoHashLimit);
+  let localPotatoPile = true;
+
+  const bombLimit = 4, bombFuse = 0.65, blastLife = 0.90, debrisPerBlast = 48;
+  const bombStride = 10;
+  // Age, launch XYZ, horizontal velocity XZ, vertical velocity, radius, and impact XZ.
+  const bombs = new Float64Array(bombLimit * bombStride);
+  const blastStride = 5;
+  const blasts = new Float64Array(bombLimit * blastStride);
+  const maxBlastReach = 4.5 * 1.25;
+  const stampSide = Math.ceil(2 * maxBlastReach * sizes[sizes.length - 1] / span) + 2;
+  const stampHeight = new Float32Array(stampSide ** 2);
+  const effectLimit = propLimit + bombLimit * (3 + debrisPerBlast);
+  const effectData = new Float32Array(effectLimit * 8);
+  const blastRelaxStrides = [4, 1];
+  const highRelaxStrides = [6, 2, 1];
+  const blastFlowPasses = 26;
+  let blastPower = 3, blastShake = true, blastSound = false, shakeEnergy = 0;
+  let blastAudio, blastNoise, blastRelax = 0, shoveX = 0, shoveZ = 0;
 
   const shownTerrain = () => concealTerrain ? null : terrain;
   const isHigh = () => $('quality').value === 'High';
@@ -1861,6 +2078,97 @@
     return {vao, vbo, ibo, indexCount: indices.length, triangles: indices.length / 3};
   }
 
+  function makeRigidMesh(crate) {
+    const vertices = [], indices = [];
+    if (crate) {
+      // A right-handed basis on each face gives the box outward CCW winding.
+      for (let axis = 0; axis < 3; axis++) {
+        for (let sign = -1; sign <= 1; sign += 2) {
+          const n = [0, 0, 0], p = [0, 0, 0], size = [0.78, 0.69, 0.78];
+          n[axis] = sign;
+          p[axis] = sign * size[axis];
+          const first = vertices.length / 6;
+          for (let corner = 0; corner < 4; corner++) {
+            const u = (axis + 1) % 3, v = (axis + 2) % 3;
+            p[u] = (corner === 0 || corner === 3 ? -1 : 1) * size[u];
+            p[v] = (corner < 2 ? -1 : 1) * size[v] * sign;
+            vertices.push(...p, ...n);
+          }
+          indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+        }
+      }
+    } else {
+      const lobes = 8, rings = 4;
+      vertices.push(0, 0.94, 0, 0, 1, 0);
+      for (let row = 1; row <= rings; row++) {
+        const theta = Math.PI * row / (rings + 1);
+        for (let col = 0; col < lobes; col++) {
+          const phi = tau * (col + (row % 2) * 0.20) / lobes;
+          const x = Math.sin(theta) * Math.cos(phi), y = Math.cos(theta), z = Math.sin(theta) * Math.sin(phi);
+          const warp = 0.90 + rockBatches[(row * lobes + col) % rockBatches.length] * 0.13 +
+            0.075 * Math.sin(phi * 3 + theta * 7);
+          vertices.push(x * warp, y * warp * 0.98, z * warp, x, y, z);
+        }
+      }
+      const south = vertices.length / 6;
+      vertices.push(0, -0.95, 0, 0, -1, 0);
+      for (let col = 0; col < lobes; col++) {
+        const next = (col + 1) % lobes;
+        indices.push(0, 1 + next, 1 + col);
+        for (let band = 0; band < rings - 1; band++) {
+          const a = 1 + lobes * band;
+          indices.push(a + col, a + next, a + lobes + next, a + col, a + lobes + next, a + lobes + col);
+        }
+        const a = 1 + (rings - 1) * lobes;
+        indices.push(south, a + col, a + next);
+      }
+    }
+    const vao = gl.createVertexArray(), mesh = gl.createBuffer(), elements = gl.createBuffer(), instances = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elements);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+    gl.bufferData(gl.ARRAY_BUFFER, propUpload.byteLength, gl.DYNAMIC_DRAW);
+    for (let i = 0; i < 3; i++) {
+      gl.enableVertexAttribArray(2 + i);
+      gl.vertexAttribPointer(2 + i, 4, gl.FLOAT, false, 48, i * 16);
+      gl.vertexAttribDivisor(2 + i, 1);
+    }
+    return {vao, instances, indexCount: indices.length};
+  }
+
+  function initPhysicsGpu() {
+    const rigid = program(rigidVertex, rigidFragment, 'Properti fisika');
+    const rockMesh = makeRigidMesh(false), crateMesh = makeRigidMesh(true);
+    const effect = program(effectVertex, effectFragment, 'Bayangan kontak dan ledakan');
+    effect.vao = gl.createVertexArray();
+    effect.buffer = gl.createBuffer();
+    gl.bindVertexArray(effect.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, effect.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, effectData.byteLength, gl.DYNAMIC_DRAW);
+    for (let i = 0; i < 2; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16);
+      gl.vertexAttribDivisor(i, 1);
+    }
+    const stamp = program(fullVertex, stampFragment, 'Pahat kawah');
+    stamp.texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, stamp.texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, stampSide, stampSide);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    return {rigid, rockMesh, crateMesh, effect, stamp};
+  }
+
   function initGpu() {
     gl.disable(gl.DITHER); // Preserve every bit in the RGBA8 height encoding.
     gl.clearDepth(1);
@@ -1932,6 +2240,7 @@
     gpu = {
       supported, packed, emptyVao, streamVao, streamBuffer, deltaTexture, farDeltaTex,
       potatoMeshes, potatoDynVao, potatoDynBuffer,
+      ...initPhysicsGpu(),
       backdrop: program(fullVertex, backdropFragment, 'Langit dan grid'),
       transfer: program(fullVertex, transferFragment, 'Transfer heightmap'),
       restore: program(fullVertex, restoreFragment, 'Pulihkan galian'),
@@ -2115,16 +2424,27 @@
     map.back = previous;
   }
 
+  // Pack signed chunk coordinates into an exact Number to avoid creating
+  // temporary string keys while editing, relaxing, or sampling terrain.
+  const keyStride = 67108864;
+  const cellKey = (x, z) => z * keyStride + x;
+  const keyZ = key => Math.round(key / keyStride);
+  const keyX = (key, z) => key - z * keyStride;
+
+  function farBlockAt(cell, scale) {
+    return Math.floor(Math.floor(cell * scale + 0.5) / farBlock) * farBlock;
+  }
+
   function markFarChunk(key, map) {
-    const [cx, cz] = key.split(',').map(Number);
+    const cz = keyZ(key), cx = keyX(key, cz);
     const scale = map.cellSize / farStep;
-    const blockAt = cell => Math.floor(Math.floor(cell * scale + 0.5) / farBlock) * farBlock;
-    const x0 = Math.max(farMap.x, blockAt(cx * chunkSize));
-    const z0 = Math.max(farMap.z, blockAt(cz * chunkSize));
-    const x1 = Math.min(farMap.x + farSize - farBlock, blockAt((cx + 1) * chunkSize - 1));
-    const z1 = Math.min(farMap.z + farSize - farBlock, blockAt((cz + 1) * chunkSize - 1));
+
+    const x0 = Math.max(farMap.x, farBlockAt(cx * chunkSize, scale));
+    const z0 = Math.max(farMap.z, farBlockAt(cz * chunkSize, scale));
+    const x1 = Math.min(farMap.x + farSize - farBlock, farBlockAt((cx + 1) * chunkSize - 1, scale));
+    const z1 = Math.min(farMap.z + farSize - farBlock, farBlockAt((cz + 1) * chunkSize - 1, scale));
     for (let z = z0; z <= z1; z += farBlock) {
-      for (let x = x0; x <= x1; x += farBlock) farMap.dirty.add(`${x},${z}`);
+      for (let x = x0; x <= x1; x += farBlock) farMap.dirty.add(cellKey(x, z));
     }
   }
 
@@ -2158,7 +2478,7 @@
         }
         for (let cz = Math.floor(z0 / chunkSize); cz <= Math.floor((z1 - 1) / chunkSize); cz++) {
           for (let cx = Math.floor(x0 / chunkSize); cx <= Math.floor((x1 - 1) / chunkSize); cx++) {
-            const values = deltaChunks.get(`${cx},${cz}`);
+            const values = deltaChunks.get(cellKey(cx, cz));
             if (!values) continue;
             const left = cx * chunkSize, bottom = cz * chunkSize;
             const endX = Math.min(x1, left + chunkSize), endZ = Math.min(z1, bottom + chunkSize);
@@ -2213,7 +2533,7 @@
     if (!farMap.dirty.size || now < farMap.next) return;
     gl.activeTexture(gl.TEXTURE1);
     for (const key of farMap.dirty) {
-      const [x, z] = key.split(',').map(Number);
+      const z = keyZ(key), x = keyX(key, z);
       const populated = sampleFarBlock(map, x, z);
       if (populated || farMap.populated.has(key)) {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, x - farMap.x, z - farMap.z, farBlock, farBlock,
@@ -2228,13 +2548,16 @@
     if (farMap.populated.size) {
       let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
       for (const key of farMap.populated) {
-        const [x, z] = key.split(',').map(Number);
+        const z = keyZ(key), x = keyX(key, z);
         minX = Math.min(minX, x);
         minZ = Math.min(minZ, z);
         maxX = Math.max(maxX, x);
         maxZ = Math.max(maxZ, z);
       }
-      farMap.bounds = [(minX - 1) * farStep, (minZ - 1) * farStep, (maxX + farBlock) * farStep, (maxZ + farBlock) * farStep];
+      farMap.bounds[0] = (minX - 1) * farStep;
+      farMap.bounds[1] = (minZ - 1) * farStep;
+      farMap.bounds[2] = (maxX + farBlock) * farStep;
+      farMap.bounds[3] = (maxZ + farBlock) * farStep;
     }
   }
 
@@ -2245,6 +2568,7 @@
     if (editedMap) markFarChunk(key, editedMap);
     if (deltaChunks.size > chunkLimit) {
       const oldest = deltaChunks.keys().next().value;
+      releaseDeltaChunk(deltaChunks.get(oldest));
       deltaChunks.delete(oldest);
       if (editedMap) markFarChunk(oldest, editedMap);
     }
@@ -2252,7 +2576,7 @@
 
   function deltaAtCell(chunks, x, z) {
     const cx = Math.floor(x / chunkSize), cz = Math.floor(z / chunkSize);
-    const values = chunks.get(`${cx},${cz}`);
+    const values = chunks.get(cellKey(cx, cz));
     return values?.[(z - cz * chunkSize) * chunkSize + x - cx * chunkSize] ?? 0;
   }
 
@@ -2268,14 +2592,14 @@
     const ratio = map.size / previous.size;
     const candidates = new Map();
     for (const key of oldChunks.keys()) {
-      const [cx, cz] = key.split(',').map(Number);
+      const cz = keyZ(key), cx = keyX(key, cz);
       const firstX = Math.floor((cx * chunkSize - 1) * ratio / chunkSize);
       const firstZ = Math.floor((cz * chunkSize - 1) * ratio / chunkSize);
       const lastX = Math.ceil((cx + 1) * ratio) - 1;
       const lastZ = Math.ceil((cz + 1) * ratio) - 1;
       for (let z = firstZ; z <= lastZ; z++) {
         for (let x = firstX; x <= lastX; x++) {
-          const nextKey = `${x},${z}`;
+          const nextKey = cellKey(x, z);
           candidates.delete(nextKey);
           candidates.set(nextKey, [x * chunkSize, z * chunkSize]);
         }
@@ -2295,6 +2619,7 @@
       }
       if (values) rememberChunk(key, values);
     }
+    for (const values of oldChunks.values()) releaseDeltaChunk(values);
   }
 
   function restoreNewCells(destination, map, oldX0, oldZ0, oldX1, oldZ1) {
@@ -2311,7 +2636,7 @@
       const czEnd = Math.floor((oz + top - 1) / chunkSize);
       for (let cz = Math.floor((oz + bottom) / chunkSize); cz <= czEnd; cz++) {
         for (let cx = Math.floor((ox + left) / chunkSize); cx <= cxEnd; cx++) {
-          const key = `${cx},${cz}`, values = deltaChunks.get(key);
+          const key = cellKey(cx, cz), values = deltaChunks.get(key);
           if (!values) continue;
           if (!u) {
             u = beginPass(destination, n, gpu.restore);
@@ -2575,9 +2900,10 @@
     const maxX = Math.min(map.originCellX + map.size - 1, Math.floor((Math.max(fromX, toX) + brushRadius) / step));
     const maxZ = Math.min(map.originCellZ + map.size - 1, Math.floor((Math.max(fromZ, toZ) + brushRadius) / step));
     if (minX > maxX || minZ > maxZ) return;
+    wakeBodiesAlong(fromX, fromZ, toX, toZ, brushRadius + 1.5);
     for (let cz = Math.floor(minZ / chunkSize); cz <= Math.floor(maxZ / chunkSize); cz++) {
       for (let cx = Math.floor(minX / chunkSize); cx <= Math.floor(maxX / chunkSize); cx++) {
-        const key = `${cx},${cz}`, startX = cx * chunkSize, startZ = cz * chunkSize;
+        const key = cellKey(cx, cz), startX = cx * chunkSize, startZ = cz * chunkSize;
         let values = deltaChunks.get(key), changed = false;
         const endX = Math.min(maxX + 1, startX + chunkSize), endZ = Math.min(maxZ + 1, startZ + chunkSize);
         for (let z = Math.max(minZ, startZ); z < endZ; z++) {
@@ -2593,7 +2919,7 @@
             const edited = id === 3 ? mix(height, level, weight) : height + (id === 1 ? -weight : weight);
             const delta = Math.fround(clamp(edited, floorHeight, maxHeight) - base);
             if (old === delta) continue;
-            (values ??= new Float32Array(chunkCells))[i] = delta;
+            (values ??= takeDeltaChunk())[i] = delta;
             changed = true;
           }
         }
@@ -2631,7 +2957,7 @@
   }
 
   function stepCpuRelax(map, strides) {
-    if (!map || !flowing || !persistenceEnabled || cpuRelax.passes <= 0) return;
+    if (!map || !(flowing || blastRelax) || !persistenceEnabled || cpuRelax.passes <= 0) return;
     const x0 = Math.max(map.originCellX, cpuRelax.x0);
     const z0 = Math.max(map.originCellZ, cpuRelax.z0);
     const x1 = Math.min(map.originCellX + map.size - 1, cpuRelax.x1);
@@ -2656,7 +2982,7 @@
       const threshold = 0.61 * step * s;
       const diag = threshold * Math.SQRT2;
       const sw = s * w;
-      dst.set(src.subarray(0, w * h));
+      for (let i = 0; i < w * h; i++) dst[i] = src[i];
       for (let lz = s; lz < h - s; lz++) {
         const row = lz * w;
         for (let lx = s; lx < w - s; lx++) {
@@ -2692,14 +3018,14 @@
         const wx = x0 + lx, idx = row + lx;
         const nextDelta = Math.fround(src[idx] - relaxBase[idx]);
         const cx = Math.floor(wx / chunkSize);
-        const key = `${cx},${cz}`;
+        const key = cellKey(cx, cz);
         let values = deltaChunks.get(key);
         const ci = rz + (wx - cx * chunkSize);
         const oldDelta = values ? values[ci] : 0;
         if (Math.abs(nextDelta - oldDelta) <= 0.0005) continue;
         if (!values) {
           if (Math.abs(nextDelta) <= 0.0005) continue;
-          values = new Float32Array(chunkCells);
+          values = takeDeltaChunk();
           deltaChunks.set(key, values);
         }
         values[ci] = nextDelta;
@@ -2754,7 +3080,7 @@
       gl.uniform1f(u.uFlow, 1 - Math.pow(1 - coefficient, 1 / (passes === 3 ? 1.6 : 1)));
       gl.uniform1i(u.uStep, stepStride);
       const scale = 1 / map.cellSize;
-      gl.uniform3f(u.uBubble, (player.x - map.x) * scale, (player.z - map.z) * scale, hasBubble() ? bubbleRadius() * scale : 0);
+      gl.uniform3f(u.uBubble, (player.x - map.x) * scale, (player.z - map.z) * scale, hasBubble() && !blastRelax ? bubbleRadius() * scale : 0);
     } else {
       gl.uniform1i(u.uBrush, brush ? brush.id : 0);
       if (brush) {
@@ -2764,6 +3090,7 @@
         gl.uniform1f(u.uAmount, amount);
         gl.uniform1f(u.uLevel, brush.level);
         if (persistenceEnabled) recordStroke(map, brush.id, ...brush.from, ...brush.to, radius, amount, brush.level);
+        else wakeBodiesAlong(brush.from[0], brush.from[1], brush.to[0], brush.to[1], radius + 1.5);
         if (worldMode === 'potato') {
           const mx = (brush.from[0] + brush.to[0]) * 0.5;
           const mz = (brush.from[1] + brush.to[1]) * 0.5;
@@ -2774,11 +3101,10 @@
       gl.uniform1i(u.uDropCount, dropCount);
       if (dropCount) {
         gl.uniform4fv(u.uDrops, dropData, 0, dropCount * 4);
-        if (persistenceEnabled) {
-          for (let i = 0; i < dropCount * 4; i += 4) {
-            const x = map.x + dropData[i], z = map.z + dropData[i + 1];
-            recordStroke(map, 2, x, z, x, z, dropData[i + 2], dropData[i + 3]);
-          }
+        for (let i = 0; i < dropCount * 4; i += 4) {
+          const x = map.x + dropData[i], z = map.z + dropData[i + 1];
+          if (persistenceEnabled) recordStroke(map, 2, x, z, x, z, dropData[i + 2], dropData[i + 3]);
+          else wakeBodiesAlong(x, z, x, z, dropData[i + 2] + 1.5);
         }
         if (worldMode === 'potato') {
           const x = map.x + dropData[0], z = map.z + dropData[1];
@@ -2791,6 +3117,362 @@
     swapHeights(map);
     heightDirty = true;
     if (patchRead) patchRead.dirty = true;
+  }
+
+  function physicsHeight(x, z) {
+    if (terrain && persistenceEnabled && deltaChunks.size) {
+      const step = terrain.cellSize;
+      const cx = Math.floor(x / (step * chunkSize)) - cachedOriginCx;
+      const cz = Math.floor(z / (step * chunkSize)) - cachedOriginCz;
+      if (cachedChunkVersion === deltaChunkVersion && cx >= 0 && cz >= 0 &&
+          cx < chunkCacheSide - 1 && cz < chunkCacheSide - 1) return cpuHeightPotato(x, z);
+      return clamp(worldSandHeight(x, z) + interpolatedDelta(deltaChunks, x / step, z / step), floorHeight, maxHeight);
+    }
+    return persistenceEnabled ? worldSandHeight(x, z) : cpuHeight(x, z);
+  }
+
+  function sampleCpuHeightAndNormal(wx, wz) {
+    const step = 0.22;
+    const x = (physicsHeight(wx - step, wz) - physicsHeight(wx + step, wz)) / (2 * step);
+    const z = (physicsHeight(wx, wz - step) - physicsHeight(wx, wz + step)) / (2 * step);
+    const inv = 1 / Math.hypot(x, 1, z);
+    groundContact[0] = groundY + physicsHeight(wx, wz);
+    groundContact[1] = x * inv;
+    groundContact[2] = inv;
+    groundContact[3] = z * inv;
+    return groundContact;
+  }
+
+  function wakeBody(i) {
+    if (!bodyAwake[i]) {
+      bodyAwake[i] = 1;
+      bodies[i * propStride + 16] = 0;
+    }
+  }
+
+  function wakeAllBodies() {
+    if (propPhysics) {
+      for (let i = 0; i < bodyCount; i++) wakeBody(i);
+      awakeBodies = bodyCount;
+    }
+  }
+
+  function wakeBodiesAlong(x, z, endX, endZ, reach) {
+    if (!propPhysics || !bodyCount) return;
+    const dx = endX - x, dz = endZ - z, path = Math.max(dx * dx + dz * dz, 0.00001);
+    for (let i = 0, b = 0; i < bodyCount; i++, b += propStride) {
+      const rx = bodies[b] - x, rz = bodies[b + 2] - z;
+      const t = clamp((rx * dx + rz * dz) / path, 0, 1);
+      if ((rx - dx * t) ** 2 + (rz - dz * t) ** 2 <= (reach + bodies[b + 15]) ** 2) wakeBody(i);
+    }
+  }
+
+  function clearBodies() {
+    bodyCount = awakeBodies = 0;
+    bodyAwake.fill(0);
+    trackNext = 0;
+  }
+
+  function aimedPoint() {
+    if (inCharacter()) return player.aim;
+    aimCenter.x = canvas.clientWidth * 0.5;
+    aimCenter.y = canvas.clientHeight * 0.5;
+    return raycast(pointer || aimCenter);
+  }
+
+  function addRigidBody(kind, x, y, z, vx, vz) {
+    if (bodyCount >= propLimit) return;
+    const i = bodyCount++, b = i * propStride;
+    const seed = Math.random();
+    const size = kind ? 0.54 + seed * 0.15 : 0.42 + seed * 0.25;
+    bodyKind[i] = kind;
+    bodyAwake[i] = propPhysics ? 1 : 0;
+    awakeBodies += bodyAwake[i];
+    bodies[b] = x;
+    bodies[b + 1] = propPhysics ? y : groundY + physicsHeight(x, z) + size * (kind ? 0.69 : 0.96);
+    bodies[b + 2] = z;
+    bodies[b + 3] = vx;
+    bodies[b + 4] = 0;
+    bodies[b + 5] = vz;
+    bodies[b + 6] = 0;
+    bodies[b + 7] = Math.sin(seed * Math.PI);
+    bodies[b + 8] = 0;
+    bodies[b + 9] = Math.cos(seed * Math.PI);
+    bodies[b + 10] = propPhysics ? (seed - 0.5) * 1.0 : 0;
+    bodies[b + 11] = 0;
+    bodies[b + 12] = 0;
+    bodies[b + 13] = size;
+    bodies[b + 14] = (kind ? 1 : 0.63) * (0.56 / size) ** 3;
+    bodies[b + 15] = size * (kind ? 1.12 : 0.98);
+    bodies[b + 16] = 0;
+    bodies[b + 17] = propPhysics ? 1 : 0;
+    bodies[b + 18] = seed;
+  }
+
+  function spawnAimedBody(kind) {
+    if (!terrain) return;
+    const hit = aimedPoint();
+    const x = hit ? hit[0] : freeCamera.x, z = hit ? hit[1] : freeCamera.z;
+    const yaw = inCharacter() ? followCamera.yaw : freeCamera.yaw;
+    const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
+    addRigidBody(kind, x - 0.45 * dx, groundY + physicsHeight(x, z) + 1.13, z - 0.45 * dz, 1.05 * dx, 1.05 * dz);
+  }
+
+  function rotateBody(b, dt) {
+    const ax = bodies[b + 10], ay = bodies[b + 11], az = bodies[b + 12];
+    const x = bodies[b + 6], y = bodies[b + 7], z = bodies[b + 8], w = bodies[b + 9];
+    const h = 0.5 * dt;
+    const qx = x + h * (ax * w + ay * z - az * y);
+    const qy = y + h * (ay * w + az * x - ax * z);
+    const qz = z + h * (az * w + ax * y - ay * x);
+    const qw = w - h * (ax * x + ay * y + az * z);
+    const inv = 1 / Math.hypot(qx, qy, qz, qw);
+    bodies[b + 6] = qx * inv;
+    bodies[b + 7] = qy * inv;
+    bodies[b + 8] = qz * inv;
+    bodies[b + 9] = qw * inv;
+  }
+
+  function crateSupport(b, nx, ny, nz) {
+    const x = bodies[b + 6], y = bodies[b + 7], z = bodies[b + 8], w = bodies[b + 9];
+    contactBasis[0] = 1 - 2 * (y * y + z * z);
+    contactBasis[1] = 2 * (x * y + w * z);
+    contactBasis[2] = 2 * (x * z - w * y);
+    contactBasis[3] = 2 * (x * y - w * z);
+    contactBasis[4] = 1 - 2 * (x * x + z * z);
+    contactBasis[5] = 2 * (y * z + w * x);
+    contactBasis[6] = 2 * (x * z + w * y);
+    contactBasis[7] = 2 * (y * z - w * x);
+    contactBasis[8] = 1 - 2 * (x * x + y * y);
+    let support = 0;
+    for (let j = 0; j < 9; j += 3) {
+      const d = contactBasis[j] * nx + contactBasis[j + 1] * ny + contactBasis[j + 2] * nz;
+      support += Math.abs(d) * (j === 3 ? 0.69 : 0.78);
+    }
+    return support;
+  }
+
+  function stepBodyOnTerrain(i, b, dt) {
+    const box = bodyKind[i] === 1, size = bodies[b + 13];
+    let vx = bodies[b + 3], vy = bodies[b + 4] - 11.8 * dt, vz = bodies[b + 5];
+    let ax = bodies[b + 10], ay = bodies[b + 11], az = bodies[b + 12];
+    const x = bodies[b] + vx * dt, z = bodies[b + 2] + vz * dt;
+    let y = bodies[b + 1] + vy * dt;
+    const ground = sampleCpuHeightAndNormal(x, z);
+    const nx = ground[1], ny = ground[2], nz = ground[3];
+    const slope = Math.hypot(nx, nz);
+    const support = box ? crateSupport(b, nx, ny, nz) : 0.95;
+    // Limit how far a steep, narrow lip can hold up the center of the body.
+    const rest = ground[0] + size * Math.min(support / ny, box ? 1.34 : 1.18);
+    const grounded = y <= rest;
+    bodies[b + 17] = Math.max(0, y - rest);
+
+    if (grounded) {
+      y = rest;
+      const impact = vx * nx + vy * ny + vz * nz;
+      if (impact < 0) {
+        const kick = -impact * (impact < -1.15 ? (box ? 1.18 : 1.31) : 1);
+        vx += nx * kick;
+        vz += nz * kick;
+        vy += ny * kick;
+        if (box && impact < -1.15) {
+          ax += nz * kick * 1.25;
+          az -= nx * kick * 1.25;
+        }
+      }
+      const speed = Math.hypot(vx, vz);
+      const grip = box ? 0.27 : 0.13;
+      const drag = Math.exp(-dt * (box ? 3.35 : 1.05));
+      const friction = slope < grip ? Math.max(0, 1 - dt * 11.8 * grip / Math.max(speed, 0.001)) : 1;
+      vx *= drag * friction;
+      vz *= drag * friction;
+      if (impact > -1.15) vy = Math.min(vy, 0);
+      if (box) {
+        // Align the nearest face to the slope. On a sharp lip the downhill
+        // torque wins and the box can roll onto its next face.
+        let best = -1, bx = 0, by = 0, bz = 0;
+        for (let j = 0; j < 9; j += 3) {
+          const qx = contactBasis[j], qy = contactBasis[j + 1], qz = contactBasis[j + 2];
+          const d = qx * nx + qy * ny + qz * nz;
+          if (Math.abs(d) > best) {
+            best = Math.abs(d);
+            const sign = d >= 0 ? 1 : -1;
+            bx = qx * sign;
+            by = qy * sign;
+            bz = qz * sign;
+          }
+        }
+        const align = (slope < 0.51 ? 26 : 8) * dt;
+        const tip = Math.max(0, slope - 0.42) * dt * 44;
+        const roll = Math.exp(-4.6 * dt);
+        ax = ax * roll + (by * nz - bz * ny) * align + nz * tip;
+        az = az * roll + (bx * ny - by * nx) * align - nx * tip;
+        ay = ay * roll + (bz * nx - bx * nz) * align;
+      } else {
+        const roll = 1 - Math.exp(-11 * dt);
+        ax = mix(ax, vz / size, roll);
+        az = mix(az, -vx / size, roll);
+        ay *= 1 - roll * 0.44;
+      }
+      if (!trackWritten && sceneTime >= trackNext && worldMode === 'sand' && persistenceEnabled &&
+          ground[0] > groundY + 0.17 && (speed > 1.4 || impact < -2.65)) {
+        deformTerrain(x, z, size * 0.58, 0.017, true);
+        trackWritten = true;
+        trackNext = sceneTime + 0.12;
+      }
+    }
+    bodies[b] = x;
+    bodies[b + 1] = y;
+    bodies[b + 2] = z;
+    bodies[b + 3] = vx;
+    bodies[b + 4] = vy;
+    bodies[b + 5] = vz;
+    bodies[b + 10] = clamp(ax, -23, 23);
+    bodies[b + 11] = clamp(ay, -23, 23);
+    bodies[b + 12] = clamp(az, -23, 23);
+    rotateBody(b, dt);
+    if (grounded && vx * vx + vy * vy + vz * vz < 0.007 && ax * ax + ay * ay + az * az < 0.028) {
+      bodies[b + 16] += dt;
+      if (bodies[b + 16] > 0.48) {
+        bodyAwake[i] = 0;
+        bodies[b + 3] = bodies[b + 4] = bodies[b + 5] = 0;
+        bodies[b + 10] = bodies[b + 11] = bodies[b + 12] = 0;
+      }
+    } else {
+      bodies[b + 16] = 0;
+    }
+  }
+
+  function collideBodies(i, j, a, b) {
+    let x = bodies[b] - bodies[a], y = bodies[b + 1] - bodies[a + 1], z = bodies[b + 2] - bodies[a + 2];
+    const radius = bodies[a + 15] + bodies[b + 15];
+    const d2 = x * x + y * y + z * z;
+    if (d2 >= radius * radius) return;
+    const d = Math.max(Math.sqrt(d2), 0.00001);
+    if (d2 < 1e-10) x = d;
+    x /= d; y /= d; z /= d;
+    const ma = bodies[a + 14], mb = bodies[b + 14], total = ma + mb;
+    const rvx = bodies[b + 3] - bodies[a + 3], rvy = bodies[b + 4] - bodies[a + 4], rvz = bodies[b + 5] - bodies[a + 5];
+    const approach = rvx * x + rvy * y + rvz * z;
+    const impulse = Math.max(0, -approach) * 1.21 / total;
+    const correction = Math.max(0, radius - d - 0.035) * 0.71 / total;
+    if (correction < 0.003 && impulse < 0.02) return;
+    wakeBody(i);
+    wakeBody(j);
+    const lift = y * correction * 0.55;
+    bodies[a] -= x * correction * ma;
+    bodies[a + 1] -= lift * ma;
+    bodies[a + 2] -= z * correction * ma;
+    bodies[b] += x * correction * mb;
+    bodies[b + 1] += lift * mb;
+    bodies[b + 2] += z * correction * mb;
+    const friction = Math.min(0.22 / total, impulse * 0.26 / Math.max(0.1, Math.hypot(rvx, rvy, rvz)));
+    const ix = x * impulse - (rvx - approach * x) * friction;
+    const iy = y * impulse - (rvy - approach * y) * friction;
+    const iz = z * impulse - (rvz - approach * z) * friction;
+    bodies[a + 3] -= ix * ma;
+    bodies[a + 4] -= iy * ma;
+    bodies[a + 5] -= iz * ma;
+    bodies[b + 3] += ix * mb;
+    bodies[b + 4] += iy * mb;
+    bodies[b + 5] += iz * mb;
+    const sx = z * iy - y * iz, sy = x * iz - z * ix, sz = y * ix - x * iy;
+    bodies[a + 10] += sx * ma * 3;
+    bodies[a + 11] += sy * ma * 3;
+    bodies[a + 12] += sz * ma * 3;
+    bodies[b + 10] += sx * mb * 3;
+    bodies[b + 11] += sy * mb * 3;
+    bodies[b + 12] += sz * mb * 3;
+  }
+
+  function pushBodiesWithPlayer() {
+    const speed = Math.hypot(player.vx, player.vz);
+    const feet = player.ground - player.swimDepth + player.jump;
+    for (let i = 0, b = 0; i < bodyCount; i++, b += propStride) {
+      const r = bodies[b + 15];
+      if (bodies[b + 1] + r < feet || bodies[b + 1] - r > feet + 1.43) continue;
+      const x = bodies[b] - player.x, z = bodies[b + 2] - player.z;
+      const reach = r + 0.28, d2 = x * x + z * z;
+      if (d2 >= reach * reach) continue;
+      const d = Math.sqrt(d2), nx = d > 0.001 ? x / d : Math.sin(followCamera.yaw);
+      const nz = d > 0.001 ? z / d : Math.cos(followCamera.yaw);
+      const approach = (player.vx - bodies[b + 3]) * nx + (player.vz - bodies[b + 5]) * nz;
+      const impulse = Math.max(0, approach) * (0.5 + Math.min(0.30, bodies[b + 14] * 0.17));
+      const overlap = reach - d;
+      if (speed < 0.08 && impulse < 0.16 && overlap < 0.06) continue;
+      wakeBody(i);
+      bodies[b] += nx * overlap * 0.6;
+      bodies[b + 2] += nz * overlap * 0.6;
+      bodies[b + 3] += nx * impulse;
+      bodies[b + 4] += impulse * 0.14;
+      bodies[b + 5] += nz * impulse;
+      bodies[b + 10] += nz * impulse * 1.6;
+      bodies[b + 12] -= nx * impulse * 1.6;
+      player.x -= nx * overlap * 0.18;
+      player.z -= nz * overlap * 0.18;
+    }
+  }
+
+  let trackNext = 0, trackWritten = false;
+  function stepRigidbodies(dt) {
+    if (dt <= 0) return;
+    if (inCharacter()) pushBodiesWithPlayer();
+    let active = 0;
+    for (let i = 0; i < bodyCount; i++) active += bodyAwake[i];
+    awakeBodies = active;
+    if (!active) return;
+    refreshChunkCache(inCharacter() ? player.x : freeCamera.x, inCharacter() ? player.z : freeCamera.z);
+    trackWritten = false;
+    const substeps = dt > 0.027 ? 2 : 1;
+    const step = dt / substeps;
+    for (let sub = 0; sub < substeps; sub++) {
+      for (let i = 0, b = 0; i < bodyCount; i++, b += propStride) {
+        if (bodyAwake[i]) stepBodyOnTerrain(i, b, step);
+      }
+      bodyActiveStep.set(bodyAwake);
+      for (let i = 0, a = 0; i < bodyCount; i++, a += propStride) {
+        if (!bodyActiveStep[i]) continue;
+        for (let j = 0, b = 0; j < bodyCount; j++, b += propStride) {
+          if (i === j || (j < i && bodyActiveStep[j])) continue;
+          collideBodies(i, j, a, b);
+        }
+      }
+    }
+    awakeBodies = 0;
+    for (let i = 0; i < bodyCount; i++) awakeBodies += bodyAwake[i];
+  }
+
+  function drawRigidbodies() {
+    if (!bodyCount && !bombsActive) return;
+    const shader = gpu.rigid;
+    gl.useProgram(shader.id);
+    setView(shader.u);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.frontFace(gl.CCW);
+    for (let kind = 0; kind < 2; kind++) {
+      let count = 0;
+      for (let i = 0, b = 0; i < bodyCount; i++, b += propStride) {
+        if (bodyKind[i] !== kind) continue;
+        const o = count++ * 12;
+        propUpload[o] = bodies[b] - worldFrame.x;
+        propUpload[o + 1] = bodies[b + 1];
+        propUpload[o + 2] = bodies[b + 2] - worldFrame.z;
+        propUpload[o + 3] = bodies[b + 13];
+        for (let q = 0; q < 4; q++) propUpload[o + 4 + q] = bodies[b + 6 + q];
+        propUpload[o + 8] = kind;
+        propUpload[o + 9] = bodies[b + 18];
+      }
+      if (!kind && bombsActive) count = appendBombInstances(count);
+      if (!count) continue;
+      const mesh = kind ? gpu.crateMesh : gpu.rockMesh;
+      gl.bindVertexArray(mesh.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instances);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, propUpload, 0, count * 12);
+      gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0, count);
+      drawCalls++;
+    }
+    gl.disable(gl.CULL_FACE);
   }
 
   function makeView() {
@@ -2806,8 +3488,10 @@
     const swim = character && worldMode === 'potato' ? player.swimDepth : 0;
     const y = character ? player.ground - swim + player.jump + (first ? 1.48 : 0.87) : freeCamera.targetY;
     const offset = first ? -0.11 : character ? -0.36 : 0;
-    return {forward, right, up, eye: [x - forward[0] * length + right[0] * offset, y - forward[1] * length,
-      z - forward[2] * length + right[2] * offset], projection: [character ? (first ? 1.48 : 1.83) : focal,
+    const shake = blastShake ? shakeEnergy : 0;
+    return {forward, right, up, eye: [x - forward[0] * length + right[0] * offset + shake * Math.sin(sceneTime * 69),
+      y - forward[1] * length + shake * 0.75 * Math.cos(sceneTime * 81),
+      z - forward[2] * length + right[2] * offset + shake * Math.cos(sceneTime * 57)], projection: [character ? (first ? 1.48 : 1.83) : focal,
       canvas.width / canvas.height, !character && canvas.clientWidth > 820 ? 0.19 : 0, character ? 0 : -0.13]};
   }
 
@@ -2883,12 +3567,15 @@
     gl.drawElements(gl.TRIANGLE_STRIP, map.stripCount, map.indexType, 0);
     gl.drawElements(gl.TRIANGLES, map.seamCount, map.indexType, map.seamOffset);
     drawCalls += 2;
+    drawPhysicsDecals(map);
+    drawRigidbodies();
     if (character && !first) drawExplorer();
     if (worldMode === 'potato') {
       drawPotatoes(map, character);
     } else if (grains || stream.length) {
       drawGrains(map, character);
     }
+    drawBlastBillboards();
     if (first) drawExplorer(true);
   }
 
@@ -2932,7 +3619,7 @@
     for (let rz = 0; rz < chunkCacheSide; rz++) {
       const cz = oz + rz, row = rz * chunkCacheSide;
       for (let rx = 0; rx < chunkCacheSide; rx++) {
-        chunkCache[row + rx] = deltaChunks.get(`${ox + rx},${cz}`) || null;
+        chunkCache[row + rx] = deltaChunks.get(cellKey(ox + rx, cz)) || null;
       }
     }
   }
@@ -3142,6 +3829,80 @@
         dynAvz[i] += (Math.random() - 0.5) * 6;
         dynState[i] = 1;
       }
+    }
+  }
+
+  function spatialHashPotatoes(fx, fz, dt) {
+    if (dt <= 0) return;
+    const side = potatoHashSide, reach = 3.0;
+    const left = fx - reach, bottom = fz - reach;
+    const correction = Math.min(0.34, dt * 16);
+    potatoHashHead.fill(-1);
+    let count = 0;
+    // Fill the inner disk first so a dense 4096-instance pool cannot crowd
+    // out the potatoes by the boots when the grid reaches its budget.
+    for (let ring = 0; ring < 2 && count < potatoHashLimit; ring++) {
+      for (let i = 0; i < potatoDynCount && count < potatoHashLimit; i++) {
+        if (dynState[i] > 1) continue;
+        const x = dynX[i], z = dynZ[i], distance = (x - fx) ** 2 + (z - fz) ** 2;
+        if (ring ? distance <= 6.25 || distance >= 9 : distance > 6.25) continue;
+        if (dynY[i] < groundY + 0.24 && cpuHeightPotato(x, z) < 0.055) continue;
+        const cx = Math.floor((x - left) / potatoHashStep), cz = Math.floor((z - bottom) / potatoHashStep);
+        const cell = cz * side + cx;
+        potatoHashIndex[count] = i;
+        potatoHashCell[count] = cell;
+        potatoHashNext[count] = potatoHashHead[cell];
+        potatoHashHead[cell] = count++;
+      }
+    }
+    for (let entry = 0; entry < count; entry++) {
+      const i = potatoHashIndex[entry], cell = potatoHashCell[entry];
+      // Two sleeping potatoes stay in their settled positions until a neighbor moves.
+      const cx = cell % side, cz = Math.floor(cell / side);
+      for (let z = Math.max(0, cz - 1); z <= Math.min(side - 1, cz + 1); z++) {
+        for (let x = Math.max(0, cx - 1); x <= Math.min(side - 1, cx + 1); x++) {
+          // The visit budget also bounds the cost of an unusually dense cell.
+          let visited = 0;
+          for (let link = potatoHashHead[z * side + x]; link > entry && visited < potatoCellChecks;
+            link = potatoHashNext[link], visited++) {
+            const j = potatoHashIndex[link];
+            if (!(dynState[i] || dynState[j])) continue;
+            let dx = dynX[j] - dynX[i], dz = dynZ[j] - dynZ[i];
+            const dy = dynY[j] - dynY[i];
+            const min = (dynScale[i] + dynScale[j]) * 0.88;
+            const d2 = dx * dx + dz * dz + dy * dy;
+            if (d2 >= min * min) continue;
+            const horizontal = Math.hypot(dx, dz);
+            if (horizontal < 0.0001) { dx = i % 2 ? 1 : -1; dz = 0; }
+            else { dx /= horizontal; dz /= horizontal; }
+            const overlap = (min - Math.sqrt(d2)) * correction;
+            dynX[i] -= dx * overlap;
+            dynZ[i] -= dz * overlap;
+            dynX[j] += dx * overlap;
+            dynZ[j] += dz * overlap;
+            const approach = (dynVx[i] - dynVx[j]) * dx + (dynVz[i] - dynVz[j]) * dz;
+            const nudge = clamp(approach * 0.17 + overlap * 2.3, 0, 0.19);
+            dynVx[i] -= dx * nudge;
+            dynVz[i] -= dz * nudge;
+            dynVx[j] += dx * nudge;
+            dynVz[j] += dz * nudge;
+            const top = dy >= 0 ? j : i;
+            dynVy[top] = Math.max(dynVy[top], Math.min(0.66, overlap * 8.4 + nudge * 0.7));
+            dynState[i] = dynState[j] = 1;
+          }
+        }
+      }
+    }
+    for (let entry = 0; entry < count; entry++) {
+      const i = potatoHashIndex[entry], o = i * 8;
+      // A correction can move a potato over the rock boundary. Never leave a
+      // settled potato on bare rock, even for the frame of that correction.
+      if (dynY[i] < groundY + 0.23 && dynVy[i] < 0.20 && cpuHeightPotato(dynX[i], dynZ[i]) < 0.055) {
+        dynState[i] = 4;
+        potatoDynUpload[o + 3] = 0;
+      }
+      potatoDynUpload[o] = dynX[i] - worldFrame.x;
+      potatoDynUpload[o + 2] = dynZ[i] - worldFrame.z;
     }
   }
 
@@ -3374,6 +4135,11 @@
       potatoDynUpload[o + 7] = dynTone[i];
     }
 
+    if (character && localPotatoPile) {
+      const start = performance.now();
+      spatialHashPotatoes(fx, fz, dt);
+      physicsMs += performance.now() - start;
+    }
     potatoStats.dynActive = activeCount;
     let outDrops = 0;
     for (let i = 0; i < potatoImpactCount; i++) {
@@ -3550,6 +4316,405 @@
       gl.depthMask(true);
       gl.disable(gl.BLEND);
     }
+  }
+
+  let bombsActive = 0, blastsActive = 0;
+  const blastSand = new Uint8Array(bombLimit);
+  // A relaxation pass can touch several new chunks before LRU eviction.
+  const deltaChunkCapacity = chunkLimit + 36;
+  const deltaChunkBacking = new Float32Array(deltaChunkCapacity * chunkCells);
+  const deltaChunkFree = Array.from({length: deltaChunkCapacity},
+    (_, i) => new Float32Array(deltaChunkBacking.buffer, i * chunkCells * 4, chunkCells));
+
+  function takeDeltaChunk() {
+    const values = deltaChunkFree.pop();
+    values.fill(0);
+    return values;
+  }
+
+  function releaseDeltaChunk(values) {
+    if (values.buffer === deltaChunkBacking.buffer) deltaChunkFree.push(values);
+  }
+
+  function clearBlasts() {
+    for (let i = 0; i < bombLimit; i++) {
+      bombs[i * bombStride] = -1;
+      blasts[i * blastStride] = -1;
+    }
+    bombsActive = blastsActive = 0;
+    blastRelax = 0;
+    blastSand.fill(0);
+    shoveX = shoveZ = shakeEnergy = 0;
+  }
+
+  function throwBomb() {
+    if (!terrain || gameState !== 'playing' || bombsActive >= bombLimit) return;
+    const hit = aimedPoint();
+    const x = hit ? hit[0] : freeCamera.x, z = hit ? hit[1] : freeCamera.z;
+    const yaw = inCharacter() ? followCamera.yaw : freeCamera.yaw;
+    const x0 = inCharacter() ? player.x + Math.cos(yaw) * 0.30 : x + Math.sin(yaw) * 2.6;
+    const z0 = inCharacter() ? player.z - Math.sin(yaw) * 0.30 : z + Math.cos(yaw) * 2.6;
+    const y0 = inCharacter() ? player.ground - player.swimDepth + player.jump + 1.05 : groundY + physicsHeight(x0, z0) + 1.2;
+    const targetY = groundY + physicsHeight(x, z) + 0.13;
+    for (let o = 0; o < bombs.length; o += bombStride) {
+      if (bombs[o] >= 0) continue;
+      bombs[o] = 0;
+      bombs[o + 1] = x0;
+      bombs[o + 2] = y0;
+      bombs[o + 3] = z0;
+      bombs[o + 4] = (x - x0) / bombFuse;
+      bombs[o + 5] = (z - z0) / bombFuse;
+      bombs[o + 6] = (targetY - y0) / bombFuse + 9.5 * bombFuse;
+      bombs[o + 7] = blastPower;
+      bombs[o + 8] = x;
+      bombs[o + 9] = z;
+      bombsActive++;
+      if (blastSound) unlockBlastAudio();
+      return;
+    }
+  }
+
+  function appendBombInstances(count) {
+    for (let b = 0; b < bombs.length; b += bombStride) {
+      const t = bombs[b];
+      if (t < 0) continue;
+      const o = count++ * 12;
+      const x = bombs[b + 1] + bombs[b + 4] * t, z = bombs[b + 3] + bombs[b + 5] * t;
+      const y = bombs[b + 2] + (bombs[b + 6] - 9.5 * t) * t;
+      propUpload[o] = x - worldFrame.x;
+      propUpload[o + 1] = Math.max(y, groundY + physicsHeight(x, z) + 0.12);
+      propUpload[o + 2] = z - worldFrame.z;
+      propUpload[o + 3] = 0.145;
+      propUpload[o + 4] = Math.sin(t * 5.4);
+      propUpload[o + 5] = propUpload[o + 6] = 0;
+      propUpload[o + 7] = Math.cos(t * 5.4);
+      propUpload[o + 8] = 2;
+      propUpload[o + 9] = 0;
+      propUpload[o + 10] = Math.sin(t * (33 + 42 * t)) > 0 ? 1.0 : 0.11;
+    }
+    return count;
+  }
+
+  function deformTerrain(x, z, radius, depth, track = false) {
+    const map = terrain, step = map.cellSize, reach = radius * (track ? 1 : 1.25);
+    const minX = Math.ceil((x - reach) / step), minZ = Math.ceil((z - reach) / step);
+    const maxX = Math.floor((x + reach) / step), maxZ = Math.floor((z + reach) / step);
+    const liveX = Math.max(minX, map.originCellX), liveZ = Math.max(minZ, map.originCellZ);
+    const endLiveX = Math.min(maxX, map.originCellX + map.size - 1);
+    const endLiveZ = Math.min(maxZ, map.originCellZ + map.size - 1);
+    const w = endLiveX - liveX + 1, h = endLiveZ - liveZ + 1;
+    const inWindow = w > 0 && h > 0;
+    const radius2 = radius * radius, reach2 = reach * reach;
+    if (inWindow) stampHeight.fill(-1, 0, w * h);
+
+    for (let cz = Math.floor(minZ / chunkSize); cz <= Math.floor(maxZ / chunkSize); cz++) {
+      const startZ = cz * chunkSize;
+      for (let cx = Math.floor(minX / chunkSize); cx <= Math.floor(maxX / chunkSize); cx++) {
+        const startX = cx * chunkSize, key = cellKey(cx, cz);
+        let values = persistenceEnabled ? deltaChunks.get(key) : null, changed = false;
+        const x0 = Math.max(minX, startX), x1 = Math.min(maxX, startX + chunkSize - 1);
+        const z0 = Math.max(minZ, startZ), z1 = Math.min(maxZ, startZ + chunkSize - 1);
+        for (let iz = z0; iz <= z1; iz++) {
+          const wz = iz * step, dz2 = (wz - z) ** 2;
+          const row = (iz - startZ) * chunkSize;
+          for (let ix = x0; ix <= x1; ix++) {
+            const wx = ix * step, d2 = (wx - x) ** 2 + dz2;
+            if (d2 >= reach2) continue;
+            const cell = row + ix - startX, base = worldSandHeight(wx, wz);
+            const old = values?.[cell] ?? 0;
+            let displacement;
+            if (track) {
+              displacement = -depth * (1 - d2 / radius2) ** 2;
+            } else {
+              const d = Math.sqrt(d2 / radius2);
+              const bowl = Math.max(0, 1 - d2 / radius2);
+              const ejecta = Math.max(0, 1 - Math.abs(d - 0.96) / 0.29);
+              displacement = depth * (-bowl * bowl + 0.13 * ejecta * ejecta * (3 - 2 * ejecta));
+            }
+            const height = clamp(base + old + displacement, floorHeight, maxHeight);
+            if (persistenceEnabled) {
+              const delta = Math.fround(height - base);
+              if (old !== delta) {
+                (values ??= takeDeltaChunk())[cell] = delta;
+                changed = true;
+              }
+            }
+            if (ix >= liveX && ix <= endLiveX && iz >= liveZ && iz <= endLiveZ) {
+              stampHeight[(iz - liveZ) * w + ix - liveX] = height;
+            }
+          }
+        }
+        if (changed) rememberChunk(key, values, map);
+      }
+    }
+
+    if (inWindow) {
+      const stamp = gpu.stamp;
+      const u = beginPass(map.front, map.size, stamp);
+      const dx = liveX - map.originCellX, dz = liveZ - map.originCellZ;
+      gl.bindTexture(gl.TEXTURE_2D, stamp.texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.FLOAT, stampHeight);
+      gl.uniform1i(u.uStamp, 0);
+      gl.uniform1i(u.uPacked, map.format.packed);
+      gl.uniform2i(u.uOrigin, dx, dz);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(dx, dz, w, h);
+      triangle();
+      gl.disable(gl.SCISSOR_TEST);
+      heightDirty = true;
+      if (patchRead) patchRead.dirty = true;
+    }
+    if (!track) queueCpuRelax(map, minX, minZ, maxX, maxZ, blastFlowPasses);
+  }
+
+  function blastImpulse(x, z, y, r) {
+    const reach = r * 2.5;
+    const reach2 = reach * reach;
+    if (propPhysics) {
+      for (let i = 0, b = 0; i < bodyCount; i++, b += propStride) {
+        const dx = bodies[b] - x, dy = bodies[b + 1] - y, dz = bodies[b + 2] - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= reach2) continue;
+        const d = Math.sqrt(d2), horizontal = Math.hypot(dx, dz);
+        const nx = horizontal > 0.02 ? dx / horizontal : Math.cos(i * 2.4);
+        const nz = horizontal > 0.02 ? dz / horizontal : Math.sin(i * 2.4);
+        const push = (1 - d / reach) ** 1.35 * (6.1 + r * 1.25) * (bodyKind[i] ? 1 : 0.87);
+        wakeBody(i);
+        bodies[b + 16] = 0;
+        bodies[b + 3] += nx * push;
+        bodies[b + 4] += push * 0.72 + 0.24;
+        bodies[b + 5] += nz * push;
+        bodies[b + 10] += nz * push * 2.4;
+        bodies[b + 11] += (bodies[b + 18] - 0.5) * push * 4.4;
+        bodies[b + 12] -= nx * push * 2.4;
+      }
+    }
+    if (worldMode === 'potato' && potatoDynInitialized) {
+      for (let i = 0; i < potatoDynCount; i++) {
+        if (dynState[i] === 4) continue;
+        const dx = dynX[i] - x, dy = dynY[i] - y, dz = dynZ[i] - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= reach2) continue;
+        const d = Math.sqrt(d2), horizontal = Math.hypot(dx, dz);
+        const nx = horizontal > 0.02 ? dx / horizontal : Math.cos(i * 2.4);
+        const nz = horizontal > 0.02 ? dz / horizontal : Math.sin(i * 2.4);
+        const push = (1 - d / reach) ** 1.43 * (5.8 + r * 0.75);
+        dynVx[i] += nx * push;
+        dynVy[i] = Math.max(0, dynVy[i]) + push * (0.48 + dynTone[i] * 0.29) + 0.16;
+        dynVz[i] += nz * push;
+        dynAvx[i] += nz * push * 3.9;
+        dynAvy[i] += (dynTone[i] - 0.5) * push * 6;
+        dynAvz[i] -= nx * push * 3.9;
+        if (dynState[i] !== 3) dynState[i] = 1;
+        dynTimer[i] = 0;
+      }
+    }
+    if (inCharacter()) {
+      const dx = player.x - x, dz = player.z - z, d = Math.hypot(dx, dz);
+      const push = clamp(1 - d / (r * 1.45), 0, 1);
+      if (push > 0) {
+        shoveX += (d > 0.01 ? dx / d : Math.sin(followCamera.yaw)) * push * 2.1;
+        shoveZ += (d > 0.01 ? dz / d : Math.cos(followCamera.yaw)) * push * 2.1;
+        player.vy = Math.max(player.vy, 1.25 * push);
+      }
+    }
+  }
+
+  function detonate(x, z, r, now) {
+    const surface = groundY + physicsHeight(x, z);
+    blastImpulse(x, z, surface, r);
+    deformTerrain(x, z, r, 0.55 + r * 0.59);
+    blastRelax = blastFlowPasses;
+    flowUntil = now + settleTime;
+    if (worldMode === 'potato') markPotatoEdit(x, z, r * 1.26);
+    if (inCharacter()) {
+      // In-flight PBO samples contain pre-explosion terrain. The next read
+      // can repopulate them without placing the player over the old surface.
+      releasePatches();
+    } else {
+      releaseSnapshot();
+    }
+    let slot = 0;
+    for (let i = 0; i < bombLimit; i++) {
+      if (blasts[i * blastStride] < 0) { slot = i; break; }
+      if (blasts[i * blastStride] > blasts[slot * blastStride]) slot = i;
+    }
+    const o = slot * blastStride;
+    if (blasts[o] < 0) blastsActive++;
+    blasts[o] = 0;
+    blasts[o + 1] = x;
+    blasts[o + 2] = surface;
+    blasts[o + 3] = z;
+    blasts[o + 4] = r;
+    blastSand[slot] = worldMode === 'sand';
+    if (blastSand[slot]) {
+      // Pasir reuses the otherwise idle dynamic-potato storage for grit.
+      // In Kentang the existing dynamic instances are the ejecta.
+      const first = slot * debrisPerBlast;
+      for (let i = first; i < first + debrisPerBlast; i++) {
+        const angle = Math.random() * tau, bias = Math.random(), out = 1.1 + bias * r * 1.6;
+        const nx = Math.cos(angle), nz = Math.sin(angle);
+        dynX[i] = x + nx * bias * r * 0.47;
+        dynY[i] = surface + Math.random() * 0.30;
+        dynZ[i] = z + nz * bias * r * 0.47;
+        dynVx[i] = nx * out;
+        dynVz[i] = nz * out;
+        dynVy[i] = 1.9 + Math.random() * (3.0 + r * 0.85);
+        dynScale[i] = 0.025 + Math.random() * 0.067;
+        dynTone[i] = Math.random() * 0.40;
+      }
+    }
+    const eyeX = view ? view.eye[0] : x, eyeZ = view ? view.eye[2] : z;
+    shakeEnergy = Math.max(shakeEnergy, 0.23 * clamp(1 - Math.hypot(eyeX - x, eyeZ - z) / (5 + 5 * r), 0, 1));
+    if (blastSound && blastAudio?.state === 'running') playBlastSound(r);
+  }
+
+  function stepBombs(now, dt) {
+    if (shakeEnergy > 0.0003) shakeEnergy *= Math.exp(-8 * dt);
+    else shakeEnergy = 0;
+    if (blastsActive) {
+      for (let slot = 0; slot < bombLimit; slot++) {
+        const o = slot * blastStride;
+        if (blasts[o] < 0) continue;
+        blasts[o] += dt;
+        if (blasts[o] >= blastLife) {
+          blasts[o] = -1;
+          blastsActive--;
+        } else if (blastSand[slot] && worldMode === 'sand') {
+          const first = slot * debrisPerBlast;
+          for (let i = first; i < first + debrisPerBlast; i++) {
+            dynX[i] += dynVx[i] * dt;
+            dynZ[i] += dynVz[i] * dt;
+            dynVy[i] -= 12.9 * dt;
+            dynY[i] += dynVy[i] * dt;
+          }
+        }
+      }
+    }
+    if (!bombsActive) return;
+    let detonated = false;
+    for (let b = 0; b < bombs.length; b += bombStride) {
+      if (bombs[b] < 0) continue;
+      bombs[b] += dt;
+      if (bombs[b] < bombFuse) continue;
+      detonate(bombs[b + 8], bombs[b + 9], bombs[b + 7], now);
+      detonated = true;
+      bombs[b] = -1;
+      bombsActive--;
+    }
+    if (detonated) {
+      farMap.next = 0;
+      updateFarMap(terrain, now);
+    }
+  }
+
+  function writeEffect(index, x, y, z, scale, kind, opacity, detail = 0) {
+    const o = index * 8;
+    effectData[o] = x - worldFrame.x;
+    effectData[o + 1] = y;
+    effectData[o + 2] = z - worldFrame.z;
+    effectData[o + 3] = scale;
+    effectData[o + 4] = kind;
+    effectData[o + 5] = opacity;
+    effectData[o + 6] = detail;
+  }
+
+  function drawEffects(count, vertices, map) {
+    if (!count) return;
+    const fx = gpu.effect, u = fx.u;
+    gl.useProgram(fx.id);
+    gl.bindVertexArray(fx.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, fx.buffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, effectData, 0, count * 8);
+    setView(u);
+    gl.uniform1i(u.uOnGround, Boolean(map));
+    if (map) {
+      bindHeight(map.front.texture, u);
+      bindWorld(u);
+      bindMap(map, u);
+      bindFar(u);
+      gl.uniform1i(u.uPacked, map.format.packed);
+    }
+    gl.enable(gl.BLEND);
+    gl.depthMask(false);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, vertices, count);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    drawCalls++;
+  }
+
+  function drawPhysicsDecals(map) {
+    if (!bodyCount && !blastsActive) return;
+    let count = 0, hasRing = false;
+    for (let b = 0; b < bodyCount * propStride; b += propStride) {
+      const gap = bodies[b + 17];
+      if (gap >= 2.7) continue;
+      const size = bodies[b + 13];
+      writeEffect(count++, bodies[b] + 0.09, 0, bodies[b + 2] - 0.07, size * 1.55 + gap * 0.26, 0, 0.49 / (1 + gap * 1.7));
+    }
+    for (let o = 0; o < blasts.length; o += blastStride) {
+      const t = blasts[o] / blastLife;
+      if (t < 0 || t > 0.85) continue;
+      const r = blasts[o + 4];
+      writeEffect(count++, blasts[o + 1], 0, blasts[o + 3], r * (0.26 + 2.1 * t), 1,
+        0.92 * (1 - t / 0.85) ** 1.1, 0.10 + 0.11 * t + 0.024 * r);
+      hasRing = true;
+    }
+    drawEffects(count, hasRing ? 48 * 6 : 16 * 6, map);
+  }
+
+  function drawBlastBillboards() {
+    if (!blastsActive) return;
+    let count = 0;
+    for (let slot = 0; slot < bombLimit; slot++) {
+      const o = slot * blastStride, t = blasts[o] / blastLife;
+      if (t < 0) continue;
+      const x = blasts[o + 1], y = blasts[o + 2], z = blasts[o + 3], r = blasts[o + 4];
+      writeEffect(count++, x + t * 0.47, y + 0.49 + t * 1.31, z - t * 0.27, r * (0.21 + 0.72 * t), 2, 0.59 * (1 - t) ** 0.85);
+      writeEffect(count++, x - t * 0.32, y + 0.36 + t * 0.66, z + t * 0.49, r * (0.18 + 0.58 * t), 2, 0.42 * (1 - t));
+      if (t < 0.29) writeEffect(count++, x, y + 0.30, z, r * (0.27 + 1.36 * t), 3, 0.96 * (1 - t / 0.29));
+      if (blastSand[slot] && worldMode === 'sand') {
+        const first = slot * debrisPerBlast;
+        for (let i = first; i < first + debrisPerBlast; i++) {
+          writeEffect(count++, dynX[i], dynY[i], dynZ[i], dynScale[i], 4, Math.min(1, (1 - t) * 2.2), dynTone[i]);
+        }
+      }
+    }
+    drawEffects(count, 6, null);
+  }
+
+  function unlockBlastAudio() {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    if (!blastAudio) {
+      blastAudio = new Audio();
+      blastNoise = blastAudio.createBuffer(1, Math.ceil(blastAudio.sampleRate * 0.46), blastAudio.sampleRate);
+      const samples = blastNoise.getChannelData(0);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+    }
+    if (blastAudio.state === 'suspended') blastAudio.resume().catch(() => {});
+  }
+
+  function playBlastSound(radius) {
+    const ctx = blastAudio, now = ctx.currentTime;
+    const noise = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    noise.buffer = blastNoise;
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(690, now);
+    filter.frequency.exponentialRampToValueAtTime(67, now + 0.35);
+    gain.gain.setValueAtTime(0.14 + radius * 0.021, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    noise.connect(filter).connect(gain).connect(ctx.destination);
+    const sub = ctx.createOscillator(), subGain = ctx.createGain();
+    sub.frequency.setValueAtTime(78, now);
+    sub.frequency.exponentialRampToValueAtTime(27, now + 0.32);
+    subGain.gain.setValueAtTime(0.18, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    sub.connect(subGain).connect(ctx.destination);
+    noise.start(now);
+    noise.stop(now + 0.45);
+    sub.start(now);
+    sub.stop(now + 0.39);
   }
 
   function raycast(pos) {
@@ -3769,7 +4934,16 @@
       }
       return;
     }
-    if (gameState !== 'playing' || event.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    if (event.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    if (gameState === 'empty' && (event.code === 'KeyB' || event.code === 'KeyK') && !event.repeat) {
+      event.preventDefault();
+      if (preparePropertyTerrain()) {
+        spawnAimedBody(event.code === 'KeyK' ? 1 : 0);
+        markStage('Jatuhkan properti');
+      }
+      return;
+    }
+    if (gameState !== 'playing') return;
     if (event.code === 'KeyM') {
       if (!event.repeat) {
         if (document.pointerLockElement === canvas) pauseGame(true);
@@ -3781,6 +4955,12 @@
         const before = cameraMode;
         changeCamera(cameraModes[(cameraModes.indexOf(cameraMode) + 1) % cameraModes.length]);
         if (before === 'free') lockMouse();
+      }
+    } else if (event.code === 'KeyB' || event.code === 'KeyK' || event.code === 'KeyG' || event.code === 'Digit4') {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (event.code === 'KeyG' || event.code === 'Digit4') throwBomb();
+        else spawnAimedBody(event.code === 'KeyK' ? 1 : 0);
       }
     } else if (inCharacter() && /^Digit[123]$/.test(event.code)) {
       if (!event.repeat) selectTool(characterTools[Number(event.code.at(-1)) - 1]);
@@ -3824,6 +5004,11 @@
     const distance = dt * speed * (1 - clamp((uphill - 0.22) * 0.35, 0, 0.33));
     player.x += dx * distance;
     player.z += dz * distance;
+    player.x += shoveX * dt;
+    player.z += shoveZ * dt;
+    const shoveDrag = Math.exp(-7 * dt);
+    shoveX *= shoveDrag;
+    shoveZ *= shoveDrag;
     player.vx = dt > 0 ? (player.x - player.prevX) / dt : 0;
     player.vz = dt > 0 ? (player.z - player.prevZ) / dt : 0;
     const travel = (dx || dz) ? distance : 0;
@@ -4167,22 +5352,32 @@
     return {brush, brushDt};
   }
 
+  const noBrush = {brush: null, brushDt: 0};
+
   function simulate(now, dt, foot) {
     const character = inCharacter();
-    const {brush, brushDt} = character ? {brush: characterBrush(dt), brushDt: dt} : freeBrush(now, dt);
+    const {brush, brushDt} = character ? {brush: characterBrush(dt), brushDt: dt} :
+      (!stroke && !tap && !pointer ? noBrush : freeBrush(now, dt));
+    stepBombs(now, dt);
     const justLanded = character && player.wasAirborne && player.jump === 0;
     const dropCount = worldMode === 'potato'
       ? stepDynamicPotatoes(dt, justLanded)
       : (stream.length || impacts.size ? advanceStream(dt) : 0);
     if (brush || dropCount || foot) {
-      updateHeights(0, brushDt, brush, dropCount, foot);
+      updateHeights(0, brushDt || dt, brush, dropCount, foot);
       flowUntil = now + settleTime;
     }
-    flowRunning = flowing && (Boolean(benchmark) || now < flowUntil);
+    flowRunning = blastRelax > 0 || (flowing && (Boolean(benchmark) || now < flowUntil));
     if (flowRunning && dt > 0) {
-      const strides = isHigh() ? [6, 2, 1] : [4, 1];
+      const strides = isHigh() ? highRelaxStrides : blastRelaxStrides;
       for (let i = 0; i < strides.length; i++) updateHeights(1, dt, null, 0, null, strides[i]);
       stepCpuRelax(terrain, strides);
+      if (blastRelax) blastRelax--;
+    }
+    if (bodyCount && propPhysics) {
+      const start = performance.now();
+      stepRigidbodies(dt);
+      physicsMs += performance.now() - start;
     }
     if (character) submitPatches(now);
     else updateSnapshot(now);
@@ -4249,6 +5444,7 @@
       potatoLodMode: potatoLodMode === 'force0' ? 'Paksa LOD0' : 'Otomatis',
       potatoCull: potatoCull ? 'ON' : 'OFF',
       potatoSubpixel: potatoSubpixelCull ? 'ON' : 'OFF',
+      localPile: localPotatoPile ? 'ON' : 'OFF',
       flow: Boolean(map && flowing), detail: Boolean(map && detailed), fbo: map?.format.name || '—',
       grainMode: isPotato ? '—' : $('grainMode').selectedOptions[0].textContent, persistence: persistenceEnabled,
       far: Boolean(map && farEnabled && persistenceEnabled),
@@ -4259,7 +5455,7 @@
   }
 
   function beginStage(now) {
-    currentStage = {config: config(), warmUntil: now + warmup, samples: [], total: 0, drawTotal: 0,
+    currentStage = {config: config(), warmUntil: now + warmup, samples: [], total: 0, drawTotal: 0, physicsTotal: 0, physicsFrames: 0, properties: "0/0",
       gpu: {supported: Boolean(gpuTimer), total: 0, count: 0}, short: [], shortTime: 0, lowTime: 0};
     stagePending = false;
     clearWindow();
@@ -4270,7 +5466,8 @@
     currentStage = null;
     if (!stage?.samples.length) return null;
     const summary = {...stage.config, ...stats(stage.samples, stage.total), samples: stage.samples.length,
-      draws: stage.drawTotal / stage.samples.length, gpu: stage.gpu, result};
+      draws: stage.drawTotal / stage.samples.length, gpu: stage.gpu,
+      properties: stage.properties, physics: stage.physicsTotal / Math.max(1, stage.physicsFrames), result};
     history.push(summary);
     return summary;
   }
@@ -4347,6 +5544,11 @@
     stage.samples.push(elapsed);
     stage.total += elapsed;
     stage.drawTotal += drawCalls;
+    if (gameState === 'playing' || benchmark) {
+      stage.physicsTotal += physicsMs;
+      stage.physicsFrames++;
+    }
+    stage.properties = `${awakeBodies}/${bodyCount}`;
 
     if (!benchmark) {
       if (stage.total >= stepTime) {
@@ -4431,6 +5633,10 @@
     $('worldModeBench').value = worldMode;
     $('worldMode').disabled = blocked;
     $('worldModeBench').disabled = blocked;
+    $('dropProps').disabled = blocked;
+    $('clearProps').disabled = blocked || !bodyCount;
+    for (const id of ['propPhysics', 'potatoHash', 'potatoHashBench', 'blastPower', 'blastShake', 'blastSound']) $(id).disabled = blocked;
+    $('potatoHash').checked = $('potatoHashBench').checked = localPotatoPile;
     $('worldModeStatus').textContent = isPotato ? 'Kentang 3D' : 'Pasir';
     $('sandBenchControls').hidden = isPotato;
     $('potatoBenchControls').hidden = !isPotato;
@@ -4486,7 +5692,8 @@
     $('resumeCard').hidden = gameState !== 'paused' || Boolean(benchmark);
     $('resume').textContent = played ? 'Lanjutkan Bermain (Esc)' : 'Mulai Bermain (Esc)';
     $('resumeHint').textContent = character ? 'Klik untuk mengunci mouse. Esc membuka menu.' : 'Seret kanan untuk orbit. Esc membuka menu.';
-    $('loadout').hidden = !playing || !character;
+    $('loadout').hidden = !playing;
+    $('loadout').classList.toggle('free', !character);
     $('crosshair').hidden = !playing || !character || cameraMode !== 'first';
     setMetrics(metricsOpen);
     $('moreGrid').disabled = blocked || !map || gridIndex >= sizes.length - 1;
@@ -4530,6 +5737,11 @@
     $('sandStatus').textContent = exploring ? displayVolume : '—';
     $('worldPosition').textContent = exploring ? `${position} m` : '—';
     $('worldDistance').textContent = distance;
+    const propertyCount = `${awakeBodies}/${bodyCount}`;
+    const cpuTime = gpuDecimal.format(physicsMs);
+    $('propsStat').textContent = $('propsBenchStat').textContent = propertyCount;
+    $('physicsStat').textContent = $('physicsBenchStat').textContent = cpuTime;
+    $('potatoHashStat').textContent = localPotatoPile ? 'ON' : 'OFF';
     $('chunkCount').textContent = `${integer.format(deltaChunks.size)} (~${integer.format(deltaChunks.size * chunkCells * Float32Array.BYTES_PER_ELEMENT / 1024)} KB)`;
     $('exploration').textContent = exploring ? `${position} · Jelajah ${distance}` : '';
     $('quickCamera').textContent = `${$('cameraStatus').textContent} · V`;
@@ -4589,6 +5801,7 @@
       if (!benchmark) moveFreeCamera(dt);
     }
     drawCalls = 0;
+    if (running) physicsMs = 0;
     const query = beginGpuFrame(now);
     if (shownTerrain() && running) {
       if (inCharacter()) pollPatches();
@@ -4628,8 +5841,11 @@
 
   function presetTerrain() {
     clearInteraction();
+    clearBlasts();
+    wakeAllBodies();
     releaseSnapshot();
     releasePatches();
+    for (const values of deltaChunks.values()) releaseDeltaChunk(values);
     deltaChunks.clear();
     deltaChunkVersion++;
     cpuRelax.passes = 0;
@@ -4647,9 +5863,13 @@
 
   function emptyWorld() {
     clearInteraction();
+    clearBodies();
+    clearBlasts();
+    physicsMs = 0;
     freeTerrain(terrain);
     releaseSnapshot();
     releasePatches();
+    for (const values of deltaChunks.values()) releaseDeltaChunk(values);
     deltaChunks.clear();
     deltaChunkVersion++;
     cpuRelax.passes = 0;
@@ -4749,6 +5969,8 @@
     if (nextMode !== 'sand' && nextMode !== 'potato') return;
     if (nextMode === worldMode || benchmark) return;
     worldMode = nextMode;
+    blastSand.fill(0);
+    wakeAllBodies();
     stream = [];
     impacts.clear();
     potatoImpactCount = 0;
@@ -4762,6 +5984,51 @@
     markStage(worldMode === 'potato' ? 'Mode Kentang 3D' : 'Mode Pasir');
   }
 
+  function preparePropertyTerrain() {
+    if (!terrain && !setGrid(characterGrid)) { syncUi(); return false; }
+    if (gameState === 'empty') gameState = 'paused';
+    return true;
+  }
+
+  $('dropProps').addEventListener('click', () => {
+    if (!preparePropertyTerrain()) return;
+    const x = inCharacter() ? player.aim[0] : freeCamera.x;
+    const z = inCharacter() ? player.aim[1] : freeCamera.z;
+    for (let i = 0; i < 12; i++) {
+      const angle = i * 2.399963;
+      const r = 0.58 + 0.67 * Math.sqrt(i);
+      const px = x + Math.cos(angle) * r, pz = z + Math.sin(angle) * r;
+      addRigidBody(i % 2, px, groundY + physicsHeight(px, pz) + 1.3 + (i % 3) * 0.34, pz, 0, 0);
+    }
+    markStage('Jatuhkan properti');
+  });
+  $('clearProps').addEventListener('click', () => {
+    clearBodies();
+    markStage('Bersihkan properti');
+  });
+  $('propPhysics').addEventListener('change', () => {
+    propPhysics = $('propPhysics').checked;
+    if (propPhysics) wakeAllBodies();
+    else awakeBodies = 0;
+    markStage(propPhysics ? 'Fisika properti ON' : 'Fisika properti OFF');
+  });
+  for (const id of ['potatoHash', 'potatoHashBench']) {
+    $(id).addEventListener('change', () => {
+      localPotatoPile = $(id).checked;
+      physicsMs = 0;
+      markStage(localPotatoPile ? 'Tumpukan kentang lokal ON' : 'Tumpukan kentang lokal OFF');
+    });
+  }
+  $('blastPower').addEventListener('change', () => { blastPower = Number($('blastPower').value); });
+  $('blastShake').addEventListener('change', () => { blastShake = $('blastShake').checked; });
+  $('blastSound').addEventListener('change', () => {
+    blastSound = $('blastSound').checked;
+    if (blastSound) unlockBlastAudio();
+  });
+  $('bombSlot').addEventListener('click', () => {
+    throwBomb();
+    canvas.focus({preventScroll: true});
+  });
   $('worldMode').addEventListener('change', () => setWorldMode($('worldMode').value));
   $('worldModeBench').addEventListener('change', () => setWorldMode($('worldModeBench').value));
   for (const button of potatoSetButtons) {
@@ -5010,13 +6277,15 @@
     if (currentStage?.samples.length) {
       const stage = currentStage;
       rows.push({...stage.config, ...stats(stage.samples, stage.total), samples: stage.samples.length,
-        draws: stage.drawTotal / stage.samples.length, gpu: stage.gpu, result: 'Sedang diukur'});
+        draws: stage.drawTotal / stage.samples.length, gpu: stage.gpu,
+        properties: stage.properties, physics: stage.physicsTotal / Math.max(1, stage.physicsFrames), result: 'Sedang diukur'});
     }
     const lines = ['# Log ukur · Laboratorium Pasir & Kentang 3D', '',
       'FPS dihitung dari interval frame browser. GPU ms adalah rata-rata sampel GPU untuk simulasi dan render pada tiap tahap, terpisah dari VSync.',
+      'CPU physics ms mengukur rata-rata stepRigidbodies dan spatialHashPotatoes saat simulasi berjalan.',
       'Pada Mode Pasir, kolom butiran mencatat kandidat permukaan yang diajukan. Pada Mode Kentang, kolom LOD mencatat estimasi instance L0/L1/L2 terlihat dan segitiga/frame.', '',
-      '| Uji | Mode | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran / Kentang ambien | Kentang dinamis | LOD aktif (L0/L1/L2) | Segitiga vertex (raw) | Estimasi segitiga/frame | Mode LOD | Backface Culling | Cull sub-piksel | Mode butiran | Persistensi | Chunk mati | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
-      '| --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
+      '| Uji | Mode | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran / Kentang ambien | Kentang dinamis | LOD aktif (L0/L1/L2) | Segitiga vertex (raw) | Estimasi segitiga/frame | Mode LOD | Backface Culling | Cull sub-piksel | Mode butiran | Persistensi | Chunk mati | Properti (aktif/total) | CPU physics ms | Tumpukan kentang lokal | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
+      '| --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- | --- | --- | --- | --- | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
     for (const row of rows) {
       const isPotato = row.mode === 'Kentang';
       const record = [row.run || 'Manual', row.mode || 'Pasir', row.phase, `${row.quality} / ${row.camera}`,
@@ -5030,7 +6299,8 @@
         isPotato ? row.potatoLodMode : '—',
         isPotato ? row.potatoCull : '—',
         isPotato ? (row.potatoSubpixel ?? 'ON') : '—',
-        row.grainMode, row.persistence ? 'Aktif' : 'Mati', row.far ? 'Aktif' : 'Mati', formatNumber(row.draws),
+        row.grainMode, row.persistence ? 'Aktif' : 'Mati', row.far ? 'Aktif' : 'Mati', row.properties, gpuDecimal.format(row.physics),
+        isPotato ? row.localPile : '—', formatNumber(row.draws),
         row.fbo, formatGpuMean(row.gpu), formatNumber(row.fps), formatNumber(row.mean), formatNumber(row.p95), row.samples, row.result];
       lines.push(`| ${record.join(' | ')} |`);
     }
