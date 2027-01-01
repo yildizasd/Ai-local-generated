@@ -33,6 +33,9 @@
   .pair { grid-template-columns: 1fr 1fr; }
   .grain-buttons { grid-template-columns: auto repeat(3, 1fr); align-items: center; }
   .grain-buttons span { font-size: 11px; color: var(--muted); padding-right: 3px; }
+  .potato-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .potato-adds { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; align-items: center; }
+  .potato-adds span { font-size: 11px; color: var(--muted); padding-right: 3px; }
   .sand-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
   .sand-input-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
   .sand-input-row input { width: 100%; min-width: 0; padding: 4px 7px; color: inherit; background: #1c130f; border: 1px solid var(--line); border-radius: 7px; font: 12px ui-monospace, monospace; }
@@ -55,7 +58,7 @@
   .headline { display: grid; grid-template-columns: 1fr 1.25fr; gap: 8px; margin: 11px 0; }
   .headline div { border-radius: 8px; padding: 6px 9px; background: #402b21; min-width: 0; }
   .headline dt { color: var(--muted); font-size: 10px; }
-  .headline dd { margin-top: 2px; color: #ffcb9b; white-space: nowrap; font: 600 15px/1.35 ui-monospace, monospace; }
+  .headline dd { margin-top: 2px; color: #ffcb9b; white-space: nowrap; font: 600 13.5px/1.35 ui-monospace, monospace; font-variant-numeric: tabular-nums; }
   .stats div { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 3px 0; border-bottom: 1px solid #674b3b88; }
   .stats dt { color: var(--muted); font-size: 11px; flex-shrink: 0; }
   .stats dd { font: 11px/1.4 ui-monospace, monospace; text-align: right; overflow-wrap: anywhere; }
@@ -125,6 +128,7 @@
   <div id="settingsPane">
   <fieldset class="group rows">
     <legend>Tahap &amp; benchmark</legend>
+    <label class="setting" for="worldMode">Mode Dunia <select id="worldMode"><option value="sand" selected>Pasir</option><option value="potato">Kentang</option></select></label>
     <button id="load" class="action primary" type="button">Muat Pasir (Heightfield)</button>
     <button id="startCharacter" class="action" type="button">Mulai Mode Karakter</button>
     <div class="pair">
@@ -148,9 +152,9 @@
     <label class="slider" for="strength">Kekuatan <input id="strength" type="range" min="10" max="100" value="65"><output id="strengthValue" for="strength">65%</output></label>
   </fieldset>
   <fieldset class="group rows">
-    <legend>Pasir Terkumpul (m³)</legend>
+    <legend id="sandLegend">Pasir Terkumpul (m³)</legend>
     <div class="sand-input-row">
-      <input id="sandAmount" type="number" min="0" max="100" step="0.5" value="0" inputmode="decimal" aria-label="Jumlah pasir terkumpul dalam meter kubik">
+      <input id="sandAmount" type="number" min="0" max="100" step="0.5" value="0" inputmode="decimal" aria-label="Jumlah terkumpul dalam meter kubik">
       <span id="sandCapLabel">/ 100 m³</span>
     </div>
     <div class="sand-steps" role="group" aria-label="Ubah cepat pasir terkumpul">
@@ -191,18 +195,37 @@
   <div id="benchmarkPane" hidden>
     <fieldset class="group rows">
       <legend>Beban render</legend>
-      <label class="setting" for="grainMode">Mode butiran <select id="grainMode"><option value="hybrid">Optimasi (Hibrida)</option><option value="legacy">Tahap 4 (Transparan)</option></select></label>
+      <label class="setting" for="worldModeBench">Mode Dunia <select id="worldModeBench"><option value="sand" selected>Pasir</option><option value="potato">Kentang</option></select></label>
+      <div id="sandBenchControls" class="rows">
+        <label class="setting" for="grainMode">Mode butiran <select id="grainMode"><option value="hybrid">Optimasi (Hibrida)</option><option value="legacy">Tahap 4 (Transparan)</option></select></label>
+        <div class="grain-buttons" role="group" aria-labelledby="grainButtonsLabel">
+          <span id="grainButtonsLabel">Tambah butiran</span>
+          <button class="action" data-grains="10000" type="button">+10K</button>
+          <button class="action" data-grains="100000" type="button">+100K</button>
+          <button class="action" data-grains="250000" type="button">+250K</button>
+        </div>
+        <button id="maxGrains" class="action" type="button">Atur 2.000.000 Butiran</button>
+      </div>
+      <div id="potatoBenchControls" class="rows" hidden>
+        <div class="potato-presets" role="group" aria-label="Jumlah kentang 3D ambien">
+          <button class="action" data-potato-set="15000" type="button">15K</button>
+          <button class="action" data-potato-set="50000" type="button">50K</button>
+          <button class="action" data-potato-set="100000" type="button">100K</button>
+          <button class="action" data-potato-set="250000" type="button">250K</button>
+        </div>
+        <div class="potato-adds" role="group" aria-labelledby="potatoAddLabel">
+          <span id="potatoAddLabel">Tambah kentang</span>
+          <button class="action" data-potato-add="10000" type="button">+10K</button>
+          <button class="action" data-potato-add="50000" type="button">+50K</button>
+        </div>
+        <label class="setting" for="potatoDynSelect">Kentang dinamis <select id="potatoDynSelect"><option value="2048" selected>2.048 (Default)</option><option value="4096">4.096 (Benchmark)</option></select></label>
+        <label class="setting" for="potatoLodMode">Mode LOD 3D <select id="potatoLodMode"><option value="auto" selected>Otomatis (L0/L1/L2)</option><option value="force0">Paksa LOD0 (Stress)</option></select></label>
+        <label class="setting" for="potatoCullMode">Backface Culling <select id="potatoCullMode"><option value="on" selected>ON (Default)</option><option value="off">OFF (Overdraw)</option></select></label>
+      </div>
       <label class="setting" for="fboMode">Backend FBO <select id="fboMode"><option value="auto">Auto</option><option>RGBA32F</option><option>RGBA16F</option><option>RGBA8</option></select></label>
       <label class="toggle" title="Saat aktif, perubahan alat disimpan selama sesi dan dimuat saat area masuk jendela simulasi."><input id="persistence" type="checkbox" checked>Persistensi Galian</label>
       <label class="toggle" title="Tampilkan galian dan gundukan tersimpan di luar jendela simulasi."><input id="farChunks" type="checkbox" checked>Chunk mati jarak jauh</label>
       <button id="moreGrid" class="action" type="button">+ Kepadatan Grid</button>
-      <div class="grain-buttons" role="group" aria-labelledby="grainButtonsLabel">
-        <span id="grainButtonsLabel">Tambah butiran</span>
-        <button class="action" data-grains="10000" type="button">+10K</button>
-        <button class="action" data-grains="100000" type="button">+100K</button>
-        <button class="action" data-grains="250000" type="button">+250K</button>
-      </div>
-      <button id="maxGrains" class="action" type="button">Atur 2.000.000 Butiran</button>
       <button id="auto" class="action" type="button">Uji Sampai Batas (Auto)</button>
       <label class="toggle"><input id="bubbleRing" type="checkbox">Cincin batas</label>
       <button id="copyBenchmark" class="action" type="button">Salin Log Ukur</button>
@@ -215,11 +238,18 @@
     <dl class="headline"><div><dt>FPS</dt><dd id="fps">—</dd></div><div><dt>Rata-rata / p95 (ms)</dt><dd id="frameTime">— / —</dd></div></dl>
     <dl class="stats">
       <div title="Waktu simulasi dan render pada GPU. Anggaran 60 fps adalah 16,67 ms per frame."><dt>GPU ms</dt><dd id="gpuMs">—</dd></div>
+      <div><dt>Mode Dunia</dt><dd id="worldModeStatus">Pasir</dd></div>
       <div><dt>Tahap</dt><dd id="phase">Dunia kosong</dd></div>
       <div><dt>Render · DPR</dt><dd id="renderSize">—</dd></div>
       <div><dt>Sel heightmap</dt><dd id="gridSize">—</dd></div>
-      <div><dt>Butiran diajukan</dt><dd id="grainCount">0</dd></div>
-      <div><dt>Mode butiran</dt><dd id="grainStatus">—</dd></div>
+      <div class="sand-metric"><dt>Butiran diajukan</dt><dd id="grainCount">0</dd></div>
+      <div class="sand-metric"><dt>Mode butiran</dt><dd id="grainStatus">—</dd></div>
+      <div class="potato-metric" hidden><dt>Kentang ambien</dt><dd id="potatoAmbientStat">0</dd></div>
+      <div class="potato-metric" hidden><dt>Kentang dinamis</dt><dd id="potatoDynStat">0</dd></div>
+      <div class="potato-metric" hidden><dt>LOD aktif (L0/L1/L2)</dt><dd id="potatoLodStat">—</dd></div>
+      <div class="potato-metric" hidden><dt>Estimasi segitiga/frame</dt><dd id="potatoTriStat">—</dd></div>
+      <div class="potato-metric" hidden><dt>Mode LOD</dt><dd id="potatoLodModeStat">Otomatis (L0/L1/L2)</dd></div>
+      <div class="potato-metric" hidden><dt>Backface Culling</dt><dd id="potatoCullStat">ON</dd></div>
       <div><dt>Chunk tersimpan</dt><dd id="chunkCount">0 (~0 KB)</dd></div>
       <div><dt>Peta chunk mati</dt><dd id="farStatus">512×512 · 0,5 m/texel</dd></div>
       <div><dt>Draw calls</dt><dd id="drawCalls">—</dd></div>
@@ -227,7 +257,7 @@
       <div><dt>Mode Kamera</dt><dd id="cameraStatus">Bebas / Benchmark</dd></div>
       <div><dt>Alat Aktif</dt><dd id="toolStatus">—</dd></div>
       <div><dt>Lingkaran Aktif</dt><dd id="bubbleStatus">—</dd></div>
-      <div title="Perkiraan isi ransel berkapasitas 100 m³."><dt>Pasir Terkumpul (m³)</dt><dd id="sandStatus">—</dd></div>
+      <div title="Perkiraan isi ransel berkapasitas 100 m³."><dt id="sandStatusLabel">Pasir Terkumpul (m³)</dt><dd id="sandStatus">—</dd></div>
       <div><dt>Posisi (X, Z)</dt><dd id="worldPosition">—</dd></div>
       <div><dt>Jarak Jelajah</dt><dd id="worldDistance">—</dd></div>
     </dl>
@@ -244,7 +274,7 @@
     <button data-slot="pour" type="button">2 Tuang</button>
     <button data-slot="level" type="button">3 Ratakan</button>
   </div>
-  <div id="tank" class="tank"><label for="tankBar">Pasir Terkumpul</label><progress id="tankBar" max="100" value="0"></progress><output id="tankVolume">0,00 m³</output></div>
+  <div id="tank" class="tank"><label id="tankLabel" for="tankBar">Pasir Terkumpul</label><progress id="tankBar" max="100" value="0"></progress><output id="tankVolume">0,00 m³</output></div>
   <output id="exploration" class="exploration" aria-label="Posisi dan jarak jelajah"></output>
 </div>
 <p id="notice" class="notice card" role="status" hidden></p>
@@ -258,8 +288,19 @@
   const slotButtons = [...document.querySelectorAll('[data-slot]')];
   const grainButtons = [...document.querySelectorAll('[data-grains]')];
   const sandDeltaButtons = [...document.querySelectorAll('[data-sand-delta]')];
+  const potatoSetButtons = [...document.querySelectorAll('[data-potato-set]')];
+  const potatoAddButtons = [...document.querySelectorAll('[data-potato-add]')];
+  const sandMetricRows = [...document.querySelectorAll('.sand-metric')];
+  const potatoMetricRows = [...document.querySelectorAll('.potato-metric')];
   const sizes = [128, 192, 256, 384, 512];
   const cap = 2000000, span = 16, maxHeight = 8;
+  const potatoCap = 500000, potatoDynMax = 4096, potatoesPerM3 = 220, potatoDynRadius = 7.8;
+  const potatoBenchSteps = [15000, 30000, 60000, 100000, 150000, 250000, 350000, potatoCap];
+  const potatoRingDefs = [
+    {share: 0.30, tileSize: 1.0, gridSide: 20, range: [-2.0, -1.0, 8.6, 10.6], sizeBoost: 1.04, seed: 1, outerR: 10.6, innerR: 0.0},
+    {share: 0.35, tileSize: 2.0, gridSide: 24, range: [8.4, 10.4, 21.0, 23.8], sizeBoost: 1.18, seed: 2, outerR: 23.8, innerR: 8.4},
+    {share: 0.35, tileSize: 4.0, gridSide: 24, range: [20.8, 23.4, 38.0, 45.0], sizeBoost: 1.42, seed: 3, outerR: 45.0, innerR: 20.8},
+  ];
   const grainSteps = [100000, 250000, 500000, 750000, 1000000, 1250000, 1500000, cap];
   const sampleSize = 128, patchSize = 5, maxDrops = 16, streamCap = 40000, focal = 2.52;
   const groundY = 0.08, characterGrid = sizes.indexOf(384), characterGrains = 40000;
@@ -766,7 +807,7 @@
     in float vOcclusion;
     in vec2 vFrozen;
     in float vDelta;
-    uniform bool uDetail, uHigh;
+    uniform bool uDetail, uHigh, uPotatoMode;
     uniform vec3 uEye;
     uniform vec2 uWorldAnchor;
     uniform vec4 uCursor, uExplorer;
@@ -805,6 +846,75 @@
       stone += vec3(0.095, 0.084, 0.063) * (1.0 - smoothstep(0.022, 0.090, bevel));
       return mix(vec3(0.19, 0.16, 0.15), stone, smoothstep(0.020, 0.051, bevel));
     }
+    vec2 hash22(vec2 p) {
+      vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.xx + p3.yz) * p3.zy);
+    }
+    vec3 potatoSkinTone(float t) {
+      vec3 russet = vec3(0.45, 0.29, 0.17);
+      vec3 yukon = vec3(0.73, 0.56, 0.31);
+      vec3 cream = vec3(0.61, 0.47, 0.30);
+      return t < 0.5 ? mix(russet, yukon, t * 2.0) : mix(yukon, cream, (t - 0.5) * 2.0);
+    }
+    vec3 potatoPileColor(vec2 p, vec3 normal, vec3 light, vec3 eyeDir, float occlusion, float distanceToEye) {
+      float scale = 3.8;
+      vec2 sp = p * scale;
+      float atten = (1.0 - smoothstep(0.6, 2.2, length(fwidth(sp)))) * (1.0 - smoothstep(26.0, 80.0, distanceToEye));
+      float farMottle = 0.5 + 0.5 * sin(p.x * 1.1 + p.y * 0.85) * sin(p.y * 1.35 - p.x * 0.55);
+      vec3 baseTone = mix(vec3(0.47, 0.32, 0.19), vec3(0.63, 0.47, 0.28), farMottle);
+      vec3 n = normal;
+      float moundAo = 1.0;
+      float skinLift = 1.0;
+      vec3 cellTint = baseTone;
+      if (atten > 0.004) {
+        vec2 ip = floor(sp);
+        vec2 fp = fract(sp);
+        float bestH = -1.0;
+        vec2 bestOff = vec2(0.0);
+        float bestSeed = 0.5;
+        float secondH = -1.0;
+        for (int j = -1; j <= 1; j++) {
+          for (int i = -1; i <= 1; i++) {
+            vec2 g = vec2(float(i), float(j));
+            vec2 rnd = hash22(ip + g);
+            vec2 center = g + 0.12 + 0.76 * rnd;
+            float ang = rnd.x * 6.28318;
+            float c = cos(ang), s = sin(ang);
+            vec2 diff = fp - center;
+            vec2 rot = mat2(c, -s, s, c) * diff;
+            float r2 = dot(rot * vec2(0.86, 1.32), rot * vec2(0.86, 1.32));
+            float dome = max(0.0, 1.0 - r2 * 1.35);
+            float h = sqrt(dome) * (0.86 + 0.28 * rnd.y);
+            if (h > bestH) {
+              secondH = bestH;
+              bestH = h;
+              bestOff = diff;
+              bestSeed = rnd.y;
+            } else if (h > secondH) {
+              secondH = h;
+            }
+          }
+        }
+        float crevice = smoothstep(0.02, 0.52, bestH);
+        float seam = smoothstep(0.0, 0.18, bestH - max(0.0, secondH));
+        moundAo = mix(1.0, 0.50 + 0.50 * crevice * (0.72 + 0.28 * seam), atten);
+        vec3 lobeN = normalize(vec3(bestOff.x * 1.85, 0.65 + bestH * 0.65, bestOff.y * 1.85));
+        n = normalize(mix(normal, normalize(normal + (lobeN - vec3(0.0, 1.0, 0.0)) * 0.85), atten * 0.78));
+        vec3 tone = potatoSkinTone(bestSeed);
+        // Subtle earthy-dark crevices between overlapping domes, never sharp black lines.
+        cellTint = mix(baseTone * 0.72, tone, atten * (0.35 + 0.65 * crevice));
+        skinLift = mix(1.0, 0.88 + 0.20 * bestH, atten);
+      }
+      float wrapDiff = clamp((dot(n, light) + 0.30) / 1.30, 0.0, 1.0);
+      float sunlight = wrapDiff * (1.0 - 0.80 * occlusion);
+      vec3 amb = mix(vec3(0.24, 0.16, 0.11), vec3(0.50, 0.39, 0.27), n.y * 0.5 + 0.5);
+      vec3 col = cellTint * skinLift * (amb * 0.68 + sunlight * 0.86) * moundAo;
+      col = mix(col, col * vec3(0.72, 0.76, 0.86), occlusion * 0.72);
+      vec3 halfVec = normalize(light + eyeDir);
+      col += vec3(0.18, 0.15, 0.10) * pow(max(dot(n, halfVec), 0.0), 18.0) * 0.28 * (1.0 - occlusion) * moundAo;
+      return col;
+    }
     void main() {
       vec3 toEye = uEye - vWorld;
       float distanceToEye = length(toEye);
@@ -823,16 +933,19 @@
       float mottling = sin(p.x * 1.14 + p.y * 0.81) * sin(p.y * 1.44 - p.x * 0.53);
       float occlusion = vOcclusion;
       float sunlight = lightAmount * (1.0 - 0.84 * occlusion);
-      vec3 sand = vec3(0.79, 0.52, 0.32) * (0.77 + sunlight * 0.51 + mottling * 0.026);
-      float freshPile = smoothstep(0.08, 0.70, vDelta);
-      float slipFace = smoothstep(0.09, 0.24, slope);
-      float baseCrease = smoothstep(0.02, 0.18, vDelta) * (1.0 - smoothstep(0.22, 0.75, vDelta)) * smoothstep(0.04, 0.18, slope);
-      sand = mix(sand, sand * vec3(0.68, 0.72, 0.84), occlusion);
-      sand *= 1.0 - baseCrease * 0.14;
-      sand *= 1.0 - smoothstep(0.08, 0.30, slope) * smoothstep(0.55, 0.10, lightAmount) * 0.16;
-      sand += vec3(0.05, 0.038, 0.022) * smoothstep(0.35, 2.5, vWorld.y) * (1.0 - 0.64 * occlusion);
-      sand += vec3(0.048, 0.034, 0.017) * freshPile * smoothstep(0.35, 0.90, lightAmount) * (1.0 - 0.70 * occlusion);
-      {
+      vec3 sand;
+      if (uPotatoMode) {
+        sand = potatoPileColor(p, normal, light, eyeDir, occlusion, distanceToEye);
+      } else {
+        sand = vec3(0.79, 0.52, 0.32) * (0.77 + sunlight * 0.51 + mottling * 0.026);
+        float freshPile = smoothstep(0.08, 0.70, vDelta);
+        float slipFace = smoothstep(0.09, 0.24, slope);
+        float baseCrease = smoothstep(0.02, 0.18, vDelta) * (1.0 - smoothstep(0.22, 0.75, vDelta)) * smoothstep(0.04, 0.18, slope);
+        sand = mix(sand, sand * vec3(0.68, 0.72, 0.84), occlusion);
+        sand *= 1.0 - baseCrease * 0.14;
+        sand *= 1.0 - smoothstep(0.08, 0.30, slope) * smoothstep(0.55, 0.10, lightAmount) * 0.16;
+        sand += vec3(0.05, 0.038, 0.022) * smoothstep(0.35, 2.5, vWorld.y) * (1.0 - 0.64 * occlusion);
+        sand += vec3(0.048, 0.034, 0.017) * freshPile * smoothstep(0.35, 0.90, lightAmount) * (1.0 - 0.70 * occlusion);
         if (uHigh) {
           float relief = smoothstep(0.06, 0.65, slope);
           sand *= 1.0 - relief * max(0.0, 0.64 - lightAmount) * 0.44;
@@ -860,6 +973,8 @@
           sand = mix(sand, vec3(1.0, 0.77, 0.48), dust * detailFade);
           sand += vec3(0.31, 0.16, 0.067) * rim * detailFade;
         }
+      }
+      {
         if (vWorld.y < 0.135 || vFrozen.x > 0.22) {
           float farMask = smoothstep(0.28, 0.78, vFrozen.x)
                         * (1.0 - smoothstep(0.14, 0.34, vWorld.y))
@@ -905,7 +1020,7 @@
     uniform vec3 uPosition;
     uniform vec2 uFacing;
     uniform vec3 uPose;
-    uniform float uTank;
+    uniform float uTank, uSwimRoll;
     uniform bool uFirst;
     out vec3 vColor;
     ${cameraCode}
@@ -929,6 +1044,16 @@
           n.yz = turn * n.yz;
         } else {
           p.y += uPose.y;
+          if (abs(uSwimRoll) > 0.0001) {
+            float sr = sin(uSwimRoll), cr = cos(uSwimRoll);
+            vec2 swayed = vec2(p.x * cr - (p.y - 0.62) * sr, p.x * sr + (p.y - 0.62) * cr);
+            p.x = swayed.x;
+            p.y = swayed.y + 0.62;
+            p.z += abs(uSwimRoll) * (p.y - 0.62) * 0.45;
+            vec2 rn = vec2(n.x * cr - n.y * sr, n.x * sr + n.y * cr);
+            n.x = rn.x;
+            n.y = rn.y;
+          }
         }
         mat2 facing = mat2(uFacing.y, -uFacing.x, -uFacing.x, -uFacing.y);
         p.xz = facing * p.xz;
@@ -1099,6 +1224,233 @@
     out vec4 color;
     void main() { color = vec4(vTint, 1.0); }`;
 
+  const potatoAmbientVertex = `#version 300 es
+    precision highp float;
+    precision highp int;
+    layout(location=0) in vec3 aPosition;
+    layout(location=1) in vec3 aNormal;
+    uniform highp sampler2D uHeight;
+    uniform bool uPacked, uLinear;
+    uniform ivec2 uTileOrigin;
+    uniform int uGridSide, uInstanceCount, uRingSeed;
+    uniform vec2 uTileStart;
+    uniform float uTileSize, uSizeBoost;
+    uniform vec4 uRingRange, uPlayerWake;
+    out vec3 vWorld, vNormal, vLocalPos, vSeed;
+    out float vDist;
+    ${heightCode}
+    ${mapCode}
+    ${worldCode}
+    ${farCode}
+    ${cameraCode}
+    uint hashPotato(uint x) {
+      x ^= x >> 16u;
+      x *= 0x7feb352du;
+      x ^= x >> 15u;
+      x *= 0x846ca68bu;
+      return x ^ (x >> 16u);
+    }
+    void cull() {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vWorld = vec3(0.0);
+      vNormal = vec3(0.0, 1.0, 0.0);
+      vLocalPos = vec3(0.0);
+      vSeed = vec3(0.0);
+      vDist = 100.0;
+    }
+    mat3 rotEuler(vec3 ang) {
+      float cx = cos(ang.x), sx = sin(ang.x);
+      float cy = cos(ang.y), sy = sin(ang.y);
+      float cz = cos(ang.z), sz = sin(ang.z);
+      return mat3(
+        cy * cz + sy * sx * sz, cx * sz, -sy * cz + cy * sx * sz,
+        -cy * sz + sy * sx * cz, cx * cz, sy * sz + cy * sx * cz,
+        sy * cx, -sx, cy * cx
+      );
+    }
+    void main() {
+      if (uInstanceCount <= 0) { cull(); return; }
+      int tileCount = uGridSide * uGridSide;
+      int tile = (gl_InstanceID * tileCount) / uInstanceCount;
+      int first = (tile * uInstanceCount + tileCount - 1) / tileCount;
+      ivec2 addr = ivec2(tile % uGridSide, tile / uGridSide);
+      uvec2 worldTile = uvec2(addr + uTileOrigin);
+      uint h0 = hashPotato(uint(gl_InstanceID - first) + worldTile.x * 0x9e3779b9u + worldTile.y * 0x85ebca77u + uint(uRingSeed) * 0x27d4eb2du);
+      uint h1 = hashPotato(h0 ^ 0x68bc21ebu);
+      uint h2 = hashPotato(h1 ^ 0x02e5be93u);
+      vec2 jitter = (vec2(h0 & 1023u, (h0 >> 10u) & 1023u) + 0.5) / 1024.0;
+      vec2 xz = uTileStart + (vec2(addr) + jitter) * uTileSize;
+
+      // Early distance & smooth LOD transition culling before any height fetch.
+      float distXZ = length(xz - uEye.xz);
+      float fadeIn = uRingRange.y > uRingRange.x ? smoothstep(uRingRange.x, uRingRange.y, distXZ) : 1.0;
+      float fadeOut = 1.0 - smoothstep(uRingRange.z, uRingRange.w, distXZ);
+      float lodScale = fadeIn * fadeOut;
+      if (lodScale <= 0.005) { cull(); return; }
+
+      // Early frustum bounding-column culling before any height fetch.
+      const float halfHeight = HEIGHT * 0.5 + 0.35;
+      vec4 approx = project(vec3(xz.x, halfHeight + ${groundY}, xz.y));
+      float maxW = approx.w + abs(uForward.y) * halfHeight + 0.55;
+      vec2 margin = abs(vec2(uRight.y * uView.x / uView.y, uUp.y * uView.x) + uForward.y * uView.zw) * halfHeight + vec2(0.55);
+      if (maxW < 0.05 || any(greaterThan(abs(approx.xy), vec2(maxW * 1.02) + margin))) { cull(); return; }
+
+      float last = float(textureSize(uHeight, 0).x - 1);
+      vec2 cell = mapCell(xz);
+      float feather = liveWeight(cell, last);
+      float h;
+      float stoneMask = 0.0;
+      if (feather > 0.0) {
+        h = uLinear ? decodeHeight(textureLod(uHeight, (cell + 0.5) / (last + 1.0), 0.0), false)
+                    : sampleHeight(uHeight, cell / last, uPacked);
+      } else {
+        h = 0.0;
+      }
+      if (feather < 1.0) {
+        vec3 farSample = farDeltaAt(xz);
+        float frozenH = clamp(worldSandHeight(xz) + farSample.x, ${floorHeight}.0, HEIGHT);
+        h = feather > 0.0 ? mix(frozenH, h, feather) : frozenH;
+        stoneMask = farSample.y * (1.0 - feather);
+      }
+      float pileScale = smoothstep(0.052, 0.145, h) * (1.0 - smoothstep(0.28, 0.65, stoneMask));
+      if (pileScale <= 0.005) { cull(); return; }
+
+      float wakeScale = 1.0;
+      if (uPlayerWake.w > 0.5) {
+        vec2 dp = xz - uPlayerWake.xy;
+        float pd = length(dp);
+        if (pd < uPlayerWake.z) {
+          wakeScale = smoothstep(0.42, uPlayerWake.z, pd);
+          if (wakeScale <= 0.01) { cull(); return; }
+          xz += (dp / max(pd, 0.0001)) * (1.0 - wakeScale) * 0.24;
+        }
+      }
+
+      float rSize = float((h0 >> 20u) & 255u) / 255.0;
+      float rA = float(h1 & 255u) / 255.0;
+      float rB = float((h1 >> 8u) & 255u) / 255.0;
+      float rC = float((h1 >> 16u) & 255u) / 255.0;
+      float tone = float((h1 >> 24u) & 255u) / 255.0;
+      vec3 rot = vec3(
+        float(h2 & 255u) / 255.0 * 6.28318,
+        float((h2 >> 8u) & 255u) / 255.0 * 6.28318,
+        float((h2 >> 16u) & 255u) / 255.0 * 6.28318
+      );
+      float eyeSeed = float((h2 >> 24u) & 255u) / 255.0;
+
+      float baseScale = mix(0.068, 0.118, rSize) * uSizeBoost * lodScale * pileScale * wakeScale;
+      vec3 scaleVec = baseScale * vec3(mix(0.86, 1.18, rA), mix(0.82, 1.16, rB), mix(0.86, 1.16, rC));
+      mat3 R = rotEuler(rot);
+      vec3 center = vec3(xz.x, h + ${groundY} + scaleVec.y * 0.34, xz.y);
+      vec3 worldPos = center + R * (aPosition * scaleVec);
+      vWorld = worldPos;
+      vNormal = normalize(R * (aNormal / max(scaleVec, vec3(0.001))));
+      vLocalPos = aPosition;
+      vSeed = vec3(tone, eyeSeed, rC);
+      vDist = length(uEye - worldPos);
+      gl_Position = project(worldPos);
+    }`;
+
+  const potatoDynVertex = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec3 aPosition;
+    layout(location=1) in vec3 aNormal;
+    layout(location=2) in vec4 aInstPosScale;
+    layout(location=3) in vec4 aInstRotTone;
+    out vec3 vWorld, vNormal, vLocalPos, vSeed;
+    out float vDist;
+    ${cameraCode}
+    mat3 rotEuler(vec3 ang) {
+      float cx = cos(ang.x), sx = sin(ang.x);
+      float cy = cos(ang.y), sy = sin(ang.y);
+      float cz = cos(ang.z), sz = sin(ang.z);
+      return mat3(
+        cy * cz + sy * sx * sz, cx * sz, -sy * cz + cy * sx * sz,
+        -cy * sz + sy * sx * cz, cx * cz, sy * sz + cy * sx * cz,
+        sy * cx, -sx, cy * cx
+      );
+    }
+    void main() {
+      float s = aInstPosScale.w;
+      if (s <= 0.001) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vWorld = vec3(0.0);
+        vNormal = vec3(0.0, 1.0, 0.0);
+        vLocalPos = vec3(0.0);
+        vSeed = vec3(0.0);
+        vDist = 100.0;
+        return;
+      }
+      float tone = aInstRotTone.w;
+      float rA = fract(tone * 7.13 + float(gl_InstanceID & 31) * 0.031);
+      float rB = fract(tone * 13.37 + float((gl_InstanceID >> 5) & 31) * 0.047);
+      vec3 scaleVec = s * vec3(mix(0.88, 1.18, rA), mix(0.84, 1.14, rB), mix(0.88, 1.14, fract(rA + rB)));
+      mat3 R = rotEuler(aInstRotTone.xyz);
+      vec3 worldPos = aInstPosScale.xyz + R * (aPosition * scaleVec);
+      vWorld = worldPos;
+      vNormal = normalize(R * (aNormal / max(scaleVec, vec3(0.001))));
+      vLocalPos = aPosition;
+      vSeed = vec3(tone, rA, rB);
+      vDist = length(uEye - worldPos);
+      gl_Position = project(worldPos);
+    }`;
+
+  const potatoFragment = `#version 300 es
+    precision highp float;
+    in vec3 vWorld, vNormal, vLocalPos, vSeed;
+    in float vDist;
+    uniform vec3 uEye;
+    out vec4 color;
+    const vec3 SUN = vec3(-0.81, 0.39, 0.46);
+    float hash31(vec3 p) {
+      p = fract(p * 0.1031);
+      p += dot(p, p.yzx + 33.33);
+      return fract((p.x + p.y) * p.z);
+    }
+    void main() {
+      const vec3 haze = vec3(0.99, 0.75, 0.55);
+      if (vDist >= 92.0) {
+        color = vec4(haze, 1.0);
+        return;
+      }
+      vec3 n = normalize(vNormal);
+      vec3 light = normalize(SUN);
+      vec3 eyeDir = normalize(uEye - vWorld);
+
+      vec3 russet = vec3(0.44, 0.28, 0.16);
+      vec3 yukon = vec3(0.75, 0.57, 0.31);
+      vec3 cream = vec3(0.63, 0.49, 0.32);
+      float t = vSeed.x;
+      vec3 skin = t < 0.5 ? mix(russet, yukon, t * 2.0) : mix(yukon, cream, (t - 0.5) * 2.0);
+      float blotchA = sin(vLocalPos.x * 2.3 + vSeed.y * 12.0) * cos(vLocalPos.z * 2.7 - vSeed.z * 9.0);
+      float blotchB = sin(vLocalPos.y * 3.1 - vLocalPos.x * 1.9 + vSeed.x * 8.0);
+      skin *= 0.97 + (blotchA * 0.045 + blotchB * 0.03) + (vSeed.z - 0.5) * 0.11;
+
+      if (vDist < 15.0) {
+        vec3 q = vLocalPos * 2.8 + vec3(vSeed.y * 13.7, vSeed.z * 9.3, vSeed.x * 11.1);
+        vec3 g = floor(q);
+        vec3 f = fract(q) - 0.5;
+        float h = hash31(g);
+        if (h > 0.70) {
+          float eyeSpot = smoothstep(0.17, 0.05, length(f)) * (1.0 - smoothstep(9.0, 15.0, vDist));
+          skin = mix(skin, skin * vec3(0.42, 0.31, 0.22), eyeSpot * 0.72);
+        }
+        float speck = hash31(floor(vLocalPos * 11.0 + vSeed.z * 7.0));
+        if (speck > 0.90) {
+          skin *= 0.86;
+        }
+      }
+
+      float wrapDiff = clamp((dot(n, light) + 0.32) / 1.32, 0.0, 1.0);
+      vec3 amb = mix(vec3(0.24, 0.16, 0.11), vec3(0.54, 0.42, 0.30), n.y * 0.5 + 0.5);
+      float baseAo = 0.72 + 0.28 * smoothstep(-0.6, 0.35, n.y);
+      vec3 col = skin * (amb * 0.68 + wrapDiff * 0.86) * baseAo;
+      float spec = pow(max(dot(n, normalize(light + eyeDir)), 0.0), 22.0) * 0.12 * baseAo;
+      col += vec3(0.95, 0.84, 0.68) * spec;
+      float fog = smoothstep(10.0, 92.0, vDist);
+      color = vec4(mix(col, haze, fog), 1.0);
+    }`;
+
   let gl, gpu, terrain, snapshot, gpuTimer, raf = 0, ready = false, lost = false;
   let gridIndex = 0, grains = 0, flowing = false, detailed = false, concealTerrain = false;
   let tool = 'pile', radius = 1.4, strength = 0.65, preset = null;
@@ -1112,7 +1464,8 @@
   const freeCamera = {...freeCameraHome};
   const followHome = {yaw: 0.25, pitch: 0.30, distance: 5.4};
   const followCamera = {...followHome};
-  const player = {x: 0, z: 0, ground: groundY, groundTarget: groundY, jump: 0, vy: 0,
+  const player = {x: 0, z: 0, prevX: 0, prevZ: 0, vx: 0, vz: 0, ground: groundY, groundTarget: groundY,
+    swimDepth: 0, swimRoll: 0, wasAirborne: false, jump: 0, vy: 0,
     stride: 0, pace: 0, foot: -1, stepDistance: 0, distance: 0, sand: 0, firing: false, pulse: false, jumpQueued: false,
     aim: new Float64Array(2), level: null};
   const keys = new Set();
@@ -1130,6 +1483,27 @@
   let deltaChunks = new Map();
   let persistenceEnabled = true, farEnabled = true, fboMode = 'auto', grainMode = 'hybrid';
   let sandUnlimited = false;
+  let worldMode = 'sand', ambientPotatoes = 15000, potatoDynCount = 2048, potatoLodMode = 'auto', potatoCull = true;
+  let deltaChunkVersion = 1, cachedChunkVersion = -1, cachedOriginCx = 1e9, cachedOriginCz = 1e9;
+  const chunkCacheSide = 24;
+  const chunkCache = new Array(chunkCacheSide * chunkCacheSide);
+  let potatoDynInitialized = false, potatoPourCursor = 0, potatoPourFrac = 0, potatoSuckFrac = 0;
+  let potatoEditDirty = false, potatoEditX = 0, potatoEditZ = 0, potatoEditR = 0;
+  const potatoStats = {l0: 0, l1: 0, l2: 0, dynActive: 0, estTriangles: 0};
+  const dynX = new Float32Array(potatoDynMax), dynY = new Float32Array(potatoDynMax), dynZ = new Float32Array(potatoDynMax);
+  const dynVx = new Float32Array(potatoDynMax), dynVy = new Float32Array(potatoDynMax), dynVz = new Float32Array(potatoDynMax);
+  const dynRx = new Float32Array(potatoDynMax), dynRy = new Float32Array(potatoDynMax), dynRz = new Float32Array(potatoDynMax);
+  const dynAvx = new Float32Array(potatoDynMax), dynAvy = new Float32Array(potatoDynMax), dynAvz = new Float32Array(potatoDynMax);
+  const dynScale = new Float32Array(potatoDynMax), dynTone = new Float32Array(potatoDynMax), dynTimer = new Float32Array(potatoDynMax);
+  const dynVolume = new Float32Array(potatoDynMax), dynState = new Uint8Array(potatoDynMax);
+  // States: 0 = sleeping on surface, 1 = awake/bouncing/rolling, 2 = suctioned, 3 = poured projectile, 4 = hidden on stone
+  const potatoDynUpload = new Float32Array(potatoDynMax * 8);
+  const potatoImpactKeyX = new Int32Array(maxDrops), potatoImpactKeyZ = new Int32Array(maxDrops);
+  const potatoImpactX = new Float32Array(maxDrops), potatoImpactZ = new Float32Array(maxDrops);
+  const potatoImpactAmt = new Float32Array(maxDrops), potatoImpactRad = new Float32Array(maxDrops);
+  const potatoImpactCnt = new Int32Array(maxDrops);
+  let potatoImpactCount = 0;
+  const potatoDropData = new Float32Array(maxDrops * 4);
   const chunkCells = chunkSize ** 2;
   const deltaBytes = new Uint8Array(chunkCells * 4);
   const relaxMax = 120;
@@ -1340,6 +1714,104 @@
     return {vao, count: vertices.length / 10};
   }
 
+  function deformPotato(ux, uy, uz) {
+    const r = 1.0
+      + 0.11 * Math.sin(ux * 3.1 + uy * 1.9 + 0.4)
+      + 0.08 * Math.cos(uz * 3.7 - ux * 2.1 + 1.1)
+      + 0.06 * Math.sin(uy * 4.3 + uz * 2.6 - 0.7)
+      + 0.04 * Math.cos(ux * 5.2 - uy * 3.4 + uz * 4.1);
+    const bend = 0.09 * (ux * ux - 0.35);
+    return [ux * 1.36 * r, (uy * 0.82 + bend) * r, uz * 0.94 * r];
+  }
+
+  function makePotatoMesh(latSegs, lonSegs) {
+    const positions = [];
+    const indices = [];
+    const addVert = (ux, uy, uz) => {
+      const p = deformPotato(ux, uy, uz);
+      positions.push(p[0], p[1], p[2]);
+    };
+    addVert(0, 1, 0); // North pole (0)
+    for (let i = 1; i < latSegs; i++) {
+      const theta = (i / latSegs) * Math.PI;
+      const sinT = Math.sin(theta), cosT = Math.cos(theta);
+      for (let j = 0; j < lonSegs; j++) {
+        const phi = (j / lonSegs) * tau;
+        addVert(sinT * Math.cos(phi), cosT, sinT * Math.sin(phi));
+      }
+    }
+    addVert(0, -1, 0); // South pole
+    const south = 1 + (latSegs - 1) * lonSegs;
+    const pushTri = (a, b, c) => {
+      const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
+      const bx = positions[b * 3], by = positions[b * 3 + 1], bz = positions[b * 3 + 2];
+      const cx = positions[c * 3], cy = positions[c * 3 + 1], cz = positions[c * 3 + 2];
+      const abx = bx - ax, aby = by - ay, abz = bz - az;
+      const acx = cx - ax, acy = cy - ay, acz = cz - az;
+      const nx = aby * acz - abz * acy;
+      const ny = abz * acx - abx * acz;
+      const nz = abx * acy - aby * acx;
+      const mx = ax + bx + cx, my = ay + by + cy, mz = az + bz + cz;
+      // Enforce strict outward CCW winding for gl.CULL_FACE / gl.BACK.
+      if (nx * mx + ny * my + nz * mz < 0) indices.push(a, c, b);
+      else indices.push(a, b, c);
+    };
+    for (let j = 0; j < lonSegs; j++) {
+      pushTri(0, 1 + (j + 1) % lonSegs, 1 + j);
+    }
+    for (let i = 0; i < latSegs - 2; i++) {
+      const r0 = 1 + i * lonSegs;
+      const r1 = r0 + lonSegs;
+      for (let j = 0; j < lonSegs; j++) {
+        const next = (j + 1) % lonSegs;
+        pushTri(r0 + j, r0 + next, r1 + next);
+        pushTri(r0 + j, r1 + next, r1 + j);
+      }
+    }
+    const lastRing = 1 + (latSegs - 2) * lonSegs;
+    for (let j = 0; j < lonSegs; j++) {
+      pushTri(south, lastRing + j, lastRing + (j + 1) % lonSegs);
+    }
+    const vertCount = positions.length / 3;
+    const normals = new Float32Array(positions.length);
+    for (let t = 0; t < indices.length; t += 3) {
+      const a = indices[t] * 3, b = indices[t + 1] * 3, c = indices[t + 2] * 3;
+      const abx = positions[b] - positions[a], aby = positions[b + 1] - positions[a + 1], abz = positions[b + 2] - positions[a + 2];
+      const acx = positions[c] - positions[a], acy = positions[c + 1] - positions[a + 1], acz = positions[c + 2] - positions[a + 2];
+      const nx = aby * acz - abz * acy;
+      const ny = abz * acx - abx * acz;
+      const nz = abx * acy - aby * acx;
+      normals[a] += nx; normals[a + 1] += ny; normals[a + 2] += nz;
+      normals[b] += nx; normals[b + 1] += ny; normals[b + 2] += nz;
+      normals[c] += nx; normals[c + 1] += ny; normals[c + 2] += nz;
+    }
+    const interleaved = new Float32Array(vertCount * 6);
+    for (let v = 0; v < vertCount; v++) {
+      const p3 = v * 3, o = v * 6;
+      const len = Math.hypot(normals[p3], normals[p3 + 1], normals[p3 + 2]) || 1;
+      interleaved[o] = positions[p3];
+      interleaved[o + 1] = positions[p3 + 1];
+      interleaved[o + 2] = positions[p3 + 2];
+      interleaved[o + 3] = normals[p3] / len;
+      interleaved[o + 4] = normals[p3 + 1] / len;
+      interleaved[o + 5] = normals[p3 + 2] / len;
+    }
+    const vao = gl.createVertexArray(), vbo = gl.createBuffer(), ibo = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, interleaved, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+    return {vao, vbo, ibo, indexCount: indices.length, triangles: indices.length / 3};
+  }
+
   function initGpu() {
     gl.disable(gl.DITHER); // Preserve every bit in the RGBA8 height encoding.
     gl.clearDepth(1);
@@ -1383,9 +1855,34 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const potatoMeshes = [
+      makePotatoMesh(8, 10), // LOD0: 140 triangles
+      makePotatoMesh(5, 6),  // LOD1: 48 triangles
+      makePotatoMesh(3, 4),  // LOD2: 16 triangles
+    ];
+    const potatoDynVao = gl.createVertexArray(), potatoDynBuffer = gl.createBuffer();
+    gl.bindVertexArray(potatoDynVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, potatoMeshes[0].vbo);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindBuffer(gl.ARRAY_BUFFER, potatoDynBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, potatoDynUpload.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribDivisor(2, 1);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 32, 16);
+    gl.vertexAttribDivisor(3, 1);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, potatoMeshes[0].ibo);
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     gl.activeTexture(gl.TEXTURE0);
     gpu = {
       supported, packed, emptyVao, streamVao, streamBuffer, deltaTexture, farDeltaTex,
+      potatoMeshes, potatoDynVao, potatoDynBuffer,
       backdrop: program(fullVertex, backdropFragment, 'Langit dan grid'),
       transfer: program(fullVertex, transferFragment, 'Transfer heightmap'),
       restore: program(fullVertex, restoreFragment, 'Pulihkan galian'),
@@ -1394,6 +1891,8 @@
       sand: program(sandVertex, sandFragment, 'Permukaan pasir'),
       grain: program(grainVertex, grainFragment, 'Butiran'),
       hybridGrain: program(hybridGrainVertex, opaqueGrainFragment, 'Butiran hibrida'),
+      potatoAmbient: program(potatoAmbientVertex, potatoFragment, 'Kentang ambien 3D'),
+      potatoDyn: program(potatoDynVertex, potatoFragment, 'Kentang dinamis 3D'),
       explorer: {...program(explorerVertex, explorerFragment, 'Penjelajah'), ...makeExplorer()},
     };
   }
@@ -1693,6 +2192,7 @@
   function rememberChunk(key, values, editedMap) {
     deltaChunks.delete(key);
     deltaChunks.set(key, values);
+    deltaChunkVersion++;
     if (editedMap) markFarChunk(key, editedMap);
     if (deltaChunks.size > chunkLimit) {
       const oldest = deltaChunks.keys().next().value;
@@ -1733,6 +2233,7 @@
       }
     }
     deltaChunks = new Map();
+    deltaChunkVersion++;
     farMap.rebuild = true;
     for (const [key, [x, z]] of candidates) {
       let values;
@@ -2214,6 +2715,12 @@
         gl.uniform1f(u.uAmount, amount);
         gl.uniform1f(u.uLevel, brush.level);
         if (persistenceEnabled) recordStroke(map, brush.id, ...brush.from, ...brush.to, radius, amount, brush.level);
+        if (worldMode === 'potato') {
+          const mx = (brush.from[0] + brush.to[0]) * 0.5;
+          const mz = (brush.from[1] + brush.to[1]) * 0.5;
+          const r = radius + Math.hypot(brush.to[0] - brush.from[0], brush.to[1] - brush.from[1]) * 0.5 + 0.6;
+          markPotatoEdit(mx, mz, r);
+        }
       }
       gl.uniform1i(u.uDropCount, dropCount);
       if (dropCount) {
@@ -2223,6 +2730,10 @@
             const x = map.x + dropData[i], z = map.z + dropData[i + 1];
             recordStroke(map, 2, x, z, x, z, dropData[i + 2], dropData[i + 3]);
           }
+        }
+        if (worldMode === 'potato') {
+          const x = map.x + dropData[0], z = map.z + dropData[1];
+          markPotatoEdit(x, z, radius + 1.5);
         }
       }
       gl.uniform4f(u.uFoot, foot ? foot.x - map.x : 0, foot ? foot.z - map.z : 0, foot?.yaw ?? 0, foot?.depth ?? 0);
@@ -2243,7 +2754,8 @@
     const length = first ? 0 : distance;
     const x = character ? player.x : freeCamera.x;
     const z = character ? player.z : freeCamera.z;
-    const y = character ? player.ground + player.jump + (first ? 1.48 : 0.87) : freeCamera.targetY;
+    const swim = character && worldMode === 'potato' ? player.swimDepth : 0;
+    const y = character ? player.ground - swim + player.jump + (first ? 1.48 : 0.87) : freeCamera.targetY;
     const offset = first ? -0.11 : character ? -0.36 : 0;
     return {forward, right, up, eye: [x - forward[0] * length + right[0] * offset, y - forward[1] * length,
       z - forward[2] * length + right[2] * offset], projection: [character ? (first ? 1.48 : 1.83) : focal,
@@ -2265,11 +2777,13 @@
     gl.bindVertexArray(explorer.vao);
     const u = explorer.u;
     setView(u);
-    gl.uniform3f(u.uPosition, player.x - worldFrame.x, player.ground + player.jump, player.z - worldFrame.z);
+    const swim = worldMode === 'potato' ? player.swimDepth : 0;
+    gl.uniform3f(u.uPosition, player.x - worldFrame.x, player.ground - swim + player.jump, player.z - worldFrame.z);
     gl.uniform2f(u.uFacing, Math.sin(followCamera.yaw), Math.cos(followCamera.yaw));
     gl.uniform3f(u.uPose, Math.sin(player.stride) * 0.62 * player.pace, Math.abs(Math.sin(player.stride)) * 0.045 * player.pace,
       player.jump > 0 ? -0.24 : 0);
     gl.uniform1f(u.uTank, clamp(player.sand / tankCapacity, 0, 1));
+    gl.uniform1f(u.uSwimRoll, worldMode === 'potato' ? player.swimRoll : 0);
     gl.uniform1i(u.uFirst, first);
     gl.drawArrays(gl.TRIANGLES, 0, explorer.count);
     drawCalls++;
@@ -2305,6 +2819,7 @@
     gl.uniform1i(u.uSize, map.size);
     gl.uniform1i(u.uDetail, detailed);
     gl.uniform1i(u.uHigh, isHigh());
+    gl.uniform1i(u.uPotatoMode, worldMode === 'potato');
     gl.uniform1i(u.uShadowLinear, map.format.linear);
     gl.uniform1f(u.uTime, sceneTime);
     const character = inCharacter();
@@ -2320,8 +2835,567 @@
     gl.drawElements(gl.TRIANGLES, map.seamCount, map.indexType, map.seamOffset);
     drawCalls += 2;
     if (character && !first) drawExplorer();
-    if (grains || stream.length) drawGrains(map, character);
+    if (worldMode === 'potato') {
+      drawPotatoes(map, character);
+    } else if (grains || stream.length) {
+      drawGrains(map, character);
+    }
     if (first) drawExplorer(true);
+  }
+
+  function hashSeed(n) {
+    let x = (n | 0) ^ 0x9e3779b9;
+    x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+    x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+    return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+  }
+
+  function markPotatoEdit(x, z, r) {
+    if (potatoEditDirty) {
+      const dx = x - potatoEditX, dz = z - potatoEditZ;
+      const dist = Math.hypot(dx, dz);
+      potatoEditX = (potatoEditX + x) * 0.5;
+      potatoEditZ = (potatoEditZ + z) * 0.5;
+      potatoEditR = Math.max(potatoEditR, r, dist * 0.5 + r);
+    } else {
+      potatoEditX = x;
+      potatoEditZ = z;
+      potatoEditR = r;
+      potatoEditDirty = true;
+    }
+  }
+
+  function refreshChunkCache(fx, fz) {
+    if (!terrain || !persistenceEnabled || !deltaChunks.size) {
+      if (cachedChunkVersion !== -1) {
+        chunkCache.fill(null);
+        cachedChunkVersion = -1;
+      }
+      return;
+    }
+    const cellSpan = chunkSize * terrain.cellSize;
+    const ox = Math.floor(fx / cellSpan) - (chunkCacheSide >> 1);
+    const oz = Math.floor(fz / cellSpan) - (chunkCacheSide >> 1);
+    if (deltaChunkVersion === cachedChunkVersion && ox === cachedOriginCx && oz === cachedOriginCz) return;
+    cachedChunkVersion = deltaChunkVersion;
+    cachedOriginCx = ox;
+    cachedOriginCz = oz;
+    for (let rz = 0; rz < chunkCacheSide; rz++) {
+      const cz = oz + rz, row = rz * chunkCacheSide;
+      for (let rx = 0; rx < chunkCacheSide; rx++) {
+        chunkCache[row + rx] = deltaChunks.get(`${ox + rx},${cz}`) || null;
+      }
+    }
+  }
+
+  function deltaAtCellCached(ix, iz) {
+    if (cachedChunkVersion === -1) return 0;
+    const cx = Math.floor(ix / chunkSize), cz = Math.floor(iz / chunkSize);
+    const rx = cx - cachedOriginCx, rz = cz - cachedOriginCz;
+    if (rx < 0 || rx >= chunkCacheSide || rz < 0 || rz >= chunkCacheSide) return 0;
+    const values = chunkCache[rz * chunkCacheSide + rx];
+    return values ? values[(iz - cz * chunkSize) * chunkSize + (ix - cx * chunkSize)] : 0;
+  }
+
+  function cpuHeightPotato(x, z) {
+    let h = worldSandHeight(x, z);
+    if (!terrain || !persistenceEnabled || cachedChunkVersion === -1) return h;
+    const fx = x / terrain.cellSize, fz = z / terrain.cellSize;
+    const ix = Math.floor(fx), iz = Math.floor(fz);
+    const tx = fx - ix, tz = fz - iz;
+    const d00 = deltaAtCellCached(ix, iz);
+    const d10 = deltaAtCellCached(ix + 1, iz);
+    const d01 = deltaAtCellCached(ix, iz + 1);
+    const d11 = deltaAtCellCached(ix + 1, iz + 1);
+    const delta = (d00 + (d10 - d00) * tx) * (1 - tz) + (d01 + (d11 - d01) * tx) * tz;
+    h += delta;
+    return h < floorHeight ? floorHeight : h > maxHeight ? maxHeight : h;
+  }
+
+  function initDynamicPotatoes(cx, cz) {
+    refreshChunkCache(cx, cz);
+    const activeMax = clamp(potatoDynCount, 1, potatoDynMax);
+    const side = Math.ceil(Math.sqrt(activeMax));
+    const spanD = potatoDynRadius * 2;
+    const step = spanD / side;
+    let activePlaced = 0;
+    for (let i = 0; i < potatoDynMax; i++) {
+      if (i >= activeMax) {
+        dynX[i] = cx;
+        dynZ[i] = cz;
+        dynY[i] = groundY;
+        dynVx[i] = dynVy[i] = dynVz[i] = 0;
+        dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
+        dynScale[i] = 0.08;
+        dynTone[i] = hashSeed(i * 11 + 23);
+        dynTimer[i] = 0;
+        dynVolume[i] = 0;
+        dynState[i] = 4;
+        const o = i * 8;
+        potatoDynUpload[o + 3] = 0;
+        continue;
+      }
+      const gx = i % side, gz = Math.floor(i / side);
+      const jx = hashSeed(i * 11 + 3), jz = hashSeed(i * 11 + 5);
+      const x = cx - potatoDynRadius + (gx + jx) * step;
+      const z = cz - potatoDynRadius + (gz + jz) * step;
+      const h = cpuHeightPotato(x, z);
+      const s = 0.072 + hashSeed(i * 11 + 7) * 0.048;
+      dynX[i] = x;
+      dynZ[i] = z;
+      dynY[i] = groundY + h + s * 0.38;
+      dynVx[i] = dynVy[i] = dynVz[i] = 0;
+      dynRx[i] = hashSeed(i * 11 + 13) * tau;
+      dynRy[i] = hashSeed(i * 11 + 17) * tau;
+      dynRz[i] = hashSeed(i * 11 + 19) * tau;
+      dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
+      dynScale[i] = s;
+      dynTone[i] = hashSeed(i * 11 + 23);
+      dynTimer[i] = 0;
+      dynVolume[i] = 0;
+      dynState[i] = h < 0.055 ? 4 : 0;
+      const o = i * 8;
+      potatoDynUpload[o] = x - worldFrame.x;
+      potatoDynUpload[o + 1] = dynY[i];
+      potatoDynUpload[o + 2] = z - worldFrame.z;
+      const edgeDist = Math.max(Math.abs(x - cx), Math.abs(z - cz));
+      const t = clamp((edgeDist - (potatoDynRadius - 1.3)) / 1.3, 0, 1);
+      const fade = 1 - t * t * (3 - 2 * t);
+      potatoDynUpload[o + 3] = dynState[i] === 4 ? 0 : s * fade;
+      potatoDynUpload[o + 4] = dynRx[i];
+      potatoDynUpload[o + 5] = dynRy[i];
+      potatoDynUpload[o + 6] = dynRz[i];
+      potatoDynUpload[o + 7] = dynTone[i];
+      if (dynState[i] !== 4) activePlaced++;
+    }
+    potatoStats.dynActive = activePlaced;
+    potatoImpactCount = 0;
+    potatoPourFrac = potatoSuckFrac = 0;
+    potatoEditDirty = false;
+    potatoDynInitialized = true;
+  }
+
+  function addPotatoImpact(x, z, rad, amount) {
+    if (amount <= 0) return;
+    const kx = Math.floor(x * 5), kz = Math.floor(z * 5);
+    for (let i = 0; i < potatoImpactCount; i++) {
+      if (potatoImpactKeyX[i] === kx && potatoImpactKeyZ[i] === kz) {
+        potatoImpactX[i] += x;
+        potatoImpactZ[i] += z;
+        potatoImpactAmt[i] += amount;
+        potatoImpactRad[i] += rad;
+        potatoImpactCnt[i]++;
+        return;
+      }
+    }
+    if (potatoImpactCount >= maxDrops) {
+      potatoImpactAmt[0] += amount;
+      return;
+    }
+    const idx = potatoImpactCount++;
+    potatoImpactKeyX[idx] = kx;
+    potatoImpactKeyZ[idx] = kz;
+    potatoImpactX[idx] = x;
+    potatoImpactZ[idx] = z;
+    potatoImpactAmt[idx] = amount;
+    potatoImpactRad[idx] = rad;
+    potatoImpactCnt[idx] = 1;
+  }
+
+  function suckDynamicPotatoes(px, pz, brushRadius, maxCount) {
+    if (!potatoDynInitialized || maxCount <= 0) return;
+    const r2 = brushRadius * brushRadius;
+    let grabbed = 0;
+    for (let i = 0; i < potatoDynCount && grabbed < maxCount; i++) {
+      const st = dynState[i];
+      if (st !== 0 && st !== 1) continue;
+      const dx = dynX[i] - px, dz = dynZ[i] - pz;
+      if (dx * dx + dz * dz > r2) continue;
+      dynState[i] = 2;
+      dynTimer[i] = 0;
+      dynAvx[i] = (Math.random() - 0.5) * 14;
+      dynAvy[i] = (Math.random() - 0.5) * 14;
+      dynAvz[i] = (Math.random() - 0.5) * 14;
+      grabbed++;
+    }
+  }
+
+  function emitPotatoPour(px, pz, count, isCharacter) {
+    if (!potatoDynInitialized || count <= 0) return;
+    let sx, sy, sz;
+    if (isCharacter) {
+      const yaw = followCamera.yaw, sin = Math.sin(yaw), cos = Math.cos(yaw);
+      sx = player.x + 0.40 * cos - 0.71 * sin;
+      sz = player.z - 0.40 * sin - 0.71 * cos;
+      sy = player.ground - player.swimDepth + player.jump + 0.95;
+    } else {
+      sx = px;
+      sz = pz;
+      sy = cpuHeightPotato(px, pz) + groundY + clamp(1.70 + radius * 0.31, 1.8, 2.65);
+    }
+    const footprint = clamp(radius * 0.42, 0.28, 0.95);
+    const unitVolume = isCharacter ? (0.045 + strength * 0.055) * Math.PI * footprint * footprint * 0.20 : 0;
+    const freeAmount = (0.045 + strength * 0.045);
+    for (let k = 0; k < count; k++) {
+      if (isCharacter && player.sand <= 0.00001) break;
+      let idx = -1;
+      for (let scan = 0; scan < 48; scan++) {
+        const cand = (potatoPourCursor + scan) % potatoDynCount;
+        if (dynState[cand] === 4 || dynState[cand] === 0) { idx = cand; break; }
+      }
+      if (idx < 0) idx = potatoPourCursor % potatoDynCount;
+      potatoPourCursor = (idx + 1) % potatoDynCount;
+      let volAmt = freeAmount;
+      if (isCharacter) {
+        const vol = Math.min(player.sand, unitVolume);
+        player.sand = Math.max(0, player.sand - vol);
+        volAmt = vol / (Math.PI * footprint * footprint * 0.24);
+      }
+      const angle = Math.random() * tau;
+      const spread = Math.sqrt(Math.random()) * radius * 0.72;
+      const tx = px + Math.sin(angle) * spread;
+      const tz = pz + Math.cos(angle) * spread;
+      const targetY = cpuHeightPotato(tx, tz) + groundY + dynScale[idx] * 0.42;
+      const dur = isCharacter ? (0.36 + Math.random() * 0.24) : (0.45 + Math.random() * 0.22);
+      dynX[idx] = sx + (Math.random() - 0.5) * 0.14;
+      dynY[idx] = sy + (Math.random() - 0.5) * 0.10;
+      dynZ[idx] = sz + (Math.random() - 0.5) * 0.14;
+      dynVx[idx] = (tx - sx) / dur;
+      dynVz[idx] = (tz - sz) / dur;
+      dynVy[idx] = isCharacter ? ((targetY - sy) / dur + 5.75 * dur) : (-0.8 - Math.random() * 1.1);
+      dynAvx[idx] = (Math.random() - 0.5) * 10;
+      dynAvy[idx] = (Math.random() - 0.5) * 10;
+      dynAvz[idx] = (Math.random() - 0.5) * 10;
+      dynTimer[idx] = 0;
+      dynVolume[idx] = volAmt;
+      dynState[idx] = 3;
+    }
+  }
+
+  function levelDynamicPotatoes(px, pz, brushRadius, targetLevel, dt) {
+    if (!potatoDynInitialized) return;
+    const r2 = brushRadius * brushRadius;
+    const push = 2.6 * strength;
+    for (let i = 0; i < potatoDynCount; i++) {
+      const st = dynState[i];
+      if (st !== 0 && st !== 1) continue;
+      const dx = dynX[i] - px, dz = dynZ[i] - pz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > r2) continue;
+      const h = dynY[i] - groundY;
+      if (h > targetLevel + 0.04) {
+        const d = Math.sqrt(d2) || 0.001;
+        const factor = (1 - d / brushRadius) * push * dt * 10;
+        dynVx[i] += (dx / d) * factor;
+        dynVz[i] += (dz / d) * factor;
+        dynVy[i] = Math.max(dynVy[i], 0.45);
+        dynAvx[i] += (Math.random() - 0.5) * 6;
+        dynAvz[i] += (Math.random() - 0.5) * 6;
+        dynState[i] = 1;
+      }
+    }
+  }
+
+  function stepDynamicPotatoes(dt, justLanded) {
+    if (!potatoDynInitialized || !terrain) return 0;
+    const character = inCharacter();
+    const fx = character ? player.x : freeCamera.x;
+    const fz = character ? player.z : freeCamera.z;
+    refreshChunkCache(fx, fz);
+    const period = potatoDynRadius * 2;
+    const checkEdit = potatoEditDirty;
+    const ex = potatoEditX, ez = potatoEditZ, er2 = potatoEditR * potatoEditR;
+    potatoEditDirty = false;
+    const pSpeed = character ? Math.hypot(player.vx, player.vz) : 0;
+    const nozzleX = character ? player.x + Math.sin(followCamera.yaw) * -0.35 + Math.cos(followCamera.yaw) * 0.30 : fx;
+    const nozzleZ = character ? player.z + Math.cos(followCamera.yaw) * -0.35 - Math.sin(followCamera.yaw) * 0.30 : fz;
+    const nozzleY = character ? player.ground - player.swimDepth + player.jump + 0.96 : groundY + 1.0;
+    const drag = Math.exp(-dt * 7.2);
+    const angDrag = Math.exp(-dt * 5.2);
+    const wakeRadius = 1.38;
+    const wakeR2 = wakeRadius * wakeRadius;
+    const splashR2 = 1.75 * 1.75;
+    let activeCount = 0;
+
+    for (let i = 0; i < potatoDynCount; i++) {
+      let st = dynState[i];
+      let x = dynX[i], y = dynY[i], z = dynZ[i];
+      let s = dynScale[i];
+
+      if (st === 2) {
+        const age = dynTimer[i] + dt;
+        dynTimer[i] = age;
+        const pull = 1 - Math.exp(-dt * (4.2 + age * 18));
+        const ox = x - nozzleX, oz = z - nozzleZ;
+        x = x + (nozzleX - x) * pull - oz * dt * 5.0;
+        z = z + (nozzleZ - z) * pull + ox * dt * 5.0;
+        y = y + (nozzleY - y) * pull + dt * Math.max(0, 1.5 - age * 6.0);
+        dynRx[i] += dynAvx[i] * dt;
+        dynRy[i] += dynAvy[i] * dt;
+        dynRz[i] += dynAvz[i] * dt;
+        if (age >= 0.42) {
+          const ang = (i * 2.39996 + age * 13.7) % tau;
+          const rad = potatoDynRadius * (0.80 + (i % 7) * 0.026);
+          x = fx + Math.cos(ang) * rad;
+          z = fz + Math.sin(ang) * rad;
+          const h = cpuHeightPotato(x, z);
+          y = groundY + h + s * 0.38;
+          dynVx[i] = dynVy[i] = dynVz[i] = 0;
+          dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
+          dynTimer[i] = 0;
+          st = h < 0.055 ? 4 : 0;
+        }
+      } else if (st === 3) {
+        dynVy[i] -= 11.5 * dt;
+        x += dynVx[i] * dt;
+        y += dynVy[i] * dt;
+        z += dynVz[i] * dt;
+        dynRx[i] += dynAvx[i] * dt;
+        dynRy[i] += dynAvy[i] * dt;
+        dynRz[i] += dynAvz[i] * dt;
+        const h = cpuHeightPotato(x, z);
+        const surfY = groundY + h + s * 0.38;
+        if (y <= surfY) {
+          y = surfY;
+          addPotatoImpact(x, z, clamp(radius * 0.42, 0.28, 0.95), dynVolume[i]);
+          dynVolume[i] = 0;
+          const gx = cpuHeightPotato(x - 0.25, z) - cpuHeightPotato(x + 0.25, z);
+          const gz = cpuHeightPotato(x, z - 0.25) - cpuHeightPotato(x, z + 0.25);
+          dynVx[i] = dynVx[i] * 0.30 + gx * 4.5 + (Math.random() - 0.5) * 0.5;
+          dynVz[i] = dynVz[i] * 0.30 + gz * 4.5 + (Math.random() - 0.5) * 0.5;
+          dynVy[i] = 0.65 + Math.random() * 0.75;
+          dynTimer[i] = 0.9;
+          st = 1;
+        }
+      } else {
+        // Wrap around focus point
+        let dx = x - fx, dz = z - fz;
+        let wrapped = false;
+        if (dx > potatoDynRadius) { x -= period; dx -= period; wrapped = true; }
+        else if (dx < -potatoDynRadius) { x += period; dx += period; wrapped = true; }
+        if (dz > potatoDynRadius) { z -= period; dz -= period; wrapped = true; }
+        else if (dz < -potatoDynRadius) { z += period; dz += period; wrapped = true; }
+        if (wrapped) {
+          const h = cpuHeightPotato(x, z);
+          y = groundY + h + s * 0.38;
+          dynVx[i] = dynVy[i] = dynVz[i] = 0;
+          dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
+          dynTimer[i] = 0;
+          st = h < 0.055 ? 4 : 0;
+        }
+
+        // Radial wake push & landing splash around character capsule
+        if (character && (st === 0 || st === 1) && player.jump < 0.85) {
+          const d2 = dx * dx + dz * dz;
+          if (justLanded && d2 < splashR2) {
+            const d = Math.sqrt(d2) || 0.01;
+            const nx = dx / d, nz = dz / d;
+            const imp = (1 - d / 1.75) * 3.4;
+            dynVx[i] += nx * imp;
+            dynVz[i] += nz * imp;
+            dynVy[i] = Math.max(dynVy[i], 0.8 + imp * 0.45);
+            dynAvx[i] += nz * imp * 3.0;
+            dynAvz[i] -= nx * imp * 3.0;
+            st = 1;
+          } else if (d2 < wakeR2) {
+            const d = Math.sqrt(d2) || 0.01;
+            const nx = dx / d, nz = dz / d;
+            const overlap = 1 - d / wakeRadius;
+            const pushStr = overlap * (1.5 + pSpeed * 2.1);
+            // Bow-wave push: outward + slight lateral parting relative to player velocity
+            const lat = nx * player.vz - nz * player.vx;
+            const sideSign = lat >= 0 ? 1 : -1;
+            dynVx[i] += (nx * pushStr - nz * sideSign * overlap * pSpeed * 0.55) * Math.min(1, dt * 8);
+            dynVz[i] += (nz * pushStr + nx * sideSign * overlap * pSpeed * 0.55) * Math.min(1, dt * 8);
+            if (pSpeed > 0.12 || d < 0.72) {
+              dynVy[i] = Math.max(dynVy[i], (0.45 + pSpeed * 0.25) * overlap);
+              dynAvx[i] += nz * pushStr * 2.4;
+              dynAvz[i] -= nx * pushStr * 2.4;
+              dynAvy[i] += sideSign * overlap * 1.6;
+            }
+            if (d < 0.50) {
+              x = fx + nx * 0.50;
+              z = fz + nz * 0.50;
+            }
+            st = 1;
+          }
+        }
+
+        if (st === 1) {
+          dynVy[i] -= 11.5 * dt;
+          x += dynVx[i] * dt;
+          y += dynVy[i] * dt;
+          z += dynVz[i] * dt;
+          dynRx[i] += dynAvx[i] * dt;
+          dynRy[i] += dynAvy[i] * dt;
+          dynRz[i] += dynAvz[i] * dt;
+          dynAvx[i] *= angDrag;
+          dynAvy[i] *= angDrag;
+          dynAvz[i] *= angDrag;
+          if (dynTimer[i] > 0) dynTimer[i] = Math.max(0, dynTimer[i] - dt);
+          const h = cpuHeightPotato(x, z);
+          const surfY = groundY + h + s * 0.38;
+          if (y <= surfY) {
+            y = surfY;
+            if (dynVy[i] < -0.55) {
+              dynVy[i] = -dynVy[i] * 0.26;
+            } else {
+              dynVy[i] = 0;
+            }
+            dynVx[i] *= drag;
+            dynVz[i] *= drag;
+            const speed2 = dynVx[i] * dynVx[i] + dynVz[i] * dynVz[i];
+            if (h < 0.055 && dynTimer[i] <= 0) {
+              st = 4;
+              dynVx[i] = dynVy[i] = dynVz[i] = 0;
+            } else if (speed2 < 0.0025 && dynVy[i] < 0.08) {
+              dynVx[i] = dynVy[i] = dynVz[i] = 0;
+              dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
+              st = h < 0.055 ? 4 : 0;
+            }
+          }
+        } else if (checkEdit) {
+          const edx = x - ex, edz = z - ez;
+          if (edx * edx + edz * edz <= er2) {
+            const h = cpuHeightPotato(x, z);
+            if (h < 0.055) {
+              st = 4;
+            } else {
+              y = groundY + h + s * 0.38;
+              st = 0;
+            }
+          }
+        }
+      }
+
+      dynState[i] = st;
+      dynX[i] = x;
+      dynY[i] = y;
+      dynZ[i] = z;
+
+      const edgeDist = Math.max(Math.abs(x - fx), Math.abs(z - fz));
+      let effScale = 0;
+      if (st !== 4) {
+        let fade = 1;
+        if (st !== 2 && st !== 3) {
+          const t = clamp((edgeDist - (potatoDynRadius - 1.3)) / 1.3, 0, 1);
+          fade = 1 - t * t * (3 - 2 * t);
+        }
+        const shrink = st === 2 ? Math.max(0, 1 - dynTimer[i] / 0.42) : 1;
+        effScale = s * fade * shrink;
+        if (effScale > 0.002) activeCount++;
+      }
+      const o = i * 8;
+      potatoDynUpload[o] = x - worldFrame.x;
+      potatoDynUpload[o + 1] = y;
+      potatoDynUpload[o + 2] = z - worldFrame.z;
+      potatoDynUpload[o + 3] = effScale;
+      potatoDynUpload[o + 4] = dynRx[i];
+      potatoDynUpload[o + 5] = dynRy[i];
+      potatoDynUpload[o + 6] = dynRz[i];
+      potatoDynUpload[o + 7] = dynTone[i];
+    }
+
+    potatoStats.dynActive = activeCount;
+    let outDrops = 0;
+    for (let i = 0; i < potatoImpactCount; i++) {
+      const cnt = potatoImpactCnt[i] || 1;
+      const o = outDrops * 4;
+      dropData[o] = potatoImpactX[i] / cnt - terrain.x;
+      dropData[o + 1] = potatoImpactZ[i] / cnt - terrain.z;
+      dropData[o + 2] = potatoImpactRad[i] / cnt;
+      dropData[o + 3] = potatoImpactAmt[i];
+      outDrops++;
+    }
+    potatoImpactCount = 0;
+    return outDrops;
+  }
+
+  function drawPotatoes(map, character) {
+    const [lod0, lod1, lod2] = gpu.potatoMeshes;
+    const force0 = potatoLodMode === 'force0';
+    const ambient = ambientPotatoes;
+    const n0 = Math.round(ambient * potatoRingDefs[0].share);
+    const n1 = Math.round(ambient * potatoRingDefs[1].share);
+    const n2 = Math.max(0, ambient - n0 - n1);
+    const counts = [n0, n1, n2];
+    const meshes = [lod0, force0 ? lod0 : lod1, force0 ? lod0 : lod2];
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+    if (potatoCull) {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.frontFace(gl.CCW);
+    } else {
+      gl.disable(gl.CULL_FACE);
+    }
+
+    const eyeX = view.eye[0], eyeZ = view.eye[2];
+    const {id: ambId, u: au} = gpu.potatoAmbient;
+    gl.useProgram(ambId);
+    setView(au);
+    bindHeight(map.front.texture, au);
+    gl.uniform1i(au.uPacked, map.format.packed);
+    gl.uniform1i(au.uLinear, map.format.linear && !map.format.packed);
+    bindMap(map, au);
+    bindWorld(au);
+    bindFar(au);
+    gl.uniform4f(au.uPlayerWake, player.x - worldFrame.x, player.z - worldFrame.z, 1.05, character ? 1.0 : 0.0);
+
+    let estTris = 0;
+    let visL0 = 0, visL1 = 0, visL2 = 0;
+    const frustumShare = 0.34;
+    const cullFactor = potatoCull ? 0.5 : 1.0;
+
+    for (let r = 0; r < 3; r++) {
+      const def = potatoRingDefs[r];
+      const count = counts[r];
+      if (count <= 0) continue;
+      const mesh = meshes[r];
+      const tx = Math.floor(eyeX / def.tileSize) - (def.gridSide >> 1);
+      const tz = Math.floor(eyeZ / def.tileSize) - (def.gridSide >> 1);
+      gl.uniform2i(au.uTileOrigin, tx, tz);
+      gl.uniform2f(au.uTileStart, tx * def.tileSize - worldFrame.x, tz * def.tileSize - worldFrame.z);
+      gl.uniform1i(au.uGridSide, def.gridSide);
+      gl.uniform1i(au.uInstanceCount, count);
+      gl.uniform1i(au.uRingSeed, def.seed);
+      gl.uniform1f(au.uTileSize, def.tileSize);
+      gl.uniform1f(au.uSizeBoost, def.sizeBoost);
+      gl.uniform4fv(au.uRingRange, def.range);
+      gl.bindVertexArray(mesh.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, gl.UNSIGNED_SHORT, 0, count);
+      drawCalls++;
+
+      const sqArea = (def.gridSide * def.tileSize) ** 2;
+      const annArea = Math.PI * (def.outerR ** 2 - def.innerR ** 2);
+      const vis = Math.round(count * Math.min(1, annArea / sqArea) * frustumShare);
+      if (mesh === lod0) visL0 += vis;
+      else if (mesh === lod1) visL1 += vis;
+      else visL2 += vis;
+      estTris += vis * mesh.triangles * cullFactor;
+    }
+
+    if (potatoDynInitialized && potatoDynCount > 0) {
+      const {id: dynId, u: du} = gpu.potatoDyn;
+      gl.useProgram(dynId);
+      setView(du);
+      gl.bindVertexArray(gpu.potatoDynVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gpu.potatoDynBuffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, potatoDynUpload, 0, potatoDynCount * 8);
+      gl.drawElementsInstanced(gl.TRIANGLES, lod0.indexCount, gl.UNSIGNED_SHORT, 0, potatoDynCount);
+      drawCalls++;
+      const dynVis = Math.round(potatoStats.dynActive * 0.45);
+      visL0 += dynVis;
+      estTris += dynVis * lod0.triangles * cullFactor;
+    }
+
+    gl.disable(gl.CULL_FACE);
+    potatoStats.l0 = visL0;
+    potatoStats.l1 = visL1;
+    potatoStats.l2 = visL2;
+    potatoStats.estTriangles = Math.round(estTris);
   }
 
   function drawGrains(map, character) {
@@ -2650,6 +3724,8 @@
   }
 
   function moveCharacter(dt) {
+    player.prevX = player.x;
+    player.prevZ = player.z;
     const yaw = followCamera.yaw;
     const [dx, dz] = moveAxes(yaw);
     const speed = sprinting() ? 4.20 : 2.52;
@@ -2658,12 +3734,15 @@
     const distance = dt * speed * (1 - clamp((uphill - 0.22) * 0.35, 0, 0.33));
     player.x += dx * distance;
     player.z += dz * distance;
+    player.vx = dt > 0 ? (player.x - player.prevX) / dt : 0;
+    player.vz = dt > 0 ? (player.z - player.prevZ) / dt : 0;
     const travel = (dx || dz) ? distance : 0;
     player.distance += travel;
     const height = cpuHeight(player.x, player.z);
     player.groundTarget = Math.max(groundY, groundY + height);
     player.ground = Math.max(groundY, player.groundTarget - 0.023,
       mix(player.ground, player.groundTarget, 1 - Math.exp(-dt * 22)));
+    player.wasAirborne = player.jump > 0 || player.vy !== 0;
     if (player.jumpQueued && player.jump === 0) player.vy = 3.15;
     player.jumpQueued = false;
     const airborne = player.vy !== 0 || player.jump > 0;
@@ -2671,6 +3750,12 @@
       player.vy -= dt * 13;
       player.jump = Math.max(0, player.jump + dt * player.vy);
       if (player.jump === 0 && player.vy < 0) player.vy = 0;
+    }
+    if (worldMode === 'potato') {
+      const targetSwim = (player.jump === 0 && height > 0.11) ? clamp((height - 0.09) * 0.52, 0, 0.36) : 0;
+      player.swimDepth = mix(player.swimDepth, targetSwim, 1 - Math.exp(-dt * 9));
+    } else {
+      player.swimDepth = mix(player.swimDepth, 0, 1 - Math.exp(-dt * 12));
     }
     const reach = clamp(1.22 + radius * 0.66, 1.45, 3.12);
     const aimDistance = hasBubble() ? Math.min(reach, bubbleRadius() * 0.82) : reach;
@@ -2682,7 +3767,7 @@
     aim[0] = eyeX + fx * aimDistance;
     aim[1] = eyeZ + fz * aimDistance;
     if (first && followCamera.pitch > 0.05) {
-      const eyeY = player.ground + player.jump + 1.48;
+      const eyeY = player.ground - player.swimDepth + player.jump + 1.48;
       const pitch = Math.tan(followCamera.pitch);
       for (let step = 1; step <= 10; step++) {
         const distance = aimDistance * step / 10;
@@ -2697,6 +3782,12 @@
     const stepping = player.jump === 0 && travel > 0.0001;
     const stepLength = sprinting() ? 0.60 : 0.47;
     player.pace = mix(player.pace, stepping ? 1 : 0, 1 - Math.exp(-dt * 15));
+    if (worldMode === 'potato') {
+      const targetRoll = (stepping && player.swimDepth > 0.04) ? Math.sin(player.stride) * 0.11 * player.pace : 0;
+      player.swimRoll = mix(player.swimRoll, targetRoll, 1 - Math.exp(-dt * 12));
+    } else {
+      player.swimRoll = mix(player.swimRoll, 0, 1 - Math.exp(-dt * 14));
+    }
     if (!stepping) return null;
     player.stride = (player.stride + travel * Math.PI / stepLength) % (2 * Math.PI);
     player.stepDistance += travel;
@@ -2707,7 +3798,7 @@
     const footZ = player.z + dx * player.foot * 0.127 + dz * 0.14;
     const sand = cpuHeight(footX, footZ);
     if (sand < 0.045) return null;
-    emitDust(footX, footZ, groundY + sand, dx, dz);
+    if (worldMode === 'sand') emitDust(footX, footZ, groundY + sand, dx, dz);
     return {x: footX, z: footZ, yaw: Math.atan2(-dx, -dz), depth: sprinting() ? 0.041 : 0.035};
   }
 
@@ -2790,14 +3881,22 @@
         player.level = patchHeight(toolPatch, ...point);
       }
       player.pulse = false;
+      if (worldMode === 'potato') levelDynamicPotatoes(point[0], point[1], radius, player.level, amountTime);
       return {id: 3, from: point, to: point, level: player.level, amount: 1 - Math.exp(-amountTime * strength * 10)};
     }
     if (tool === 'pour') {
       player.pulse = false;
-      pourFraction += amountTime * (42 + strength * 175);
-      const count = Math.floor(pourFraction);
-      pourFraction -= count;
-      emitPour(point, count);
+      if (worldMode === 'potato') {
+        potatoPourFrac += amountTime * (22 + strength * 58);
+        const count = Math.floor(potatoPourFrac);
+        potatoPourFrac -= count;
+        emitPotatoPour(point[0], point[1], count, true);
+      } else {
+        pourFraction += amountTime * (42 + strength * 175);
+        const count = Math.floor(pourFraction);
+        pourFraction -= count;
+        emitPour(point, count);
+      }
       return null;
     }
     if (!sandUnlimited && player.sand >= tankCapacity - 0.00001) { player.pulse = false; return null; }
@@ -2820,10 +3919,17 @@
         if (!amount) { player.sand = tankCapacity; return null; }
       }
     }
-    pourFraction += amountTime * (56 + strength * 214);
-    const count = Math.floor(pourFraction);
-    emitSuction(point, count);
-    pourFraction -= count;
+    if (worldMode === 'potato') {
+      potatoSuckFrac += amountTime * (24 + strength * 60);
+      const pCount = Math.floor(potatoSuckFrac);
+      potatoSuckFrac -= pCount;
+      suckDynamicPotatoes(point[0], point[1], radius, pCount);
+    } else {
+      pourFraction += amountTime * (56 + strength * 214);
+      const count = Math.floor(pourFraction);
+      emitSuction(point, count);
+      pourFraction -= count;
+    }
     const added = sampledRemoval(toolPatch, point[0], point[1], amount, radius, true);
     player.sand = sandUnlimited ? player.sand + added : Math.min(tankCapacity, player.sand + added);
     // A queued sample describes the terrain before edits submitted behind its fence.
@@ -2937,11 +4043,21 @@
       if (hover && (!stroke.touch || now - stroke.since > 105)) {
         if (stroke.level === null) stroke.level = cpuHeight(...hover);
         if (stroke.tool === 'pour') {
-          pourFraction += dt * (85 + strength * 295);
-          const count = Math.floor(pourFraction);
-          emit(hover, count);
-          pourFraction -= count;
+          if (worldMode === 'potato') {
+            potatoPourFrac += dt * (24 + strength * 64);
+            const count = Math.floor(potatoPourFrac);
+            emitPotatoPour(hover[0], hover[1], count, false);
+            potatoPourFrac -= count;
+          } else {
+            pourFraction += dt * (85 + strength * 295);
+            const count = Math.floor(pourFraction);
+            emit(hover, count);
+            pourFraction -= count;
+          }
         } else {
+          if (stroke.tool === 'level' && worldMode === 'potato') {
+            levelDynamicPotatoes(hover[0], hover[1], radius, stroke.level, dt);
+          }
           brush = {id: ids[stroke.tool], from: stroke.previous || hover, to: hover, level: stroke.level};
         }
         stroke.applied = true;
@@ -2949,8 +4065,10 @@
       stroke.previous = hover;
     }
     if (tap) {
-      if (tap.tool === 'pour') emit(tap.point, Math.ceil(6 + 13 * strength));
-      else {
+      if (tap.tool === 'pour') {
+        if (worldMode === 'potato') emitPotatoPour(tap.point[0], tap.point[1], Math.ceil(4 + 8 * strength), false);
+        else emit(tap.point, Math.ceil(6 + 13 * strength));
+      } else {
         brush = {id: ids[tap.tool], from: tap.point, to: tap.point, level: tap.level};
         brushDt = Math.max(dt, 0.054);
       }
@@ -2962,7 +4080,10 @@
   function simulate(now, dt, foot) {
     const character = inCharacter();
     const {brush, brushDt} = character ? {brush: characterBrush(dt), brushDt: dt} : freeBrush(now, dt);
-    const dropCount = stream.length || impacts.size ? advanceStream(dt) : 0;
+    const justLanded = character && player.wasAirborne && player.jump === 0;
+    const dropCount = worldMode === 'potato'
+      ? stepDynamicPotatoes(dt, justLanded)
+      : (stream.length || impacts.size ? advanceStream(dt) : 0);
     if (brush || dropCount || foot) {
       updateHeights(0, brushDt, brush, dropCount, foot);
       flowUntil = now + settleTime;
@@ -3027,9 +4148,17 @@
 
   function config() {
     const map = shownTerrain();
-    return {phase, run: benchmark?.run ?? 0, grid: map?.size ?? 0, grains: map ? grains : 0,
+    const isPotato = worldMode === 'potato';
+    return {phase, run: benchmark?.run ?? 0, mode: isPotato ? 'Kentang' : 'Pasir',
+      grid: map?.size ?? 0, grains: map && !isPotato ? grains : 0,
+      potatoAmbient: map && isPotato ? ambientPotatoes : 0,
+      potatoDyn: map && isPotato ? potatoStats.dynActive : 0,
+      potatoLod: map && isPotato ? `${potatoStats.l0}/${potatoStats.l1}/${potatoStats.l2}` : '—',
+      potatoTris: map && isPotato ? potatoStats.estTriangles : 0,
+      potatoLodMode: potatoLodMode === 'force0' ? 'Paksa LOD0' : 'Otomatis',
+      potatoCull: potatoCull ? 'ON' : 'OFF',
       flow: Boolean(map && flowing), detail: Boolean(map && detailed), fbo: map?.format.name || '—',
-      grainMode: $('grainMode').selectedOptions[0].textContent, persistence: persistenceEnabled,
+      grainMode: isPotato ? '—' : $('grainMode').selectedOptions[0].textContent, persistence: persistenceEnabled,
       far: Boolean(map && farEnabled && persistenceEnabled),
       quality: $('quality').value, camera: $('cameraMode').selectedOptions[0].textContent +
         (cameraMode === 'free' && $('orbit').checked ? ' · Orbit otomatis' : ''),
@@ -3055,15 +4184,20 @@
   }
 
   function describePeak(best) {
-    if (!best) return 'Belum ada tahap yang mencapai ≥58 fps.';
-    const features = best.grid ? [ `${best.grid}²`, best.flow ? 'Longsor aktif' : 'Longsor mati',
-      best.detail ? 'Detail aktif' : 'Detail mati', `${integer.format(best.grains)} butiran`, best.grainMode ].join(' · ') : 'Dunia kosong';
+    if (!best) return 'Belum ada tahap yang mencapai target FPS stabil.';
+    const isPotato = best.mode === 'Kentang';
+    const features = best.grid ? (isPotato
+      ? [`${best.grid}²`, `${integer.format(best.potatoAmbient)} kentang 3D`, `LOD ${best.potatoLodMode}`,
+         `Cull ${best.potatoCull}`, `${integer.format(best.potatoTris)} tri`].join(' · ')
+      : [`${best.grid}²`, best.flow ? 'Longsor aktif' : 'Longsor mati',
+         best.detail ? 'Detail aktif' : 'Detail mati', `${integer.format(best.grains)} butiran`, best.grainMode].join(' · '))
+      : 'Dunia kosong';
     const backend = best.grid ? ` · ${best.fbo}` : '';
     const timing = best.gpu.count ? ` · GPU ${formatGpuMean(best.gpu)} ms` : '';
     const headroom = best.gpu.count ? gpuBudget - best.gpu.total / best.gpu.count : null;
     const budget = headroom === null ? '' : headroom >= 0 ? ` · Sisa GPU ${gpuDecimal.format(headroom)} ms`
       : ` · Lewat anggaran GPU ${gpuDecimal.format(-headroom)} ms`;
-    return `Puncak stabil ${formatNumber(best.fps)} fps${timing}${budget} · ${features} · ${best.quality} · ${best.camera} · ${best.width}×${best.height} · DPR ${formatNumber(best.dpr)}${backend}`;
+    return `Puncak stabil ${formatNumber(best.fps)} fps${timing}${budget} · ${best.mode} · ${features} · ${best.quality} · ${best.camera} · ${best.width}×${best.height} · DPR ${formatNumber(best.dpr)}${backend}`;
   }
 
   function formatGpuMean(stats) {
@@ -3084,6 +4218,13 @@
   }
 
   function nextBenchmarkStep() {
+    if (benchmark?.mode === 'potato') {
+      const next = potatoBenchSteps.find(count => count > ambientPotatoes) ?? potatoCap;
+      ambientPotatoes = next;
+      phase = `Kentang 3D · ${integer.format(next)}`;
+      stagePending = true;
+      return true;
+    }
     if (!shownTerrain()) {
       if ((!terrain || gridIndex !== 0) && !setGrid(0)) return false;
       concealTerrain = false;
@@ -3126,6 +4267,40 @@
     stage.shortTime += elapsed;
     while (stage.short.length > 1 && stage.shortTime - stage.short[0] >= 350) stage.shortTime -= stage.short.shift();
     const shortFps = 1000 * stage.short.length / stage.shortTime;
+    if (benchmark.mode === 'potato') {
+      if (elapsed > 200) stage.spikeCount = (stage.spikeCount || 0) + 1;
+      else stage.spikeCount = 0;
+      const meanGpu = stage.gpu.count ? stage.gpu.total / stage.gpu.count : latestGpuMs;
+      const gpuOverload = (latestGpuMs !== null && latestGpuMs > 45) || (meanGpu !== null && meanGpu > 45);
+      if (gpuOverload) {
+        finishStage('GPU > 45 ms');
+        endBenchmark(`Uji Kentang berhenti aman (GPU > 45 ms) pada ${integer.format(ambientPotatoes)} kentang.`, false);
+        return;
+      }
+      if (stage.spikeCount >= 2) {
+        finishStage('Frame > 200 ms');
+        endBenchmark(`Uji Kentang berhenti aman (frame lambat) pada ${integer.format(ambientPotatoes)} kentang.`, false);
+        return;
+      }
+      if (shortFps < 20) stage.lowTime += elapsed;
+      else stage.lowTime = 0;
+      if (stage.lowTime >= 700) {
+        finishStage('Di bawah 20 fps');
+        endBenchmark(`Uji Kentang berhenti aman (FPS < 20) pada ${integer.format(ambientPotatoes)} kentang.`, false);
+        return;
+      }
+      if (stage.total < stepTime || stage.lowTime > 0) return;
+      const result = finishStage('Stabil');
+      benchmark.best = result;
+      peak = describePeak(result);
+      if (ambientPotatoes >= potatoCap) {
+        endBenchmark(`Uji Kentang selesai pada batas aman ${integer.format(potatoCap)} kentang.`, false);
+      } else {
+        nextBenchmarkStep();
+      }
+      syncUi();
+      return;
+    }
     if (shortFps < limitFps) stage.lowTime += elapsed;
     else stage.lowTime = 0;
     if (stage.lowTime >= stepTime) {
@@ -3158,6 +4333,28 @@
     const map = shownTerrain();
     const blocked = !ready || Boolean(benchmark);
     const character = inCharacter();
+    const isPotato = worldMode === 'potato';
+    const itemName = isPotato ? 'Kentang Terkumpul' : 'Pasir Terkumpul';
+    $('worldMode').value = worldMode;
+    $('worldModeBench').value = worldMode;
+    $('worldMode').disabled = blocked;
+    $('worldModeBench').disabled = blocked;
+    $('worldModeStatus').textContent = isPotato ? 'Kentang 3D' : 'Pasir';
+    $('sandBenchControls').hidden = isPotato;
+    $('potatoBenchControls').hidden = !isPotato;
+    for (const row of sandMetricRows) row.hidden = isPotato;
+    for (const row of potatoMetricRows) row.hidden = !isPotato;
+    $('sandLegend').textContent = `${itemName} (m³)`;
+    $('sandStatusLabel').textContent = `${itemName} (m³)`;
+    $('tankLabel').textContent = itemName;
+    for (const button of potatoSetButtons) button.disabled = blocked || !map;
+    for (const button of potatoAddButtons) button.disabled = blocked || !map || ambientPotatoes >= potatoCap;
+    for (const id of ['potatoDynSelect', 'potatoLodMode', 'potatoCullMode']) $(id).disabled = blocked;
+    $('potatoDynSelect').value = String(potatoDynCount);
+    $('potatoLodMode').value = potatoLodMode;
+    $('potatoCullMode').value = potatoCull ? 'on' : 'off';
+    $('potatoLodModeStat').textContent = potatoLodMode === 'force0' ? 'Paksa LOD0 (Stress)' : 'Otomatis (L0/L1/L2)';
+    $('potatoCullStat').textContent = potatoCull ? 'ON' : 'OFF';
     $('load').disabled = blocked || Boolean(map);
     $('startCharacter').disabled = blocked || character;
     $('load').hidden = Boolean(map) || Boolean(benchmark);
@@ -3166,7 +4363,10 @@
     for (const button of sandDeltaButtons) button.disabled = blocked || !map;
     $('sandUnlimited').checked = sandUnlimited;
     $('sandAmount').max = sandUnlimited ? '' : String(tankCapacity);
-    $('sandCapLabel').textContent = sandUnlimited ? 'm³ (∞)' : `/ ${tankCapacity} m³`;
+    const approxCount = Math.round(player.sand * potatoesPerM3);
+    $('sandCapLabel').textContent = sandUnlimited
+      ? (isPotato ? `m³ (∞ · ≈ ${integer.format(approxCount)} buah)` : 'm³ (∞)')
+      : (isPotato ? `/ ${tankCapacity} m³ (≈ ${integer.format(approxCount)} buah)` : `/ ${tankCapacity} m³`);
     for (const button of toolButtons) button.disabled = blocked || !map;
     for (const id of ['quality', 'lockDpr']) $(id).disabled = blocked;
     for (const id of ['grainMode', 'fboMode', 'persistence']) $(id).disabled = blocked;
@@ -3229,8 +4429,11 @@
     const exploring = characterStarted && map;
     const position = exploring ? `X ${formatNumber(player.x)} · Z ${formatNumber(player.z)}` : '—';
     const distance = exploring ? `${formatNumber(player.distance)} m` : '—';
+    const isPotato = worldMode === 'potato';
     const volume = `${volumeFormat.format(player.sand)} m³`;
-    $('sandStatus').textContent = exploring ? volume : '—';
+    const approxCount = Math.round(player.sand * potatoesPerM3);
+    const displayVolume = isPotato ? `${volume} (≈ ${integer.format(approxCount)} buah)` : volume;
+    $('sandStatus').textContent = exploring ? displayVolume : '—';
     $('worldPosition').textContent = exploring ? `${position} m` : '—';
     $('worldDistance').textContent = distance;
     $('chunkCount').textContent = `${integer.format(deltaChunks.size)} (~${integer.format(deltaChunks.size * chunkCells * Float32Array.BYTES_PER_ELEMENT / 1024)} KB)`;
@@ -3239,7 +4442,18 @@
     const barMax = sandUnlimited ? Math.max(tankCapacity, player.sand || tankCapacity) : tankCapacity;
     $('tankBar').max = barMax;
     $('tankBar').value = Math.min(player.sand, barMax);
-    $('tankVolume').textContent = volume;
+    $('tankVolume').textContent = displayVolume;
+    $('sandCapLabel').textContent = sandUnlimited
+      ? (isPotato ? `m³ (∞ · ≈ ${integer.format(approxCount)} buah)` : 'm³ (∞)')
+      : (isPotato ? `/ ${tankCapacity} m³ (≈ ${integer.format(approxCount)} buah)` : `/ ${tankCapacity} m³`);
+    if (isPotato) {
+      $('potatoAmbientStat').textContent = map ? integer.format(ambientPotatoes) : '0';
+      $('potatoDynStat').textContent = map ? `${integer.format(potatoStats.dynActive)} / ${integer.format(potatoDynCount)}` : '0';
+      $('potatoLodStat').textContent = map ? `${integer.format(potatoStats.l0)} / ${integer.format(potatoStats.l1)} / ${integer.format(potatoStats.l2)}` : '—';
+      $('potatoTriStat').textContent = map ? integer.format(potatoStats.estTriangles) : '—';
+      $('potatoLodModeStat').textContent = potatoLodMode === 'force0' ? 'Paksa LOD0 (Stress)' : 'Otomatis (L0/L1/L2)';
+      $('potatoCullStat').textContent = potatoCull ? 'ON' : 'OFF';
+    }
     if (document.activeElement !== $('sandAmount')) $('sandAmount').value = String(Number(player.sand.toFixed(2)));
     for (const slot of slotButtons) slot.setAttribute('aria-pressed', slot.dataset.slot === tool);
   }
@@ -3311,7 +4525,8 @@
   function placeCharacter() {
     const x = -1.64, z = 3.35;
     const ground = groundY + worldSandHeight(x, z);
-    Object.assign(player, {x, z, ground, groundTarget: ground, jump: 0, vy: 0, stride: 0, pace: 0,
+    Object.assign(player, {x, z, prevX: x, prevZ: z, vx: 0, vz: 0, ground, groundTarget: ground,
+      swimDepth: 0, swimRoll: 0, wasAirborne: false, jump: 0, vy: 0, stride: 0, pace: 0,
       foot: -1, stepDistance: 0.28, distance: 0, sand: 0, firing: false, pulse: false, jumpQueued: false, level: null});
   }
 
@@ -3320,6 +4535,7 @@
     releaseSnapshot();
     releasePatches();
     deltaChunks.clear();
+    deltaChunkVersion++;
     cpuRelax.passes = 0;
     clearFarMap();
     preset = {x: terrain.centerX, z: terrain.centerZ};
@@ -3330,6 +4546,7 @@
     flowUntil = performance.now() + settleTime;
     grains = characterGrains;
     if (characterStarted) player.ground = player.groundTarget = groundY + worldSandHeight(player.x, player.z);
+    if (worldMode === 'potato') initDynamicPotatoes(characterStarted ? player.x : terrain.centerX, characterStarted ? player.z : terrain.centerZ);
   }
 
   function emptyWorld() {
@@ -3338,15 +4555,22 @@
     releaseSnapshot();
     releasePatches();
     deltaChunks.clear();
+    deltaChunkVersion++;
     cpuRelax.passes = 0;
     clearFarMap();
     farMap.x = farMap.z = -farSize / 2;
     terrain = null;
     gridIndex = grains = renderedGrains = 0;
+    potatoDynInitialized = false;
+    potatoStats.l0 = potatoStats.l1 = potatoStats.l2 = potatoStats.dynActive = potatoStats.estTriangles = 0;
     preset = null;
     setWorldFrame(null);
     $('grainCount').textContent = '0';
     flowing = detailed = heightDirty = concealTerrain = false;
+    worldMode = 'sand';
+    ambientPotatoes = 15000;
+    potatoLodMode = 'auto';
+    potatoCull = true;
     cameraMode = 'free';
     gameState = 'empty';
     played = menuHidden = false;
@@ -3418,10 +4642,63 @@
     pauseStarted = performance.now();
     flowRunning = false;
     flowUntil = 0;
+    if (worldMode === 'potato') initDynamicPotatoes(player.x, player.z);
     document.activeElement?.blur();
     markStage('Mode karakter');
     $('resume').focus();
   }
+
+  function setWorldMode(nextMode) {
+    if (nextMode !== 'sand' && nextMode !== 'potato') return;
+    if (nextMode === worldMode || benchmark) return;
+    worldMode = nextMode;
+    stream = [];
+    impacts.clear();
+    potatoImpactCount = 0;
+    potatoPourFrac = potatoSuckFrac = pourFraction = 0;
+    player.swimDepth = 0;
+    player.swimRoll = 0;
+    if (worldMode === 'potato' && terrain) {
+      initDynamicPotatoes(characterStarted ? player.x : freeCamera.x, characterStarted ? player.z : freeCamera.z);
+    }
+    notice = '';
+    markStage(worldMode === 'potato' ? 'Mode Kentang 3D' : 'Mode Pasir');
+  }
+
+  $('worldMode').addEventListener('change', () => setWorldMode($('worldMode').value));
+  $('worldModeBench').addEventListener('change', () => setWorldMode($('worldModeBench').value));
+  for (const button of potatoSetButtons) {
+    button.addEventListener('click', () => {
+      ambientPotatoes = Math.min(potatoCap, Number(button.dataset.potatoSet));
+      notice = '';
+      markStage(`Kentang 3D · ${integer.format(ambientPotatoes)}`);
+    });
+  }
+  for (const button of potatoAddButtons) {
+    button.addEventListener('click', () => {
+      ambientPotatoes = Math.min(potatoCap, ambientPotatoes + Number(button.dataset.potatoAdd));
+      notice = '';
+      markStage(`Kentang 3D · ${integer.format(ambientPotatoes)}`);
+    });
+  }
+  $('potatoDynSelect').addEventListener('change', () => {
+    potatoDynCount = Number($('potatoDynSelect').value);
+    if (terrain && worldMode === 'potato') {
+      initDynamicPotatoes(characterStarted ? player.x : freeCamera.x, characterStarted ? player.z : freeCamera.z);
+    }
+    notice = '';
+    markStage(`Kentang dinamis · ${integer.format(potatoDynCount)}`);
+  });
+  $('potatoLodMode').addEventListener('change', () => {
+    potatoLodMode = $('potatoLodMode').value;
+    notice = '';
+    markStage(potatoLodMode === 'force0' ? 'Kentang · Paksa LOD0' : 'Kentang · LOD Otomatis');
+  });
+  $('potatoCullMode').addEventListener('change', () => {
+    potatoCull = $('potatoCullMode').value === 'on';
+    notice = '';
+    markStage(potatoCull ? 'Backface Culling ON' : 'Backface Culling OFF');
+  });
 
   $('load').addEventListener('click', () => startCharacter());
   $('startCharacter').addEventListener('click', () => startCharacter());
@@ -3508,13 +4785,24 @@
     freeCamera.x = terrain?.centerX ?? 0;
     freeCamera.z = terrain?.centerZ ?? 0;
     tool = freeTool;
-    benchmark = {run: ++runNumber, best: null};
     gameState = 'paused';
     metricsOpen = true;
+    peak = '';
+    if (worldMode === 'potato') {
+      if (!terrain && !setGrid(characterGrid)) { syncUi(); return; }
+      concealTerrain = false;
+      flowing = detailed = true;
+      ambientPotatoes = 15000;
+      initDynamicPotatoes(freeCamera.x, freeCamera.z);
+      benchmark = {run: ++runNumber, best: null, mode: 'potato'};
+      notice = 'Uji otomatis Mode Kentang dimulai dari 15.000 kentang.';
+      markStage('Kentang 3D · 15.000');
+      return;
+    }
+    benchmark = {run: ++runNumber, best: null, mode: 'sand'};
     concealTerrain = true;
     flowing = detailed = false;
     grains = 0;
-    peak = '';
     notice = 'Uji otomatis dimulai dari dunia kosong.';
     markStage('Dunia kosong');
   });
@@ -3621,16 +4909,23 @@
       rows.push({...stage.config, ...stats(stage.samples, stage.total), samples: stage.samples.length,
         draws: stage.drawTotal / stage.samples.length, gpu: stage.gpu, result: 'Sedang diukur'});
     }
-    const lines = ['# Log ukur · Laboratorium Pasir', '',
+    const lines = ['# Log ukur · Laboratorium Pasir & Kentang 3D', '',
       'FPS dihitung dari interval frame browser. GPU ms adalah rata-rata sampel GPU untuk simulasi dan render pada tiap tahap, terpisah dari VSync.',
-      'Kolom butiran mencatat kandidat permukaan yang diajukan. Mode hibrida memakai penipisan kepadatan sebelum membaca heightmap. Partikel alat aktif memakai pool terpisah.', '',
-      '| Uji | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran | Mode butiran | Persistensi | Chunk mati | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
-      '| --- | --- | --- | --- | ---: | --- | ---: | ---: | --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
+      'Pada Mode Pasir, kolom butiran mencatat kandidat permukaan yang diajukan. Pada Mode Kentang, kolom LOD mencatat estimasi instance L0/L1/L2 terlihat dan segitiga/frame.', '',
+      '| Uji | Mode | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran / Kentang ambien | Kentang dinamis | LOD aktif (L0/L1/L2) | Estimasi segitiga/frame | Mode LOD | Backface Culling | Mode butiran | Persistensi | Chunk mati | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
+      '| --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
     for (const row of rows) {
-      const record = [row.run || 'Manual', row.phase, `${row.quality} / ${row.camera}`,
+      const isPotato = row.mode === 'Kentang';
+      const record = [row.run || 'Manual', row.mode || 'Pasir', row.phase, `${row.quality} / ${row.camera}`,
         `${row.width}×${row.height} / ${formatNumber(row.dpr)}`, row.grid ? `${row.grid}×${row.grid}` : '—',
-        `${row.flow ? 'Ya' : '—'} / ${row.detail ? 'Ya' : '—'}`, row.bubble ? `${row.bubble}%` : '—', integer.format(row.grains), row.grainMode,
-        row.persistence ? 'Aktif' : 'Mati', row.far ? 'Aktif' : 'Mati', formatNumber(row.draws),
+        `${row.flow ? 'Ya' : '—'} / ${row.detail ? 'Ya' : '—'}`, row.bubble ? `${row.bubble}%` : '—',
+        integer.format(isPotato ? row.potatoAmbient : row.grains),
+        isPotato ? integer.format(row.potatoDyn) : '—',
+        isPotato ? row.potatoLod : '—',
+        isPotato ? integer.format(row.potatoTris) : '—',
+        isPotato ? row.potatoLodMode : '—',
+        isPotato ? row.potatoCull : '—',
+        row.grainMode, row.persistence ? 'Aktif' : 'Mati', row.far ? 'Aktif' : 'Mati', formatNumber(row.draws),
         row.fbo, formatGpuMean(row.gpu), formatNumber(row.fps), formatNumber(row.mean), formatNumber(row.p95), row.samples, row.result];
       lines.push(`| ${record.join(' | ')} |`);
     }
