@@ -169,6 +169,9 @@
   <div id="benchmarkPane" hidden>
     <fieldset class="group rows">
       <legend>Beban render</legend>
+      <label class="setting" for="grainMode">Mode butiran <select id="grainMode"><option value="hybrid">Optimasi (Hibrida)</option><option value="legacy">Tahap 4 (Transparan)</option></select></label>
+      <label class="setting" for="fboMode">Backend FBO <select id="fboMode"><option value="auto">Auto</option><option>RGBA32F</option><option>RGBA16F</option><option>RGBA8</option></select></label>
+      <label class="toggle" title="Saat aktif, perubahan alat disimpan selama sesi dan dimuat saat area masuk jendela simulasi."><input id="persistence" type="checkbox" checked>Persistensi Galian</label>
       <button id="moreGrid" class="action" type="button">+ Kepadatan Grid</button>
       <div class="grain-buttons" role="group" aria-labelledby="grainButtonsLabel">
         <span id="grainButtonsLabel">Tambah butiran</span>
@@ -176,6 +179,7 @@
         <button class="action" data-grains="100000" type="button">+100K</button>
         <button class="action" data-grains="250000" type="button">+250K</button>
       </div>
+      <button id="maxGrains" class="action" type="button">Atur 2.000.000 Butiran</button>
       <button id="auto" class="action" type="button">Uji Sampai Batas (Auto)</button>
       <label class="toggle"><input id="bubbleRing" type="checkbox">Cincin batas</label>
       <button id="copyBenchmark" class="action" type="button">Salin Log Ukur</button>
@@ -191,7 +195,9 @@
       <div><dt>Tahap</dt><dd id="phase">Dunia kosong</dd></div>
       <div><dt>Render · DPR</dt><dd id="renderSize">—</dd></div>
       <div><dt>Sel heightmap</dt><dd id="gridSize">—</dd></div>
-      <div><dt>Butiran instanced</dt><dd id="grainCount">0</dd></div>
+      <div><dt>Butiran diajukan</dt><dd id="grainCount">0</dd></div>
+      <div><dt>Mode butiran</dt><dd id="grainStatus">—</dd></div>
+      <div><dt>Chunk tersimpan</dt><dd id="chunkCount">0 (~0 KB)</dd></div>
       <div><dt>Draw calls</dt><dd id="drawCalls">—</dd></div>
       <div><dt>Backend FBO</dt><dd id="backend">—</dd></div>
       <div><dt>Mode Kamera</dt><dd id="cameraStatus">Bebas / Benchmark</dd></div>
@@ -230,10 +236,12 @@
   const sizes = [128, 192, 256, 384, 512];
   const cap = 2000000, span = 16, maxHeight = 5;
   const grainSteps = [100000, 250000, 500000, 750000, 1000000, 1250000, 1500000, cap];
-  const sampleSize = 128, patchSize = 5, maxDrops = 16, streamCap = 768, focal = 2.52;
+  const sampleSize = 128, patchSize = 5, maxDrops = 16, streamCap = 40000, focal = 2.52;
   const groundY = 0.08, characterGrid = sizes.indexOf(384), characterGrains = 40000;
+  const chunkSize = 32, chunkLimit = 1024, deltaScale = 4096, floorHeight = 0;
   const tankCapacity = 6, settleTime = 2800, shiftCells = 4;
   const heightTransfer = {seed: 0, resample: 1, snapshot: 2, shift: 3};
+  const grainTiles = 16, grainTileSize = 1;
   const horizonSnap = 2, horizonHole = 10, horizonHalf = 104, grainHalf = 6;
   const sandWaves = [[0.29, -0.39], [0.118, 0.091], [0.041, 0.053], [-0.125, -0.168]];
   const tau = 2 * Math.PI;
@@ -261,13 +269,17 @@
   const heightCode = `
     const float HEIGHT = ${maxHeight}.0;
     float decodeHeight(vec4 color, bool packedHeight) {
-      if (!packedHeight) return color.r;
+      if (!packedHeight) return color.r + color.g;
       vec2 bytes = floor(color.rg * 255.0 + 0.5);
       return (bytes.r * 256.0 + bytes.g) * (HEIGHT / 65535.0);
     }
     vec4 encodeHeight(float height, bool packedHeight) {
-      height = clamp(height, 0.0, HEIGHT);
-      if (!packedHeight) return vec4(height, 0.0, 0.0, 1.0);
+      height = clamp(height, ${floorHeight}.0, HEIGHT);
+      if (!packedHeight) {
+        // Keep repeated edits from rounding away in the half-float target.
+        float coarse = floor(height * 16.0) * 0.0625;
+        return vec4(coarse, height - coarse, 0.0, 1.0);
+      }
       float code = floor(height * (65535.0 / HEIGHT) + 0.5);
       float highByte = floor(code / 256.0);
       return vec4(highByte / 255.0, (code - highByte * 256.0) / 255.0, 0.0, 1.0);
@@ -397,7 +409,8 @@
       ivec2 old = cell + uShift;
       ivec2 edge = textureSize(uHeight, 0) - 1;
       if (uMode == ${heightTransfer.shift} && all(greaterThanEqual(old, ivec2(0))) && all(lessThanEqual(old, edge))) {
-        color = texelFetch(uHeight, old, 0);
+        vec4 value = texelFetch(uHeight, old, 0);
+        color = uPacked == uSourcePacked ? value : encodeHeight(decodeHeight(value, uSourcePacked), uPacked);
         return;
       }
       vec2 worldXZ = uDestination.xy + vec2(cell) * uDestination.z;
@@ -411,6 +424,22 @@
         h = worldSandHeight(worldXZ);
       }
       color = encodeHeight(h, uPacked);
+    }`;
+
+  const restoreFragment = `#version 300 es
+    precision highp float;
+    uniform highp sampler2D uDelta;
+    uniform ivec2 uChunkOffset;
+    uniform bool uPacked;
+    out vec4 color;
+    ${heightCode}
+    ${worldCode}
+    ${mapCode}
+    void main() {
+      ivec2 cell = ivec2(gl_FragCoord.xy);
+      vec2 bytes = floor(texelFetch(uDelta, cell - uChunkOffset, 0).rg * 255.0 + 0.5);
+      float delta = (bytes.x * 256.0 + bytes.y - 32768.0) / ${deltaScale}.0;
+      color = encodeHeight(worldSandHeight(uMap.xy + vec2(cell) * uMap.z) + delta, uPacked);
     }`;
 
   const updateFragment = `#version 300 es
@@ -450,8 +479,8 @@
         color = old;
         return;
       }
-      float feather = edgeWeight(vec2(cell), last);
-      if (feather == 0.0) {
+      float feather = uMode == 1 || uFoot.w > 0.0 ? edgeWeight(vec2(cell), last) : 1.0;
+      if (uMode == 1 && feather == 0.0) {
         color = old;
         return;
       }
@@ -489,14 +518,15 @@
         if (uBrush != 0) {
           vec2 path = uStroke.zw - uStroke.xy;
           float t = clamp(dot(world - uStroke.xy, path) / max(dot(path, path), 0.00001), 0.0, 1.0);
-          float weight = falloff(length(world - uStroke.xy - path * t), uRadius) * feather;
+          float weight = falloff(length(world - uStroke.xy - path * t), uRadius);
           if (uBrush == 3) h = mix(h, uLevel, weight * uAmount);
           else h += (uBrush == 1 ? -1.0 : 1.0) * weight * uAmount;
+          h = clamp(h, ${floorHeight}.0, HEIGHT);
         }
         for (int i = 0; i < ${maxDrops}; i++) {
           if (i >= uDropCount) break;
           vec4 drop = uDrops[i];
-          h += falloff(length(world - drop.xy), drop.z) * drop.w * feather;
+          h += falloff(length(world - drop.xy), drop.z) * drop.w;
         }
       }
       color = encodeHeight(h, uPacked);
@@ -545,7 +575,7 @@
         float sampleY;
         if (uShadowLinear) {
           vec4 filtered = textureLod(uHeight, (at + 0.5) / (last + 1.0), 0.0);
-          sampleY = uPacked ? dot(filtered.rg, vec2(65280.0, 255.0)) * (HEIGHT / 65535.0) : filtered.r;
+          sampleY = uPacked ? dot(filtered.rg, vec2(65280.0, 255.0)) * (HEIGHT / 65535.0) : decodeHeight(filtered, false);
         } else {
           sampleY = sampleHeight(uHeight, at / last, uPacked);
         }
@@ -841,6 +871,89 @@
       color = vec4(vTint, coverage * vOpacity);
     }`;
 
+  const hybridGrainVertex = `#version 300 es
+    precision highp float;
+    precision highp int;
+    layout(location=0) in vec4 aGrain;
+    uniform highp sampler2D uHeight;
+    uniform bool uPacked, uLinear, uStream;
+    uniform ivec2 uTileOrigin;
+    uniform int uGrainCount;
+    uniform vec2 uTileStart, uGrainCenter;
+    uniform float uDensity;
+    out vec3 vTint;
+    ${heightCode}
+    ${mapCode}
+    ${worldCode}
+    ${cameraCode}
+    uint hashGrain(uint x) {
+      x ^= x >> 16u;
+      x *= 0x7feb352du;
+      x ^= x >> 15u;
+      return x * 0x846ca68bu;
+    }
+    void cull() {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+    }
+    void main() {
+      if (uStream) {
+        gl_Position = project(aGrain.xyz);
+        gl_PointSize = mix(1.2, 3.0, aGrain.w);
+        vTint = mix(vec3(0.67, 0.40, 0.21), vec3(0.95, 0.76, 0.49), aGrain.w);
+        return;
+      }
+      const int side = ${grainTiles};
+      const int tileCount = side * side;
+      int tile = (gl_VertexID * tileCount) / uGrainCount;
+      int first = (tile * uGrainCount + tileCount - 1) / tileCount;
+      ivec2 address = ivec2(tile % side, tile / side);
+      uvec2 worldTile = uvec2(address + uTileOrigin);
+      uint bits = hashGrain(uint(gl_VertexID - first) + worldTile.x * 0x9e3779b9u + worldTile.y * 0x85ebca77u);
+      float threshold = float(bits >> 20u) / 4096.0;
+      if (threshold >= uDensity) { cull(); return; }
+      vec2 jitter = (vec2(bits & 1023u, (bits >> 10u) & 1023u) + 0.5) / 1024.0;
+      vec2 xz = uTileStart + (vec2(address) + jitter) * ${grainTileSize}.0;
+      vec2 fromEye = xz - uEye.xz;
+      float distanceSquared = dot(fromEye, fromEye);
+      vec2 offset = abs(xz - uGrainCenter);
+      float edge = 1.0 - smoothstep(5.5, 7.0, max(offset.x, offset.y));
+      float thinning = mix(1.0, 0.20, smoothstep(16.0, 1024.0, distanceSquared));
+      thinning *= 1.0 - smoothstep(1600.0, 3025.0, distanceSquared);
+      if (threshold >= uDensity * thinning * edge) { cull(); return; }
+
+      // Enclose the full possible height range before issuing any height fetch.
+      const float halfHeight = HEIGHT * 0.5 + 0.06;
+      vec4 approx = project(vec3(xz.x, halfHeight + ${groundY}, xz.y));
+      float maxW = approx.w + abs(uForward.y) * halfHeight;
+      vec2 margin = abs(vec2(uRight.y * uView.x / uView.y, uUp.y * uView.x) + uForward.y * uView.zw) * halfHeight;
+      if (maxW < 0.1 || any(greaterThan(abs(approx.xy), vec2(maxW * 1.006) + margin))) { cull(); return; }
+
+      float last = float(textureSize(uHeight, 0).x - 1);
+      vec2 cell = mapCell(xz);
+      float feather = edgeWeight(cell, last);
+      float h;
+      if (feather == 0.0) {
+        h = worldSandHeight(xz);
+      } else {
+        h = uLinear ? decodeHeight(textureLod(uHeight, (cell + 0.5) / (last + 1.0), 0.0), false)
+                    : sampleHeight(uHeight, cell / last, uPacked);
+        if (feather < 1.0) h = mix(worldSandHeight(xz), h, feather);
+      }
+      if (h < 0.045) { cull(); return; }
+      float shade = float((hashGrain(bits) >> 24u) & 255u) / 255.0;
+      gl_Position = project(vec3(xz.x, h + ${groundY} + 0.012 + shade * 0.041, xz.y));
+      gl_PointSize = 1.0 + 0.75 * (1.0 - smoothstep(9.0, 225.0, distanceSquared)) * shade;
+      vTint = mix(vec3(0.64, 0.43, 0.26), vec3(0.96, 0.72, 0.48), shade);
+      vTint = mix(vTint, vec3(0.95, 0.68, 0.46), smoothstep(100.0, 2500.0, distanceSquared) * 0.7);
+    }`;
+
+  const opaqueGrainFragment = `#version 300 es
+    precision highp float;
+    in vec3 vTint;
+    out vec4 color;
+    void main() { color = vec4(vTint, 1.0); }`;
+
   let gl, gpu, terrain, snapshot, gpuTimer, raf = 0, ready = false, lost = false;
   let gridIndex = 0, grains = 0, flowing = false, detailed = false, concealTerrain = false;
   let tool = 'pile', radius = 1.4, strength = 0.65, preset = null;
@@ -869,6 +982,10 @@
   const worldFrame = {x: 0, z: 0, phase: new Float32Array(4)};
   let tap = null, stream = [], pourFraction = 0;
   const impacts = new Map();
+  let deltaChunks = new Map();
+  let persistenceEnabled = true, fboMode = 'auto', grainMode = 'hybrid';
+  const chunkCells = chunkSize ** 2;
+  const deltaBytes = new Uint8Array(chunkCells * 4);
   const instanceData = new Float32Array(streamCap * 4);
   const dropData = new Float32Array(maxDrops * 4);
 
@@ -1096,14 +1213,22 @@
     gl.vertexAttribDivisor(0, 1);
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    const deltaTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, deltaTexture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, chunkSize, chunkSize);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gpu = {
-      supported, packed, emptyVao, streamVao, streamBuffer,
+      supported, packed, emptyVao, streamVao, streamBuffer, deltaTexture,
       backdrop: program(fullVertex, backdropFragment, 'Langit dan grid'),
       transfer: program(fullVertex, transferFragment, 'Transfer heightmap'),
+      restore: program(fullVertex, restoreFragment, 'Pulihkan galian'),
       update: program(fullVertex, updateFragment, 'Edit dan longsor'),
       patch: program(fullVertex, patchFragment, 'Pembacaan pijakan'),
       sand: program(sandVertex, sandFragment, 'Permukaan pasir'),
       grain: program(grainVertex, grainFragment, 'Butiran'),
+      hybridGrain: program(hybridGrainVertex, opaqueGrainFragment, 'Butiran hibrida'),
       explorer: {...program(explorerVertex, explorerFragment, 'Penjelajah'), ...makeExplorer()},
     };
   }
@@ -1263,30 +1388,136 @@
     map.back = previous;
   }
 
+  function rememberChunk(key, values) {
+    deltaChunks.delete(key);
+    deltaChunks.set(key, values);
+    if (deltaChunks.size > chunkLimit) deltaChunks.delete(deltaChunks.keys().next().value);
+  }
+
+  function deltaAtCell(chunks, x, z) {
+    const cx = Math.floor(x / chunkSize), cz = Math.floor(z / chunkSize);
+    const values = chunks.get(`${cx},${cz}`);
+    return values?.[(z - cz * chunkSize) * chunkSize + x - cx * chunkSize] ?? 0;
+  }
+
+  function interpolatedDelta(chunks, x, z) {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    return mix(mix(deltaAtCell(chunks, ix, iz), deltaAtCell(chunks, ix + 1, iz), x - ix),
+      mix(deltaAtCell(chunks, ix, iz + 1), deltaAtCell(chunks, ix + 1, iz + 1), x - ix), z - iz);
+  }
+
+  function resizeDeltaChunks(previous, map) {
+    const oldChunks = deltaChunks;
+    if (!oldChunks.size || previous.cellSize === map.cellSize) return;
+    const ratio = map.size / previous.size;
+    const candidates = new Map();
+    for (const key of oldChunks.keys()) {
+      const [cx, cz] = key.split(',').map(Number);
+      const firstX = Math.floor((cx * chunkSize - 1) * ratio / chunkSize);
+      const firstZ = Math.floor((cz * chunkSize - 1) * ratio / chunkSize);
+      const lastX = Math.ceil((cx + 1) * ratio) - 1;
+      const lastZ = Math.ceil((cz + 1) * ratio) - 1;
+      for (let z = firstZ; z <= lastZ; z++) {
+        for (let x = firstX; x <= lastX; x++) {
+          const nextKey = `${x},${z}`;
+          candidates.delete(nextKey);
+          candidates.set(nextKey, [x * chunkSize, z * chunkSize]);
+        }
+      }
+    }
+    deltaChunks = new Map();
+    for (const [key, [x, z]] of candidates) {
+      let values;
+      for (let i = 0; i < chunkCells; i++) {
+        const wx = x + i % chunkSize, wz = z + Math.floor(i / chunkSize);
+        const delta = interpolatedDelta(oldChunks, wx / ratio, wz / ratio);
+        if (!delta) continue;
+        const base = worldSandHeight(wx * map.cellSize, wz * map.cellSize);
+        (values ??= new Float32Array(chunkCells))[i] = clamp(delta, floorHeight - base, maxHeight - base);
+      }
+      if (values) rememberChunk(key, values);
+    }
+  }
+
+  function restoreNewCells(destination, map, oldX0, oldZ0, oldX1, oldZ1) {
+    if (!persistenceEnabled || !deltaChunks.size) return;
+    const n = map.size, ox = map.originCellX, oz = map.originCellZ;
+    const x0 = clamp(oldX0, 0, n), z0 = clamp(oldZ0, 0, n);
+    const x1 = clamp(oldX1, 0, n), z1 = clamp(oldZ1, 0, n);
+    // Partition the exposed area so a diagonal shift visits each new cell once.
+    const strips = [[0, 0, x0, n], [x1, 0, n, n], [x0, 0, x1, z0], [x0, z1, x1, n]];
+    let u;
+    for (const [left, bottom, right, top] of strips) {
+      if (left >= right || bottom >= top) continue;
+      const cxEnd = Math.floor((ox + right - 1) / chunkSize);
+      const czEnd = Math.floor((oz + top - 1) / chunkSize);
+      for (let cz = Math.floor((oz + bottom) / chunkSize); cz <= czEnd; cz++) {
+        for (let cx = Math.floor((ox + left) / chunkSize); cx <= cxEnd; cx++) {
+          const key = `${cx},${cz}`, values = deltaChunks.get(key);
+          if (!values) continue;
+          if (!u) {
+            u = beginPass(destination, n, gpu.restore);
+            bindWorld(u);
+            bindMap(map, u);
+            gl.uniform1i(u.uPacked, map.format.packed);
+            gl.uniform1i(u.uDelta, 0);
+            gl.bindTexture(gl.TEXTURE_2D, gpu.deltaTexture);
+            gl.enable(gl.SCISSOR_TEST);
+          }
+          for (let i = 0, byte = 0; i < chunkCells; i++, byte += 4) {
+            const code = Math.round(values[i] * deltaScale) + 32768;
+            deltaBytes[byte] = code >> 8;
+            deltaBytes[byte + 1] = code & 255;
+          }
+          const x = cx * chunkSize - ox, z = cz * chunkSize - oz;
+          const a = Math.max(x, left), b = Math.max(z, bottom);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, chunkSize, chunkSize, gl.RGBA, gl.UNSIGNED_BYTE, deltaBytes);
+          gl.uniform2i(u.uChunkOffset, x, z);
+          gl.scissor(a, b, Math.min(x + chunkSize, right) - a, Math.min(z + chunkSize, top) - b);
+          triangle();
+          rememberChunk(key, values);
+        }
+      }
+    }
+    if (u) gl.disable(gl.SCISSOR_TEST);
+  }
+
   function setGrid(index) {
     const previous = terrain;
-    for (const format of gpu.supported) {
+    const formats = fboMode === 'auto' ? gpu.supported : gpu.supported.filter(format => format.name === fboMode);
+    for (const format of formats) {
       const map = makeTerrain(sizes[index], format);
       if (!map) continue;
       const x = characterStarted && !benchmark ? player.x : previous?.centerX ?? 0;
       const z = characterStarted && !benchmark ? player.z : previous?.centerZ ?? 0;
-      locateMap(map, Math.round(x / map.cellSize - (map.size - 1) * 0.5),
-        Math.round(z / map.cellSize - (map.size - 1) * 0.5));
+      const sameGrid = previous?.size === map.size;
+      locateMap(map, sameGrid ? previous.originCellX : Math.round(x / map.cellSize - (map.size - 1) * 0.5),
+        sameGrid ? previous.originCellZ : Math.round(z / map.cellSize - (map.size - 1) * 0.5));
       setWorldFrame(map);
       const source = previous || {...map, front: map.back};
-      transfer(map.front, map, map.format, previous ? heightTransfer.resample : heightTransfer.seed, source);
+      const mode = sameGrid ? heightTransfer.shift : previous ? heightTransfer.resample : heightTransfer.seed;
+      transfer(map.front, map, map.format, mode, source);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       if (gl.getError() !== gl.NO_ERROR) { freeTerrain(map); continue; }
+      if (previous && !sameGrid) {
+        resizeDeltaChunks(previous, map);
+        const ratio = map.size / previous.size;
+        restoreNewCells(map.front, map, Math.ceil(previous.originCellX * ratio) - map.originCellX,
+          Math.ceil(previous.originCellZ * ratio) - map.originCellZ,
+          Math.floor((previous.originCellX + previous.size - 1) * ratio) + 1 - map.originCellX,
+          Math.floor((previous.originCellZ + previous.size - 1) * ratio) + 1 - map.originCellZ);
+      }
       terrain = map;
       gridIndex = index;
       heightDirty = true;
+      releaseSnapshot();
       releasePatches();
       flowUntil = performance.now() + settleTime;
       freeTerrain(previous);
       return true;
     }
     setWorldFrame(previous);
-    notice = previous ? 'Grid baru gagal disiapkan. Permukaan dan grid sebelumnya tetap aktif.'
+    notice = previous ? 'Grid atau backend FBO yang dipilih gagal disiapkan.'
                       : 'Heightmap gagal disiapkan. Dunia kosong tetap tersedia.';
     return false;
   }
@@ -1300,6 +1531,7 @@
     locateMap(map, map.originCellX + shiftX, map.originCellZ + shiftZ);
     setWorldFrame(map);
     transfer(map.back, map, map.format, heightTransfer.shift, map, shiftX, shiftZ);
+    restoreNewCells(map.back, map, -shiftX, -shiftZ, map.size - shiftX, map.size - shiftZ);
     swapHeights(map);
     heightDirty = true;
   }
@@ -1468,6 +1700,46 @@
     return height;
   }
 
+  function brushFalloff(distance, brushRadius) {
+    const t = clamp(distance / brushRadius, 0, 1);
+    return 1 - t * t * (3 - 2 * t);
+  }
+
+  function recordStroke(map, id, fromX, fromZ, toX, toZ, brushRadius, amount, level = 0) {
+    const step = map.cellSize, dx = toX - fromX, dz = toZ - fromZ;
+    const pathSquared = Math.max(dx * dx + dz * dz, 0.00001);
+    const minX = Math.max(map.originCellX, Math.ceil((Math.min(fromX, toX) - brushRadius) / step));
+    const minZ = Math.max(map.originCellZ, Math.ceil((Math.min(fromZ, toZ) - brushRadius) / step));
+    const maxX = Math.min(map.originCellX + map.size - 1, Math.floor((Math.max(fromX, toX) + brushRadius) / step));
+    const maxZ = Math.min(map.originCellZ + map.size - 1, Math.floor((Math.max(fromZ, toZ) + brushRadius) / step));
+    if (minX > maxX || minZ > maxZ) return;
+    for (let cz = Math.floor(minZ / chunkSize); cz <= Math.floor(maxZ / chunkSize); cz++) {
+      for (let cx = Math.floor(minX / chunkSize); cx <= Math.floor(maxX / chunkSize); cx++) {
+        const key = `${cx},${cz}`, startX = cx * chunkSize, startZ = cz * chunkSize;
+        let values = deltaChunks.get(key), changed = false;
+        const endX = Math.min(maxX + 1, startX + chunkSize), endZ = Math.min(maxZ + 1, startZ + chunkSize);
+        for (let z = Math.max(minZ, startZ); z < endZ; z++) {
+          const wz = z * step, relZ = wz - fromZ, row = (z - startZ) * chunkSize;
+          for (let x = Math.max(minX, startX); x < endX; x++) {
+            const wx = x * step, relX = wx - fromX;
+            const t = clamp((relX * dx + relZ * dz) / pathSquared, 0, 1);
+            const distanceSquared = (relX - dx * t) ** 2 + (relZ - dz * t) ** 2;
+            if (distanceSquared >= brushRadius * brushRadius) continue;
+            const weight = brushFalloff(Math.sqrt(distanceSquared), brushRadius) * amount;
+            const base = worldSandHeight(wx, wz), i = row + x - startX;
+            const old = values?.[i] ?? 0, height = base + old;
+            const edited = id === 3 ? mix(height, level, weight) : height + (id === 1 ? -weight : weight);
+            const delta = Math.fround(clamp(edited, floorHeight, maxHeight) - base);
+            if (old === delta) continue;
+            (values ??= new Float32Array(chunkCells))[i] = delta;
+            changed = true;
+          }
+        }
+        if (changed) rememberChunk(key, values);
+      }
+    }
+  }
+
   function cpuHeight(x, z) {
     if (inCharacter()) {
       if (footPatch && Math.max(Math.abs(x - footPatch.x), Math.abs(z - footPatch.z)) <= footPatch.step * 2) {
@@ -1487,7 +1759,12 @@
           mix(heights[i + sampleSize], heights[i + sampleSize + 1], fx - x0), fz - z0);
       }
     }
-    return worldSandHeight(x, z);
+    const base = worldSandHeight(x, z);
+    if (!terrain || !persistenceEnabled || !deltaChunks.size) return base;
+    const t = clamp((Math.hypot(x - terrain.centerX, z - terrain.centerZ) * 2 / terrain.width - 0.78) / 0.20, 0, 1);
+    if (t === 1) return base;
+    const delta = interpolatedDelta(deltaChunks, x / terrain.cellSize, z / terrain.cellSize);
+    return clamp(base + delta * (1 - t * t * (3 - 2 * t)), floorHeight, maxHeight);
   }
 
   function updateHeights(mode, dt, brush, dropCount, foot) {
@@ -1508,13 +1785,23 @@
     } else {
       gl.uniform1i(u.uBrush, brush ? brush.id : 0);
       if (brush) {
+        const amount = brush.amount ?? (brush.id === 3 ? 1 - Math.exp(-dt * strength * 10) : dt * strength * 3.0);
         gl.uniform4f(u.uStroke, brush.from[0] - map.x, brush.from[1] - map.z, brush.to[0] - map.x, brush.to[1] - map.z);
         gl.uniform1f(u.uRadius, radius);
-        gl.uniform1f(u.uAmount, brush.amount ?? (brush.id === 3 ? 1 - Math.exp(-dt * strength * 10) : dt * strength * 3.0));
+        gl.uniform1f(u.uAmount, amount);
         gl.uniform1f(u.uLevel, brush.level);
+        if (persistenceEnabled) recordStroke(map, brush.id, ...brush.from, ...brush.to, radius, amount, brush.level);
       }
       gl.uniform1i(u.uDropCount, dropCount);
-      if (dropCount) gl.uniform4fv(u.uDrops, dropData, 0, dropCount * 4);
+      if (dropCount) {
+        gl.uniform4fv(u.uDrops, dropData, 0, dropCount * 4);
+        if (persistenceEnabled) {
+          for (let i = 0; i < dropCount * 4; i += 4) {
+            const x = map.x + dropData[i], z = map.z + dropData[i + 1];
+            recordStroke(map, 2, x, z, x, z, dropData[i + 2], dropData[i + 3]);
+          }
+        }
+      }
       gl.uniform4f(u.uFoot, foot ? foot.x - map.x : 0, foot ? foot.z - map.z : 0, foot?.yaw ?? 0, foot?.depth ?? 0);
     }
     triangle();
@@ -1612,28 +1899,43 @@
   }
 
   function drawGrains(map, character) {
-    gl.enable(gl.BLEND);
-    gl.depthMask(false);
-    gl.useProgram(gpu.grain.id);
-    const particle = gpu.grain.u;
-    setView(particle);
-    bindHeight(map.front.texture, particle);
-    gl.uniform1i(particle.uPacked, map.format.packed);
-    gl.uniform1i(particle.uCharacter, character);
-    bindMap(map, particle);
-    bindWorld(particle);
-    const x = character ? player.x : map.centerX, z = character ? player.z : map.centerZ;
-    const extent = character ? grainHalf : map.width * 0.5;
-    gl.uniform2f(particle.uGrainCenter, x - worldFrame.x, z - worldFrame.z);
-    gl.uniform2f(particle.uWrapPhase, x % (2 * extent), z % (2 * extent));
-    gl.uniform1f(particle.uGrainHalf, extent);
-    gl.uniform1f(particle.uTime, sceneTime);
-    const ambientCount = character ? Math.max(0, grains - stream.length) : Math.min(grains, cap - stream.length);
+    const legacy = grainMode === 'legacy';
+    const {id, u} = legacy ? gpu.grain : gpu.hybridGrain;
+    if (legacy) {
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+    }
+    gl.useProgram(id);
+    setView(u);
+    bindHeight(map.front.texture, u);
+    gl.uniform1i(u.uPacked, map.format.packed);
+    bindMap(map, u);
+    bindWorld(u);
+    const x = character ? player.x : legacy ? map.centerX : freeCamera.x;
+    const z = character ? player.z : legacy ? map.centerZ : freeCamera.z;
+    gl.uniform2f(u.uGrainCenter, x - worldFrame.x, z - worldFrame.z);
+    const ambientCount = grains;
     if (ambientCount) {
       gl.bindVertexArray(gpu.emptyVao);
-      gl.uniform1i(particle.uStream, 0);
-      gl.uniform1f(particle.uGrainOpacity, 0.40 / (1 + ambientCount / 82500) ** 0.66);
-      gl.drawArraysInstanced(gl.POINTS, 0, 1, ambientCount);
+      gl.uniform1i(u.uStream, 0);
+      if (legacy) {
+        const extent = character ? grainHalf : map.width * 0.5;
+        gl.uniform1i(u.uCharacter, character);
+        gl.uniform2f(u.uWrapPhase, x % (2 * extent), z % (2 * extent));
+        gl.uniform1f(u.uGrainHalf, extent);
+        gl.uniform1f(u.uTime, sceneTime);
+        gl.uniform1f(u.uGrainOpacity, 0.40 / (1 + ambientCount / 82500) ** 0.66);
+        gl.drawArraysInstanced(gl.POINTS, 0, 1, ambientCount);
+      } else {
+        const tx = Math.floor(x / grainTileSize) - grainTiles / 2;
+        const tz = Math.floor(z / grainTileSize) - grainTiles / 2;
+        gl.uniform2i(u.uTileOrigin, tx, tz);
+        gl.uniform2f(u.uTileStart, tx * grainTileSize - worldFrame.x, tz * grainTileSize - worldFrame.z);
+        gl.uniform1i(u.uLinear, map.format.linear && !map.format.packed);
+        gl.uniform1i(u.uGrainCount, ambientCount);
+        gl.uniform1f(u.uDensity, Math.min(1, 135000 / ambientCount));
+        gl.drawArrays(gl.POINTS, 0, ambientCount);
+      }
       drawCalls++;
     }
     if (stream.length) {
@@ -1648,12 +1950,15 @@
       gl.bindVertexArray(gpu.streamVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, gpu.streamBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, instanceData, 0, stream.length * 4);
-      gl.uniform1i(particle.uStream, 1);
+      gl.uniform1i(u.uStream, 1);
       gl.drawArraysInstanced(gl.POINTS, 0, 1, stream.length);
       drawCalls++;
     }
     renderedGrains = ambientCount + stream.length;
-    gl.depthMask(true);
+    if (legacy) {
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
   }
 
   function raycast(pos) {
@@ -2038,10 +2343,7 @@
     const {x, z, step, values} = patch;
     for (let i = 0; i < values.length; i++) {
       const px = x + (i % patchSize - 2) * step, pz = z + (Math.floor(i / patchSize) - 2) * step;
-      const edge = clamp((Math.hypot(px - terrain.centerX, pz - terrain.centerZ) * 2 / terrain.width - 0.78) / 0.20, 0, 1);
-      const feather = 1 - edge * edge * (3 - 2 * edge);
-      const t = clamp(Math.hypot(px - pointX, pz - pointZ) / brushRadius, 0, 1);
-      const removed = Math.min(values[i], amount * (1 - t * t * (3 - 2 * t)) * feather * feather);
+      const removed = Math.min(values[i], amount * brushFalloff(Math.hypot(px - pointX, pz - pointZ), brushRadius));
       volume += removed * step ** 2;
       if (commit) values[i] -= removed;
     }
@@ -2053,8 +2355,13 @@
     const tap = player.pulse && !player.firing;
     const amountTime = tap ? Math.max(dt, 0.06) : dt;
     const point = player.aim;
+    const matchingPatch = toolPatch?.step === radius * 0.46 &&
+      Math.hypot(point[0] - toolPatch.x, point[1] - toolPatch.z) <= toolPatch.step * 0.88;
     if (tool === 'level') {
-      if (player.level === null) player.level = cpuHeight(...point);
+      if (player.level === null) {
+        if (!matchingPatch) return null;
+        player.level = patchHeight(toolPatch, ...point);
+      }
       player.pulse = false;
       return {id: 3, from: point, to: point, level: player.level, amount: 1 - Math.exp(-amountTime * strength * 10)};
     }
@@ -2068,8 +2375,7 @@
     }
     if (player.sand >= tankCapacity - 0.00001) { player.pulse = false; return null; }
     // A short click can wait for the first matching tool patch.
-    if (!toolPatch || toolPatch.step !== radius * 0.46 ||
-        Math.hypot(point[0] - toolPatch.x, point[1] - toolPatch.z) > toolPatch.step * 0.88) return null;
+    if (!matchingPatch) return null;
     let amount = amountTime * strength * 3.6;
     const volume = sampledRemoval(toolPatch, point[0], point[1], amount, radius);
     player.pulse = false;
@@ -2279,6 +2585,7 @@
     const map = shownTerrain();
     return {phase, run: benchmark?.run ?? 0, grid: map?.size ?? 0, grains: map ? grains : 0,
       flow: Boolean(map && flowing), detail: Boolean(map && detailed), fbo: map?.format.name || '—',
+      grainMode: $('grainMode').selectedOptions[0].textContent, persistence: persistenceEnabled,
       quality: $('quality').value, camera: $('cameraMode').selectedOptions[0].textContent +
         (cameraMode === 'free' && $('orbit').checked ? ' · Orbit otomatis' : ''),
       bubble: hasBubble() ? Math.round(bubbleFraction * 100) : 0,
@@ -2305,7 +2612,7 @@
   function describePeak(best) {
     if (!best) return 'Belum ada tahap yang mencapai ≥58 fps.';
     const features = best.grid ? [ `${best.grid}²`, best.flow ? 'Longsor aktif' : 'Longsor mati',
-      best.detail ? 'Detail aktif' : 'Detail mati', `${integer.format(best.grains)} butiran` ].join(' · ') : 'Dunia kosong';
+      best.detail ? 'Detail aktif' : 'Detail mati', `${integer.format(best.grains)} butiran`, best.grainMode ].join(' · ') : 'Dunia kosong';
     const backend = best.grid ? ` · ${best.fbo}` : '';
     const timing = best.gpu.count ? ` · GPU ${formatGpuMean(best.gpu)} ms` : '';
     const headroom = best.gpu.count ? gpuBudget - best.gpu.total / best.gpu.count : null;
@@ -2413,6 +2720,7 @@
     for (const id of ['flow', 'detail', 'preset', 'radius', 'strength']) $(id).disabled = blocked || !map;
     for (const button of toolButtons) button.disabled = blocked || !map;
     for (const id of ['quality', 'lockDpr']) $(id).disabled = blocked;
+    for (const id of ['grainMode', 'fboMode', 'persistence']) $(id).disabled = blocked;
     $('cameraMode').disabled = blocked || !map;
     $('cameraMode').value = cameraMode;
     $('orbit').disabled = blocked || character;
@@ -2439,6 +2747,7 @@
     setMetrics(metricsOpen);
     $('moreGrid').disabled = blocked || !map || gridIndex >= sizes.length - 1;
     for (const button of grainButtons) button.disabled = blocked || !map || grains >= cap;
+    $('maxGrains').disabled = blocked || !map || grains >= cap;
     $('auto').disabled = !ready;
     $('reset').disabled = !ready || (!terrain && !benchmark);
     $('flow').checked = flowing;
@@ -2448,6 +2757,7 @@
     $('phase').textContent = phase;
     $('gridSize').textContent = map ? `${map.size}×${map.size}` : '—';
     $('backend').textContent = map?.format.name ?? '—';
+    $('grainStatus').textContent = map ? $('grainMode').selectedOptions[0].textContent : '—';
     $('gpuMs').textContent = gpuHudValue();
     $('status').textContent = notice;
     $('peak').textContent = peak;
@@ -2472,6 +2782,7 @@
     $('sandStatus').textContent = exploring ? volume : '—';
     $('worldPosition').textContent = exploring ? `${position} m` : '—';
     $('worldDistance').textContent = distance;
+    $('chunkCount').textContent = `${integer.format(deltaChunks.size)} (~${integer.format(deltaChunks.size * chunkCells * Float32Array.BYTES_PER_ELEMENT / 1024)} KB)`;
     $('exploration').textContent = exploring ? `${position} · Jelajah ${distance}` : '';
     $('quickCamera').textContent = `${$('cameraStatus').textContent} · V`;
     $('tankBar').value = player.sand;
@@ -2553,6 +2864,7 @@
     clearInteraction();
     releaseSnapshot();
     releasePatches();
+    deltaChunks.clear();
     preset = {x: terrain.centerX, z: terrain.centerZ};
     transfer(terrain.back, terrain, terrain.format, heightTransfer.seed, terrain);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2568,6 +2880,7 @@
     freeTerrain(terrain);
     releaseSnapshot();
     releasePatches();
+    deltaChunks.clear();
     terrain = null;
     gridIndex = grains = renderedGrains = 0;
     preset = null;
@@ -2676,6 +2989,32 @@
       markStage('Butiran instanced');
     });
   }
+  $('maxGrains').addEventListener('click', () => {
+    grains = cap;
+    notice = '';
+    markStage('Butiran permukaan');
+  });
+  $('grainMode').addEventListener('change', () => {
+    grainMode = $('grainMode').value;
+    notice = '';
+    markStage('Mode butiran');
+  });
+  $('persistence').addEventListener('change', () => {
+    persistenceEnabled = $('persistence').checked;
+    notice = '';
+    markStage('Persistensi galian');
+  });
+  $('fboMode').addEventListener('change', () => {
+    const previous = fboMode;
+    fboMode = $('fboMode').value;
+    notice = '';
+    if (terrain && !setGrid(gridIndex)) {
+      $('fboMode').value = fboMode = previous;
+      syncUi();
+    } else {
+      markStage('Backend FBO');
+    }
+  });
   $('preset').addEventListener('click', () => {
     presetTerrain();
     notice = '';
@@ -2788,13 +3127,15 @@
         draws: stage.drawTotal / stage.samples.length, gpu: stage.gpu, result: 'Sedang diukur'});
     }
     const lines = ['# Log ukur · Laboratorium Pasir', '',
-      'FPS dihitung dari interval frame browser. GPU ms adalah rata-rata sampel GPU untuk simulasi dan render pada tiap tahap, terpisah dari VSync.', '',
-      '| Uji | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
-      '| --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
+      'FPS dihitung dari interval frame browser. GPU ms adalah rata-rata sampel GPU untuk simulasi dan render pada tiap tahap, terpisah dari VSync.',
+      'Kolom butiran mencatat kandidat permukaan yang diajukan. Mode hibrida memakai penipisan kepadatan sebelum membaca heightmap. Partikel alat aktif memakai pool terpisah.', '',
+      '| Uji | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran | Mode butiran | Persistensi | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
+      '| --- | --- | --- | --- | ---: | --- | ---: | ---: | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
     for (const row of rows) {
       const record = [row.run || 'Manual', row.phase, `${row.quality} / ${row.camera}`,
         `${row.width}×${row.height} / ${formatNumber(row.dpr)}`, row.grid ? `${row.grid}×${row.grid}` : '—',
-        `${row.flow ? 'Ya' : '—'} / ${row.detail ? 'Ya' : '—'}`, row.bubble ? `${row.bubble}%` : '—', integer.format(row.grains), formatNumber(row.draws),
+        `${row.flow ? 'Ya' : '—'} / ${row.detail ? 'Ya' : '—'}`, row.bubble ? `${row.bubble}%` : '—', integer.format(row.grains), row.grainMode,
+        row.persistence ? 'Aktif' : 'Mati', formatNumber(row.draws),
         row.fbo, formatGpuMean(row.gpu), formatNumber(row.fps), formatNumber(row.mean), formatNumber(row.p95), row.samples, row.result];
       lines.push(`| ${record.join(' | ')} |`);
     }
@@ -2862,6 +3203,10 @@
     try {
       if (!gl) throw new Error('WebGL2 tidak tersedia. Coba aktifkan akselerasi grafis di Chrome atau Edge.');
       initGpu();
+      for (const option of $('fboMode').options) {
+        option.disabled = option.value !== 'auto' && !gpu.supported.some(format => format.name === option.value);
+      }
+      if ($('fboMode').selectedOptions[0].disabled) $('fboMode').value = fboMode = 'auto';
       gpuTimer = setupGpuTimer();
       const dims = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
       const maxBuffer = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE);
