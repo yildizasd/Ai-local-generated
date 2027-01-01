@@ -172,6 +172,7 @@
       <label class="setting" for="grainMode">Mode butiran <select id="grainMode"><option value="hybrid">Optimasi (Hibrida)</option><option value="legacy">Tahap 4 (Transparan)</option></select></label>
       <label class="setting" for="fboMode">Backend FBO <select id="fboMode"><option value="auto">Auto</option><option>RGBA32F</option><option>RGBA16F</option><option>RGBA8</option></select></label>
       <label class="toggle" title="Saat aktif, perubahan alat disimpan selama sesi dan dimuat saat area masuk jendela simulasi."><input id="persistence" type="checkbox" checked>Persistensi Galian</label>
+      <label class="toggle" title="Tampilkan galian dan gundukan tersimpan di luar jendela simulasi."><input id="farChunks" type="checkbox" checked>Chunk mati jarak jauh</label>
       <button id="moreGrid" class="action" type="button">+ Kepadatan Grid</button>
       <div class="grain-buttons" role="group" aria-labelledby="grainButtonsLabel">
         <span id="grainButtonsLabel">Tambah butiran</span>
@@ -198,6 +199,7 @@
       <div><dt>Butiran diajukan</dt><dd id="grainCount">0</dd></div>
       <div><dt>Mode butiran</dt><dd id="grainStatus">—</dd></div>
       <div><dt>Chunk tersimpan</dt><dd id="chunkCount">0 (~0 KB)</dd></div>
+      <div><dt>Peta chunk mati</dt><dd id="farStatus">512×512 · 0,5 m/texel</dd></div>
       <div><dt>Draw calls</dt><dd id="drawCalls">—</dd></div>
       <div><dt>Backend FBO</dt><dd id="backend">—</dd></div>
       <div><dt>Mode Kamera</dt><dd id="cameraStatus">Bebas / Benchmark</dd></div>
@@ -242,7 +244,18 @@
   const tankCapacity = 6, settleTime = 2800, shiftCells = 4;
   const heightTransfer = {seed: 0, resample: 1, snapshot: 2, shift: 3};
   const grainTiles = 16, grainTileSize = 1;
-  const horizonSnap = 2, horizonHole = 10, horizonHalf = 104, grainHalf = 6;
+  const horizonSnap = 2, horizonHole = 10, grainHalf = 6;
+  const horizonRings = [[44, 0.5], [80, 1], [144, 2], [192, 4], [256, 8]];
+  const farSize = 512, farStep = 0.5, farBlock = 8, farInterval = 110;
+  const renderFeather = 1.30;
+  // Each ring leaves room for a stitched strip along its inner perimeter.
+  const horizonGrids = horizonRings.map(([half, step], i) => ({half, step, row: 2 * half / step + 1,
+    hole: i ? horizonRings[i - 1][0] + step : horizonHole}));
+  let horizonVertices = 0;
+  for (const grid of horizonGrids) {
+    grid.first = horizonVertices;
+    horizonVertices += grid.row ** 2;
+  }
   const sandWaves = [[0.29, -0.39], [0.118, 0.091], [0.041, 0.053], [-0.125, -0.168]];
   const tau = 2 * Math.PI;
   const volumeFormat = new Intl.NumberFormat('id-ID', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -337,16 +350,48 @@
       if (r2 >= 0.98 * 0.98) return 0.0;
       return 1.0 - smoothstep(0.78, 0.98, sqrt(r2));
     }
-    vec2 mapCell(vec2 worldXZ) { return (worldXZ - uMap.xy) / uMap.z; }`;
+    vec2 mapCell(vec2 worldXZ) { return (worldXZ - uMap.xy) / uMap.z; }
+    vec2 renderEdge(vec2 cell, float last) {
+      return clamp((min(cell, last - cell) - 1.0) * (uMap.z / ${renderFeather}), 0.0, 1.0);
+    }
+    float liveWeight(vec2 cell, float last) {
+      vec2 edge = min(cell, last - cell);
+      float nearest = min(edge.x, edge.y);
+      if (nearest <= 1.0) return 0.0;
+      if ((nearest - 1.0) * uMap.z >= ${renderFeather}) return 1.0;
+      vec2 t = renderEdge(cell, last);
+      vec2 w = t * t * (3.0 - 2.0 * t);
+      return w.x * w.y;
+    }`;
+
+  const farCode = `
+    uniform highp sampler2D uFarDelta;
+    uniform vec2 uFarOrigin;
+    uniform vec4 uFarBounds;
+    uniform bool uUseFar;
+    const float FAR_STEP = ${farStep};
+    const float FAR_SIZE = ${farSize}.0;
+    vec3 farDeltaAt(vec2 worldXZ) {
+      if (!uUseFar || any(lessThan(worldXZ, uFarBounds.xy)) || any(greaterThan(worldXZ, uFarBounds.zw))) return vec3(0.0);
+      vec2 cell = (worldXZ - uFarOrigin) / FAR_STEP;
+      vec2 edge = min(cell, FAR_SIZE - 1.0 - cell);
+      float weight = smoothstep(0.0, 8.0, min(edge.x, edge.y));
+      if (weight == 0.0) return vec3(0.0);
+      // Biased signed encoding is affine, so hardware bilinear filtering preserves the sign.
+      vec4 packedDelta = textureLod(uFarDelta, (cell + 0.5) / FAR_SIZE, 0.0);
+      float delta = (dot(packedDelta.rg, vec2(65280.0, 255.0)) - 32768.0) / ${deltaScale}.0;
+      return vec3(delta, packedDelta.ba) * weight;
+    }
+    float frozenHeight(vec2 worldXZ) {
+      return clamp(worldSandHeight(worldXZ) + farDeltaAt(worldXZ).x, ${floorHeight}.0, HEIGHT);
+    }`;
 
   const surfaceCode = `
     float surfaceHeight(highp sampler2D map, vec2 worldXZ, bool packedHeight) {
       float last = float(textureSize(map, 0).x - 1);
       vec2 cell = mapCell(worldXZ);
-      float weight = edgeWeight(cell, last);
-      if (weight == 0.0) return worldSandHeight(worldXZ);
-      float h = sampleHeight(map, cell / last, packedHeight);
-      return weight == 1.0 ? h : mix(worldSandHeight(worldXZ), h, weight);
+      if (any(lessThan(cell, vec2(0.0))) || any(greaterThan(cell, vec2(last)))) return worldSandHeight(worldXZ);
+      return sampleHeight(map, cell / last, packedHeight);
     }`;
 
   const cameraCode = `
@@ -556,10 +601,33 @@
     uniform int uSize;
     out vec3 vWorld, vNormal;
     out float vOcclusion;
+    out vec2 vFrozen;
     ${heightCode}
     ${worldCode}
     ${mapCode}
+    ${farCode}
     ${cameraCode}
+    vec2 horizonXZ(int index) {
+      ${horizonGrids.map(({first, row, step, half}) => `
+      if (index < ${first + row ** 2}) {
+        int i = index - ${first};
+        return vec2(i % ${row}, i / ${row}) * ${step.toFixed(1)} - ${half}.0;
+      }`).join('')}
+      return vec2(0.0);
+    }
+    vec3 frozenProfile(vec2 xz, out vec2 marks) {
+      vec3 profile = worldSandProfile(xz);
+      vec3 far = farDeltaAt(xz);
+      marks = far.yz;
+      profile.x = clamp(profile.x + far.x, ${floorHeight}.0, HEIGHT);
+      if (marks.y > 0.001) {
+        const vec2 stepXZ = vec2(FAR_STEP, 0.0);
+        vec2 gradient = vec2(farDeltaAt(xz + stepXZ.xy).x - farDeltaAt(xz - stepXZ.xy).x,
+                             farDeltaAt(xz + stepXZ.yx).x - farDeltaAt(xz - stepXZ.yx).x) / (2.0 * FAR_STEP);
+        profile.yz = (profile.yz + gradient) * smoothstep(0.0, 0.045, profile.x);
+      }
+      return profile;
+    }
     float sunOcclusion(vec3 world, vec2 cell, float last) {
       vec3 ray = vec3(-0.81, 0.39, 0.46) / length(vec2(-0.81, 0.46));
       float occlusion = 0.0;
@@ -592,12 +660,13 @@
       float h;
       vec2 xz, slope;
       vOcclusion = 0.0;
+      vFrozen = vec2(0.0);
       if (vertex < n * n) {
         ivec2 p = ivec2(vertex % n, vertex / n);
         xz = uMap.xy + vec2(p) * uMap.z;
-        float weight = edgeWeight(vec2(p), float(last));
+        float weight = liveWeight(vec2(p), float(last));
         if (weight == 0.0) {
-          vec3 profile = worldSandProfile(xz);
+          vec3 profile = frozenProfile(xz, vFrozen);
           h = profile.x;
           slope = profile.yz;
         } else {
@@ -606,20 +675,23 @@
           float dz = loadHeight(uHeight, p + ivec2(0, 1), uPacked) - loadHeight(uHeight, p - ivec2(0, 1), uPacked);
           slope = vec2(dx, dz) * (0.5 / uMap.z);
           if (weight < 1.0) {
-            vec3 profile = worldSandProfile(xz);
-            vec2 offset = vec2(p) - float(last) * 0.5;
-            float metric = 2.0 / float(last);
-            float t = clamp((length(offset) * metric - 0.78) / 0.20, 0.0, 1.0);
-            vec2 gradient = normalize(offset) * (-6.0 * t * (1.0 - t) * metric / (0.20 * uMap.z));
+            vec3 profile = frozenProfile(xz, vFrozen);
+            vFrozen *= 1.0 - weight;
+            vec2 t = renderEdge(vec2(p), float(last));
+            vec2 w = t * t * (3.0 - 2.0 * t);
+            vec2 gradient = sign(float(last) * 0.5 - vec2(p)) * (6.0 / ${renderFeather}) * t * (1.0 - t) * w.yx;
             slope = mix(profile.yz, slope, weight) + gradient * (h - profile.x);
             h = mix(profile.x, h, weight);
           }
-          if (uDetail) vOcclusion = weight * sunOcclusion(vec3(xz.x, h + ${groundY}, xz.y), vec2(p), float(last));
+          if (uDetail) {
+            float shadowWeight = edgeWeight(vec2(p), float(last));
+            if (shadowWeight > 0.0) vOcclusion = shadowWeight * sunOcclusion(vec3(xz.x, h + ${groundY}, xz.y), vec2(p), float(last));
+          }
         }
       } else {
-        int i = vertex - n * n;
-        xz = vec2(i % ${2 * horizonHalf + 1}, i / ${2 * horizonHalf + 1}) - ${horizonHalf}.0;
-        vec3 profile = worldSandProfile(xz);
+        xz = horizonXZ(vertex - n * n);
+        vec2 offset = xz - uEye.xz;
+        vec3 profile = dot(offset, offset) < 10000.0 ? frozenProfile(xz, vFrozen) : vec3(1.0, 0.0, 0.0);
         h = profile.x;
         slope = profile.yz;
       }
@@ -632,6 +704,7 @@
     precision highp float;
     in vec3 vWorld, vNormal;
     in float vOcclusion;
+    in vec2 vFrozen;
     uniform bool uDetail, uHigh;
     uniform vec3 uEye;
     uniform vec2 uWorldAnchor;
@@ -715,12 +788,12 @@
           float backlight = smoothstep(0.32, 0.94, -dot(eyeDir.xz, normalize(light.xz)));
           float rim = pow(1.0 - clamp(dot(normal, eyeDir), 0.0, 1.0), 2.2) * backlight;
           rim *= smoothstep(0.025, 0.24, slope) * (1.0 - 0.48 * occlusion);
-          float dust = windOnCrest(normal, vWorld) * (0.18 + 0.48 * backlight);
+          float dust = windOnCrest(normal, vWorld) * (0.18 + 0.48 * backlight) * (1.0 - vFrozen.y * 0.75);
           sand = mix(sand, vec3(1.0, 0.77, 0.48), dust * detailFade);
           sand += vec3(0.31, 0.16, 0.067) * rim * detailFade;
         }
-        if (vWorld.y < 0.135) {
-          float exposed = 1.0 - smoothstep(0.091, 0.135, vWorld.y);
+        if (vWorld.y < 0.135 || vFrozen.x > 0.18) {
+          float exposed = max(1.0 - smoothstep(0.091, 0.135, vWorld.y), smoothstep(0.18, 0.82, vFrozen.x));
           sand = mix(sand, ruins(p, sunlight), exposed);
         }
         if (uExplorer.w > 0.0) {
@@ -815,7 +888,7 @@
     ${heightCode}
     ${mapCode}
     ${worldCode}
-    ${surfaceCode}
+    ${farCode}
     ${cameraCode}
     uint scramble(uint x) {
       x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; return x ^ (x >> 16u);
@@ -839,14 +912,18 @@
         float edge = max(abs(offset.x), abs(offset.y));
         opacity *= 1.0 - smoothstep(uGrainHalf - 1.65, uGrainHalf, edge);
         vec2 xz = uGrainCenter + offset;
-        float h = surfaceHeight(uHeight, xz, uPacked);
-        if (uCharacter && h < 0.045) {
+        float last = float(textureSize(uHeight, 0).x - 1);
+        vec2 cell = mapCell(xz);
+        float weight = liveWeight(cell, last);
+        float h = weight > 0.0 ? sampleHeight(uHeight, cell / last, uPacked) : 0.0;
+        if (weight == 0.0 || (uCharacter && h < 0.045)) {
           gl_Position = vec4(2.0, 0.0, 0.0, 1.0);
           gl_PointSize = 1.0;
           vTint = vec3(0.0);
           vOpacity = 0.0;
           return;
         }
+        if (weight < 1.0) h = mix(frozenHeight(xz), h, weight);
         float hop = pow(max(0.0, sin(uTime * (1.2 + c) + a * 28.0)), 2.0);
         p = vec3(xz.x, h + 0.102 + hop * (0.025 + 0.23 * a), xz.y);
       }
@@ -885,6 +962,7 @@
     ${heightCode}
     ${mapCode}
     ${worldCode}
+    ${farCode}
     ${cameraCode}
     uint hashGrain(uint x) {
       x ^= x >> 16u;
@@ -931,15 +1009,11 @@
 
       float last = float(textureSize(uHeight, 0).x - 1);
       vec2 cell = mapCell(xz);
-      float feather = edgeWeight(cell, last);
-      float h;
-      if (feather == 0.0) {
-        h = worldSandHeight(xz);
-      } else {
-        h = uLinear ? decodeHeight(textureLod(uHeight, (cell + 0.5) / (last + 1.0), 0.0), false)
-                    : sampleHeight(uHeight, cell / last, uPacked);
-        if (feather < 1.0) h = mix(worldSandHeight(xz), h, feather);
-      }
+      float feather = liveWeight(cell, last);
+      if (feather == 0.0) { cull(); return; }
+      float h = uLinear ? decodeHeight(textureLod(uHeight, (cell + 0.5) / (last + 1.0), 0.0), false)
+                        : sampleHeight(uHeight, cell / last, uPacked);
+      if (feather < 1.0) h = mix(frozenHeight(xz), h, feather);
       if (h < 0.045) { cull(); return; }
       float shade = float((hashGrain(bits) >> 24u) & 255u) / 255.0;
       gl_Position = project(vec3(xz.x, h + ${groundY} + 0.012 + shade * 0.041, xz.y));
@@ -983,9 +1057,13 @@
   let tap = null, stream = [], pourFraction = 0;
   const impacts = new Map();
   let deltaChunks = new Map();
-  let persistenceEnabled = true, fboMode = 'auto', grainMode = 'hybrid';
+  let persistenceEnabled = true, farEnabled = true, fboMode = 'auto', grainMode = 'hybrid';
   const chunkCells = chunkSize ** 2;
   const deltaBytes = new Uint8Array(chunkCells * 4);
+  const emptyFarBytes = new Uint8Array(farSize ** 2 * 4);
+  for (let i = 0; i < emptyFarBytes.length; i += 4) emptyFarBytes[i] = 128;
+  const farBlockBytes = new Uint8Array(farBlock ** 2 * 4);
+  const farMap = {x: -farSize / 2, z: -farSize / 2, next: 0, rebuild: false, dirty: new Set(), populated: new Set(), bounds: [0, 0, 0, 0]};
   const instanceData = new Float32Array(streamCap * 4);
   const dropData = new Float32Array(maxDrops * 4);
 
@@ -1219,8 +1297,17 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.bindTexture(gl.TEXTURE_2D, null);
+    const farDeltaTex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, farDeltaTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, farSize, farSize);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
     gpu = {
-      supported, packed, emptyVao, streamVao, streamBuffer, deltaTexture,
+      supported, packed, emptyVao, streamVao, streamBuffer, deltaTexture, farDeltaTex,
       backdrop: program(fullVertex, backdropFragment, 'Langit dan grid'),
       transfer: program(fullVertex, transferFragment, 'Transfer heightmap'),
       restore: program(fullVertex, restoreFragment, 'Pulihkan galian'),
@@ -1248,12 +1335,13 @@
     const cellSize = span / size, width = (size - 1) * cellSize;
     const map = {front, back, vao, indices, size, format, cellSize, width, originCellX: 0, originCellZ: 0};
     if (!vao || !indices) { freeTerrain(map); return null; }
-    const last = size - 1, outerRow = 2 * horizonHalf + 1, sideCells = 2 * horizonHole;
-    const short = size * size + outerRow * outerRow < 65535;
-    const IndexArray = short ? Uint16Array : Uint32Array;
-    const restart = short ? 65535 : 4294967295;
-    const data = new IndexArray(last * (2 * size + 1) + (outerRow - 1) * (2 * outerRow + 2)
-      + 12 * (last + sideCells));
+    const last = size - 1;
+    let capacity = last * (2 * size + 1) + 12 * last;
+    for (const {row, half, hole, step} of horizonGrids) {
+      capacity += (row - 1) * (2 * row + 2) + 24 * (half + hole) / step;
+    }
+    const data = new Uint32Array(capacity);
+    const restart = 4294967295;
     let index = 0;
     for (let row = 0; row < last; row++) {
       const start = row * size;
@@ -1264,53 +1352,58 @@
       data[index++] = restart;
     }
 
-    const at = (x, z) => size * size + (z + horizonHalf) * outerRow + x + horizonHalf;
-    function outerStrip(z, from, to) {
+    function at(grid, x, z) {
+      return size * size + grid.first + z * grid.row + x;
+    }
+    function outerStrip(grid, z, from, to) {
       for (let x = from; x <= to; x++) {
-        data[index++] = at(x, z);
-        data[index++] = at(x, z + 1);
+        data[index++] = at(grid, x, z);
+        data[index++] = at(grid, x, z + 1);
       }
       data[index++] = restart;
     }
-    for (let z = -horizonHalf; z < horizonHalf; z++) {
-      if (z >= -horizonHole && z < horizonHole) {
-        outerStrip(z, -horizonHalf, -horizonHole);
-        outerStrip(z, horizonHole, horizonHalf);
-      } else {
-        outerStrip(z, -horizonHalf, horizonHalf);
+    for (const grid of horizonGrids) {
+      const edge = (grid.half - grid.hole) / grid.step;
+      const farEdge = grid.row - 1 - edge;
+      for (let z = 0; z < grid.row - 1; z++) {
+        if (z >= edge && z < farEdge) {
+          outerStrip(grid, z, 0, edge);
+          outerStrip(grid, z, farEdge, grid.row - 1);
+        } else {
+          outerStrip(grid, z, 0, grid.row - 1);
+        }
       }
     }
     map.stripCount = index;
     map.seamOffset = index * data.BYTES_PER_ELEMENT;
 
-    // Join two independently spaced square borders. Both edges reuse the exact
-    // surface indices, so there is no overlap, crack, or radial extrapolation.
-    function rim(side, i) {
-      if (side === 0) return i;
-      if (side === 1) return i * size + last;
-      if (side === 2) return last * size + last - i;
-      return (last - i) * size;
+    // Reuse the exact vertices of both borders in each connecting strip.
+    function border(grid, lo, hi, side, i) {
+      const x = side === 0 ? lo + i : side === 1 ? hi : side === 2 ? hi - i : lo;
+      const z = side === 0 ? lo : side === 1 ? lo + i : side === 2 ? hi : hi - i;
+      return grid ? at(grid, x, z) : z * size + x;
     }
-    function hole(side, i) {
-      if (side === 0) return at(i - horizonHole, -horizonHole);
-      if (side === 1) return at(horizonHole, i - horizonHole);
-      if (side === 2) return at(horizonHole - i, horizonHole);
-      return at(-horizonHole, horizonHole - i);
-    }
-    for (let side = 0; side < 4; side++) {
-      let fine = 0, coarse = 0;
-      while (fine < last || coarse < sideCells) {
-        data[index++] = rim(side, fine);
-        data[index++] = hole(side, coarse);
-        if (coarse === sideCells || (fine + 1) * sideCells <= (coarse + 1) * last) {
-          data[index++] = rim(side, ++fine);
-        } else {
-          data[index++] = hole(side, ++coarse);
+    let inner = null, innerLast = last;
+    for (const grid of horizonGrids) {
+      const lo = (grid.half - grid.hole) / grid.step;
+      const hi = grid.row - 1 - lo, sideCells = hi - lo;
+      for (let side = 0; side < 4; side++) {
+        let fine = 0, coarse = 0;
+        while (fine < innerLast || coarse < sideCells) {
+          data[index++] = border(inner, 0, innerLast, side, fine);
+          data[index++] = border(grid, lo, hi, side, coarse);
+          if (coarse === sideCells || (fine + 1) * sideCells <= (coarse + 1) * innerLast) {
+            data[index++] = border(inner, 0, innerLast, side, ++fine);
+          } else {
+            data[index++] = border(grid, lo, hi, side, ++coarse);
+          }
         }
       }
+      inner = grid;
+      innerLast = grid.row - 1;
     }
     map.seamCount = index - map.stripCount;
-    map.indexType = short ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT;
+    map.indexType = gl.UNSIGNED_INT;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW, 0, index);
@@ -1354,6 +1447,14 @@
     gl.uniform1i(uniforms.uHeight, 0);
   }
 
+  function bindFar(u) {
+    const [x0, z0, x1, z1] = farMap.bounds;
+    gl.uniform1i(u.uFarDelta, 1);
+    gl.uniform1i(u.uUseFar, farEnabled && persistenceEnabled && farMap.populated.size > 0);
+    gl.uniform2f(u.uFarOrigin, farMap.x * farStep - worldFrame.x, farMap.z * farStep - worldFrame.z);
+    gl.uniform4f(u.uFarBounds, x0 - worldFrame.x, z0 - worldFrame.z, x1 - worldFrame.x, z1 - worldFrame.z);
+  }
+
   function beginPass(destination, size, shader, height = size) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, destination.fbo);
     gl.viewport(0, 0, size, height);
@@ -1388,10 +1489,128 @@
     map.back = previous;
   }
 
-  function rememberChunk(key, values) {
+  function markFarChunk(key, map) {
+    const [cx, cz] = key.split(',').map(Number);
+    const scale = map.cellSize / farStep;
+    const blockAt = cell => Math.floor(Math.floor(cell * scale + 0.5) / farBlock) * farBlock;
+    const x0 = Math.max(farMap.x, blockAt(cx * chunkSize));
+    const z0 = Math.max(farMap.z, blockAt(cz * chunkSize));
+    const x1 = Math.min(farMap.x + farSize - farBlock, blockAt((cx + 1) * chunkSize - 1));
+    const z1 = Math.min(farMap.z + farSize - farBlock, blockAt((cz + 1) * chunkSize - 1));
+    for (let z = z0; z <= z1; z += farBlock) {
+      for (let x = x0; x <= x1; x += farBlock) farMap.dirty.add(`${x},${z}`);
+    }
+  }
+
+  function clearFarMap() {
+    gl.activeTexture(gl.TEXTURE1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, farSize, farSize, gl.RGBA, gl.UNSIGNED_BYTE, emptyFarBytes);
+    gl.activeTexture(gl.TEXTURE0);
+    farMap.dirty.clear();
+    farMap.populated.clear();
+    farMap.bounds.fill(0);
+    farMap.next = 0;
+    farMap.rebuild = false;
+  }
+
+  function sampleFarBlock(map, x, z) {
+    const step = map.cellSize, scale = farStep / step;
+    let populated = false;
+    for (let row = 0, byte = 0; row < farBlock; row++) {
+      const iz = z + row;
+      const z0 = Math.ceil((iz - 0.5) * scale), z1 = Math.ceil((iz + 0.5) * scale);
+      for (let col = 0; col < farBlock; col++, byte += 4) {
+        const ix = x + col;
+        const x0 = Math.ceil((ix - 0.5) * scale), x1 = Math.ceil((ix + 0.5) * scale);
+        let sum = 0, low = 0, high = 0, rock = 0;
+        for (let cz = Math.floor(z0 / chunkSize); cz <= Math.floor((z1 - 1) / chunkSize); cz++) {
+          for (let cx = Math.floor(x0 / chunkSize); cx <= Math.floor((x1 - 1) / chunkSize); cx++) {
+            const values = deltaChunks.get(`${cx},${cz}`);
+            if (!values) continue;
+            const left = cx * chunkSize, bottom = cz * chunkSize;
+            const endX = Math.min(x1, left + chunkSize), endZ = Math.min(z1, bottom + chunkSize);
+            for (let sz = Math.max(z0, bottom); sz < endZ; sz++) {
+              const offset = (sz - bottom) * chunkSize - left;
+              for (let sx = Math.max(x0, left); sx < endX; sx++) {
+                const delta = values[offset + sx];
+                sum += delta;
+                low = Math.min(low, delta);
+                high = Math.max(high, delta);
+                if (delta < -0.15 && worldSandHeight(sx * step, sz * step) + delta < 0.045) rock++;
+              }
+            }
+          }
+        }
+        const count = (x1 - x0) * (z1 - z0);
+        const mean = sum / count;
+        const exposed = Math.min(1, (rock / count) ** 0.6 * 1.55);
+        const extreme = mean < 0 ? low : high;
+        let delta = mix(mean, extreme, 0.40);
+        if (rock) {
+          const base = worldSandHeight(ix * farStep, iz * farStep);
+          delta = Math.min(delta, mix(mean, floorHeight - base, Math.max(0.5, exposed)));
+        }
+        const code = Math.round(delta * deltaScale) + 32768;
+        const activity = Math.round(255 * Math.min(1, Math.abs(delta) * 2));
+        farBlockBytes[byte] = code >> 8;
+        farBlockBytes[byte + 1] = code & 255;
+        farBlockBytes[byte + 2] = Math.round(exposed * 255);
+        farBlockBytes[byte + 3] = activity;
+        populated ||= code !== 32768 || rock > 0;
+      }
+    }
+    return populated;
+  }
+
+  function updateFarMap(map, now) {
+    if (!map || !farEnabled || !persistenceEnabled || !deltaChunks.size) return;
+    const cx = map.centerX / farStep, cz = map.centerZ / farStep;
+    if (Math.max(Math.abs(cx - farMap.x - farSize / 2), Math.abs(cz - farMap.z - farSize / 2)) >= 64) {
+      farMap.x = Math.round((cx - farSize / 2) / farBlock) * farBlock;
+      farMap.z = Math.round((cz - farSize / 2) / farBlock) * farBlock;
+      farMap.rebuild = true;
+    }
+    if (farMap.rebuild) {
+      clearFarMap();
+      for (const key of deltaChunks.keys()) markFarChunk(key, map);
+    }
+    if (!farMap.dirty.size || now < farMap.next) return;
+    gl.activeTexture(gl.TEXTURE1);
+    for (const key of farMap.dirty) {
+      const [x, z] = key.split(',').map(Number);
+      const populated = sampleFarBlock(map, x, z);
+      if (populated || farMap.populated.has(key)) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, x - farMap.x, z - farMap.z, farBlock, farBlock,
+          gl.RGBA, gl.UNSIGNED_BYTE, farBlockBytes);
+      }
+      if (populated) farMap.populated.add(key);
+      else farMap.populated.delete(key);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    farMap.dirty.clear();
+    farMap.next = now + farInterval;
+    if (farMap.populated.size) {
+      let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+      for (const key of farMap.populated) {
+        const [x, z] = key.split(',').map(Number);
+        minX = Math.min(minX, x);
+        minZ = Math.min(minZ, z);
+        maxX = Math.max(maxX, x);
+        maxZ = Math.max(maxZ, z);
+      }
+      farMap.bounds = [(minX - 1) * farStep, (minZ - 1) * farStep, (maxX + farBlock) * farStep, (maxZ + farBlock) * farStep];
+    }
+  }
+
+  function rememberChunk(key, values, editedMap) {
     deltaChunks.delete(key);
     deltaChunks.set(key, values);
-    if (deltaChunks.size > chunkLimit) deltaChunks.delete(deltaChunks.keys().next().value);
+    if (editedMap) markFarChunk(key, editedMap);
+    if (deltaChunks.size > chunkLimit) {
+      const oldest = deltaChunks.keys().next().value;
+      deltaChunks.delete(oldest);
+      if (editedMap) markFarChunk(oldest, editedMap);
+    }
   }
 
   function deltaAtCell(chunks, x, z) {
@@ -1426,6 +1645,7 @@
       }
     }
     deltaChunks = new Map();
+    farMap.rebuild = true;
     for (const [key, [x, z]] of candidates) {
       let values;
       for (let i = 0; i < chunkCells; i++) {
@@ -1544,6 +1764,13 @@
     snapshot = null;
   }
 
+  function allocatePackBuffer(buffer, byteLength) {
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    // The fence gates CPU access. Avoid the driver's READ-usage shadow copy on each submission.
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, byteLength, gl.STREAM_COPY);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  }
+
   function updateSnapshot(now) {
     if (snapshot?.fence) {
       const status = gl.clientWaitSync(snapshot.fence, 0, 0);
@@ -1570,9 +1797,7 @@
       if (!staging || !buffer) { freeTarget(staging); gl.deleteBuffer(buffer); nextSnapshot = now + 1000; return; }
       snapshot = {target: staging, buffer, bytes: new Uint8Array(sampleSize * sampleSize * 4),
         values: new Float32Array(sampleSize * sampleSize), valid: false, fence: null};
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, snapshot.bytes.byteLength, gl.STREAM_READ);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      allocatePackBuffer(buffer, snapshot.bytes.byteLength);
     }
     snapshot.region ??= {size: sampleSize};
     Object.assign(snapshot.region, {x: terrain.x, z: terrain.z, cellSize: terrain.width / (sampleSize - 1)});
@@ -1631,9 +1856,7 @@
       patchRead = {target: targetFbo, buffer, bytes, next: 0, dirty: true, fence: null,
         footA: makePatch(), footB: makePatch(), toolA: makePatch(), toolB: makePatch(),
         removals: new Float64Array(4 * 128), removalCount: 0};
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
-      gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes.byteLength, gl.STREAM_READ);
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      allocatePackBuffer(buffer, bytes.byteLength);
     }
     const read = patchRead;
     if (read.fence || now < read.next) return;
@@ -1735,7 +1958,7 @@
             changed = true;
           }
         }
-        if (changed) rememberChunk(key, values);
+        if (changed) rememberChunk(key, values, map);
       }
     }
   }
@@ -1761,10 +1984,9 @@
     }
     const base = worldSandHeight(x, z);
     if (!terrain || !persistenceEnabled || !deltaChunks.size) return base;
-    const t = clamp((Math.hypot(x - terrain.centerX, z - terrain.centerZ) * 2 / terrain.width - 0.78) / 0.20, 0, 1);
-    if (t === 1) return base;
+    if (x < terrain.x || x > terrain.x + terrain.width || z < terrain.z || z > terrain.z + terrain.width) return base;
     const delta = interpolatedDelta(deltaChunks, x / terrain.cellSize, z / terrain.cellSize);
-    return clamp(base + delta * (1 - t * t * (3 - 2 * t)), floorHeight, maxHeight);
+    return clamp(base + delta, floorHeight, maxHeight);
   }
 
   function updateHeights(mode, dt, brush, dropCount, foot) {
@@ -1874,6 +2096,7 @@
     bindHeight(map.front.texture, u);
     bindWorld(u);
     bindMap(map, u);
+    bindFar(u);
     gl.uniform2f(u.uWorldAnchor, worldFrame.x, worldFrame.z);
     gl.uniform1i(u.uPacked, map.format.packed);
     gl.uniform1i(u.uSize, map.size);
@@ -1911,6 +2134,7 @@
     gl.uniform1i(u.uPacked, map.format.packed);
     bindMap(map, u);
     bindWorld(u);
+    bindFar(u);
     const x = character ? player.x : legacy ? map.centerX : freeCamera.x;
     const z = character ? player.z : legacy ? map.centerZ : freeCamera.z;
     gl.uniform2f(u.uGrainCenter, x - worldFrame.x, z - worldFrame.z);
@@ -2586,6 +2810,7 @@
     return {phase, run: benchmark?.run ?? 0, grid: map?.size ?? 0, grains: map ? grains : 0,
       flow: Boolean(map && flowing), detail: Boolean(map && detailed), fbo: map?.format.name || '—',
       grainMode: $('grainMode').selectedOptions[0].textContent, persistence: persistenceEnabled,
+      far: Boolean(map && farEnabled && persistenceEnabled),
       quality: $('quality').value, camera: $('cameraMode').selectedOptions[0].textContent +
         (cameraMode === 'free' && $('orbit').checked ? ' · Orbit otomatis' : ''),
       bubble: hasBubble() ? Math.round(bubbleFraction * 100) : 0,
@@ -2721,6 +2946,7 @@
     for (const button of toolButtons) button.disabled = blocked || !map;
     for (const id of ['quality', 'lockDpr']) $(id).disabled = blocked;
     for (const id of ['grainMode', 'fboMode', 'persistence']) $(id).disabled = blocked;
+    $('farChunks').disabled = blocked || !persistenceEnabled;
     $('cameraMode').disabled = blocked || !map;
     $('cameraMode').value = cameraMode;
     $('orbit').disabled = blocked || character;
@@ -2758,6 +2984,7 @@
     $('gridSize').textContent = map ? `${map.size}×${map.size}` : '—';
     $('backend').textContent = map?.format.name ?? '—';
     $('grainStatus').textContent = map ? $('grainMode').selectedOptions[0].textContent : '—';
+    $('farStatus').textContent = farEnabled && persistenceEnabled ? `${farSize}×${farSize} · ${formatNumber(farStep)} m/texel` : 'Mati';
     $('gpuMs').textContent = gpuHudValue();
     $('status').textContent = notice;
     $('peak').textContent = peak;
@@ -2836,6 +3063,7 @@
       if (!shownTerrain()) flowRunning = false;
       view = makeView();
     }
+    updateFarMap(shownTerrain(), now);
     render();
     endGpuFrame(query);
     showHud(now);
@@ -2865,6 +3093,7 @@
     releaseSnapshot();
     releasePatches();
     deltaChunks.clear();
+    clearFarMap();
     preset = {x: terrain.centerX, z: terrain.centerZ};
     transfer(terrain.back, terrain, terrain.format, heightTransfer.seed, terrain);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2881,6 +3110,8 @@
     releaseSnapshot();
     releasePatches();
     deltaChunks.clear();
+    clearFarMap();
+    farMap.x = farMap.z = -farSize / 2;
     terrain = null;
     gridIndex = grains = renderedGrains = 0;
     preset = null;
@@ -3001,8 +3232,15 @@
   });
   $('persistence').addEventListener('change', () => {
     persistenceEnabled = $('persistence').checked;
+    farMap.next = 0;
     notice = '';
     markStage('Persistensi galian');
+  });
+  $('farChunks').addEventListener('change', () => {
+    farEnabled = $('farChunks').checked;
+    farMap.next = 0;
+    notice = '';
+    markStage('Chunk mati jarak jauh');
   });
   $('fboMode').addEventListener('change', () => {
     const previous = fboMode;
@@ -3129,13 +3367,13 @@
     const lines = ['# Log ukur · Laboratorium Pasir', '',
       'FPS dihitung dari interval frame browser. GPU ms adalah rata-rata sampel GPU untuk simulasi dan render pada tiap tahap, terpisah dari VSync.',
       'Kolom butiran mencatat kandidat permukaan yang diajukan. Mode hibrida memakai penipisan kepadatan sebelum membaca heightmap. Partikel alat aktif memakai pool terpisah.', '',
-      '| Uji | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran | Mode butiran | Persistensi | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
-      '| --- | --- | --- | --- | ---: | --- | ---: | ---: | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
+      '| Uji | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran | Mode butiran | Persistensi | Chunk mati | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
+      '| --- | --- | --- | --- | ---: | --- | ---: | ---: | --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
     for (const row of rows) {
       const record = [row.run || 'Manual', row.phase, `${row.quality} / ${row.camera}`,
         `${row.width}×${row.height} / ${formatNumber(row.dpr)}`, row.grid ? `${row.grid}×${row.grid}` : '—',
         `${row.flow ? 'Ya' : '—'} / ${row.detail ? 'Ya' : '—'}`, row.bubble ? `${row.bubble}%` : '—', integer.format(row.grains), row.grainMode,
-        row.persistence ? 'Aktif' : 'Mati', formatNumber(row.draws),
+        row.persistence ? 'Aktif' : 'Mati', row.far ? 'Aktif' : 'Mati', formatNumber(row.draws),
         row.fbo, formatGpuMean(row.gpu), formatNumber(row.fps), formatNumber(row.mean), formatNumber(row.p95), row.samples, row.result];
       lines.push(`| ${record.join(' | ')} |`);
     }
