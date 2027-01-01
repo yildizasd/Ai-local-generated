@@ -33,6 +33,10 @@
   .pair { grid-template-columns: 1fr 1fr; }
   .grain-buttons { grid-template-columns: auto repeat(3, 1fr); align-items: center; }
   .grain-buttons span { font-size: 11px; color: var(--muted); padding-right: 3px; }
+  .sand-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  .sand-input-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; }
+  .sand-input-row input { width: 100%; min-width: 0; padding: 4px 7px; color: inherit; background: #1c130f; border: 1px solid var(--line); border-radius: 7px; font: 12px ui-monospace, monospace; }
+  .sand-input-row span { font: 11px ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
   .action { min-height: 30px; padding: 4px 6px; font-size: 12px; }
   .primary { background: #ffbf87; border-color: #ffcf9f; color: #2c190f; font-weight: 680; }
   .primary:hover { background: #ffd0a3; border-color: #ffd9b7; }
@@ -144,6 +148,24 @@
     <label class="slider" for="strength">Kekuatan <input id="strength" type="range" min="10" max="100" value="65"><output id="strengthValue" for="strength">65%</output></label>
   </fieldset>
   <fieldset class="group rows">
+    <legend>Pasir Terkumpul (m³)</legend>
+    <div class="sand-input-row">
+      <input id="sandAmount" type="number" min="0" max="100" step="0.5" value="0" inputmode="decimal" aria-label="Jumlah pasir terkumpul dalam meter kubik">
+      <span id="sandCapLabel">/ 100 m³</span>
+    </div>
+    <div class="sand-steps" role="group" aria-label="Ubah cepat pasir terkumpul">
+      <button class="action" data-sand-delta="-10" type="button">-10</button>
+      <button class="action" data-sand-delta="-1" type="button">-1</button>
+      <button class="action" data-sand-delta="1" type="button">+1</button>
+      <button class="action" data-sand-delta="10" type="button">+10</button>
+    </div>
+    <div class="pair">
+      <button id="sandEmpty" class="action" type="button">Kosongkan</button>
+      <button id="sandFull" class="action" type="button">Isi Penuh</button>
+    </div>
+    <label class="toggle"><input id="sandUnlimited" type="checkbox">Tanpa batas kapasitas</label>
+  </fieldset>
+  <fieldset class="group rows">
     <legend>Tampilan</legend>
     <label class="setting" for="quality">Kualitas <select id="quality"><option>Medium</option><option>High</option></select></label>
     <label class="setting" for="cameraMode">Kamera (V) <select id="cameraMode"><option value="third">Orang Ketiga</option><option value="first">Orang Pertama</option><option value="free" selected>Bebas / Benchmark</option></select></label>
@@ -205,7 +227,7 @@
       <div><dt>Mode Kamera</dt><dd id="cameraStatus">Bebas / Benchmark</dd></div>
       <div><dt>Alat Aktif</dt><dd id="toolStatus">—</dd></div>
       <div><dt>Lingkaran Aktif</dt><dd id="bubbleStatus">—</dd></div>
-      <div title="Perkiraan isi ransel berkapasitas 6 m³."><dt>Pasir Terkumpul (m³)</dt><dd id="sandStatus">—</dd></div>
+      <div title="Perkiraan isi ransel berkapasitas 100 m³."><dt>Pasir Terkumpul (m³)</dt><dd id="sandStatus">—</dd></div>
       <div><dt>Posisi (X, Z)</dt><dd id="worldPosition">—</dd></div>
       <div><dt>Jarak Jelajah</dt><dd id="worldDistance">—</dd></div>
     </dl>
@@ -222,7 +244,7 @@
     <button data-slot="pour" type="button">2 Tuang</button>
     <button data-slot="level" type="button">3 Ratakan</button>
   </div>
-  <div id="tank" class="tank"><label for="tankBar">Pasir Terkumpul</label><progress id="tankBar" max="6" value="0"></progress><output id="tankVolume">0,00 m³</output></div>
+  <div id="tank" class="tank"><label for="tankBar">Pasir Terkumpul</label><progress id="tankBar" max="100" value="0"></progress><output id="tankVolume">0,00 m³</output></div>
   <output id="exploration" class="exploration" aria-label="Posisi dan jarak jelajah"></output>
 </div>
 <p id="notice" class="notice card" role="status" hidden></p>
@@ -235,19 +257,20 @@
   const toolButtons = [...document.querySelectorAll('[data-tool]')];
   const slotButtons = [...document.querySelectorAll('[data-slot]')];
   const grainButtons = [...document.querySelectorAll('[data-grains]')];
+  const sandDeltaButtons = [...document.querySelectorAll('[data-sand-delta]')];
   const sizes = [128, 192, 256, 384, 512];
   const cap = 2000000, span = 16, maxHeight = 5;
   const grainSteps = [100000, 250000, 500000, 750000, 1000000, 1250000, 1500000, cap];
   const sampleSize = 128, patchSize = 5, maxDrops = 16, streamCap = 40000, focal = 2.52;
   const groundY = 0.08, characterGrid = sizes.indexOf(384), characterGrains = 40000;
   const chunkSize = 32, chunkLimit = 1024, deltaScale = 4096, floorHeight = 0;
-  const tankCapacity = 6, settleTime = 2800, shiftCells = 4;
+  const tankCapacity = 100, settleTime = 2800, shiftCells = 4;
   const heightTransfer = {seed: 0, resample: 1, snapshot: 2, shift: 3};
   const grainTiles = 16, grainTileSize = 1;
-  const horizonSnap = 2, horizonHole = 10, grainHalf = 6;
-  const horizonRings = [[44, 0.5], [80, 1], [144, 2], [192, 4], [256, 8]];
+  const horizonSnap = 0.25, horizonHole = 8.25, grainHalf = 6;
+  const horizonRings = [[20, 0.25], [44, 0.5], [80, 1], [144, 2], [192, 4], [256, 8]];
   const farSize = 512, farStep = 0.5, farBlock = 8, farInterval = 110;
-  const renderFeather = 1.30;
+  const renderFeather = 1.00;
   // Each ring leaves room for a stitched strip along its inner perimeter.
   const horizonGrids = horizonRings.map(([half, step], i) => ({half, step, row: 2 * half / step + 1,
     hole: i ? horizonRings[i - 1][0] + step : horizonHole}));
@@ -352,13 +375,13 @@
     }
     vec2 mapCell(vec2 worldXZ) { return (worldXZ - uMap.xy) / uMap.z; }
     vec2 renderEdge(vec2 cell, float last) {
-      return clamp((min(cell, last - cell) - 1.0) * (uMap.z / ${renderFeather}), 0.0, 1.0);
+      return clamp((min(cell, last - cell) - 1.0) * (uMap.z / ${renderFeather.toFixed(2)}), 0.0, 1.0);
     }
     float liveWeight(vec2 cell, float last) {
       vec2 edge = min(cell, last - cell);
       float nearest = min(edge.x, edge.y);
       if (nearest <= 1.0) return 0.0;
-      if ((nearest - 1.0) * uMap.z >= ${renderFeather}) return 1.0;
+      if ((nearest - 1.0) * uMap.z >= ${renderFeather.toFixed(2)}) return 1.0;
       vec2 t = renderEdge(cell, last);
       vec2 w = t * t * (3.0 - 2.0 * t);
       return w.x * w.y;
@@ -599,6 +622,7 @@
     uniform highp sampler2D uHeight;
     uniform bool uPacked, uDetail, uHigh, uShadowLinear;
     uniform int uSize;
+    uniform vec2 uFarSnap;
     out vec3 vWorld, vNormal;
     out float vOcclusion;
     out vec2 vFrozen;
@@ -608,10 +632,10 @@
     ${farCode}
     ${cameraCode}
     vec2 horizonXZ(int index) {
-      ${horizonGrids.map(({first, row, step, half}) => `
+      ${horizonGrids.map(({first, row, step, half}, ringIndex) => `
       if (index < ${first + row ** 2}) {
         int i = index - ${first};
-        return vec2(i % ${row}, i / ${row}) * ${step.toFixed(1)} - ${half}.0;
+        return vec2(i % ${row}, i / ${row}) * ${step.toFixed(2)} - ${half}.0${ringIndex ? ' + uFarSnap' : ''};
       }`).join('')}
       return vec2(0.0);
     }
@@ -620,7 +644,7 @@
       vec3 far = farDeltaAt(xz);
       marks = far.yz;
       profile.x = clamp(profile.x + far.x, ${floorHeight}.0, HEIGHT);
-      if (marks.y > 0.001) {
+      if (uUseFar && all(greaterThanEqual(xz, uFarBounds.xy - FAR_STEP)) && all(lessThanEqual(xz, uFarBounds.zw + FAR_STEP))) {
         const vec2 stepXZ = vec2(FAR_STEP, 0.0);
         vec2 gradient = vec2(farDeltaAt(xz + stepXZ.xy).x - farDeltaAt(xz - stepXZ.xy).x,
                              farDeltaAt(xz + stepXZ.yx).x - farDeltaAt(xz - stepXZ.yx).x) / (2.0 * FAR_STEP);
@@ -676,10 +700,11 @@
           slope = vec2(dx, dz) * (0.5 / uMap.z);
           if (weight < 1.0) {
             vec3 profile = frozenProfile(xz, vFrozen);
-            vFrozen *= 1.0 - weight;
+            float liveStone = 1.0 - smoothstep(0.011, 0.055, h);
+            vFrozen = vec2(mix(vFrozen.x, liveStone * 0.82, weight), vFrozen.y * (1.0 - weight));
             vec2 t = renderEdge(vec2(p), float(last));
             vec2 w = t * t * (3.0 - 2.0 * t);
-            vec2 gradient = sign(float(last) * 0.5 - vec2(p)) * (6.0 / ${renderFeather}) * t * (1.0 - t) * w.yx;
+            vec2 gradient = sign(float(last) * 0.5 - vec2(p)) * (6.0 / ${renderFeather.toFixed(2)}) * t * (1.0 - t) * w.yx;
             slope = mix(profile.yz, slope, weight) + gradient * (h - profile.x);
             h = mix(profile.x, h, weight);
           }
@@ -792,8 +817,11 @@
           sand = mix(sand, vec3(1.0, 0.77, 0.48), dust * detailFade);
           sand += vec3(0.31, 0.16, 0.067) * rim * detailFade;
         }
-        if (vWorld.y < 0.135 || vFrozen.x > 0.18) {
-          float exposed = max(1.0 - smoothstep(0.091, 0.135, vWorld.y), smoothstep(0.18, 0.82, vFrozen.x));
+        if (vWorld.y < 0.135 || vFrozen.x > 0.22) {
+          float farMask = smoothstep(0.28, 0.78, vFrozen.x)
+                        * (1.0 - smoothstep(0.14, 0.34, vWorld.y))
+                        * (1.0 - smoothstep(0.05, 0.22, slope));
+          float exposed = max(1.0 - smoothstep(0.091, 0.135, vWorld.y), farMask);
           sand = mix(sand, ruins(p, sunlight), exposed);
         }
         if (uExplorer.w > 0.0) {
@@ -1058,6 +1086,7 @@
   const impacts = new Map();
   let deltaChunks = new Map();
   let persistenceEnabled = true, farEnabled = true, fboMode = 'auto', grainMode = 'hybrid';
+  let sandUnlimited = false;
   const chunkCells = chunkSize ** 2;
   const deltaBytes = new Uint8Array(chunkCells * 4);
   const emptyFarBytes = new Uint8Array(farSize ** 2 * 4);
@@ -1543,14 +1572,15 @@
         }
         const count = (x1 - x0) * (z1 - z0);
         const mean = sum / count;
-        const exposed = Math.min(1, (rock / count) ** 0.6 * 1.55);
+        const rockRatio = rock / count;
+        const exposed = rock ? Math.min(1, rockRatio * 1.25) : 0;
         const extreme = mean < 0 ? low : high;
-        let delta = mix(mean, extreme, 0.40);
+        let delta = mix(mean, extreme, 0.35);
         if (rock) {
           const base = worldSandHeight(ix * farStep, iz * farStep);
-          delta = Math.min(delta, mix(mean, floorHeight - base, Math.max(0.5, exposed)));
+          delta = Math.min(delta, mix(mean, floorHeight - base, exposed));
         }
-        const code = Math.round(delta * deltaScale) + 32768;
+        const code = clamp(Math.round(delta * deltaScale) + 32768, 0, 65535);
         const activity = Math.round(255 * Math.min(1, Math.abs(delta) * 2));
         farBlockBytes[byte] = code >> 8;
         farBlockBytes[byte + 1] = code & 255;
@@ -2068,7 +2098,7 @@
     gl.uniform2f(u.uFacing, Math.sin(followCamera.yaw), Math.cos(followCamera.yaw));
     gl.uniform3f(u.uPose, Math.sin(player.stride) * 0.62 * player.pace, Math.abs(Math.sin(player.stride)) * 0.045 * player.pace,
       player.jump > 0 ? -0.24 : 0);
-    gl.uniform1f(u.uTank, player.sand / tankCapacity);
+    gl.uniform1f(u.uTank, clamp(player.sand / tankCapacity, 0, 1));
     gl.uniform1i(u.uFirst, first);
     gl.drawArrays(gl.TRIANGLES, 0, explorer.count);
     drawCalls++;
@@ -2097,6 +2127,8 @@
     bindWorld(u);
     bindMap(map, u);
     bindFar(u);
+    gl.uniform2f(u.uFarSnap, Math.round(worldFrame.x / 0.5) * 0.5 - worldFrame.x,
+      Math.round(worldFrame.z / 0.5) * 0.5 - worldFrame.z);
     gl.uniform2f(u.uWorldAnchor, worldFrame.x, worldFrame.z);
     gl.uniform1i(u.uPacked, map.format.packed);
     gl.uniform1i(u.uSize, map.size);
@@ -2555,7 +2587,7 @@
       const targetHeight = cpuHeight(tx, tz) + groundY;
       const duration = 0.39 + Math.random() * 0.25;
       const volume = Math.min(player.sand, unitVolume);
-      player.sand -= volume;
+      player.sand = Math.max(0, player.sand - volume);
       stream.push({x, y, z, vx: (tx - x) / duration, vz: (tz - z) / duration,
         vy: (targetHeight - y) / duration + 5.2 * duration, shade: Math.random(), roll: 0, footprint,
         amount: volume / (Math.PI * footprint ** 2 * 0.30)});
@@ -2597,29 +2629,32 @@
       emitPour(point, count);
       return null;
     }
-    if (player.sand >= tankCapacity - 0.00001) { player.pulse = false; return null; }
+    if (!sandUnlimited && player.sand >= tankCapacity - 0.00001) { player.pulse = false; return null; }
     // A short click can wait for the first matching tool patch.
     if (!matchingPatch) return null;
     let amount = amountTime * strength * 3.6;
     const volume = sampledRemoval(toolPatch, point[0], point[1], amount, radius);
     player.pulse = false;
     if (volume <= 0.000005) return null;
-    const remaining = tankCapacity - player.sand;
-    if (volume > remaining) {
-      let low = 0, high = amount;
-      for (let i = 0; i < 7; i++) {
-        const mid = (low + high) * 0.5;
-        if (sampledRemoval(toolPatch, point[0], point[1], mid, radius) > remaining) high = mid;
-        else low = mid;
+    if (!sandUnlimited) {
+      const remaining = tankCapacity - player.sand;
+      if (volume > remaining) {
+        let low = 0, high = amount;
+        for (let i = 0; i < 7; i++) {
+          const mid = (low + high) * 0.5;
+          if (sampledRemoval(toolPatch, point[0], point[1], mid, radius) > remaining) high = mid;
+          else low = mid;
+        }
+        amount = low;
+        if (!amount) { player.sand = tankCapacity; return null; }
       }
-      amount = low;
-      if (!amount) { player.sand = tankCapacity; return null; }
     }
     pourFraction += amountTime * (56 + strength * 214);
     const count = Math.floor(pourFraction);
     emitSuction(point, count);
     pourFraction -= count;
-    player.sand = Math.min(tankCapacity, player.sand + sampledRemoval(toolPatch, point[0], point[1], amount, radius, true));
+    const added = sampledRemoval(toolPatch, point[0], point[1], amount, radius, true);
+    player.sand = sandUnlimited ? player.sand + added : Math.min(tankCapacity, player.sand + added);
     // A queued sample describes the terrain before edits submitted behind its fence.
     if (patchRead?.fence && patchRead.hasTool && patchRead.removalCount < patchRead.removals.length) {
       const i = patchRead.removalCount, edits = patchRead.removals;
@@ -2942,7 +2977,11 @@
     $('startCharacter').disabled = blocked || character;
     $('load').hidden = Boolean(map) || Boolean(benchmark);
     $('startCharacter').hidden = character || Boolean(benchmark);
-    for (const id of ['flow', 'detail', 'preset', 'radius', 'strength']) $(id).disabled = blocked || !map;
+    for (const id of ['flow', 'detail', 'preset', 'radius', 'strength', 'sandAmount', 'sandEmpty', 'sandFull', 'sandUnlimited']) $(id).disabled = blocked || !map;
+    for (const button of sandDeltaButtons) button.disabled = blocked || !map;
+    $('sandUnlimited').checked = sandUnlimited;
+    $('sandAmount').max = sandUnlimited ? '' : String(tankCapacity);
+    $('sandCapLabel').textContent = sandUnlimited ? 'm³ (∞)' : `/ ${tankCapacity} m³`;
     for (const button of toolButtons) button.disabled = blocked || !map;
     for (const id of ['quality', 'lockDpr']) $(id).disabled = blocked;
     for (const id of ['grainMode', 'fboMode', 'persistence']) $(id).disabled = blocked;
@@ -3012,8 +3051,11 @@
     $('chunkCount').textContent = `${integer.format(deltaChunks.size)} (~${integer.format(deltaChunks.size * chunkCells * Float32Array.BYTES_PER_ELEMENT / 1024)} KB)`;
     $('exploration').textContent = exploring ? `${position} · Jelajah ${distance}` : '';
     $('quickCamera').textContent = `${$('cameraStatus').textContent} · V`;
-    $('tankBar').value = player.sand;
+    const barMax = sandUnlimited ? Math.max(tankCapacity, player.sand || tankCapacity) : tankCapacity;
+    $('tankBar').max = barMax;
+    $('tankBar').value = Math.min(player.sand, barMax);
     $('tankVolume').textContent = volume;
+    if (document.activeElement !== $('sandAmount')) $('sandAmount').value = String(Number(player.sand.toFixed(2)));
     for (const slot of slotButtons) slot.setAttribute('aria-pressed', slot.dataset.slot === tool);
   }
 
@@ -3313,6 +3355,34 @@
   $('strength').addEventListener('input', () => {
     strength = Number($('strength').value) / 100;
     $('strengthValue').value = `${$('strength').value}%`;
+  });
+
+  function setPlayerSand(value, syncInput = true) {
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return;
+    const maxCap = sandUnlimited ? 100000 : tankCapacity;
+    player.sand = Math.round(clamp(parsed, 0, maxCap) * 1000) / 1000;
+    showCharacterHud();
+    if (syncInput) $('sandAmount').value = String(Number(player.sand.toFixed(2)));
+  }
+
+  for (const button of sandDeltaButtons) {
+    button.addEventListener('click', () => setPlayerSand(player.sand + Number(button.dataset.sandDelta), true));
+  }
+  $('sandEmpty').addEventListener('click', () => setPlayerSand(0, true));
+  $('sandFull').addEventListener('click', () => setPlayerSand(tankCapacity, true));
+  $('sandAmount').addEventListener('input', () => {
+    const raw = $('sandAmount').value.trim();
+    if (raw === '') return;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) setPlayerSand(parsed, false);
+  });
+  $('sandAmount').addEventListener('change', () => setPlayerSand($('sandAmount').value === '' ? 0 : $('sandAmount').value, true));
+  $('sandAmount').addEventListener('blur', () => setPlayerSand($('sandAmount').value === '' ? 0 : $('sandAmount').value, true));
+  $('sandUnlimited').addEventListener('change', () => {
+    sandUnlimited = $('sandUnlimited').checked;
+    if (!sandUnlimited && player.sand > tankCapacity) player.sand = tankCapacity;
+    syncUi();
   });
 
   function showTab(benchmarkTab) {
