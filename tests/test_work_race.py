@@ -353,6 +353,14 @@ class WorkRaceTests(unittest.TestCase):
                     403,
                 )
 
+    def test_authorize_mutation_does_not_read_main_pool(self):
+        self.seed_main_pool(100)
+        with patch.object(work_coin_pool, "get_pool_status", side_effect=AssertionError("pool must not be read")):
+            denied = self.post(self.config_url, self.admin, {"revision": 0}, with_csrf=False)
+            self.assertEqual(denied.status_code, 403)
+            denied_worker = self.post(self.start_url, self.worker, {"color": "marun", "amount": 2}, with_csrf=False)
+            self.assertEqual(denied_worker.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

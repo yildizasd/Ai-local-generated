@@ -567,6 +567,8 @@ def _claim_wave_kills_unlocked(
     wave_index: int,
     claim_kills,
     now_dt: datetime,
+    *,
+    apply: bool = True,
 ) -> dict:
     if not isinstance(claim_kills, dict):
         raise TowerError("claim_kills harus berupa objek {mob_type: count}.", 400)
@@ -604,7 +606,8 @@ def _claim_wave_kills_unlocked(
     claimed = run.get("wave_kills_claimed")
     if not isinstance(claimed, dict):
         claimed = {}
-        run["wave_kills_claimed"] = claimed
+        if apply:
+            run["wave_kills_claimed"] = claimed
 
     wave_started_at = run.get("wave_started_at")
     if not wave_started_at:
@@ -636,15 +639,17 @@ def _claim_wave_kills_unlocked(
         if delta == 0:
             continue
         prev = int(claimed.get(mob_type, 0))
-        claimed[mob_type] = prev + delta
+        if apply:
+            claimed[mob_type] = prev + delta
         earned += delta * _kill_points_for_mob(run, mob_type)
         applied_delta[mob_type] = delta
 
-    run["game_points"] += earned
-    run["wave_points_earned"] = int(run.get("wave_points_earned", 0)) + earned
-    now_iso = _format_ts(now_dt)
-    run["last_action_at"] = now_iso
-    run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
+    if apply:
+        run["game_points"] += earned
+        run["wave_points_earned"] = int(run.get("wave_points_earned", 0)) + earned
+        now_iso = _format_ts(now_dt)
+        run["last_action_at"] = now_iso
+        run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
     return {"earned_points": earned, "claimed_delta": applied_delta}
 
 
@@ -1309,8 +1314,10 @@ def _main_pool_balance_readonly() -> int | None:
         return None
 
 
-def _commit(store: dict) -> None:
+def _commit(store: dict, *, export_audit: bool = True) -> None:
     write_json_atomic(work.WORK_PROFILES_PATH, store)
+    if not export_audit:
+        return
     try:
         lines = (
             json.dumps(entry, ensure_ascii=False)
@@ -1496,17 +1503,27 @@ def update_config(token: str, data: dict) -> dict:
     with work._profile_state_lock():
         store = work._load_profiles_unlocked()
         admin = _authorize(token, store, "work_admin")
+        expired = _expire_stale_runs_unlocked(store)
         current = _config(store)
 
-        if "revision" in data and data["revision"] is not None:
-            revision = data["revision"]
-            if isinstance(revision, bool) or type(revision) is not int:
-                raise TowerError("revision harus berupa bilangan bulat.", 400)
-            if revision != current["revision"]:
-                raise TowerError("Pengaturan telah berubah. Muat ulang sebelum menyimpan.", 409)
+        if "revision" not in data or data["revision"] is None:
+            if expired:
+                _commit(store)
+            raise TowerError("Pengaturan telah berubah. Muat ulang sebelum menyimpan.", 409)
+        revision = data["revision"]
+        if isinstance(revision, bool) or type(revision) is not int:
+            if expired:
+                _commit(store)
+            raise TowerError("revision harus berupa bilangan bulat.", 400)
+        if revision != current["revision"]:
+            if expired:
+                _commit(store)
+            raise TowerError("Pengaturan telah berubah. Muat ulang sebelum menyimpan.", 409)
 
         unknown = set(data.keys()) - _CONFIG_DATA_KEYS - {"revision"}
         if unknown:
+            if expired:
+                _commit(store)
             raise TowerError(
                 f"Field konfigurasi tidak dikenal: {', '.join(sorted(unknown))}.",
                 400,
@@ -1516,9 +1533,16 @@ def update_config(token: str, data: dict) -> dict:
             key: copy.deepcopy(data[key]) if key in data else copy.deepcopy(current[key])
             for key in _CONFIG_DATA_KEYS
         }
-        validated = _validate_config(merged)
+        try:
+            validated = _validate_config(merged)
+        except TowerError:
+            if expired:
+                _commit(store)
+            raise
         updated = {**validated, "revision": current["revision"]}
         if updated == current:
+            if expired:
+                _commit(store)
             return _admin_state_payload(store, current, actor_username=admin["username"])
 
         updated["revision"] += 1
@@ -1743,15 +1767,17 @@ def place_unit(
             raise
 
         earned_points = 0
+        should_claim = False
         if claim_kills:
             has_nonzero = any(
                 (isinstance(v, bool) or isinstance(v, float) or type(v) is not int or v != 0)
                 for v in claim_kills.values()
             )
             if has_nonzero or run["status"] == "wave":
+                should_claim = True
                 try:
                     claim_res = _claim_wave_kills_unlocked(
-                        run, run["current_wave"], claim_kills, now_dt
+                        run, run["current_wave"], claim_kills, now_dt, apply=False
                     )
                     earned_points = claim_res["earned_points"]
                 except TowerError:
@@ -1759,10 +1785,15 @@ def place_unit(
                         _commit(store)
                     raise
 
-        if run["game_points"] < cost:
+        if run["game_points"] + earned_points < cost:
             if expired:
                 _commit(store)
             raise TowerError("Poin Game tidak mencukupi untuk menempatkan unit ini.", 409)
+
+        if should_claim:
+            _claim_wave_kills_unlocked(
+                run, run["current_wave"], claim_kills, now_dt, apply=True
+            )
 
         now_iso = _format_ts(now_dt)
         placement = {
@@ -1783,7 +1814,7 @@ def place_unit(
         run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
 
         profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
-        _commit(store)
+        _commit(store, export_audit=bool(expired))
         return {
             **_public_run(run),
             "placed_unit": copy.deepcopy(placement),
@@ -1861,7 +1892,7 @@ def set_army_rally(
         run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
 
         profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
-        _commit(store)
+        _commit(store, export_audit=bool(expired))
         return {
             **_public_run(run),
             "updated_unit": copy.deepcopy(placement),
@@ -1900,7 +1931,7 @@ def claim_wave_kills(
 
         profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
         if res["claimed_delta"] or expired:
-            _commit(store)
+            _commit(store, export_audit=bool(expired))
         return {
             **_public_run(run),
             "earned_points": res["earned_points"],
@@ -1956,7 +1987,7 @@ def sell_unit(
         run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
 
         profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
-        _commit(store)
+        _commit(store, export_audit=bool(expired))
         return {
             **_public_run(run),
             "sold_unit": copy.deepcopy(placed),
@@ -2006,7 +2037,7 @@ def start_wave(
         run["expires_at"] = _format_ts(now_dt + timedelta(seconds=RUN_TTL_SECONDS))
 
         profile = work._ensure_profile_unlocked(store, work.get_work_economy_config(), info)
-        _commit(store)
+        _commit(store, export_audit=bool(expired))
         return {
             **_public_run(run),
             "balance_coin": profile["celeste_coin"],

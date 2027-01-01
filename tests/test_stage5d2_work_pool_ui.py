@@ -148,7 +148,7 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
 
         res_add = self._run_event(
             p.handle_admin_adjust_work_coin_pool,
-            [admin, "Tambah", "500", "<script>alert(1)</script> isi awal"],
+            [admin, "Tambah", "500", "<script>alert(1)</script> isi awal", None],
         )
         self.assertIn("+500 Coin", res_add[2])
         self.assertEqual(res_add[3], "")
@@ -162,7 +162,7 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
 
         res_sub = self._run_event(
             p.handle_admin_adjust_work_coin_pool,
-            [admin, "Kurang", "120", "<b>uji</b> koreksi saldo"],
+            [admin, "Kurang", "120", "<b>uji</b> koreksi saldo", res_add[6]],
         )
         self.assertIn("-120 Coin", res_sub[2])
         self.assertIn("380 Coin", res_sub[0])
@@ -197,11 +197,13 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         ]
         for action, amount, reason, expected in invalid_cases:
             with self.subTest(action=action, amount=amount, reason=reason):
+                self.state[p.adm_pool_intent_state._id] = "WADM-POOL-TEST-INVALID"
                 res = self._run_event(
                     p.handle_admin_adjust_work_coin_pool,
-                    [admin, action, amount, reason],
+                    [admin, action, amount, reason, None],
                 )
                 self.assertIn(expected, res[2])
+                self.assertEqual(self.state[p.adm_pool_intent_state._id], "WADM-POOL-TEST-INVALID")
 
         # Direct call checks for Python float / bool rejection.
         for bad_amount in (True, False, 1.5, 0, -3):
@@ -212,13 +214,44 @@ class Stage5D2WorkPoolUITests(unittest.TestCase):
         self.assertFalse(self.pool_path.exists())
 
         # Seed 50 Coin then reject subtraction > 50 Coin.
-        self._run_event(p.handle_admin_adjust_work_coin_pool, [admin, "Tambah", "50", "Seed saldo tes"])
+        self.state[p.adm_pool_intent_state._id] = "WADM-POOL-SEED-50"
+        self._run_event(
+            p.handle_admin_adjust_work_coin_pool, [admin, "Tambah", "50", "Seed saldo tes", None]
+        )
+        self.assertNotEqual(self.state[p.adm_pool_intent_state._id], "WADM-POOL-SEED-50")
+        self.state[p.adm_pool_intent_state._id] = "WADM-POOL-OVER"
         res_over = self._run_event(
-            p.handle_admin_adjust_work_coin_pool, [admin, "Kurang", "51", "Tarik melebihi saldo"]
+            p.handle_admin_adjust_work_coin_pool, [admin, "Kurang", "51", "Tarik melebihi saldo", None]
         )
         self.assertIn("tidak mencukupi", res_over[2].lower())
+        self.assertEqual(self.state[p.adm_pool_intent_state._id], "WADM-POOL-OVER")
         pool_raw = json.loads(self.pool_path.read_text(encoding="utf-8"))
         self.assertEqual(pool_raw["balance_coin"], 50)
+
+    def test_admin_adjust_pool_intent_token_prevents_double_submit(self) -> None:
+        p = self.portal
+        admin = self.fixture.admin()
+        self._run_event(p.handle_boot, [admin, None, None])
+
+        intent = "WADM-POOL-DOUBLE-CLICK-1"
+        self.state[p.adm_pool_intent_state._id] = intent
+        first = self._run_event(
+            p.handle_admin_adjust_work_coin_pool, [admin, "Tambah", "250", "Modal ganda", None]
+        )
+        self.assertIn("+250 Coin", first[2])
+        self.assertNotEqual(self.state[p.adm_pool_intent_state._id], intent)
+
+        # Simulate duplicate submit carrying the exact same stale intent token.
+        self.state[p.adm_pool_intent_state._id] = intent
+        replay = self._run_event(
+            p.handle_admin_adjust_work_coin_pool, [admin, "Tambah", "250", "Modal ganda", None]
+        )
+        self.assertIn("replay idempoten", replay[2].lower())
+        self.assertNotEqual(self.state[p.adm_pool_intent_state._id], intent)
+
+        pool_raw = json.loads(self.pool_path.read_text(encoding="utf-8"))
+        self.assertEqual(pool_raw["balance_coin"], 250)
+        self.assertEqual(len(pool_raw["manual_adjust_processed_keys"]), 1)
 
     def test_admin_adjust_pool_rejects_guest_worker_and_hrd_fail_closed(self) -> None:
         p = self.portal

@@ -61,7 +61,7 @@ def race_admin_config(request: Request):
 
 
 def _authorize_mutation(request, token, admin):
-    race.get_state(token, admin=admin)
+    race.authorize_session(token, admin=admin)
     return _verify_origin_and_csrf(request, token)
 
 

@@ -1053,6 +1053,15 @@ class WorkEconomyPolicyWebTests(unittest.TestCase):
                         self, self.authority, self.bridge.call, self.vault_token,
                     )
 
+    def test_work_economy_policy_backup_pruning(self):
+        for step in range(11):
+            policy = {**POLICY, "daily_cap_coin": POLICY["daily_cap_coin"] + step}
+            with self.prepare(policy) as (ok, write):
+                self.assertTrue(ok)
+                write()
+        backups = list(self.root.glob("work_economy_overrides.json.pre-policy-*.bak"))
+        self.assertEqual(len(backups), actions._WORK_ECONOMY_POLICY_BACKUP_KEEP)
+
 
 if __name__ == "__main__":
     unittest.main()

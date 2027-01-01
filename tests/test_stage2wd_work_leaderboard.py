@@ -332,7 +332,8 @@ class Stage2WDWorkLeaderboardTests(unittest.TestCase):
 
         tabs = work_portal.work_worker_view.children[-1]
         self.assertEqual([tab.label for tab in tabs.children], [
-            "Slot Mini", "Balap Warna", "Tugas Cepat", "Kurasi Prompt AI", "Kuis Kreatif",
+            "Slot Mini", "Balap Warna", "Pertahanan Benteng", "Menara Taktis",
+            "Tugas Cepat", "Kurasi Prompt AI", "Kuis Kreatif",
             "Verifikasi Kode Batch", "Profil & Riwayat", "Shop", "Simulasi & Target",
         ])
         self.assertIn('const SOUND_KEY = "celeste_work_slot_sound";', work_portal.WORK_JS)

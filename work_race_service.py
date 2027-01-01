@@ -171,6 +171,15 @@ def _active_denominations(config):
     return [item["amount"] for item in config["denominations"] if item["enabled"]]
 
 
+def authorize_session(token, *, admin=False):
+    work._ensure_work_portal_available()
+    if not admin:
+        work._ensure_worker_bank_gateway()
+    with work._profile_state_lock():
+        store = work._load_profiles_unlocked()
+        return _authorize(token, store, "work_admin" if admin else "worker")
+
+
 def get_state(token, *, admin=False):
     work._ensure_work_portal_available()
     if not admin:

@@ -29,7 +29,7 @@ from control_plane_status import (
     worker_session_tokens,
 )
 import dev_vault
-from file_lock import get_process_file_lock, write_bytes_atomic, write_json_atomic
+from file_lock import atomic_replace_with_retry, get_process_file_lock, write_bytes_atomic, write_json_atomic
 from shop_journal import JOURNAL_NAME
 from work_economy_policy import (
     MAX_WORK_COIN_ADJUST_AMOUNT,
@@ -1200,6 +1200,27 @@ class WorkEconomyPolicyRequests:
         super().__init__(**kwargs)
 
 
+_WORK_ECONOMY_POLICY_BACKUP_KEEP = 8
+
+
+def _prune_work_economy_policy_backups(path: Path, keep: int = _WORK_ECONOMY_POLICY_BACKUP_KEEP) -> int:
+    backups = []
+    for candidate in path.parent.glob(f"{path.name}.pre-policy-*.bak"):
+        try:
+            backups.append((candidate.stat().st_mtime_ns, candidate.name, candidate))
+        except OSError:
+            continue
+    backups.sort()
+    removed = 0
+    for _, _, candidate in backups[:-keep] if keep > 0 else backups:
+        try:
+            candidate.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 @contextmanager
 def prepare_work_economy_policy(policy):
     """Stage an override under the Work lock and hand the Vault an atomic commit callback."""
@@ -1232,7 +1253,8 @@ def prepare_work_economy_policy(policy):
                     os.fsync(stream.fileno())
 
             def write():
-                os.replace(stage, path)
+                atomic_replace_with_retry(str(stage), str(path))
                 rollback_backup.pop_all()
+                _prune_work_economy_policy_backups(path)
 
             yield True, write

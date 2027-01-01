@@ -844,6 +844,50 @@ except TimeoutError:
         self.assertIsNone(self.work.resolve_work_session(token)[0])
         self.assertEqual(self.read(self.sessions)["session_epoch"], 1)
 
+    def test_snapshot_skips_unchanged_profile_write_and_throttles_last_seen(self):
+        token = self.worker()
+        # First snapshot ensures challenges & profile exist.
+        self.check_ok(self.work.get_worker_snapshot(token))
+        before_profiles = self.profiles.read_bytes()
+        before_sessions = self.sessions.read_bytes()
+
+        with patch.object(self.work, "write_json_atomic", wraps=self.work.write_json_atomic) as writer:
+            self.check_ok(self.work.get_worker_snapshot(token))
+        written_paths = [str(args[0]) for args, _ in writer.call_args_list]
+        self.assertNotIn(str(self.profiles), written_paths)
+        self.assertNotIn(str(self.sessions), written_paths)
+        self.assertEqual(self.profiles.read_bytes(), before_profiles)
+        self.assertEqual(self.sessions.read_bytes(), before_sessions)
+
+        # Backdate last_seen beyond 60s throttle -> session write happens.
+        sessions_data = self.read(self.sessions)
+        sessions_data["sessions"][token]["last_seen"] = (
+            datetime.now() - timedelta(seconds=120)
+        ).isoformat(timespec="seconds")
+        self.write(self.sessions, sessions_data)
+        with patch.object(self.work, "write_json_atomic", wraps=self.work.write_json_atomic) as writer:
+            self.check_ok(self.work.get_worker_snapshot(token))
+        written_paths = [str(args[0]) for args, _ in writer.call_args_list]
+        self.assertIn(str(self.sessions), written_paths)
+        self.assertNotIn(str(self.profiles), written_paths)
+
+    def test_read_json_retries_transient_permission_error(self):
+        target = self.data / "retry_read.json"
+        target.write_text(json.dumps({"ok": True}), encoding="utf-8")
+        real_open = open
+        attempts = {"n": 0}
+
+        def flaky_open(path, mode="r", *args, **kwargs):
+            if str(path) == str(target) and "r" in mode and attempts["n"] < 2:
+                attempts["n"] += 1
+                raise PermissionError("transient lock")
+            return real_open(path, mode, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=flaky_open), patch.object(self.work, "_retry_sleep"):
+            data = self.work._read_json(str(target), {})
+        self.assertEqual(attempts["n"], 2)
+        self.assertEqual(data, {"ok": True})
+
 
 if __name__ == "__main__":
     unittest.main()

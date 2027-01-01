@@ -311,8 +311,11 @@ def write_text_atomic(path: str, text: str) -> None:
     write_bytes_atomic(path, text.encode("utf-8"))
 
 
-def write_json_atomic(path: str, payload: dict) -> None:
-    raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+def write_json_atomic(path: str, payload: dict, *, compact: bool = False) -> None:
+    if compact:
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    else:
+        raw = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
     write_bytes_atomic(path, raw)
 
 

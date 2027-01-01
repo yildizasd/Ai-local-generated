@@ -658,32 +658,51 @@ def update_config(token: str, data: dict) -> dict:
     with work._profile_state_lock():
         store = work._load_profiles_unlocked()
         admin = _authorize(token, store, "work_admin")
+        expired = _expire_stale_runs_unlocked(store)
         current = _config(store)
 
-        if "revision" in data and data["revision"] is not None:
-            revision = data["revision"]
-            if type(revision) is not int:
-                raise ShooterError("revision harus berupa bilangan bulat.", 400)
-            if revision != current["revision"]:
-                raise ShooterError("Pengaturan telah berubah. Muat ulang sebelum menyimpan.", 409)
+        if "revision" not in data or data["revision"] is None:
+            if expired:
+                _commit(store)
+            raise ShooterError("Pengaturan telah berubah. Muat ulang sebelum menyimpan.", 409)
+        revision = data["revision"]
+        if isinstance(revision, bool) or type(revision) is not int:
+            if expired:
+                _commit(store)
+            raise ShooterError("revision harus berupa bilangan bulat.", 400)
+        if revision != current["revision"]:
+            if expired:
+                _commit(store)
+            raise ShooterError("Pengaturan telah berubah. Muat ulang sebelum menyimpan.", 409)
 
         incoming_diffs = data.get("difficulties")
         if not isinstance(incoming_diffs, dict) or not incoming_diffs:
+            if expired:
+                _commit(store)
             raise ShooterError("Field difficulties wajib berupa objek tidak kosong.", 400)
         unknown_diffs = set(incoming_diffs.keys()) - set(DIFFICULTIES)
         if unknown_diffs:
+            if expired:
+                _commit(store)
             raise ShooterError(
                 f"Tingkat kesulitan tidak dikenal: {', '.join(sorted(unknown_diffs))}.", 400
             )
 
         merged_diffs = copy.deepcopy(current["difficulties"])
-        for diff, raw_cfg in incoming_diffs.items():
-            merged_diffs[diff] = _validate_difficulty_cfg(
-                diff, raw_cfg, existing_cfg=current["difficulties"][diff]
-            )
+        try:
+            for diff, raw_cfg in incoming_diffs.items():
+                merged_diffs[diff] = _validate_difficulty_cfg(
+                    diff, raw_cfg, existing_cfg=current["difficulties"][diff]
+                )
+        except ShooterError:
+            if expired:
+                _commit(store)
+            raise
 
         updated = {"difficulties": merged_diffs, "revision": current["revision"]}
         if updated == current:
+            if expired:
+                _commit(store)
             return _admin_state_payload(store, current, actor_username=admin["username"])
 
         updated["revision"] += 1

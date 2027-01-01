@@ -1136,6 +1136,79 @@ class Stage5B2SpinMiniSlotIntegrationTests(unittest.TestCase):
         self.assertEqual(status_updated["max_allowed_bet"], 5)
         self.assertEqual(status_updated["pool_invariant_delta"], 0)
 
+    def test_spin_without_idempotency_key_stays_compact_and_legacy_compatible(self) -> None:
+        self._seed_pool(500, key="seed-compact")
+        # Legacy formatted pretty JSON with heavy fields in recent_spins must still load & play.
+        legacy_state = json.loads(self.pool_path.read_text(encoding="utf-8"))
+        legacy_state["recent_spins"].append({
+            "idempotency_key": "legacy-spin-1",
+            "wager_coin": 1,
+            "payout_coin": 0,
+            "balance_after_coin": 500,
+            "recorded_at_wib": "2026-12-28T10:00:00.000000+07:00",
+            "meta": {
+                "worker": "alice",
+                "response_message": "legacy",
+                "response_result": {"rounds": [{"index": 1, "digits": [1, 2, 3]}]},
+            },
+        })
+        self.pool_path.write_text(json.dumps(legacy_state, indent=2), encoding="utf-8")
+
+        ok, msg, res = work_service.spin_mini_slot(
+            self.alice_token, mode="coin", bet_amount_coin=1
+        )
+        self.assertTrue(ok, msg)
+        self.assertIsNotNone(res)
+
+        raw_text = self.pool_path.read_text(encoding="utf-8")
+        self.assertNotIn("\n  ", raw_text)
+        raw = json.loads(raw_text)
+        self.assertEqual(raw["slot_processed_idempotency_keys"], {})
+        latest = raw["recent_spins"][-1]
+        self.assertIsNone(latest["idempotency_key"])
+        self.assertNotIn("response_result", latest["meta"])
+        self.assertNotIn("response_message", latest["meta"])
+        self.assertNotIn("rounds", latest["meta"])
+        self.assertEqual(latest["meta"]["worker"], "alice")
+
+    def test_readonly_pool_cache_hits_and_invalidates_on_change(self) -> None:
+        self._seed_pool(100, key="seed-cache")
+        with patch.object(wcp, "_load_state_unlocked", wraps=wcp._load_state_unlocked) as loader:
+            s1 = wcp.get_pool_status()
+            m1 = wcp.get_manual_coin_issuance(today=self.t0.date(), data_folder=self.data_dir)
+            a1 = wcp.get_recent_pool_audit_log(limit=10)
+            self.assertEqual(loader.call_count, 1)
+            self.assertEqual(s1["balance_coin"], 100)
+            self.assertEqual(m1[1], 100)
+            self.assertGreaterEqual(len(a1), 1)
+
+            # Mutasi file harus langsung meng-invalidasi cache.
+            self._seed_pool(50, key="seed-cache-2")
+            count_before_reread = loader.call_count
+            s2 = wcp.get_pool_status()
+            self.assertEqual(s2["balance_coin"], 150)
+            self.assertEqual(loader.call_count, count_before_reread + 1)
+            # Pembacaan berulang setelahnya kembali mengenai cache.
+            s3 = wcp.get_pool_status()
+            self.assertEqual(s3["balance_coin"], 150)
+            self.assertEqual(loader.call_count, count_before_reread + 1)
+
+    def test_load_state_retries_transient_permission_error(self) -> None:
+        self._seed_pool(100, key="seed-retry")
+        real_open = open
+        attempts = {"n": 0}
+
+        def flaky_open(path, mode="r", *args, **kwargs):
+            if str(path).endswith("work_coin_pool.json") and "r" in mode and attempts["n"] < 2:
+                attempts["n"] += 1
+                raise PermissionError("transient lock")
+            return real_open(path, mode, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=flaky_open), patch.object(wcp.time, "sleep"):
+            loaded = wcp._load_state_unlocked(str(self.pool_path))
+        self.assertEqual(attempts["n"], 2)
+        self.assertEqual(loaded["balance_coin"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

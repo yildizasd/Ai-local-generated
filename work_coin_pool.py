@@ -21,6 +21,8 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import os
 import re
+import threading
+import time
 from typing import Any, Dict, Mapping, Optional
 import uuid
 
@@ -447,10 +449,104 @@ def _validate_loaded_state(raw: Any) -> Dict[str, Any]:
     return raw
 
 
-def _load_state_unlocked(path: str) -> Dict[str, Any]:
+_POOL_READONLY_CACHE_LOCK = threading.Lock()
+_POOL_READONLY_CACHE: Dict[str, tuple[tuple[int, int, int], Dict[str, Any]]] = {}
+_POOL_READONLY_CACHE_MAX_PATHS = 16
+_POOL_READONLY_AUDIT_LIMIT = 50
+_RECENT_SPIN_STRIP_META_KEYS = frozenset({"response_result", "response_message", "rounds"})
+
+
+def _invalidate_readonly_cache(path: str) -> None:
+    key = os.path.normcase(os.path.abspath(path))
+    with _POOL_READONLY_CACHE_LOCK:
+        _POOL_READONLY_CACHE.pop(key, None)
+
+
+def _compact_recent_spin_meta(receipt_meta: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    if not receipt_meta:
+        return {}
+    return {
+        k: copy.deepcopy(v)
+        for k, v in receipt_meta.items()
+        if k not in _RECENT_SPIN_STRIP_META_KEYS
+    }
+
+
+def _build_readonly_summary(state: Mapping[str, Any]) -> Dict[str, Any]:
+    invariant_delta = compute_pool_invariant_delta(state)
+    manual_receipts_raw = []
+    for receipt in state["manual_adjust_processed_keys"].values():
+        if isinstance(receipt, dict):
+            manual_receipts_raw.append((True, receipt.get("delta_coin"), receipt.get("executed_at_wib")))
+        else:
+            manual_receipts_raw.append((False, None, None))
+    return {
+        "schema_version": state["schema_version"],
+        "migration_initialized": state["migration_initialized"],
+        "balance_coin": state["balance_coin"],
+        "max_manual_adjust_coin": state["max_manual_adjust_coin"],
+        "manual_adjustment_net_coin": state["manual_adjustment_net_coin"],
+        "manual_adjustment_contra_coin": state["manual_adjustment_contra_coin"],
+        "cb_issued_in_coin": state["cb_issued_in_coin"],
+        "cb_repaid_out_coin": state["cb_repaid_out_coin"],
+        "cb_interest_burned_out_coin": state["cb_interest_burned_out_coin"],
+        "cb_coin_issuance_contra": state["cb_coin_issuance_contra"],
+        "cb_coin_burn_sink": state["cb_coin_burn_sink"],
+        "total_wagers_in_coin": state["total_wagers_in_coin"],
+        "total_payouts_out_coin": state["total_payouts_out_coin"],
+        "opening_migration_net_coin": state["opening_migration_net_coin"],
+        "opening_migration_contra_coin": state["opening_migration_contra_coin"],
+        "pool_invariant_delta": invariant_delta,
+        "recent_spins_count": len(state["recent_spins"]),
+        "audit_log_count": len(state["audit_log"]),
+        "slot_idempotency_count": len(state["slot_processed_idempotency_keys"]),
+        "manual_adjust_idempotency_count": len(state["manual_adjust_processed_keys"]),
+        "cb_idempotency_count": len(state["cb_processed_tx_keys"]),
+        "manual_receipts_raw": manual_receipts_raw,
+        "recent_audit_log": copy.deepcopy(list(reversed(state["audit_log"]))[:_POOL_READONLY_AUDIT_LIMIT]),
+    }
+
+
+def _load_readonly_summary(resolved: str) -> Optional[Dict[str, Any]]:
+    cache_key = os.path.normcase(os.path.abspath(resolved))
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            raw = json.load(fh, parse_constant=_reject_json_constant)
+        st = os.stat(resolved)
+    except FileNotFoundError:
+        with _POOL_READONLY_CACHE_LOCK:
+            _POOL_READONLY_CACHE.pop(cache_key, None)
+        return None
+    sig = (st.st_mtime_ns, st.st_size, st.st_ino)
+    with _POOL_READONLY_CACHE_LOCK:
+        cached = _POOL_READONLY_CACHE.get(cache_key)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
+    try:
+        state = _load_state_unlocked(resolved)
+    except FileNotFoundError:
+        with _POOL_READONLY_CACHE_LOCK:
+            _POOL_READONLY_CACHE.pop(cache_key, None)
+        return None
+    summary = _build_readonly_summary(state)
+    with _POOL_READONLY_CACHE_LOCK:
+        _POOL_READONLY_CACHE.pop(cache_key, None)
+        _POOL_READONLY_CACHE[cache_key] = (sig, summary)
+        while len(_POOL_READONLY_CACHE) > _POOL_READONLY_CACHE_MAX_PATHS:
+            _POOL_READONLY_CACHE.pop(next(iter(_POOL_READONLY_CACHE)))
+    return summary
+
+
+def _load_state_unlocked(path: str) -> Dict[str, Any]:
+    raw: Any = None
+    try:
+        for attempt in range(4):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    raw = json.load(fh, parse_constant=_reject_json_constant)
+                break
+            except PermissionError:
+                if attempt >= 3:
+                    raise
+                time.sleep(0.01)
     except (FileNotFoundError, WorkCoinPoolStorageError):
         raise
     except (OSError, ValueError, TypeError, RecursionError) as exc:
@@ -469,7 +565,8 @@ def save_pool_state_locked(
     """Validasi invarian lalu tulis state Pool secara atomik (lock harus sudah dipegang)."""
     _assert_pool_invariants(state)
     resolved = _resolve_pool_path(data_folder=data_folder, pool_path=pool_path)
-    write_json_atomic(resolved, state)
+    write_json_atomic(resolved, state, compact=True)
+    _invalidate_readonly_cache(resolved)
 
 
 def _append_audit_log(
@@ -631,7 +728,8 @@ def ensure_pool_initialized_locked(
             },
         )
         _assert_pool_invariants(state)
-        write_json_atomic(resolved, state)
+        write_json_atomic(resolved, state, compact=True)
+        _invalidate_readonly_cache(resolved)
     else:
         _assert_pool_invariants(state)
 
@@ -661,62 +759,80 @@ def get_pool_status(
     """Status Pool baca-saja (tidak membuat file/lock bila `work_coin_pool.json` belum ada)."""
     mult = _require_strict_int(max_mult, "max_mult", min_val=1)
     resolved = _resolve_pool_path(data_folder=data_folder, pool_path=pool_path)
-    try:
-        state = _load_state_unlocked(resolved)
-        pool_exists = True
-    except FileNotFoundError:
-        state = _default_pool_state()
+    summary = _load_readonly_summary(resolved)
+    if summary is None:
+        summary = _build_readonly_summary(_default_pool_state())
         pool_exists = False
+    else:
+        pool_exists = True
 
-    invariant_delta = compute_pool_invariant_delta(state)
-    balance = state["balance_coin"]
+    invariant_delta = summary["pool_invariant_delta"]
+    balance = summary["balance_coin"]
     return {
-        "schema_version": state["schema_version"],
+        "schema_version": summary["schema_version"],
         "pool_exists": pool_exists,
-        "migration_initialized": state["migration_initialized"],
+        "migration_initialized": summary["migration_initialized"],
         "balance_coin": balance,
         "max_mult": mult,
         "max_allowed_bet": compute_max_allowed_bet(balance, mult),
-        "max_manual_adjust_coin": state["max_manual_adjust_coin"],
-        "manual_adjustment_net_coin": state["manual_adjustment_net_coin"],
-        "manual_adjustment_contra_coin": state["manual_adjustment_contra_coin"],
-        "cb_issued_in_coin": state["cb_issued_in_coin"],
-        "cb_repaid_out_coin": state["cb_repaid_out_coin"],
-        "cb_interest_burned_out_coin": state["cb_interest_burned_out_coin"],
-        "cb_coin_issuance_contra": state["cb_coin_issuance_contra"],
-        "cb_coin_burn_sink": state["cb_coin_burn_sink"],
-        "cb_outstanding_principal_coin": state["cb_issued_in_coin"] - state["cb_repaid_out_coin"],
-        "total_wagers_in_coin": state["total_wagers_in_coin"],
-        "total_payouts_out_coin": state["total_payouts_out_coin"],
-        "net_slot_house_coin": state["total_wagers_in_coin"] - state["total_payouts_out_coin"],
-        "opening_migration_net_coin": state["opening_migration_net_coin"],
-        "opening_migration_contra_coin": state["opening_migration_contra_coin"],
+        "max_manual_adjust_coin": summary["max_manual_adjust_coin"],
+        "manual_adjustment_net_coin": summary["manual_adjustment_net_coin"],
+        "manual_adjustment_contra_coin": summary["manual_adjustment_contra_coin"],
+        "cb_issued_in_coin": summary["cb_issued_in_coin"],
+        "cb_repaid_out_coin": summary["cb_repaid_out_coin"],
+        "cb_interest_burned_out_coin": summary["cb_interest_burned_out_coin"],
+        "cb_coin_issuance_contra": summary["cb_coin_issuance_contra"],
+        "cb_coin_burn_sink": summary["cb_coin_burn_sink"],
+        "cb_outstanding_principal_coin": summary["cb_issued_in_coin"] - summary["cb_repaid_out_coin"],
+        "total_wagers_in_coin": summary["total_wagers_in_coin"],
+        "total_payouts_out_coin": summary["total_payouts_out_coin"],
+        "net_slot_house_coin": summary["total_wagers_in_coin"] - summary["total_payouts_out_coin"],
+        "opening_migration_net_coin": summary["opening_migration_net_coin"],
+        "opening_migration_contra_coin": summary["opening_migration_contra_coin"],
         "pool_invariant_delta": invariant_delta,
         "invariant_ok": invariant_delta == 0,
-        "recent_spins_count": len(state["recent_spins"]),
-        "audit_log_count": len(state["audit_log"]),
-        "slot_idempotency_count": len(state["slot_processed_idempotency_keys"]),
-        "manual_adjust_idempotency_count": len(state["manual_adjust_processed_keys"]),
-        "cb_idempotency_count": len(state["cb_processed_tx_keys"]),
+        "recent_spins_count": summary["recent_spins_count"],
+        "audit_log_count": summary["audit_log_count"],
+        "slot_idempotency_count": summary["slot_idempotency_count"],
+        "manual_adjust_idempotency_count": summary["manual_adjust_idempotency_count"],
+        "cb_idempotency_count": summary["cb_idempotency_count"],
     }
+
+
+def get_recent_pool_audit_log(
+    limit: int = 25,
+    *,
+    data_folder: Optional[os.PathLike | str] = None,
+    pool_path: Optional[os.PathLike | str] = None,
+) -> list[Dict[str, Any]]:
+    """Ambil entri audit Pool terbaru secara baca-saja (berbagi cache ringkasan)."""
+    resolved = _resolve_pool_path(data_folder=data_folder, pool_path=pool_path)
+    if limit <= _POOL_READONLY_AUDIT_LIMIT:
+        summary = _load_readonly_summary(resolved)
+        if summary is None:
+            return []
+        return copy.deepcopy(summary["recent_audit_log"][:max(0, limit)])
+    try:
+        state = _load_state_unlocked(resolved)
+    except FileNotFoundError:
+        return []
+    return list(reversed(state.get("audit_log") or []))[:max(0, limit)]
 
 
 def get_manual_coin_issuance(
     *, today: date, data_folder: os.PathLike | str,
 ) -> tuple[int, int]:
     """Hitung kredit bruto dari receipt manual dalam satu snapshot baca-saja."""
-    try:
-        state = _load_state_unlocked(_resolve_pool_path(data_folder=data_folder))
-    except FileNotFoundError:
+    summary = _load_readonly_summary(_resolve_pool_path(data_folder=data_folder))
+    if summary is None:
         return 0, 0
 
     daily = total = 0
-    for receipt in state["manual_adjust_processed_keys"].values():
-        if not isinstance(receipt, dict) or type(receipt.get("delta_coin")) is not int:
+    for is_dict, delta, executed_raw in summary["manual_receipts_raw"]:
+        if not is_dict or type(delta) is not int:
             raise WorkCoinPoolStorageError("Receipt penyesuaian Pool tidak valid.")
-        delta = receipt["delta_coin"]
         if delta > 0:
-            executed = _parse_wib_timestamp(receipt.get("executed_at_wib"))
+            executed = _parse_wib_timestamp(executed_raw)
             total += delta
             if executed.astimezone().date() == today:
                 daily += delta
@@ -1153,7 +1269,7 @@ def apply_slot_round_to_pool_state(
     state: Dict[str, Any],
     wager_coin: int,
     payout_coin: int,
-    idempotency_key: str,
+    idempotency_key: Optional[str] = None,
     receipt_meta: Optional[Mapping[str, Any]] = None,
     *,
     now: Optional[datetime] = None,
@@ -1162,18 +1278,23 @@ def apply_slot_round_to_pool_state(
     _assert_pool_invariants(state)
     wager = _require_strict_int(wager_coin, "wager_coin", min_val=1)
     payout = _require_strict_int(payout_coin, "payout_coin", min_val=0)
-    idem_key = _validate_non_empty_text(idempotency_key, "idempotency_key")
+    idem_key = (
+        _validate_non_empty_text(idempotency_key, "idempotency_key")
+        if idempotency_key is not None
+        else None
+    )
     if receipt_meta is not None and not isinstance(receipt_meta, Mapping):
         raise WorkCoinPoolValidationError("receipt_meta harus berupa mapping atau None.")
 
     now_dt = _now_wib(now)
-    existing = get_slot_idempotency_receipt(state, idem_key, now=now_dt)
-    if existing is not None:
-        return {
-            **existing,
-            "idempotent_replay": True,
-            "pool_invariant_delta": compute_pool_invariant_delta(state),
-        }
+    if idem_key is not None:
+        existing = get_slot_idempotency_receipt(state, idem_key, now=now_dt)
+        if existing is not None:
+            return {
+                **existing,
+                "idempotent_replay": True,
+                "pool_invariant_delta": compute_pool_invariant_delta(state),
+            }
 
     balance_before = state["balance_coin"]
     balance_after = balance_before + wager - payout
@@ -1199,7 +1320,8 @@ def apply_slot_round_to_pool_state(
     }
 
     slot_keys = state["slot_processed_idempotency_keys"]
-    slot_keys[idem_key] = copy.deepcopy(receipt)
+    if idem_key is not None:
+        slot_keys[idem_key] = copy.deepcopy(receipt)
     _rotate_slot_idempotency_keys(slot_keys, now_dt=now_dt)
 
     recent_spins = state["recent_spins"]
@@ -1209,7 +1331,7 @@ def apply_slot_round_to_pool_state(
         "payout_coin": payout,
         "balance_after_coin": balance_after,
         "recorded_at_wib": ts_wib,
-        "meta": copy.deepcopy(dict(receipt_meta)) if receipt_meta else {},
+        "meta": _compact_recent_spin_meta(receipt_meta),
     })
     if len(recent_spins) > RECENT_SPINS_MAX_ENTRIES:
         del recent_spins[:-RECENT_SPINS_MAX_ENTRIES]

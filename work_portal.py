@@ -70,6 +70,7 @@ from work_service import (
     claim_quick_job,
     compute_slot_rtp_stats,
     delete_work_inbox_message,
+    get_admin_audit_log_readonly,
     get_admin_dashboard_data,
     get_admin_work_inbox,
     get_slot_pool_status,
@@ -864,13 +865,7 @@ def _work_data_dir() -> str:
 
 
 def _load_work_coin_pool_audit_log_readonly(data_dir: str, limit: int = 25) -> List[dict]:
-    pool_path = work_coin_pool._resolve_pool_path(data_folder=data_dir)
-    try:
-        state = work_coin_pool._load_state_unlocked(pool_path)
-    except FileNotFoundError:
-        return []
-    raw_log = state.get("audit_log") or []
-    return list(reversed(raw_log))[:limit]
+    return work_coin_pool.get_recent_pool_audit_log(limit=limit, data_folder=data_dir)
 
 
 def _get_admin_work_coin_pool_snapshot(settings: Optional[dict] = None) -> dict:
@@ -3648,11 +3643,14 @@ def handle_admin_refresh_monitoring(token: str, audit_kw: str, worker=None, adju
 
 def handle_admin_audit_filter(token: str, audit_kw: str):
     _require_admin(token, read_only=True)
-    ok, _, data = get_admin_dashboard_data(token, audit_keyword=audit_kw)
+    ok, _, audit = get_admin_audit_log_readonly(token, audit_keyword=audit_kw)
     if not ok:
         return gr.update(), gr.update()
-    _, _, _, rows, _, empty, *_ = _monitoring_values(data, audit_kw)
-    return rows, empty
+    empty = "" if audit else render_empty_state_html(
+        "Tidak ada aktivitas yang cocok" if str(audit_kw or "").strip() else "Belum ada aktivitas tercatat",
+        "Ubah kata kunci pencarian atau perbarui monitoring.",
+    )
+    return _format_activity_rows(audit, audit=True), empty
 
 
 def handle_admin_preview_coin_adjustment(token: str, target_user, action, amount, reason):
@@ -3701,16 +3699,33 @@ def handle_admin_adjust_coin(token: str, pending, audit_kw, worker):
     return (*updates, status, "", "", "", None)
 
 
-def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
+def _new_pool_adjust_intent_token() -> str:
+    return f"WADM-POOL-{uuid.uuid4().hex}"
+
+
+def _resolve_pool_adjust_intent_token(intent_token: Optional[str]) -> str:
+    if isinstance(intent_token, str):
+        cleaned = intent_token.strip()
+        if (
+            cleaned
+            and len(cleaned) <= work_coin_pool.MAX_IDEMPOTENCY_KEY_LENGTH
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+        ):
+            return cleaned
+    return _new_pool_adjust_intent_token()
+
+
+def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason, intent_token: Optional[str] = None):
     _require_admin(token)
+    idem_key = _resolve_pool_adjust_intent_token(intent_token)
     if action not in ("Tambah", "Kurang"):
-        return gr.skip(), gr.skip(), _admin_status(False, "Pilih aksi Tambah atau Kurang yang valid."), gr.skip(), gr.skip(), gr.skip()
+        return gr.skip(), gr.skip(), _admin_status(False, "Pilih aksi Tambah atau Kurang yang valid."), gr.skip(), gr.skip(), gr.skip(), idem_key
 
     if isinstance(amount, (bool, float)):
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, "Nominal Coin harus berupa bilangan bulat positif."),
-            gr.skip(), gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(), idem_key,
         )
     try:
         parsed_amount = parse_whole_number(amount)
@@ -3720,28 +3735,27 @@ def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, "Nominal Coin harus berupa bilangan bulat positif."),
-            gr.skip(), gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(), idem_key,
         )
 
     if not isinstance(reason, str):
-        return gr.skip(), gr.skip(), _admin_status(False, "Alasan penyesuaian wajib diisi (minimal 3 karakter)."), gr.skip(), gr.skip(), gr.skip()
+        return gr.skip(), gr.skip(), _admin_status(False, "Alasan penyesuaian wajib diisi (minimal 3 karakter)."), gr.skip(), gr.skip(), gr.skip(), idem_key
     clean_reason = re.sub(r"\s+", " ", reason).strip()
     non_space_len = len(re.sub(r"\s+", "", clean_reason))
     if non_space_len < work_coin_pool.MIN_REASON_NON_SPACE_CHARS:
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, f"Alasan penyesuaian wajib minimal {work_coin_pool.MIN_REASON_NON_SPACE_CHARS} karakter non-spasi."),
-            gr.skip(), gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(), idem_key,
         )
     if len(clean_reason) > work_coin_pool.MAX_REASON_LENGTH:
         return (
             gr.skip(), gr.skip(),
             _admin_status(False, f"Alasan penyesuaian maksimal {work_coin_pool.MAX_REASON_LENGTH} karakter."),
-            gr.skip(), gr.skip(), gr.skip(),
+            gr.skip(), gr.skip(), gr.skip(), idem_key,
         )
 
     delta_coin = parsed_amount if action == "Tambah" else -parsed_amount
-    idem_key = f"WADM-POOL-{uuid.uuid4().hex}"
     try:
         res = work_coin_pool.admin_adjust_work_coin_pool(
             token,
@@ -3774,6 +3788,7 @@ def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
             gr.skip(),
             gr.skip(),
             stats_html,
+            idem_key,
         )
 
     pool_snap = _get_admin_work_coin_pool_snapshot()
@@ -3788,10 +3803,14 @@ def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
         stats_html = gr.skip()
     before = _coin(res["balance_before_coin"])
     after = _coin(res["balance_after_coin"])
-    status = _admin_status(
-        True,
-        f"Kas Pool berhasil disesuaikan ({_signed_coin(delta_coin)}). Saldo sebelum {before}, saldo sesudah {after}.",
-    )
+    if res.get("idempotent_replay"):
+        msg = (
+            f"Penyesuaian Kas Pool sudah tercatat sebelumnya ({_signed_coin(delta_coin)}, replay idempoten). "
+            f"Saldo sebelum {before}, saldo sesudah {after}."
+        )
+    else:
+        msg = f"Kas Pool berhasil disesuaikan ({_signed_coin(delta_coin)}). Saldo sebelum {before}, saldo sesudah {after}."
+    status = _admin_status(True, msg)
     return (
         _render_admin_work_coin_pool_card_html(pool_snap),
         _render_admin_work_coin_pool_audit_html(pool_snap),
@@ -3799,6 +3818,7 @@ def handle_admin_adjust_work_coin_pool(token: str, action, amount, reason):
         "",
         "",
         stats_html,
+        _new_pool_adjust_intent_token(),
     )
 
 
@@ -7469,6 +7489,7 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
                                 adm_pool_action = gr.Radio(choices=["Tambah", "Kurang"], value="Tambah", label="Aksi Kas Pool")
                                 adm_pool_amount = gr.Textbox(label="Nominal Coin (Integer Positif)", placeholder="Contoh: 1000")
                             adm_pool_reason = gr.Textbox(label="Alasan Penyesuaian (Wajib, min. 3 karakter)", placeholder="Contoh: Pengisian awal kas bandar")
+                            adm_pool_intent_state = gr.State(_new_pool_adjust_intent_token)
                             adm_pool_submit_btn = gr.Button("Terapkan Penyesuaian Kas Pool", variant="primary")
                             adm_pool_status_md = gr.HTML("")
                             gr.Markdown("#### Riwayat Penyesuaian & Audit Pool (Terbaru)")
@@ -7788,15 +7809,24 @@ with gr.Blocks(**_blocks_kwargs) as work_demo:
         outputs=monitoring_outputs + [adm_coin_status, adm_coin_amount, adm_coin_reason] + coin_confirmation_outputs,
         preprocess=False, **coin_adjustment_event,
     )
+    for _pool_input_comp in (adm_pool_action, adm_pool_amount, adm_pool_reason):
+        _pool_input_comp.input(
+            fn=_new_pool_adjust_intent_token,
+            inputs=[],
+            outputs=[adm_pool_intent_state],
+            api_visibility="private",
+            show_progress="hidden",
+        )
     adm_pool_submit_btn.click(
         fn=handle_admin_adjust_work_coin_pool,
-        inputs=[work_session_state, adm_pool_action, adm_pool_amount, adm_pool_reason],
-        outputs=[adm_pool_status_html, adm_pool_audit_html, adm_pool_status_md, adm_pool_amount, adm_pool_reason, work_admin_stats_html],
+        inputs=[work_session_state, adm_pool_action, adm_pool_amount, adm_pool_reason, adm_pool_intent_state],
+        outputs=[adm_pool_status_html, adm_pool_audit_html, adm_pool_status_md, adm_pool_amount, adm_pool_reason, work_admin_stats_html, adm_pool_intent_state],
         preprocess=False, trigger_mode="once", api_visibility="private", show_progress="minimal",
     )
     adm_audit_search.input(
         fn=handle_admin_audit_filter, inputs=[work_session_state, adm_audit_search],
-        outputs=[work_admin_audit_table, work_admin_audit_empty_html], show_progress="hidden",
+        outputs=[work_admin_audit_table, work_admin_audit_empty_html],
+        trigger_mode="always_last", show_progress="hidden",
     )
     adm_suspend_btn.click(
         fn=handle_admin_suspend, inputs=[work_session_state, work_admin_target_dd, adm_suspend_reason, adm_audit_search],

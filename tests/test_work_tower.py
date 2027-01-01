@@ -1561,6 +1561,72 @@ class WorkTowerTests(unittest.TestCase):
                 finished = self.post(self.finish_url, self.worker, {"run_id": run["run_id"], "outcome": "abandoned"})
                 self.assertEqual(finished.status_code, 200, finished.text)
 
+    def test_update_config_requires_revision_and_sweeps_expired_runs(self):
+        missing = self._raw_config_payload()
+        del missing["revision"]
+        self.assertEqual(self.post(self.config_url, self.admin, missing).status_code, 409)
+
+        null_rev = self._raw_config_payload()
+        null_rev["revision"] = None
+        self.assertEqual(self.post(self.config_url, self.admin, null_rev).status_code, 409)
+
+        self.seed_tower_pool(500)
+        old_t = datetime.now(timezone.utc) - timedelta(minutes=20)
+        tower.start(self.worker, now=old_t)
+        resp = self.post(self.config_url, self.admin, self._raw_config_payload())
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["active_runs_count"], 0)
+        self.assertEqual(body["reserved_pool"], 0)
+
+    def test_tactical_actions_skip_audit_export_and_place_unit_no_partial_claim(self):
+        self.seed_tower_pool(500)
+        t0 = datetime.now(timezone.utc) - timedelta(seconds=30)
+        run = tower.start(self.worker, now=t0)
+        run_id = run["run_id"]
+        slot_0 = run["map_data"]["slots"][0]["slot_id"]
+        slot_1 = run["map_data"]["slots"][1]["slot_id"]
+
+        with patch.object(tower, "write_text_atomic", wraps=tower.write_text_atomic) as export_mock:
+            tower.place_unit(self.worker, run_id, slot_0, "army", 1, now=t0 + timedelta(seconds=1))
+            self.assertEqual(export_mock.call_count, 0)
+            s0 = run["map_data"]["slots"][0]
+            tower.set_army_rally(
+                self.worker, run_id, slot_0, s0["nearest_path_x"], s0["nearest_path_y"],
+                rally_path_id=s0["nearest_path_id"], now=t0 + timedelta(seconds=2),
+            )
+            self.assertEqual(export_mock.call_count, 0)
+            tower.start_wave(self.worker, run_id, 1, now=t0 + timedelta(seconds=3))
+            self.assertEqual(export_mock.call_count, 0)
+            tower.claim_wave_kills(self.worker, run_id, 1, {"standard": 1}, now=t0 + timedelta(seconds=10))
+            self.assertEqual(export_mock.call_count, 0)
+            tower.sell_unit(self.worker, run_id, slot_0, now=t0 + timedelta(seconds=11))
+            self.assertEqual(export_mock.call_count, 0)
+
+        # Create another player's stale run that will expire during the failing place_unit call.
+        stale_other = tower.start(self.other_worker, now=t0 - timedelta(minutes=20))
+        self.assertIsNotNone(stale_other["run_id"])
+        # Drain alice's points so even with claim_kills={"standard": 1} (+2 pts) cannon costs too much.
+        stored = json.loads(self.profiles.read_text(encoding="utf-8"))
+        stored["tower_active_runs"][run_id]["game_points"] = 5
+        stored["tower_active_runs"][run_id]["wave_kills_claimed"] = {}
+        self.profiles.write_text(json.dumps(stored), encoding="utf-8")
+
+        with self.assertRaises(tower.TowerError) as ctx:
+            tower.place_unit(
+                self.worker, run_id, slot_1, "cannon", 1,
+                claim_kills={"standard": 1}, now=t0 + timedelta(seconds=12),
+            )
+        self.assertEqual(ctx.exception.status, 409)
+
+        stored_after = json.loads(self.profiles.read_text(encoding="utf-8"))
+        # Stale other run was swept, but alice's failed claim_kills MUST NOT have been persisted.
+        self.assertNotIn(stale_other["run_id"], stored_after["tower_active_runs"])
+        alice_run = stored_after["tower_active_runs"][run_id]
+        self.assertEqual(alice_run["game_points"], 5)
+        self.assertEqual(alice_run["wave_kills_claimed"], {})
+        self.assertNotIn(slot_1, alice_run["placements"])
+
 
 if __name__ == "__main__":
     unittest.main()

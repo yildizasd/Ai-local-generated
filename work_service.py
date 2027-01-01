@@ -12,6 +12,7 @@ import random
 import re
 import secrets
 import time
+from time import sleep as _retry_sleep
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from heapq import nlargest
@@ -661,10 +662,20 @@ def _unique_config_fields(pairs) -> dict:
     return result
 
 
+SESSION_LAST_SEEN_THROTTLE_SECONDS = 60
+
+
 def _read_json(path: str, default: dict, *, strict: bool = False) -> dict:
     try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle, object_pairs_hook=_unique_config_fields if strict else None)
+        for attempt in range(4):
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    data = json.load(handle, object_pairs_hook=_unique_config_fields if strict else None)
+                break
+            except PermissionError:
+                if attempt >= 3:
+                    raise
+                _retry_sleep(0.01)
     except FileNotFoundError:
         return copy.deepcopy(default)
     if not isinstance(data, dict):
@@ -1499,8 +1510,21 @@ def _resolve_session_unlocked(token: str, store: dict, *, allow_worker: bool = T
             data["sessions"].pop(token, None)
             write_json_atomic(WORK_SESSIONS_PATH, data)
         return None, None, error
-    now = datetime.now().isoformat(timespec="seconds")
-    if meta.get("last_seen") != now:
+    now_dt = datetime.now()
+    now = now_dt.isoformat(timespec="seconds")
+    should_persist_last_seen = True
+    prev_raw = meta.get("last_seen")
+    if isinstance(prev_raw, str) and prev_raw.strip():
+        try:
+            prev_dt = datetime.fromisoformat(prev_raw.strip())
+            if prev_dt.tzinfo is not None:
+                prev_dt = prev_dt.astimezone().replace(tzinfo=None)
+            elapsed = (now_dt - prev_dt).total_seconds()
+            if 0 <= elapsed < SESSION_LAST_SEEN_THROTTLE_SECONDS:
+                should_persist_last_seen = False
+        except (ValueError, TypeError, OverflowError):
+            should_persist_last_seen = True
+    if should_persist_last_seen and prev_raw != now:
         meta["last_seen"] = now
         write_json_atomic(WORK_SESSIONS_PATH, data)
     return role, info, ""
@@ -1730,6 +1754,19 @@ def _summarize_coin_issuance(store: dict, workers: list, stats: dict, today: str
     except (work_coin_pool.WorkCoinPoolError, work_coin_pool.WorkCoinPoolStorageError, OSError, OverflowError):
         totals["pool_adjust"] = None
     return totals
+
+
+@_work_errors(lambda message: (False, message, []))
+def get_admin_audit_log_readonly(admin_token: str, audit_keyword: str = "", limit: int = 200):
+    """Baca dan filter log audit global tanpa menghitung ulang snapshot/monitoring."""
+    _require_work_admin_unlocked(admin_token, {}, read_only=True)
+    store = _load_profiles_unlocked()
+    keyword = (audit_keyword or "").strip().lower()
+    rows = [
+        item for item in store["audit_log"] if isinstance(item, dict)
+        and keyword in " ".join(str(item.get(key, "")) for key in ("time", "worker", "category", "title")).lower()
+    ]
+    return True, "", rows[:max(0, int(limit))]
 
 
 @_work_errors(lambda message: (False, message, {}))
@@ -2141,9 +2178,18 @@ def _seconds_remaining(now: float, started_at: Optional[float], duration: int) -
 def get_worker_snapshot(worker_token: str):
     _ensure_worker_bank_gateway()
     with _profile_state_lock():
-        config, store, profile, card, settings = _worker_context_unlocked(worker_token)
-        _ensure_challenges_unlocked(profile)
-        write_json_atomic(WORK_PROFILES_PATH, store)
+        config = get_active_work_economy_config()
+        store = _ensure_economy_v2_unlocked(config)
+        role, card, error = _resolve_session_unlocked((worker_token or "").strip(), store)
+        if role != "worker" or not card:
+            raise WorkServiceError(error or "Sesi pekerja tidak valid. Silakan verifikasi kartu debit Anda.")
+        before_profile = copy.deepcopy(store["profiles"].get(card["bank_username"]))
+        profile = _ensure_profile_unlocked(store, config, card)
+        settings = _load_settings_unlocked()
+        config = get_work_mission_economy(settings, config)
+        challenges_changed = _ensure_challenges_unlocked(profile)
+        if challenges_changed or before_profile != profile:
+            write_json_atomic(WORK_PROFILES_PATH, store)
         challenges = profile["active_challenges"]
         coin_rules = config["tab_rules"]
         now = time.time()
@@ -2439,7 +2485,6 @@ def spin_mini_slot(
         _record_activity_unlocked(store, profile, "Slot Mini", best["tier_label"], net, xp)
 
         spin_nonce = secrets.token_hex(6)
-        effective_idem_key = clean_idem_key or f"slot-{spin_nonce}-{secrets.token_hex(6)}"
         message = f"{best['tier_label']} Biaya {total_bet} Coin, hadiah {total_payout} Coin."
         result_payload = {
             "spin_nonce": spin_nonce, "spin_count": count, "rounds": rounds,
@@ -2451,20 +2496,23 @@ def spin_mini_slot(
             "pool_balance_after_coin": pool_after, "pool_invariant_delta": 0, "idempotent_replay": False,
         }
 
+        receipt_meta = {
+            "worker": profile["bank_username"],
+            "package_id": package_id,
+            "spin_count": count,
+            "tier": best["tier"],
+            "spin_nonce": spin_nonce,
+        }
+        if clean_idem_key is not None:
+            receipt_meta["response_message"] = message
+            receipt_meta["response_result"] = copy.deepcopy(result_payload)
+
         work_coin_pool.apply_slot_round_to_pool_state(
             pool_state,
             wager_coin=total_bet,
             payout_coin=total_payout,
-            idempotency_key=effective_idem_key,
-            receipt_meta={
-                "worker": profile["bank_username"],
-                "package_id": package_id,
-                "spin_count": count,
-                "tier": best["tier"],
-                "spin_nonce": spin_nonce,
-                "response_message": message,
-                "response_result": copy.deepcopy(result_payload),
-            },
+            idempotency_key=clean_idem_key,
+            receipt_meta=receipt_meta,
         )
         if (
             profile["celeste_coin"] < 0

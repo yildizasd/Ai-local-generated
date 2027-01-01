@@ -726,6 +726,26 @@ class WorkShooterTests(unittest.TestCase):
             self.assertIn("shooter_pool_after_coin", entry)
             self.assertIn("shooter_pool_delta_coin", entry)
 
+    def test_update_config_requires_revision_and_sweeps_expired_runs(self):
+        missing = self._raw_config_payload()
+        del missing["revision"]
+        self.assertEqual(self.post(self.config_url, self.admin, missing).status_code, 409)
+
+        null_rev = self._raw_config_payload()
+        null_rev["revision"] = None
+        self.assertEqual(self.post(self.config_url, self.admin, null_rev).status_code, 409)
+
+        # Active stale run must be swept when admin calls update_config (even no-op).
+        self.seed_shooter_pool(500)
+        old_t = datetime.now(timezone.utc) - timedelta(minutes=20)
+        shooter.start(self.worker, "easy", now=old_t)
+        same = self._raw_config_payload()
+        resp = self.post(self.config_url, self.admin, same)
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertEqual(body["active_runs_count"], 0)
+        self.assertEqual(body["reserved_pool"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
