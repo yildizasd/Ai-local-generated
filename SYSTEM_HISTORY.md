@@ -1547,3 +1547,9 @@ Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan s
 - **Commit** `710fd7b`. Gerbang `MASUK`, benteng `MARKAS`, dan label berpanah `BOSS` mengikuti orientasi jalur, termasuk kedua arah vertikal. Lobi menambahkan ringkasan arena, biaya dan bonus berdampingan, empat kartu unit berikon dengan grid tier `Army` 2×2, chip poin kill sejajar di desktop, serta banner ronde aktif di seluler.
 - **File** `assets/work_tower.js` dan `assets/work_tower.css`.
 - **Verifikasi saat sinkronisasi** — Penempatan dan aturan responsif diperiksa dari JavaScript/CSS. `node --check assets/work_tower.js` lulus. Tampilan belum diperiksa di browser.
+
+### Lima Arketipe Jalur, Tikungan Kurva & Chevron Berbasis Jarak (2027-01-01 09:19:16 WIB)
+
+- **Commit** `ff2abff` (`ff2abff6fa6732f4799cc32d823ee525f8ad7377`). Generator memilih lima arketipe berdasarkan seed, menyimpan `archetype` dan `archetype_label`, serta menyediakan fallback arketipe untuk ronde lama. Jalur memakai tikungan kurva dan renderer menempatkan chevron berdasarkan jarak tempuh, dengan ruang di sekitar pertemuan jalur.
+- **File** `work_tower_service.py`, `assets/work_tower.js`, dan `tests/test_work_tower.py`.
+- **Verifikasi saat sinkronisasi** — Konstanta, field peta, fallback, dan implementasi chevron diperiksa dari kode; penghitungan AST menemukan 16 metode tes Menara Taktis. `node --check assets/work_tower.js` lulus. Suite tes dan tampilan browser tidak dijalankan dalam sinkronisasi ini.
