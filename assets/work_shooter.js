@@ -20,6 +20,8 @@
         "barrier_repair_amount",
         "boss_hp",
     ];
+    const MAX_PARTICLES = 180;
+    const MAX_FLOATS = 24;
     let csrf = "";
 
     function notifyPortalRefresh() {
@@ -28,42 +30,161 @@
         }
     }
 
-    async function request(path, data) {
+    async function request(path, data, {signal, timeoutMs = 15000} = {}) {
+        const controller = new AbortController();
+        let onAbort = null;
+        if (signal) {
+            if (signal.aborted) {
+                controller.abort(signal.reason);
+            } else {
+                onAbort = () => controller.abort(signal.reason);
+                signal.addEventListener("abort", onAbort, {once: true});
+            }
+        }
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
         const options = data !== undefined ? {
             method: "POST",
             headers: {"Content-Type": "application/json", "X-Office-CSRF": csrf},
             body: JSON.stringify(data),
         } : {};
-        const response = await fetch(api + path, {
-            ...options,
-            cache: "no-store",
-            credentials: "same-origin",
-        });
-        if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            const error = new Error(payload.error || "Layanan Pertahanan Benteng sementara tidak tersedia.");
-            error.status = response.status;
-            throw error;
+        try {
+            const response = await fetch(api + path, {
+                ...options,
+                signal: controller.signal,
+                cache: "no-store",
+                credentials: "same-origin",
+            });
+            if (!response.ok) {
+                const payload = await response.json().catch(() => ({}));
+                const error = new Error(payload.error || "Layanan Pertahanan Benteng sementara tidak tersedia.");
+                error.status = response.status;
+                throw error;
+            }
+            return await response.json();
+        } catch (err) {
+            if (signal?.aborted) {
+                const abortErr = err instanceof Error ? err : new Error("Permintaan dibatalkan.");
+                abortErr.aborted = true;
+                throw abortErr;
+            }
+            if (err?.name === "AbortError" || controller.signal.aborted) {
+                const timeoutErr = new Error("Permintaan melebihi batas waktu. Periksa koneksi Anda.");
+                timeoutErr.isTimeout = true;
+                throw timeoutErr;
+            }
+            throw err;
+        } finally {
+            clearTimeout(timeoutId);
+            if (signal && onAbort) signal.removeEventListener("abort", onAbort);
         }
-        return response.json();
     }
 
     function refreshWhileVisible(refresh, dispose, shouldSkip) {
+        const BASE_DELAY_MS = 5000;
+        const MAX_DELAY_MS = 60000;
         let visible = false;
+        let disposed = false;
+        let authStopped = false;
+        let inFlight = false;
+        let timer = 0;
+        let currentDelay = BASE_DELAY_MS;
+
+        function cleanup() {
+            if (disposed) return;
+            disposed = true;
+            clearTimeout(timer);
+            timer = 0;
+            observer.disconnect();
+            document.removeEventListener("visibilitychange", onVisibility);
+            dispose?.();
+        }
+
+        function schedule(ms) {
+            if (disposed || authStopped || document.hidden) return;
+            clearTimeout(timer);
+            timer = setTimeout(runOnce, ms);
+        }
+
+        async function runOnce() {
+            if (disposed || authStopped) return;
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (document.hidden) return;
+            if (!visible || shouldSkip?.()) {
+                schedule(BASE_DELAY_MS);
+                return;
+            }
+            if (inFlight) return;
+            inFlight = true;
+            try {
+                const result = await refresh();
+                if (result && typeof result === "object") {
+                    if (result.aborted || result.skipped) {
+                        // Keep currentDelay unchanged
+                    } else if (result.ok === false) {
+                        if (result.status === 401 || result.status === 403) {
+                            authStopped = true;
+                            clearTimeout(timer);
+                            timer = 0;
+                        } else {
+                            currentDelay = Math.min(MAX_DELAY_MS, currentDelay * 2);
+                        }
+                    } else {
+                        currentDelay = BASE_DELAY_MS;
+                    }
+                } else {
+                    currentDelay = BASE_DELAY_MS;
+                }
+            } catch (err) {
+                if (err?.status === 401 || err?.status === 403) {
+                    authStopped = true;
+                    clearTimeout(timer);
+                    timer = 0;
+                } else if (!err?.aborted && err?.name !== "AbortError") {
+                    currentDelay = Math.min(MAX_DELAY_MS, currentDelay * 2);
+                }
+            } finally {
+                inFlight = false;
+                if (!disposed && !authStopped && !document.hidden) {
+                    schedule(currentDelay);
+                }
+            }
+        }
+
         const observer = new IntersectionObserver(([entry]) => {
             visible = entry.isIntersecting;
-            if (visible && !shouldSkip?.()) refresh();
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (visible && !document.hidden && !authStopped && !disposed) {
+                clearTimeout(timer);
+                timer = 0;
+                if (!shouldSkip?.()) runOnce();
+                else schedule(BASE_DELAY_MS);
+            }
         });
         observer.observe(root);
-        const timer = setInterval(() => {
-            if (!root.isConnected) {
-                clearInterval(timer);
-                observer.disconnect();
-                dispose?.();
-            } else if (visible && !document.hidden && !shouldSkip?.()) {
-                refresh();
+
+        const onVisibility = () => {
+            if (document.hidden) {
+                clearTimeout(timer);
+                timer = 0;
+                return;
             }
-        }, 5000);
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (!authStopped && visible && !shouldSkip?.()) {
+                runOnce();
+            } else {
+                schedule(currentDelay);
+            }
+        };
+        document.addEventListener("visibilitychange", onVisibility);
     }
 
     function clamp(value, min, max) {
@@ -835,6 +956,18 @@
         let phase = "lobby"; // lobby | playing | awaiting_upgrade | boss | boss_dying | finishing | result
         let loading = false;
         let busy = false;
+        let stateVersion = 0;
+        let stateAbortController = null;
+        let finishInFlight = false;
+
+        function bumpStateVersion() {
+            stateVersion += 1;
+            if (stateAbortController) {
+                stateAbortController.abort();
+                stateAbortController = null;
+            }
+            return stateVersion;
+        }
         let balanceCoin = 0;
         let difficulties = {};
         let poolReady = {};
@@ -891,6 +1024,7 @@
         function setPhase(nextPhase) {
             phase = nextPhase;
             root.dataset.phase = nextPhase;
+            if (quitBtn) quitBtn.disabled = nextPhase === "finishing" || nextPhase === "result" || finishInFlight;
         }
 
         function showNotice(text, kind = "info") {
@@ -1098,13 +1232,24 @@
         }
 
         async function refreshState() {
-            if (loading || busy || phase !== "lobby") return;
+            if (loading || busy || phase !== "lobby") return {skipped: true};
             loading = true;
+            const ver = stateVersion;
+            if (stateAbortController) stateAbortController.abort();
+            const ac = new AbortController();
+            stateAbortController = ac;
             try {
-                const state = await request("/state");
+                const state = await request("/state", undefined, {signal: ac.signal});
+                if (ver !== stateVersion || phase !== "lobby" || busy || !root.isConnected) {
+                    return {aborted: true};
+                }
                 showNotice("");
                 applyServerState(state);
+                return {ok: true};
             } catch (error) {
+                if (error?.aborted || error?.name === "AbortError" || ver !== stateVersion) {
+                    return {aborted: true};
+                }
                 showNotice(error.message, "error");
                 if (error.status === 401 || error.status === 403) {
                     cardEls.forEach((card) => {
@@ -1112,7 +1257,9 @@
                         if (btn) btn.disabled = true;
                     });
                 }
+                return {ok: false, status: error.status};
             } finally {
+                if (stateAbortController === ac) stateAbortController = null;
                 loading = false;
             }
         }
@@ -1142,6 +1289,7 @@
             hpBox.dataset.shield = "false";
             hpBox.dataset.low = String(displayHp <= Math.ceil(run.barrier_hp * 0.3));
             hpBox.dataset.hit = String(barrierFlash > 0);
+            if (quitBtn) quitBtn.disabled = phase === "finishing" || phase === "result" || finishInFlight;
 
             const isBossPhase = phase === "boss"
                 || phase === "boss_dying"
@@ -1177,7 +1325,10 @@
         }
 
         function spawnParticles(x, y, color, count, speed = 150, size = 3) {
-            const actual = reducedMotion.matches ? Math.min(3, Math.ceil(count * 0.25)) : count;
+            const room = MAX_PARTICLES - particles.length;
+            if (room <= 0) return;
+            const requested = reducedMotion.matches ? Math.min(3, Math.ceil(count * 0.25)) : count;
+            const actual = Math.min(room, requested);
             for (let i = 0; i < actual; i++) {
                 const angle = Math.random() * Math.PI * 2;
                 const spd = speed * (0.28 + Math.random() * 0.82);
@@ -1194,6 +1345,7 @@
         }
 
         function spawnFloat(x, y, text, color) {
+            if (floats.length >= MAX_FLOATS) return;
             if (reducedMotion.matches && floats.length > 3) return;
             floats.push({x, y, text, color, life: 1.05, maxLife: 1.05});
         }
@@ -1396,7 +1548,14 @@
         async function submitStageClear() {
             if (!run || stageClearSent) return;
             stageClearSent = true;
+            const ver = stateVersion;
+            const targetRunId = run.run_id;
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
             setPhase("finishing");
+            drawFrame();
             retryOverlay.hidden = true;
             const telemetry = {
                 mobs_killed: Math.trunc(stageMobsKilled),
@@ -1405,7 +1564,7 @@
                 barrier_hp_after: clamp(Math.round(barrierHp), 1, run.barrier_hp),
             };
             const payload = {
-                run_id: run.run_id,
+                run_id: targetRunId,
                 stage_index: run.current_stage,
                 telemetry,
             };
@@ -1414,6 +1573,7 @@
             while (attempt < 3) {
                 try {
                     const res = await request("/stage-clear", payload);
+                    if (ver !== stateVersion || !run || run.run_id !== targetRunId || !root.isConnected) return;
                     balanceCoin = res.balance_coin;
                     run = {...res};
                     activeRun = {...res};
@@ -1426,6 +1586,7 @@
                     openUpgradeOverlay(res.stage_reward_coin);
                     return;
                 } catch (error) {
+                    if (ver !== stateVersion || !run || run.run_id !== targetRunId || !root.isConnected) return;
                     if (error.status === 400 && /terlalu cepat/i.test(error.message) && attempt < 2) {
                         attempt++;
                         await sleep(400);
@@ -1444,7 +1605,12 @@
 
         function openUpgradeOverlay(rewardCoin) {
             if (!run || !weaponSpec) return;
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
             setPhase("awaiting_upgrade");
+            drawFrame();
             upgradeErrorEl.hidden = true;
             upgradeRewardEl.textContent = rewardCoin > 0
                 ? `+${coin.format(rewardCoin)} Coin Diterima`
@@ -1489,15 +1655,18 @@
 
         async function selectUpgrade(choice) {
             if (!run || busy) return;
+            const ver = stateVersion;
+            const targetRunId = run.run_id;
             busy = true;
             upgradeDoubleBtn.disabled = true;
             upgradeRepairBtn.disabled = true;
             upgradeErrorEl.hidden = true;
             try {
                 const res = await request("/upgrade", {
-                    run_id: run.run_id,
+                    run_id: targetRunId,
                     upgrade_choice: choice,
                 });
+                if (ver !== stateVersion || !run || run.run_id !== targetRunId || !root.isConnected) return;
                 run = {...res};
                 activeRun = {...res};
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
@@ -1521,6 +1690,7 @@
                     startStageLoop();
                 }
             } catch (error) {
+                if (ver !== stateVersion || !run || run.run_id !== targetRunId || !root.isConnected) return;
                 upgradeErrorEl.textContent = error.message;
                 upgradeErrorEl.hidden = false;
                 upgradeDoubleBtn.disabled = false;
@@ -1531,13 +1701,22 @@
         }
 
         async function triggerFinish(outcome, victoryTelemetry = null) {
+            if (finishInFlight) return;
             const targetRun = run || activeRun;
             if (!targetRun) return;
+            finishInFlight = true;
+            const ver = stateVersion;
+            const targetRunId = targetRun.run_id;
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
             setPhase("finishing");
+            drawFrame();
             retryOverlay.hidden = true;
             quitConfirmEl.hidden = true;
             const payload = {
-                run_id: targetRun.run_id,
+                run_id: targetRunId,
                 outcome,
             };
             if (outcome === "victory" && victoryTelemetry) {
@@ -1547,7 +1726,9 @@
             while (attempt < 3) {
                 try {
                     const res = await request("/finish", payload);
-                    clearBarrierSnapshot(targetRun.run_id);
+                    if (ver !== stateVersion || !root.isConnected) return;
+                    finishInFlight = false;
+                    clearBarrierSnapshot(targetRunId);
                     balanceCoin = res.balance_coin;
                     activeRun = null;
                     updateBalanceText();
@@ -1555,11 +1736,13 @@
                     showResultOverlay(res, targetRun);
                     return;
                 } catch (error) {
+                    if (ver !== stateVersion || !root.isConnected) return;
                     if (outcome === "victory" && error.status === 400 && /terlalu cepat/i.test(error.message) && attempt < 2) {
                         attempt++;
                         await sleep(450);
                         continue;
                     }
+                    finishInFlight = false;
                     retryAction = () => triggerFinish(outcome, victoryTelemetry);
                     retryMsgEl.textContent = error.message;
                     retryOverlay.hidden = false;
@@ -1569,6 +1752,11 @@
         }
 
         function showResultOverlay(res, targetRun) {
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
+            finishInFlight = false;
             setPhase("result");
             upgradeOverlay.hidden = true;
             retryOverlay.hidden = true;
@@ -1616,6 +1804,12 @@
         }
 
         function returnToLobby() {
+            bumpStateVersion();
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
+            finishInFlight = false;
             run = null;
             boss = null;
             pendingBossVictory = null;
@@ -1640,11 +1834,13 @@
         async function startGame(diff) {
             if (busy || phase !== "lobby") return;
             sfx.unlock();
+            const ver = bumpStateVersion();
             busy = true;
             showNotice("");
             renderLobbyCards();
             try {
                 const res = await request("/start", {difficulty: diff});
+                if (ver !== stateVersion || !root.isConnected) return;
                 if (res.weapon_spec) weaponSpec = res.weapon_spec;
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
                 run = {...res};
@@ -1656,6 +1852,7 @@
                 showArena();
                 startStageLoop();
             } catch (error) {
+                if (ver !== stateVersion || !root.isConnected) return;
                 showNotice(error.message, "error");
                 await refreshState();
             } finally {
@@ -1667,6 +1864,7 @@
         function resumeActiveRun() {
             if (!activeRun || busy) return;
             sfx.unlock();
+            bumpStateVersion();
             run = {...activeRun};
             barrierHp = loadBarrierSnapshot(run);
             showArena();
@@ -1675,7 +1873,6 @@
                 stageElapsedMs = 0;
                 updateHud();
                 openUpgradeOverlay(0);
-                ensureRaf();
             } else if (run.status === "boss") {
                 startBossLoop();
             } else {
@@ -1951,11 +2148,15 @@
                 }
             }
 
-            // Particles & floating texts
+            // Particles & floating texts (in-place swap-remove compaction)
             for (let i = particles.length - 1; i >= 0; i--) {
                 const p = particles[i];
                 p.life -= dt;
-                if (p.life <= 0) { particles.splice(i, 1); continue; }
+                if (p.life <= 0) {
+                    particles[i] = particles[particles.length - 1];
+                    particles.pop();
+                    continue;
+                }
                 p.x += p.vx * dt;
                 p.y += p.vy * dt;
                 p.vx *= 0.95;
@@ -1964,7 +2165,11 @@
             for (let i = floats.length - 1; i >= 0; i--) {
                 const f = floats[i];
                 f.life -= dt;
-                if (f.life <= 0) { floats.splice(i, 1); continue; }
+                if (f.life <= 0) {
+                    floats[i] = floats[floats.length - 1];
+                    floats.pop();
+                    continue;
+                }
                 f.y -= 28 * dt;
             }
 
@@ -2375,17 +2580,17 @@
         }
 
         function tick(now) {
-            if (!root.isConnected) {
+            if (!root.isConnected || document.hidden) {
                 rafId = 0;
                 return;
             }
             const dt = clamp((now - lastFrameAt) / 1000, 0, 0.05);
             lastFrameAt = now;
-            if (phase !== "lobby") {
+            if (phase === "playing" || phase === "boss" || phase === "boss_dying") {
                 updateSimulation(dt);
                 drawFrame();
             }
-            if (phase === "playing" || phase === "boss" || phase === "boss_dying" || phase === "awaiting_upgrade" || phase === "finishing") {
+            if (!document.hidden && (phase === "playing" || phase === "boss" || phase === "boss_dying")) {
                 rafId = requestAnimationFrame(tick);
             } else {
                 rafId = 0;
@@ -2393,11 +2598,27 @@
         }
 
         function ensureRaf() {
-            if (!rafId) {
+            if (!rafId && !document.hidden && root.isConnected && (phase === "playing" || phase === "boss" || phase === "boss_dying")) {
                 lastFrameAt = performance.now();
                 rafId = requestAnimationFrame(tick);
             }
         }
+
+        const handleVisibilityChange = () => {
+            if (document.hidden) {
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }
+                lastFrameAt = 0;
+                return;
+            }
+            lastFrameAt = performance.now();
+            if (root.isConnected && (phase === "playing" || phase === "boss" || phase === "boss_dying")) {
+                ensureRaf();
+            }
+        };
+        document.addEventListener("visibilitychange", handleVisibilityChange);
 
         // Pointer aiming (desktop hover auto-aim + mobile drag)
         function updateAimFromEvent(ev) {
@@ -2431,7 +2652,7 @@
             announce(nextMuted ? "Suara efek dimatikan." : "Suara efek diaktifkan.");
         });
         root.addEventListener("pointerdown", handleUnlock, {passive: true});
-        document.addEventListener("keydown", handleUnlock, {passive: true});
+        root.addEventListener("keydown", handleUnlock, {passive: true});
 
         // Wire lobby buttons
         cardEls.forEach((card, key) => {
@@ -2443,7 +2664,8 @@
         resumeAbandonBtn.addEventListener("click", () => { resumeConfirmEl.hidden = false; });
         resumeConfirmNo.addEventListener("click", () => { resumeConfirmEl.hidden = true; });
         resumeConfirmYes.addEventListener("click", async () => {
-            if (!activeRun || busy) return;
+            if (!activeRun || busy || finishInFlight) return;
+            bumpStateVersion();
             busy = true;
             resumeConfirmEl.hidden = true;
             run = {...activeRun};
@@ -2452,7 +2674,10 @@
             busy = false;
         });
 
-        quitBtn.addEventListener("click", () => { quitConfirmEl.hidden = !quitConfirmEl.hidden; });
+        quitBtn.addEventListener("click", () => {
+            if (phase === "finishing" || phase === "result" || finishInFlight) return;
+            quitConfirmEl.hidden = !quitConfirmEl.hidden;
+        });
         quitConfirmNo.addEventListener("click", () => { quitConfirmEl.hidden = true; });
         quitConfirmYes.addEventListener("click", () => {
             quitConfirmEl.hidden = true;
@@ -2483,10 +2708,15 @@
         refreshWhileVisible(
             refreshState,
             () => {
-                if (rafId) cancelAnimationFrame(rafId);
+                bumpStateVersion();
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }
                 resizeObserver.disconnect();
+                document.removeEventListener("visibilitychange", handleVisibilityChange);
                 root.removeEventListener("pointerdown", handleUnlock);
-                document.removeEventListener("keydown", handleUnlock);
+                root.removeEventListener("keydown", handleUnlock);
                 sfx.dispose();
             },
             () => phase !== "lobby" || busy
@@ -2519,6 +2749,17 @@
         let loading = false;
         let saving = false;
         let poolBusy = false;
+        let adminGen = 0;
+        let adminAbortController = null;
+
+        function bumpAdminGen() {
+            adminGen += 1;
+            if (adminAbortController) {
+                adminAbortController.abort();
+                adminAbortController = null;
+            }
+            return adminGen;
+        }
 
         function setPoolStatus(msg, kind = "") {
             poolStatusEl.textContent = msg;
@@ -2601,11 +2842,26 @@
         }
 
         async function refresh(reset = false) {
-            if (loading || saving) return;
+            if (saving || poolBusy) return {skipped: true};
+            if (!reset && loading) return {skipped: true};
+            if (reset) bumpAdminGen();
             loading = true;
+            const reqGen = adminGen;
+            if (adminAbortController) adminAbortController.abort();
+            const ac = new AbortController();
+            adminAbortController = ac;
             try {
-                const state = await request("/admin/config");
-                if (saving) return;
+                const state = await request("/admin/config", undefined, {signal: ac.signal});
+                if (saving || poolBusy || reqGen !== adminGen) return {aborted: true};
+                if (
+                    !reset &&
+                    committed &&
+                    typeof state.revision === "number" &&
+                    typeof committed.revision === "number" &&
+                    state.revision < committed.revision
+                ) {
+                    return {aborted: true};
+                }
                 csrf = state.csrf;
                 if (reset) {
                     dirty = false;
@@ -2614,9 +2870,15 @@
                 }
                 applyConfig(state);
                 fieldset.disabled = false;
+                return {ok: true};
             } catch (error) {
+                if (error?.aborted || error?.name === "AbortError" || reqGen !== adminGen) {
+                    return {aborted: true};
+                }
                 setConfigStatus(error.message, "error");
+                return {ok: false, status: error.status};
             } finally {
+                if (adminAbortController === ac) adminAbortController = null;
                 loading = false;
             }
         }
@@ -2646,6 +2908,7 @@
                 }
                 const endpoint = action === "topup" ? "/admin/pool/topup" : "/admin/pool/withdraw";
                 const verb = action === "topup" ? "Top-Up" : "Penarikan";
+                bumpAdminGen();
                 poolBusy = true;
                 setPoolFormsDisabled(true);
                 try {
@@ -2689,6 +2952,7 @@
                 }
                 diffsPayload[diff] = entry;
             }
+            bumpAdminGen();
             saving = true;
             fieldset.disabled = true;
             try {
@@ -2712,7 +2976,13 @@
             }
         });
 
-        refreshWhileVisible(refresh, null, () => saving);
+        refreshWhileVisible(
+            refresh,
+            () => {
+                bumpAdminGen();
+            },
+            () => saving || poolBusy
+        );
     }
 
     if (root.dataset.shooterView === "worker") mountWorker();

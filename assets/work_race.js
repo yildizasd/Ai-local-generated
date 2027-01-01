@@ -10,38 +10,161 @@
     let csrf = "";
     let busy = false;
 
-    async function request(path, data) {
+    async function request(path, data, {signal, timeoutMs = 15000} = {}) {
+        const controller = new AbortController();
+        let onAbort = null;
+        if (signal) {
+            if (signal.aborted) {
+                controller.abort(signal.reason);
+            } else {
+                onAbort = () => controller.abort(signal.reason);
+                signal.addEventListener("abort", onAbort, {once: true});
+            }
+        }
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
         const options = data ? {
             method: "POST",
             headers: {"Content-Type": "application/json", "X-Office-CSRF": csrf},
             body: JSON.stringify(data),
         } : {};
-        const response = await fetch(api + path, {...options, cache: "no-store", credentials: "same-origin"});
-        if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            const error = new Error(payload.error || "Layanan balapan sementara tidak tersedia.");
-            error.status = response.status;
-            throw error;
+        try {
+            const response = await fetch(api + path, {
+                ...options,
+                signal: controller.signal,
+                cache: "no-store",
+                credentials: "same-origin",
+            });
+            if (!response.ok) {
+                const payload = await response.json().catch(() => ({}));
+                const error = new Error(payload.error || "Layanan balapan sementara tidak tersedia.");
+                error.status = response.status;
+                throw error;
+            }
+            return await response.json();
+        } catch (err) {
+            if (signal?.aborted) {
+                const abortErr = err instanceof Error ? err : new Error("Permintaan dibatalkan.");
+                abortErr.aborted = true;
+                throw abortErr;
+            }
+            if (err?.name === "AbortError" || controller.signal.aborted) {
+                const timeoutErr = new Error("Permintaan melebihi batas waktu. Periksa koneksi Anda.");
+                timeoutErr.isTimeout = true;
+                throw timeoutErr;
+            }
+            throw err;
+        } finally {
+            clearTimeout(timeoutId);
+            if (signal && onAbort) signal.removeEventListener("abort", onAbort);
         }
-        return response.json();
     }
 
-    function refreshWhileVisible(refresh, dispose) {
+    function refreshWhileVisible(refresh, dispose, shouldSkip) {
+        const BASE_DELAY_MS = 5000;
+        const MAX_DELAY_MS = 60000;
         let visible = false;
+        let disposed = false;
+        let authStopped = false;
+        let inFlight = false;
+        let timer = 0;
+        let currentDelay = BASE_DELAY_MS;
+
+        function cleanup() {
+            if (disposed) return;
+            disposed = true;
+            clearTimeout(timer);
+            timer = 0;
+            observer.disconnect();
+            document.removeEventListener("visibilitychange", onVisibility);
+            dispose?.();
+        }
+
+        function schedule(ms) {
+            if (disposed || authStopped || document.hidden) return;
+            clearTimeout(timer);
+            timer = setTimeout(runOnce, ms);
+        }
+
+        async function runOnce() {
+            if (disposed || authStopped) return;
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (document.hidden) return;
+            if (!visible || shouldSkip?.()) {
+                schedule(BASE_DELAY_MS);
+                return;
+            }
+            if (inFlight) return;
+            inFlight = true;
+            try {
+                const result = await refresh();
+                if (result && typeof result === "object") {
+                    if (result.aborted || result.skipped) {
+                        // Keep currentDelay unchanged
+                    } else if (result.ok === false) {
+                        if (result.status === 401 || result.status === 403) {
+                            authStopped = true;
+                            clearTimeout(timer);
+                            timer = 0;
+                        } else {
+                            currentDelay = Math.min(MAX_DELAY_MS, currentDelay * 2);
+                        }
+                    } else {
+                        currentDelay = BASE_DELAY_MS;
+                    }
+                } else {
+                    currentDelay = BASE_DELAY_MS;
+                }
+            } catch (err) {
+                if (err?.status === 401 || err?.status === 403) {
+                    authStopped = true;
+                    clearTimeout(timer);
+                    timer = 0;
+                } else if (!err?.aborted && err?.name !== "AbortError") {
+                    currentDelay = Math.min(MAX_DELAY_MS, currentDelay * 2);
+                }
+            } finally {
+                inFlight = false;
+                if (!disposed && !authStopped && !document.hidden) {
+                    schedule(currentDelay);
+                }
+            }
+        }
+
         const observer = new IntersectionObserver(([entry]) => {
             visible = entry.isIntersecting;
-            if (visible) refresh();
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (visible && !document.hidden && !authStopped && !disposed) {
+                clearTimeout(timer);
+                timer = 0;
+                if (!shouldSkip?.()) runOnce();
+                else schedule(BASE_DELAY_MS);
+            }
         });
         observer.observe(root);
-        const timer = setInterval(() => {
-            if (!root.isConnected) {
-                clearInterval(timer);
-                observer.disconnect();
-                dispose?.();
-            } else if (visible && !document.hidden) {
-                refresh();
+
+        const onVisibility = () => {
+            if (document.hidden) {
+                clearTimeout(timer);
+                timer = 0;
+                return;
             }
-        }, 5000);
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (!authStopped && visible && !shouldSkip?.()) {
+                runOnce();
+            } else {
+                schedule(currentDelay);
+            }
+        };
+        document.addEventListener("visibilitychange", onVisibility);
     }
 
     function mountWorker() {
@@ -144,7 +267,9 @@
         let readyDenominations = null;
         let loading = false;
         let requestVersion = 0;
+        let stateAbortController = null;
         let retry = null;
+        let raceFrame = 0;
         let prizeFrame = 0;
         let flashEffect = null;
         let resetClock = false;
@@ -173,8 +298,20 @@
                 window.workRace3DLoading = new Promise((resolve, reject) => {
                     const script = document.createElement("script");
                     script.src = api + "/assets/work_race3d.js";
-                    script.onload = () => resolve(window.WorkRace3D);
-                    script.onerror = reject;
+                    script.onload = () => {
+                        if (window.WorkRace3D) {
+                            resolve(window.WorkRace3D);
+                        } else {
+                            window.workRace3DLoading = null;
+                            script.remove();
+                            reject(new Error("Modul renderer 3D tidak ditemukan."));
+                        }
+                    };
+                    script.onerror = (err) => {
+                        window.workRace3DLoading = null;
+                        script.remove();
+                        reject(err || new Error("Gagal memuat renderer 3D."));
+                    };
                     document.head.append(script);
                 });
             }
@@ -229,12 +366,15 @@
         }
 
         async function refresh() {
-            if (busy || loading || retry) return;
+            if (busy || loading || retry) return {skipped: true};
             loading = true;
             const version = requestVersion;
+            if (stateAbortController) stateAbortController.abort();
+            const ac = new AbortController();
+            stateAbortController = ac;
             try {
-                const state = await request("/state");
-                if (busy || version !== requestVersion) return;
+                const state = await request("/state", undefined, {signal: ac.signal});
+                if (busy || version !== requestVersion || !root.isConnected) return {aborted: true};
                 csrf = state.csrf;
                 multiplier = state.payout_multiplier;
                 readyDenominations = Array.isArray(state.pool_ready_denominations)
@@ -249,13 +389,18 @@
                 balance.textContent = coin.format(state.balance_coin);
                 fields.disabled = false;
                 updatePayout();
+                return {ok: true};
             } catch (error) {
-                if (busy || version !== requestVersion) return;
+                if (error?.aborted || error?.name === "AbortError" || busy || version !== requestVersion) {
+                    return {aborted: true};
+                }
                 if (!csrf || error.status === 401 || error.status === 403) {
                     fields.disabled = true;
                     phase("error", "Belum tersedia", error.message);
                 }
+                return {ok: false, status: error.status};
             } finally {
+                if (stateAbortController === ac) stateAbortController = null;
                 loading = false;
             }
         }
@@ -467,7 +612,10 @@
         }
 
         function clearResult() {
+            cancelAnimationFrame(raceFrame);
+            raceFrame = 0;
             cancelAnimationFrame(prizeFrame);
+            prizeFrame = 0;
             revealed = false;
             banner.hidden = true;
             confetti.replaceChildren();
@@ -561,6 +709,10 @@
         }
 
         function animate() {
+            if (raceFrame) {
+                cancelAnimationFrame(raceFrame);
+                raceFrame = 0;
+            }
             const duration = race.finish_order.at(-1).finish_ms + 320;
             const first = race.finish_order[0].finish_ms;
             const hold = 480;
@@ -571,8 +723,12 @@
             let clock = 0;
             return new Promise((done) => {
                 function frame(now) {
-                    if (!root.isConnected) { done(); return; }
-                    if (!resetClock) clock += now - previous;
+                    if (!root.isConnected) {
+                        raceFrame = 0;
+                        done();
+                        return;
+                    }
+                    if (!resetClock) clock += Math.min(50, Math.max(0, now - previous));
                     resetClock = false;
                     previous = now;
                     const compact = shorten || reducedMotion.matches;
@@ -590,10 +746,14 @@
                     if (next >= first + 390 || compact) delete track.dataset.flash;
                     elapsed = next;
                     draw();
-                    if (elapsed < duration) requestAnimationFrame(frame);
-                    else done();
+                    if (elapsed < duration) {
+                        raceFrame = requestAnimationFrame(frame);
+                    } else {
+                        raceFrame = 0;
+                        done();
+                    }
                 }
-                requestAnimationFrame(frame);
+                raceFrame = requestAnimationFrame(frame);
             });
         }
 
@@ -626,6 +786,10 @@
             };
             busy = true;
             requestVersion++;
+            if (stateAbortController) {
+                stateAbortController.abort();
+                stateAbortController = null;
+            }
             fields.disabled = true;
             retry = null;
             start.textContent = "Mulai Balapan";
@@ -672,11 +836,19 @@
         };
         document.addEventListener("visibilitychange", visibility);
         refreshWhileVisible(refresh, () => {
+            requestVersion++;
+            if (stateAbortController) {
+                stateAbortController.abort();
+                stateAbortController = null;
+            }
             resize.disconnect();
             document.removeEventListener("visibilitychange", visibility);
+            cancelAnimationFrame(raceFrame);
+            raceFrame = 0;
             cancelAnimationFrame(prizeFrame);
+            prizeFrame = 0;
             renderer?.destroy();
-        });
+        }, () => busy || Boolean(retry));
         setView();
     }
 
@@ -698,6 +870,17 @@
         let dirty = false;
         let pending = false;
         let poolBusy = false;
+        let adminGen = 0;
+        let adminAbortController = null;
+
+        function bumpAdminGen() {
+            adminGen += 1;
+            if (adminAbortController) {
+                adminAbortController.abort();
+                adminAbortController = null;
+            }
+            return adminGen;
+        }
 
         function setPoolFormsDisabled(disabled) {
             poolForms.forEach((poolForm) => {
@@ -792,11 +975,26 @@
         }
 
         async function refresh(reset = false) {
-            if (busy || pending) return;
+            if (busy || poolBusy) return {skipped: true};
+            if (!reset && pending) return {skipped: true};
+            if (reset) bumpAdminGen();
             pending = true;
+            const reqGen = adminGen;
+            if (adminAbortController) adminAbortController.abort();
+            const ac = new AbortController();
+            adminAbortController = ac;
             try {
-                const state = await request("/admin/config");
-                if (busy) return;
+                const state = await request("/admin/config", undefined, {signal: ac.signal});
+                if (busy || poolBusy || reqGen !== adminGen) return {aborted: true};
+                if (
+                    !reset &&
+                    committed &&
+                    typeof state.revision === "number" &&
+                    typeof committed.revision === "number" &&
+                    state.revision < committed.revision
+                ) {
+                    return {aborted: true};
+                }
                 csrf = state.csrf;
                 if (reset) {
                     dirty = false;
@@ -805,9 +1003,15 @@
                 }
                 apply(state);
                 fields.disabled = false;
+                return {ok: true};
             } catch (error) {
+                if (error?.aborted || error?.name === "AbortError" || reqGen !== adminGen) {
+                    return {aborted: true};
+                }
                 status.textContent = error.message;
+                return {ok: false, status: error.status};
             } finally {
+                if (adminAbortController === ac) adminAbortController = null;
                 pending = false;
             }
         }
@@ -855,6 +1059,7 @@
                 }
                 const endpoint = action === "top_up" ? "/admin/pool/topup" : "/admin/pool/withdraw";
                 const verb = action === "top_up" ? "Top-Up" : "Penarikan";
+                bumpAdminGen();
                 poolBusy = true;
                 setPoolFormsDisabled(true);
                 try {
@@ -880,6 +1085,7 @@
                 mode: mode.value,
                 winner_color: mode.value === "random" ? null : winner.value,
             };
+            bumpAdminGen();
             busy = true;
             fields.disabled = true;
             try {
@@ -894,7 +1100,13 @@
                 busy = false;
             }
         });
-        refreshWhileVisible(refresh);
+        refreshWhileVisible(
+            refresh,
+            () => {
+                bumpAdminGen();
+            },
+            () => busy || poolBusy
+        );
     }
 
     if (root.dataset.raceView === "worker") mountWorker();

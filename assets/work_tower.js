@@ -79,6 +79,8 @@
     const DEFAULT_ARMY_COMMAND_RANGE = 150;
     const TRACK_LIMIT = 240;
     const TRACK_LIFE = 7;
+    const MAX_PARTICLES = 180;
+    const MAX_SHOCKWAVES = 24;
     const TRACK_STYLES = {
         swarm: {step: 23, length: 1.8, width: 1.3, stride: 3},
         standard: {step: 18, length: 3.2, width: 2, stride: 5},
@@ -114,42 +116,161 @@
         }
     }
 
-    async function request(path, data) {
+    async function request(path, data, {signal, timeoutMs = 15000} = {}) {
+        const controller = new AbortController();
+        let onAbort = null;
+        if (signal) {
+            if (signal.aborted) {
+                controller.abort(signal.reason);
+            } else {
+                onAbort = () => controller.abort(signal.reason);
+                signal.addEventListener("abort", onAbort, {once: true});
+            }
+        }
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
         const options = data !== undefined ? {
             method: "POST",
             headers: {"Content-Type": "application/json", "X-Office-CSRF": csrf},
             body: JSON.stringify(data),
         } : {};
-        const response = await fetch(api + path, {
-            ...options,
-            cache: "no-store",
-            credentials: "same-origin",
-        });
-        if (!response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            const error = new Error(payload.error || "Layanan Menara Taktis sementara tidak tersedia.");
-            error.status = response.status;
-            throw error;
+        try {
+            const response = await fetch(api + path, {
+                ...options,
+                signal: controller.signal,
+                cache: "no-store",
+                credentials: "same-origin",
+            });
+            if (!response.ok) {
+                const payload = await response.json().catch(() => ({}));
+                const error = new Error(payload.error || "Layanan Menara Taktis sementara tidak tersedia.");
+                error.status = response.status;
+                throw error;
+            }
+            return await response.json();
+        } catch (err) {
+            if (signal?.aborted) {
+                const abortErr = err instanceof Error ? err : new Error("Permintaan dibatalkan.");
+                abortErr.aborted = true;
+                throw abortErr;
+            }
+            if (err?.name === "AbortError" || controller.signal.aborted) {
+                const timeoutErr = new Error("Permintaan melebihi batas waktu. Periksa koneksi Anda.");
+                timeoutErr.isTimeout = true;
+                throw timeoutErr;
+            }
+            throw err;
+        } finally {
+            clearTimeout(timeoutId);
+            if (signal && onAbort) signal.removeEventListener("abort", onAbort);
         }
-        return response.json();
     }
 
     function refreshWhileVisible(refresh, dispose, shouldSkip) {
+        const BASE_DELAY_MS = 5000;
+        const MAX_DELAY_MS = 60000;
         let visible = false;
+        let disposed = false;
+        let authStopped = false;
+        let inFlight = false;
+        let timer = 0;
+        let currentDelay = BASE_DELAY_MS;
+
+        function cleanup() {
+            if (disposed) return;
+            disposed = true;
+            clearTimeout(timer);
+            timer = 0;
+            observer.disconnect();
+            document.removeEventListener("visibilitychange", onVisibility);
+            dispose?.();
+        }
+
+        function schedule(ms) {
+            if (disposed || authStopped || document.hidden) return;
+            clearTimeout(timer);
+            timer = setTimeout(runOnce, ms);
+        }
+
+        async function runOnce() {
+            if (disposed || authStopped) return;
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (document.hidden) return;
+            if (!visible || shouldSkip?.()) {
+                schedule(BASE_DELAY_MS);
+                return;
+            }
+            if (inFlight) return;
+            inFlight = true;
+            try {
+                const result = await refresh();
+                if (result && typeof result === "object") {
+                    if (result.aborted || result.skipped) {
+                        // Keep currentDelay unchanged
+                    } else if (result.ok === false) {
+                        if (result.status === 401 || result.status === 403) {
+                            authStopped = true;
+                            clearTimeout(timer);
+                            timer = 0;
+                        } else {
+                            currentDelay = Math.min(MAX_DELAY_MS, currentDelay * 2);
+                        }
+                    } else {
+                        currentDelay = BASE_DELAY_MS;
+                    }
+                } else {
+                    currentDelay = BASE_DELAY_MS;
+                }
+            } catch (err) {
+                if (err?.status === 401 || err?.status === 403) {
+                    authStopped = true;
+                    clearTimeout(timer);
+                    timer = 0;
+                } else if (!err?.aborted && err?.name !== "AbortError") {
+                    currentDelay = Math.min(MAX_DELAY_MS, currentDelay * 2);
+                }
+            } finally {
+                inFlight = false;
+                if (!disposed && !authStopped && !document.hidden) {
+                    schedule(currentDelay);
+                }
+            }
+        }
+
         const observer = new IntersectionObserver(([entry]) => {
             visible = entry.isIntersecting;
-            if (visible && !shouldSkip?.()) refresh();
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (visible && !document.hidden && !authStopped && !disposed) {
+                clearTimeout(timer);
+                timer = 0;
+                if (!shouldSkip?.()) runOnce();
+                else schedule(BASE_DELAY_MS);
+            }
         });
         observer.observe(root);
-        const timer = setInterval(() => {
-            if (!root.isConnected) {
-                clearInterval(timer);
-                observer.disconnect();
-                dispose?.();
-            } else if (visible && !document.hidden && !shouldSkip?.()) {
-                refresh();
+
+        const onVisibility = () => {
+            if (document.hidden) {
+                clearTimeout(timer);
+                timer = 0;
+                return;
             }
-        }, 5000);
+            if (!root.isConnected) {
+                cleanup();
+                return;
+            }
+            if (!authStopped && visible && !shouldSkip?.()) {
+                runOnce();
+            } else {
+                schedule(currentDelay);
+            }
+        };
+        document.addEventListener("visibilitychange", onVisibility);
     }
 
     function clamp(v, min, max) {
@@ -1747,6 +1868,19 @@
         let loading = false;
         let busy = false;
         let phase = "lobby"; // lobby | prep | wave | finishing | result
+        let sessionGen = 0;
+        let stateAbortController = null;
+        let hudDirty = false;
+        let buyDirty = false;
+
+        function bumpSessionGen() {
+            sessionGen += 1;
+            if (stateAbortController) {
+                stateAbortController.abort();
+                stateAbortController = null;
+            }
+            return sessionGen;
+        }
 
         // Strict phase/round flags (always cleared by resetPhaseFlags)
         let waveStartSent = false;
@@ -1781,6 +1915,8 @@
         let lastKillSyncAt = 0;
         let killSyncInFlight = false;
         let killSyncPromise = null;
+        let killSyncErrorStreak = 0;
+        let nextKillSyncDelayMs = 1300;
         let animClock = 0;
         const mobTracks = new Array(TRACK_LIMIT);
         let trackHead = 0;
@@ -1925,6 +2061,10 @@
         }
 
         function invalidateBgCache() {
+            if (bgCacheCanvas) {
+                bgCacheCanvas.width = 0;
+                bgCacheCanvas.height = 0;
+            }
             bgCacheKey = "";
             bgCacheCanvas = null;
         }
@@ -1944,6 +2084,8 @@
             waveKillsByType = Object.create(null);
             waveLeaksByType = Object.create(null);
             lastKillSyncAt = performance.now();
+            killSyncErrorStreak = 0;
+            nextKillSyncDelayMs = 1300;
         }
 
         function getMobSpecs() {
@@ -2021,6 +2163,7 @@
             if (total === 0) return Promise.resolve();
             killSyncInFlight = true;
             lastKillSyncAt = performance.now();
+            const gen = sessionGen;
             const targetRunId = run.run_id;
             const waveIndex = Number(run.current_wave || 1);
 
@@ -2029,7 +2172,9 @@
                 wave_index: waveIndex,
                 kills: payload,
             }).then((res) => {
-                if (!run || run.run_id !== targetRunId) return;
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId || phase !== "wave") return;
+                killSyncErrorStreak = 0;
+                nextKillSyncDelayMs = 1300;
                 subtractConfirmedKills(payload, res.claimed_delta);
                 if (typeof res.game_points === "number") run.game_points = res.game_points;
                 if (res.wave_kills_claimed) run.wave_kills_claimed = res.wave_kills_claimed;
@@ -2037,8 +2182,15 @@
                 activeRun = run;
                 updateHud();
                 updateBuyAffordabilityInPlace();
-            }).catch(() => {
-                // Retry silently on the next periodic sync tick (or atomic claim on /place).
+            }).catch((err) => {
+                if (gen !== sessionGen) return;
+                if (err?.status === 401 || err?.status === 403) {
+                    nextKillSyncDelayMs = Infinity;
+                } else {
+                    killSyncErrorStreak += 1;
+                    nextKillSyncDelayMs = Math.min(30000, 1300 * (2 ** killSyncErrorStreak));
+                }
+                lastKillSyncAt = performance.now();
             }).finally(() => {
                 killSyncInFlight = false;
                 killSyncPromise = null;
@@ -2114,8 +2266,21 @@
             balanceEl.textContent = `${coin.format(balanceCoin)} Coin`;
         }
 
+        function pushShockwave(sw) {
+            if (shockwaves.length < MAX_SHOCKWAVES) {
+                shockwaves.push(sw);
+                return;
+            }
+            let minIdx = 0;
+            for (let i = 1; i < shockwaves.length; i++) {
+                if (shockwaves[i].life < shockwaves[minIdx].life) minIdx = i;
+            }
+            shockwaves[minIdx] = sw;
+        }
+
         function syncCanvasSize() {
             const rect = stageEl.getBoundingClientRect();
+            if (rect.width < 1 || rect.height < 1) return false;
             const cssW = Math.max(280, Math.round(rect.width));
             const cssH = Math.max(158, Math.round(rect.height));
             const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -2126,6 +2291,7 @@
                 canvas.height = ph;
             }
             ctx.setTransform(canvas.width / LOGICAL_W, 0, 0, canvas.height / LOGICAL_H, 0, 0);
+            return true;
         }
 
         function eventToLogical(ev) {
@@ -2282,17 +2448,30 @@
         }
 
         async function refreshState() {
-            if (loading || busy || phase !== "lobby") return;
+            if (loading || busy || phase !== "lobby") return {skipped: true};
             loading = true;
+            const gen = sessionGen;
+            if (stateAbortController) stateAbortController.abort();
+            const ac = new AbortController();
+            stateAbortController = ac;
             try {
-                const state = await request("/state");
+                const state = await request("/state", undefined, {signal: ac.signal});
+                if (gen !== sessionGen || phase !== "lobby" || busy || !root.isConnected) {
+                    return {aborted: true};
+                }
                 applyServerState(state);
+                return {ok: true};
             } catch (error) {
+                if (error?.aborted || error?.name === "AbortError" || gen !== sessionGen) {
+                    return {aborted: true};
+                }
                 showNotice(error.message, "error");
                 if (error.status === 401 || error.status === 403) {
                     startBtn.disabled = true;
                 }
+                return {ok: false, status: error.status};
             } finally {
+                if (stateAbortController === ac) stateAbortController = null;
                 loading = false;
             }
         }
@@ -2457,7 +2636,7 @@
                     }
                 }
             });
-            shockwaves.push({
+            pushShockwave({
                 x: rally.rallyX,
                 y: rally.rallyY,
                 r: 8,
@@ -2577,6 +2756,7 @@
                     : phase === "result"
                         ? "Ronde Selesai"
                         : "Memproses…";
+            if (quitBtn) quitBtn.disabled = phase === "finishing" || phase === "result";
         }
 
         function updateBuyAffordabilityInPlace() {
@@ -3091,8 +3271,11 @@
 
         // ─── SERVER ACTIONS ──────────────────────────────────
         function enterArenaFromRun(serverRun, noticeText = "") {
+            bumpSessionGen();
             run = serverRun;
             activeRun = serverRun;
+            hudDirty = false;
+            buyDirty = false;
             livesRemaining = Number(serverRun.lives_remaining ?? serverRun.base_lives ?? 10);
             selectedSlotId = null;
             hoveredSlotId = null;
@@ -3142,26 +3325,32 @@
         async function startGame() {
             if (busy) return;
             sfx.unlock();
+            const gen = bumpSessionGen();
             busy = true;
             startBtn.disabled = true;
             showNotice("Memulai ronde Menara Taktis…", "info");
             try {
                 const res = await request("/start", {});
+                if (gen !== sessionGen || !root.isConnected) return;
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
                 updateBalanceText();
                 notifyPortalRefresh();
                 enterArenaFromRun(res, "Ronde dimulai! Pilih slot di peta untuk memasang unit pertahanan.");
             } catch (error) {
+                if (gen !== sessionGen || !root.isConnected) return;
                 showNotice(error.message, "error");
                 renderLobby();
             } finally {
                 busy = false;
+                if (phase !== "lobby" && run) updateHud();
             }
         }
 
         async function placeUnitAction(slotId, unitType, tier) {
             if (!run || placementBusy || (phase !== "prep" && phase !== "wave")) return;
             sfx.unlock();
+            const gen = sessionGen;
+            const targetRunId = run.run_id;
             placementBusy = true;
             previewUnit = null;
             renderSlotPanel();
@@ -3169,9 +3358,10 @@
                 if (killSyncPromise) {
                     await killSyncPromise.catch(() => {});
                 }
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId || (phase !== "prep" && phase !== "wave")) return;
                 const {payload: claimPayload, total: claimTotal} = buildPendingKillsSnapshot();
                 const reqBody = {
-                    run_id: run.run_id,
+                    run_id: targetRunId,
                     slot_id: slotId,
                     unit_type: unitType,
                     tier,
@@ -3185,6 +3375,7 @@
                     reqBody.claim_kills = claimPayload;
                 }
                 const res = await request("/place", reqBody);
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId || (phase !== "prep" && phase !== "wave")) return;
                 if (reqBody.claim_kills) {
                     subtractConfirmedKills(claimPayload, claimPayload);
                 }
@@ -3204,24 +3395,30 @@
                 updateBalanceText();
                 updateHud();
             } catch (error) {
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId) return;
                 showNotice(error.message, "error");
             } finally {
                 placementBusy = false;
-                renderSlotPanel();
-                drawFrame();
+                if (run && root.isConnected && phase !== "lobby") {
+                    renderSlotPanel();
+                    drawFrame();
+                }
             }
         }
 
         async function sellUnitAction(slotId) {
             if (!run || placementBusy || (phase !== "prep" && phase !== "wave")) return;
             sfx.unlock();
+            const gen = sessionGen;
+            const targetRunId = run.run_id;
             placementBusy = true;
             renderSlotPanel();
             try {
                 const res = await request("/sell", {
-                    run_id: run.run_id,
+                    run_id: targetRunId,
                     slot_id: slotId,
                 });
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId || (phase !== "prep" && phase !== "wave")) return;
                 run = {...run, ...res};
                 activeRun = run;
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
@@ -3233,27 +3430,33 @@
                 updateBalanceText();
                 updateHud();
             } catch (error) {
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId) return;
                 showNotice(error.message, "error");
             } finally {
                 placementBusy = false;
-                renderSlotPanel();
-                drawFrame();
+                if (run && root.isConnected && phase !== "lobby") {
+                    renderSlotPanel();
+                    drawFrame();
+                }
             }
         }
 
         async function moveArmyRallyAction(slotId, rallyX, rallyY, rallyPathId) {
             if (!run || placementBusy || (phase !== "prep" && phase !== "wave")) return;
             sfx.unlock();
+            const gen = sessionGen;
+            const targetRunId = run.run_id;
             placementBusy = true;
             renderSlotPanel();
             try {
                 const res = await request("/rally", {
-                    run_id: run.run_id,
+                    run_id: targetRunId,
                     slot_id: slotId,
                     rally_x: rallyX,
                     rally_y: rallyY,
                     rally_path_id: rallyPathId,
                 });
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId || (phase !== "prep" && phase !== "wave")) return;
                 run = {...run, ...res};
                 activeRun = run;
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
@@ -3269,11 +3472,14 @@
                 announce(`Posisi pasukan Army dipindahkan ke ${lbl}.`);
                 updateHud();
             } catch (error) {
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId) return;
                 showNotice(error.message, "error");
             } finally {
                 placementBusy = false;
-                renderSlotPanel();
-                drawFrame();
+                if (run && root.isConnected && phase !== "lobby") {
+                    renderSlotPanel();
+                    drawFrame();
+                }
             }
         }
 
@@ -3325,14 +3531,17 @@
         async function startWaveAction() {
             if (!run || phase !== "prep" || waveStartSent || busy) return;
             sfx.unlock();
+            const gen = sessionGen;
+            const targetRunId = run.run_id;
             waveStartSent = true;
             updateHud();
             try {
                 const waveIndex = Number(run.current_wave || 1);
                 const res = await request("/wave-start", {
-                    run_id: run.run_id,
+                    run_id: targetRunId,
                     wave_index: waveIndex,
                 });
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId || phase !== "prep") return;
                 run = {...run, ...res};
                 activeRun = run;
                 livesRemaining = Number(run.lives_remaining ?? livesRemaining);
@@ -3341,6 +3550,7 @@
                 showNotice(`Gelombang ${waveIndex}/3 dimulai! Anda tetap dapat membeli atau menjual unit saat bertempur.`, "info");
                 announce(`Gelombang ${waveIndex} dimulai.`);
             } catch (error) {
+                if (gen !== sessionGen || !run || run.run_id !== targetRunId) return;
                 waveStartSent = false;
                 showNotice(error.message, "error");
                 updateHud();
@@ -3350,10 +3560,13 @@
         async function submitWaveClear() {
             if (!run || waveClearSent || finishSent) return;
             waveClearSent = true;
+            const gen = sessionGen;
+            const targetRunId = run.run_id;
             const waveIndex = Number(run.current_wave || 1);
             if (killSyncPromise) {
                 await killSyncPromise.catch(() => {});
             }
+            if (gen !== sessionGen || !run || run.run_id !== targetRunId || finishSent) return;
             const ws = run.wave_specs?.[waveIndex - 1];
             const killsByType = {};
             const leaksByType = {};
@@ -3365,7 +3578,7 @@
                 });
             }
             const payload = {
-                run_id: run.run_id,
+                run_id: targetRunId,
                 wave_index: waveIndex,
                 telemetry: {
                     mobs_killed: Math.trunc(mobsKilled),
@@ -3374,6 +3587,12 @@
                     leaks_by_type: leaksByType,
                 },
             };
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
+            hudDirty = false;
+            buyDirty = false;
             setPhase("finishing");
             retryOverlay.hidden = true;
             updateHud();
@@ -3382,6 +3601,7 @@
             while (attempt < 3) {
                 try {
                     const res = await request("/wave-clear", payload);
+                    if (gen !== sessionGen || !run || run.run_id !== targetRunId) return;
                     resetWaveKillTrackers();
                     if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
                     updateBalanceText();
@@ -3406,6 +3626,7 @@
                     updateHud();
                     renderSlotPanel();
                     drawFrame();
+                    if (mapEnv?.critterRoutes?.length && !reducedMotion.matches) ensureRaf();
                     sfx.playWaveClear();
                     showNotice(
                         `Gelombang ${waveIndex} lulus! Bonus +${coin.format(res.wave_reward_coin)} Coin diamankan ke saldo. Siapkan pertahanan Gelombang ${run.current_wave}.`,
@@ -3414,6 +3635,7 @@
                     announce(`Gelombang ${waveIndex} lulus, bonus ${res.wave_reward_coin} Coin diterima.`);
                     return;
                 } catch (error) {
+                    if (gen !== sessionGen || !run || run.run_id !== targetRunId) return;
                     if (error.status === 400 && /terlalu cepat/i.test(error.message) && attempt < 2) {
                         attempt += 1;
                         await sleep(450);
@@ -3434,6 +3656,8 @@
             const targetRun = run || activeRun;
             if (!targetRun || finishSent) return;
             finishSent = true;
+            const gen = sessionGen;
+            const targetRunId = targetRun.run_id;
             setPhase("finishing");
             retryOverlay.hidden = true;
             quitConfirmEl.hidden = true;
@@ -3441,18 +3665,22 @@
                 cancelAnimationFrame(rafId);
                 rafId = 0;
             }
+            hudDirty = false;
+            buyDirty = false;
             updateHud();
             try {
                 const res = await request("/finish", {
-                    run_id: targetRun.run_id,
+                    run_id: targetRunId,
                     outcome,
                 });
+                if (gen !== sessionGen || !root.isConnected) return;
                 if (typeof res.balance_coin === "number") balanceCoin = res.balance_coin;
                 activeRun = null;
                 updateBalanceText();
                 notifyPortalRefresh();
                 showResultOverlay(res, targetRun);
             } catch (error) {
+                if (gen !== sessionGen || !root.isConnected) return;
                 finishSent = false;
                 retryAction = () => triggerFinish(outcome);
                 retryMsgEl.textContent = error.message;
@@ -3461,6 +3689,12 @@
         }
 
         function showResultOverlay(res, targetRun) {
+            if (rafId) {
+                cancelAnimationFrame(rafId);
+                rafId = 0;
+            }
+            hudDirty = false;
+            buyDirty = false;
             setPhase("result");
             retryOverlay.hidden = true;
             const outcome = res.outcome || res.status || "abandoned";
@@ -3536,12 +3770,16 @@
         }
 
         function returnToLobby() {
+            bumpSessionGen();
             if (rafId) {
                 cancelAnimationFrame(rafId);
                 rafId = 0;
             }
+            hudDirty = false;
+            buyDirty = false;
             resetPhaseFlags();
             run = null;
+            invalidateBgCache();
             resetMobTracks();
             ambientCritters.length = 0;
             selectedSlotId = null;
@@ -3614,7 +3852,10 @@
         }
 
         function spawnParticles(x, y, color, count) {
-            const actual = reducedMotion.matches ? Math.min(2, Math.ceil(count * 0.25)) : count;
+            const room = MAX_PARTICLES - particles.length;
+            if (room <= 0) return;
+            const requested = reducedMotion.matches ? Math.min(2, Math.ceil(count * 0.25)) : count;
+            const actual = Math.min(room, requested);
             for (let i = 0; i < actual; i++) {
                 const ang = Math.random() * Math.PI * 2;
                 const spd = 30 + Math.random() * 85;
@@ -3679,8 +3920,8 @@
                 spawnParticles(mob.x, mob.y, mob.type === "boss" ? "#f87171" : "#fbbf24", mob.type === "boss" ? 18 : 7);
                 if (mob.type === "boss") sfx.playBossExplode();
                 else sfx.playMobDestroy(mob.type);
-                updateHud();
-                updateBuyAffordabilityInPlace();
+                hudDirty = true;
+                buyDirty = true;
             }
         }
 
@@ -3933,7 +4174,7 @@
                         livesRemaining = Math.max(0, livesRemaining - m.lifeCost);
                         spawnFloat(mapPaths.base.x, mapPaths.base.y, `-${m.lifeCost} Nyawa`, "#f87171", "dmg");
                         sfx.playMobLeak();
-                        updateHud();
+                        hudDirty = true;
                         if (livesRemaining <= 0 && !finishSent) {
                             triggerFinish("defeat");
                             return;
@@ -4007,7 +4248,7 @@
                     const step = pr.speed * dtSec;
                     if (d <= step + 4) {
                         if (pr.type === "cannon") {
-                            shockwaves.push({
+                            pushShockwave({
                                 x: pr.tx,
                                 y: pr.ty,
                                 r: 8,
@@ -4038,13 +4279,10 @@
                 // Clean dead/leaked mobs
                 mobs = mobs.filter((m) => !m.dead && !m.leaked);
 
-                // Periodic kill-point sync (~1.3s interval during combat)
-                if (!killSyncInFlight && performance.now() - lastKillSyncAt >= 1300) {
+                // Periodic kill-point sync (with exponential error backoff)
+                if (!killSyncInFlight && performance.now() - lastKillSyncAt >= nextKillSyncDelayMs) {
                     syncPendingKillsNow();
                 }
-
-                // Update HUD periodically
-                updateHud();
 
                 // Check wave clear
                 if (mobsKilled + mobsLeaked >= totalMobs && spawnQueue.length === 0 && mobs.length === 0 && livesRemaining > 0 && !waveClearSent && !finishSent) {
@@ -4054,26 +4292,41 @@
 
             animClock += dtSec;
 
-            // Visual effects
-            shockwaves.forEach((sw) => {
+            // Visual effects (in-place swap-remove compaction)
+            for (let i = shockwaves.length - 1; i >= 0; i--) {
+                const sw = shockwaves[i];
                 sw.life -= dtSec;
-                const prog = 1 - clamp(sw.life / sw.maxLife, 0, 1);
-                sw.r = 8 + (sw.maxR - 8) * prog;
-            });
-            shockwaves = shockwaves.filter((sw) => sw.life > 0);
+                if (sw.life <= 0) {
+                    shockwaves[i] = shockwaves[shockwaves.length - 1];
+                    shockwaves.pop();
+                } else {
+                    const prog = 1 - clamp(sw.life / sw.maxLife, 0, 1);
+                    sw.r = 8 + (sw.maxR - 8) * prog;
+                }
+            }
 
-            particles.forEach((pt) => {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const pt = particles[i];
                 pt.life -= dtSec;
-                pt.x += pt.vx * dtSec;
-                pt.y += pt.vy * dtSec;
-            });
-            particles = particles.filter((pt) => pt.life > 0);
+                if (pt.life <= 0) {
+                    particles[i] = particles[particles.length - 1];
+                    particles.pop();
+                } else {
+                    pt.x += pt.vx * dtSec;
+                    pt.y += pt.vy * dtSec;
+                }
+            }
 
-            floats.forEach((fl) => {
+            for (let i = floats.length - 1; i >= 0; i--) {
+                const fl = floats[i];
                 fl.life -= dtSec;
-                fl.y -= (fl.kind === "kp" ? 36 : 26) * dtSec;
-            });
-            floats = floats.filter((fl) => fl.life > 0);
+                if (fl.life <= 0) {
+                    floats[i] = floats[floats.length - 1];
+                    floats.pop();
+                } else {
+                    fl.y -= (fl.kind === "kp" ? 36 : 26) * dtSec;
+                }
+            }
         }
 
         // ─── 2D CANVAS RENDERING (OFFSCREEN CACHED BACKGROUND) ─
@@ -4829,6 +5082,7 @@
             ]);
             if (bgCacheCanvas && bgCacheKey === key) return bgCacheCanvas;
 
+            invalidateBgCache();
             const off = document.createElement("canvas");
             off.width = Math.round(LOGICAL_W * dpr);
             off.height = Math.round(LOGICAL_H * dpr);
@@ -5380,7 +5634,9 @@
 
         function drawFrame() {
             if (!run) return;
-            syncCanvasSize();
+            if (canvas.width < 1 || canvas.height < 1) {
+                if (!syncCanvasSize()) return;
+            }
             drawTerrainAndPath();
             drawMobTracks();
             drawAmbientCritters();
@@ -5392,36 +5648,53 @@
         }
 
         function tick(now) {
-            if (!root.isConnected) {
+            if (!root.isConnected || document.hidden) {
                 rafId = 0;
                 return;
             }
             const rawDt = clamp((now - lastFrameAt) / 1000, 0, 0.05);
             lastFrameAt = now;
-            if (phase === "wave" || phase === "finishing") {
+            if (phase === "wave") {
                 updateAmbientCritters(rawDt);
                 let remaining = rawDt * gameSpeed;
                 const MAX_SUBSTEP = 0.025;
-                while (remaining > 1e-6 && (phase === "wave" || phase === "finishing")) {
+                while (remaining > 1e-6 && phase === "wave") {
                     const step = Math.min(remaining, MAX_SUBSTEP);
                     updateSimulation(step);
                     remaining -= step;
                 }
+                if (hudDirty) {
+                    hudDirty = false;
+                    updateHud();
+                }
+                if (buyDirty) {
+                    buyDirty = false;
+                    updateBuyAffordabilityInPlace();
+                }
                 drawFrame();
-                rafId = requestAnimationFrame(tick);
+                if (phase === "wave" && !document.hidden) {
+                    rafId = requestAnimationFrame(tick);
+                } else {
+                    rafId = 0;
+                }
             } else if (phase === "prep") {
                 updateAmbientCritters(rawDt);
                 const simDt = rawDt * gameSpeed;
                 const stillMoving = updatePrepSoldiers(simDt);
                 animClock += simDt;
-                shockwaves.forEach((sw) => {
+                for (let i = shockwaves.length - 1; i >= 0; i--) {
+                    const sw = shockwaves[i];
                     sw.life -= simDt;
-                    const prog = 1 - clamp(sw.life / sw.maxLife, 0, 1);
-                    sw.r = 8 + (sw.maxR - 8) * prog;
-                });
-                shockwaves = shockwaves.filter((sw) => sw.life > 0);
+                    if (sw.life <= 0) {
+                        shockwaves[i] = shockwaves[shockwaves.length - 1];
+                        shockwaves.pop();
+                    } else {
+                        const prog = 1 - clamp(sw.life / sw.maxLife, 0, 1);
+                        sw.r = 8 + (sw.maxR - 8) * prog;
+                    }
+                }
                 drawFrame();
-                if (stillMoving || shockwaves.length > 0 || (!reducedMotion.matches && mapEnv.critterRoutes.length)) {
+                if (!document.hidden && (stillMoving || shockwaves.length > 0 || (!reducedMotion.matches && mapEnv.critterRoutes.length))) {
                     rafId = requestAnimationFrame(tick);
                 } else {
                     rafId = 0;
@@ -5432,17 +5705,43 @@
         }
 
         function ensureRaf() {
-            if (!rafId) {
+            if (!rafId && !document.hidden && root.isConnected && (phase === "wave" || phase === "prep")) {
                 lastFrameAt = performance.now();
                 rafId = requestAnimationFrame(tick);
             }
         }
 
-        reducedMotion.addEventListener("change", () => {
+        const handleReducedMotion = () => {
             if (!root.isConnected || !run || (phase !== "prep" && phase !== "wave")) return;
             if (reducedMotion.matches) ambientCritters.length = 0;
             ensureRaf();
-        });
+        };
+        reducedMotion.addEventListener("change", handleReducedMotion);
+
+        const handleVisibilityChange = () => {
+            if (document.hidden) {
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }
+                lastFrameAt = 0;
+                return;
+            }
+            lastFrameAt = performance.now();
+            if (!root.isConnected || !run) return;
+            if (phase === "wave") {
+                ensureRaf();
+            } else if (phase === "prep") {
+                if (shockwaves.length > 0 || (!reducedMotion.matches && mapEnv?.critterRoutes?.length)) {
+                    ensureRaf();
+                } else {
+                    drawFrame();
+                }
+            } else if (phase !== "lobby") {
+                drawFrame();
+            }
+        };
+        document.addEventListener("visibilitychange", handleVisibilityChange);
 
         // Canvas pointer interactions (desktop click & mobile tap)
         canvas.addEventListener("pointerdown", (ev) => {
@@ -5572,16 +5871,23 @@
         });
 
         const resizeObserver = new ResizeObserver(() => {
-            if (phase !== "lobby" && run) drawFrame();
+            if (phase !== "lobby" && run && syncCanvasSize()) drawFrame();
         });
         resizeObserver.observe(stageEl);
 
         refreshWhileVisible(
             refreshState,
             () => {
-                if (rafId) cancelAnimationFrame(rafId);
+                bumpSessionGen();
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }
+                invalidateBgCache();
                 resizeObserver.disconnect();
                 themeObserver.disconnect();
+                reducedMotion.removeEventListener("change", handleReducedMotion);
+                document.removeEventListener("visibilitychange", handleVisibilityChange);
                 root.removeEventListener("pointerdown", handleUnlock);
                 document.removeEventListener("keydown", handleUnlock);
                 document.removeEventListener("keydown", handleEscapeKey);
@@ -5671,6 +5977,17 @@
         let loading = false;
         let saving = false;
         let poolBusy = false;
+        let adminGen = 0;
+        let adminAbortController = null;
+
+        function bumpAdminGen() {
+            adminGen += 1;
+            if (adminAbortController) {
+                adminAbortController.abort();
+                adminAbortController = null;
+            }
+            return adminGen;
+        }
 
         function setPoolStatus(msg, kind = "") {
             poolStatusEl.textContent = msg;
@@ -5807,11 +6124,26 @@
         }
 
         async function refresh(reset = false) {
-            if (loading || saving) return;
+            if (saving || poolBusy) return {skipped: true};
+            if (!reset && loading) return {skipped: true};
+            if (reset) bumpAdminGen();
             loading = true;
+            const reqGen = adminGen;
+            if (adminAbortController) adminAbortController.abort();
+            const ac = new AbortController();
+            adminAbortController = ac;
             try {
-                const state = await request("/admin/config");
-                if (saving) return;
+                const state = await request("/admin/config", undefined, {signal: ac.signal});
+                if (saving || poolBusy || reqGen !== adminGen) return {aborted: true};
+                if (
+                    !reset &&
+                    committed &&
+                    typeof state.revision === "number" &&
+                    typeof committed.revision === "number" &&
+                    state.revision < committed.revision
+                ) {
+                    return {aborted: true};
+                }
                 csrf = state.csrf;
                 if (reset) {
                     dirty = false;
@@ -5820,9 +6152,15 @@
                 }
                 applyConfig(state);
                 fieldset.disabled = false;
+                return {ok: true};
             } catch (error) {
+                if (error?.aborted || error?.name === "AbortError" || reqGen !== adminGen) {
+                    return {aborted: true};
+                }
                 setConfigStatus(error.message, "error");
+                return {ok: false, status: error.status};
             } finally {
+                if (adminAbortController === ac) adminAbortController = null;
                 loading = false;
             }
         }
@@ -5850,6 +6188,7 @@
                 }
                 const endpoint = action === "topup" ? "/admin/pool/topup" : "/admin/pool/withdraw";
                 const verb = action === "topup" ? "Top-Up" : "Penarikan";
+                bumpAdminGen();
                 poolBusy = true;
                 setPoolFormsDisabled(true);
                 try {
@@ -5927,6 +6266,7 @@
                 mob_kill_points[m] = v;
             }
 
+            bumpAdminGen();
             saving = true;
             fieldset.disabled = true;
             try {
@@ -5960,7 +6300,13 @@
             }
         });
 
-        refreshWhileVisible(refresh, null, () => saving);
+        refreshWhileVisible(
+            refresh,
+            () => {
+                bumpAdminGen();
+            },
+            () => saving || poolBusy
+        );
     }
 
     if (root.dataset.towerView === "worker") mountWorker();

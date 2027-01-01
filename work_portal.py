@@ -130,9 +130,17 @@ WORK_EXTRA_JS = r"""
     window.__ciWorkPortalBound = true;
 
     const SOUND_KEY = "celeste_work_slot_sound";
+    const MAX_ACTIVE_VOICES = 18;
     let audioCtx = null;
     let masterOut = null;
     let noiseBuffer = null;
+    let activeVoices = 0;
+
+    const safeDisconnect = (nodes) => {
+        for (let i = 0; i < nodes.length; i++) {
+            try { nodes[i].disconnect(); } catch (e) {}
+        }
+    };
 
     const decodeB64Utf8 = (b64) => {
         try {
@@ -169,7 +177,7 @@ WORK_EXTRA_JS = r"""
                     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
                 }
             }
-            if (audioCtx && audioCtx.state === "suspended") {
+            if (audioCtx && audioCtx.state === "suspended" && !document.hidden) {
                 audioCtx.resume().catch(() => {});
             }
         } catch (e) {}
@@ -195,12 +203,24 @@ WORK_EXTRA_JS = r"""
     };
 
     const playTone = (freq, durSec, type, gainVal, delaySec, endFreq) => {
+        if (document.hidden === true) return;
         const ctx = getAudioCtx();
-        if (!ctx || !masterOut) return;
+        if (!ctx || !masterOut || ctx.state !== "running") return;
+        if (activeVoices >= MAX_ACTIVE_VOICES) return;
+        let released = false;
+        const nodes = [];
+        activeVoices += 1;
+        const finalize = () => {
+            if (released) return;
+            released = true;
+            safeDisconnect(nodes);
+            activeVoices = Math.max(0, activeVoices - 1);
+        };
         try {
             const now = ctx.currentTime + (delaySec || 0);
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
+            nodes.push(osc, gain);
             osc.type = type || "triangle";
             osc.frequency.setValueAtTime(freq, now);
             if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + durSec);
@@ -209,14 +229,28 @@ WORK_EXTRA_JS = r"""
             gain.gain.exponentialRampToValueAtTime(0.0001, now + durSec);
             osc.connect(gain);
             gain.connect(masterOut);
+            osc.onended = finalize;
             osc.start(now);
             osc.stop(now + durSec + 0.03);
-        } catch (e) {}
+        } catch (e) {
+            finalize();
+        }
     };
 
     const playNoiseClick = (durSec, centerFreq, gainVal, delaySec) => {
+        if (document.hidden === true) return;
         const ctx = getAudioCtx();
-        if (!ctx || !masterOut || !noiseBuffer) return;
+        if (!ctx || !masterOut || !noiseBuffer || ctx.state !== "running") return;
+        if (activeVoices >= MAX_ACTIVE_VOICES) return;
+        let released = false;
+        const nodes = [];
+        activeVoices += 1;
+        const finalize = () => {
+            if (released) return;
+            released = true;
+            safeDisconnect(nodes);
+            activeVoices = Math.max(0, activeVoices - 1);
+        };
         try {
             const now = ctx.currentTime + (delaySec || 0);
             const src = ctx.createBufferSource();
@@ -226,14 +260,18 @@ WORK_EXTRA_JS = r"""
             filter.frequency.setValueAtTime(centerFreq || 2200, now);
             filter.Q.setValueAtTime(2.6, now);
             const gain = ctx.createGain();
+            nodes.push(src, filter, gain);
             gain.gain.setValueAtTime(gainVal || 0.10, now);
             gain.gain.exponentialRampToValueAtTime(0.0001, now + (durSec || 0.03));
             src.connect(filter);
             filter.connect(gain);
             gain.connect(masterOut);
+            src.onended = finalize;
             src.start(now);
             src.stop(now + (durSec || 0.03) + 0.01);
-        } catch (e) {}
+        } catch (e) {
+            finalize();
+        }
     };
 
     const playTick = (intensity) => {
@@ -303,6 +341,10 @@ WORK_EXTRA_JS = r"""
     const spawnConfetti = (cab, tier) => {
         const layer = cab.querySelector(".cw-confetti-layer");
         if (!layer) return;
+        if (layer._confettiTimer) {
+            clearTimeout(layer._confettiTimer);
+            layer._confettiTimer = null;
+        }
         layer.innerHTML = "";
         const colors = ["#fbbf24", "#fde047", "#a78bfa", "#22d3ee", "#34d399", "#fb7185"];
         const count = (tier === "mega_jackpot" || tier === "jackpot") ? 40 : 24;
@@ -316,7 +358,10 @@ WORK_EXTRA_JS = r"""
             p.style.transform = "rotate(" + Math.floor(Math.random() * 360) + "deg)";
             layer.appendChild(p);
         }
-        setTimeout(() => { layer.innerHTML = ""; }, 2700);
+        layer._confettiTimer = setTimeout(() => {
+            layer._confettiTimer = null;
+            layer.innerHTML = "";
+        }, 2700);
     };
 
     const getSpinBtns = () => {
@@ -349,7 +394,13 @@ WORK_EXTRA_JS = r"""
         });
     };
 
-    let __cwPreLockTimer = null;
+    window.__cwPreLockTimer = window.__cwPreLockTimer || null;
+    const clearPreLockTimer = () => {
+        if (window.__cwPreLockTimer) {
+            clearTimeout(window.__cwPreLockTimer);
+            window.__cwPreLockTimer = null;
+        }
+    };
 
     let spinLocked = false;
     const lockSpinBtns = () => {
@@ -359,10 +410,7 @@ WORK_EXTRA_JS = r"""
     };
 
     const unlockSpinBtns = () => {
-        if (__cwPreLockTimer) {
-            clearTimeout(__cwPreLockTimer);
-            __cwPreLockTimer = null;
-        }
+        clearPreLockTimer();
         spinLocked = false;
         setStatsPending(false);
         getSpinBtns().forEach(({ el }) => el.classList.remove("cw-btn-spinning"));
@@ -382,8 +430,9 @@ WORK_EXTRA_JS = r"""
             return;
         }
         if (spinEl.disabled || spinEl.querySelector("button:disabled")) return;
+        clearPreLockTimer();
         lockSpinBtns();
-        __cwPreLockTimer = setTimeout(unlockSpinBtns, 12000);
+        window.__cwPreLockTimer = setTimeout(unlockSpinBtns, 12000);
     }, true);
 
     const formatCoinJs = (val) => Number(val).toLocaleString("id-ID") + " Coin";
@@ -447,6 +496,7 @@ WORK_EXTRA_JS = r"""
         const clearAllTimers = () => {
             clearAllGlobalSlotTimers();
         };
+        clearPreLockTimer();
         clearAllGlobalSlotTimers();
 
         lockSpinBtns();
@@ -657,6 +707,7 @@ WORK_EXTRA_JS = r"""
         const isWin = tier === "mega_jackpot" || tier === "jackpot" || tier === "straight" || tier === "double" || tier === "base";
         const isJackpot = tier === "mega_jackpot" || tier === "jackpot";
 
+        clearPreLockTimer();
         clearAllGlobalSlotTimers();
         lockSpinBtns();
         if (resultPanel) resultPanel.classList.remove("is-revealed");
@@ -753,10 +804,32 @@ WORK_EXTRA_JS = r"""
         }
     };
 
+    const hasVisibleSlotCabinet = () => {
+        const cabs = document.querySelectorAll(".cw-slot-cabinet");
+        for (let i = 0; i < cabs.length; i++) {
+            if (cabs[i].getClientRects().length > 0) return true;
+        }
+        return false;
+    };
+
+    const hasActiveCooldownNode = () => {
+        const nodes = document.querySelectorAll("[data-cw-seconds]");
+        const now = performance.now();
+        for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            if (el.cwDeadline !== undefined) {
+                if (el.cwDeadline > now) return true;
+            } else if (Number(el.dataset.cwSeconds) > 0) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     const scanSlotCabinets = () => {
         syncSoundButtons();
         const activeCabs = document.querySelectorAll('.cw-slot-cabinet[data-spin-active="1"]');
-        if (activeCabs.length === 0 && (window.__cwSlotTimers || []).length > 0 && !__cwPreLockTimer) {
+        if (activeCabs.length === 0 && (window.__cwSlotTimers || []).length > 0 && !window.__cwPreLockTimer) {
             clearAllGlobalSlotTimers();
             unlockSpinBtns();
         }
@@ -802,29 +875,83 @@ WORK_EXTRA_JS = r"""
     });
 
 
+    let cooldownTimer = null;
+    const stopCooldownTimer = () => {
+        if (cooldownTimer !== null) {
+            clearInterval(cooldownTimer);
+            cooldownTimer = null;
+        }
+    };
+
     const tickCooldowns = () => {
+        if (document.hidden) {
+            stopCooldownTimer();
+            return false;
+        }
+        const nodes = document.querySelectorAll("[data-cw-seconds]");
+        if (nodes.length === 0) {
+            stopCooldownTimer();
+            return false;
+        }
         const now = performance.now();
-        document.querySelectorAll("[data-cw-seconds]").forEach((el) => {
+        let anyActive = false;
+        nodes.forEach((el) => {
             el.cwDeadline ??= now + Number(el.dataset.cwSeconds) * 1000;
-            const label = String(Math.max(0, Math.ceil((el.cwDeadline - now) / 1000)));
+            const remaining = el.cwDeadline - now;
+            if (remaining > 0) anyActive = true;
+            const label = String(Math.max(0, Math.ceil(remaining / 1000)));
             if (el.textContent !== label) el.textContent = label;
         });
+        if (!anyActive) stopCooldownTimer();
+        return anyActive;
     };
+
+    const syncCooldownTimer = () => {
+        if (document.hidden) {
+            stopCooldownTimer();
+            return;
+        }
+        if (tickCooldowns() && cooldownTimer === null) {
+            cooldownTimer = setInterval(tickCooldowns, 250);
+        }
+    };
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+            stopCooldownTimer();
+            if (audioCtx && audioCtx.state === "running") {
+                audioCtx.suspend().catch(() => {});
+            }
+            return;
+        }
+        syncCooldownTimer();
+        if (hasVisibleSlotCabinet() || (window.__cwSlotTimers || []).length > 0) {
+            scanSlotCabinets();
+        }
+    });
 
     const startObserver = () => {
         if (!document.body) return;
         let scheduled = false;
         const obs = new MutationObserver(() => {
-            if (scheduled) return;
+            if (scheduled || document.hidden) return;
+            const hasCab = hasVisibleSlotCabinet();
+            const hasTimers = (window.__cwSlotTimers || []).length > 0;
+            const hasCd = hasActiveCooldownNode();
+            if (!hasCab && !hasTimers && !hasCd) return;
             scheduled = true;
             requestAnimationFrame(() => {
                 scheduled = false;
-                scanSlotCabinets();
+                if (document.hidden) return;
+                if (hasVisibleSlotCabinet() || (window.__cwSlotTimers || []).length > 0) {
+                    scanSlotCabinets();
+                }
+                syncCooldownTimer();
             });
         });
         obs.observe(document.body, { childList: true, subtree: true });
-        scanSlotCabinets();
-        setInterval(tickCooldowns, 250);
+        if (hasVisibleSlotCabinet()) scanSlotCabinets();
+        syncCooldownTimer();
     };
 
     if (document.readyState === "loading") {
@@ -6024,6 +6151,10 @@ html[data-work-theme="solarpunk"] .ci-brand-tag { color: #81e0c3 !important; }
 """
 
 _WORK_THEME_JS = """
+(() => {
+if (typeof window.__ciWorkThemeCleanup === 'function') {
+    try { window.__ciWorkThemeCleanup(); } catch {}
+}
 const root = document.documentElement;
 const styleKey = 'celeste_work_theme_style';
 const systemKey = 'celeste_work_follow_system';
@@ -6087,29 +6218,43 @@ try {
 }
 applyChoice(initialChoice);
 
-new MutationObserver(syncThemeSelect).observe(element, {childList: true, subtree: true});
-element.addEventListener('change', (event) => {
+const selectObserver = new MutationObserver(syncThemeSelect);
+selectObserver.observe(element, {childList: true, subtree: true});
+const handleChange = (event) => {
     if (event.target.id !== 'work-theme-select') return;
     applyChoice(event.target.value);
     try {
         localStorage.setItem(styleKey, root.getAttribute('data-work-theme'));
         localStorage.setItem(systemKey, followsSystem ? '1' : '0');
     } catch {}
-});
-element.addEventListener('click', (event) => {
+};
+const handleClick = (event) => {
     if (!followsSystem || !event.target.closest?.('[data-ci-theme-toggle]')) return;
     // Let the existing delegated handler toggle from the currently displayed mode.
     followsSystem = false;
     themeObserver.disconnect();
     syncThemeSelect();
     try { localStorage.setItem(systemKey, '0'); } catch {}
-});
-systemScheme.addEventListener('change', syncSystemMode);
-window.addEventListener('storage', (event) => {
+};
+const handleStorage = (event) => {
     if (event.key === sharedKey && (event.newValue === 'light' || event.newValue === 'dark')) {
         sharedMode = event.newValue;
     }
-});
+};
+element.addEventListener('change', handleChange);
+element.addEventListener('click', handleClick);
+systemScheme.addEventListener('change', syncSystemMode);
+window.addEventListener('storage', handleStorage);
+
+window.__ciWorkThemeCleanup = () => {
+    themeObserver.disconnect();
+    selectObserver.disconnect();
+    element.removeEventListener?.('change', handleChange);
+    element.removeEventListener?.('click', handleClick);
+    systemScheme.removeEventListener?.('change', syncSystemMode);
+    window.removeEventListener?.('storage', handleStorage);
+};
+})();
 """
 
 _init_settings = get_work_settings()

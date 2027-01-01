@@ -716,12 +716,28 @@
             if (disposed) return;
             disposed = true;
             canvas.removeEventListener("webglcontextlost", lost);
-            if (!gl) return;
+            arenas.forEach((arenaAssets) => {
+                if (arenaAssets?.trail?.surface) {
+                    arenaAssets.trail.surface.width = 0;
+                    arenaAssets.trail.surface.height = 0;
+                    arenaAssets.trail.surface = null;
+                }
+            });
+            if (!gl) {
+                arenas.clear();
+                return;
+            }
             buffers.forEach((buffer) => gl.deleteBuffer(buffer));
             textures.forEach((texture) => gl.deleteTexture(texture));
             gl.useProgram(null);
             programs.forEach((program) => gl.deleteProgram(program));
             arenas.clear();
+            try {
+                if (!gl.isContextLost()) {
+                    gl.getExtension("WEBGL_lose_context")?.loseContext();
+                }
+            } catch (_) { /* ignore */ }
+            gl = null;
         }
 
         function fail(reason) {
