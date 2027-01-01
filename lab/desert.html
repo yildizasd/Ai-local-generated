@@ -259,7 +259,7 @@
   const grainButtons = [...document.querySelectorAll('[data-grains]')];
   const sandDeltaButtons = [...document.querySelectorAll('[data-sand-delta]')];
   const sizes = [128, 192, 256, 384, 512];
-  const cap = 2000000, span = 16, maxHeight = 5;
+  const cap = 2000000, span = 16, maxHeight = 8;
   const grainSteps = [100000, 250000, 500000, 750000, 1000000, 1250000, 1500000, cap];
   const sampleSize = 128, patchSize = 5, maxDrops = 16, streamCap = 40000, focal = 2.52;
   const groundY = 0.08, characterGrid = sizes.indexOf(384), characterGrains = 40000;
@@ -270,7 +270,7 @@
   const horizonSnap = 0.25, horizonHole = 8.25, grainHalf = 6;
   const horizonRings = [[20, 0.25], [44, 0.5], [80, 1], [144, 2], [192, 4], [256, 8]];
   const farSize = 512, farStep = 0.5, farBlock = 8, farInterval = 110;
-  const renderFeather = 1.00;
+  const renderFeather = 1.45;
   // Each ring leaves room for a stitched strip along its inner perimeter.
   const horizonGrids = horizonRings.map(([half, step], i) => ({half, step, row: 2 * half / step + 1,
     hole: i ? horizonRings[i - 1][0] + step : horizonHole}));
@@ -514,7 +514,7 @@
     precision highp float;
     uniform highp sampler2D uHeight;
     uniform bool uPacked;
-    uniform int uMode, uBrush, uDropCount;
+    uniform int uMode, uBrush, uDropCount, uStep;
     uniform float uFlow, uRadius, uAmount, uLevel;
     uniform vec4 uStroke, uDrops[${maxDrops}], uFoot;
     uniform vec3 uBubble;
@@ -522,7 +522,8 @@
     ${heightCode}
     ${mapCode}
     float exchange(float from, ivec2 cell, ivec2 stepTo, float threshold, float weight, bool boundary, bool feathered, float feather, float last) {
-      ivec2 toCell = cell + stepTo;
+      ivec2 toCell = clamp(cell + stepTo, ivec2(0), ivec2(int(last)));
+      if (toCell == cell) return 0.0;
       if (boundary) {
         vec2 offset = vec2(toCell) - uBubble.xy;
         if (dot(offset, offset) > uBubble.z * uBubble.z) return 0.0;
@@ -554,23 +555,25 @@
       }
       float h = decodeHeight(old, uPacked);
       if (uMode == 1) {
-        // Symmetric weights conserve sand at the active circle and the window edge.
-        float interior = uBubble.z - 1.415;
+        // Symmetric transfers conserve sand at the active circle and the window edge.
+        int s = max(uStep, 1);
+        float sf = float(s);
+        float interior = uBubble.z - 1.415 * sf;
         bool boundary = uBubble.z > 0.0 && distanceSquared > interior * interior;
         vec2 centered = vec2(cell) - last * 0.5;
-        float fullRadius = last * 0.39 - 1.415;
+        float fullRadius = last * 0.39 - 1.415 * sf;
         bool feathered = dot(centered, centered) > fullRadius * fullRadius;
-        float threshold = 0.61 * uMap.z;
+        float threshold = 0.61 * uMap.z * sf;
         float diagonal = threshold * 1.41421356;
         float delta = 0.0;
-        delta += exchange(h, cell, ivec2(-1, 0), threshold, 1.0, boundary, feathered, feather, last);
-        delta += exchange(h, cell, ivec2( 1, 0), threshold, 1.0, boundary, feathered, feather, last);
-        delta += exchange(h, cell, ivec2( 0,-1), threshold, 1.0, boundary, feathered, feather, last);
-        delta += exchange(h, cell, ivec2( 0, 1), threshold, 1.0, boundary, feathered, feather, last);
-        delta += exchange(h, cell, ivec2(-1,-1), diagonal, 0.5, boundary, feathered, feather, last);
-        delta += exchange(h, cell, ivec2(-1, 1), diagonal, 0.5, boundary, feathered, feather, last);
-        delta += exchange(h, cell, ivec2( 1,-1), diagonal, 0.5, boundary, feathered, feather, last);
-        delta += exchange(h, cell, ivec2( 1, 1), diagonal, 0.5, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2(-s, 0), threshold, 1.0, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2( s, 0), threshold, 1.0, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2( 0,-s), threshold, 1.0, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2( 0, s), threshold, 1.0, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2(-s,-s), diagonal, 0.5, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2(-s, s), diagonal, 0.5, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2( s,-s), diagonal, 0.5, boundary, feathered, feather, last);
+        delta += exchange(h, cell, ivec2( s, s), diagonal, 0.5, boundary, feathered, feather, last);
         h += delta;
       } else {
         vec2 world = vec2(cell) * uMap.z;
@@ -626,6 +629,7 @@
     out vec3 vWorld, vNormal;
     out float vOcclusion;
     out vec2 vFrozen;
+    out float vDelta;
     ${heightCode}
     ${worldCode}
     ${mapCode}
@@ -639,18 +643,37 @@
       }`).join('')}
       return vec2(0.0);
     }
-    vec3 frozenProfile(vec2 xz, out vec2 marks) {
+    vec3 frozenProfile(vec2 xz, out vec2 marks, out float delta) {
       vec3 profile = worldSandProfile(xz);
+      float baseH = profile.x;
       vec3 far = farDeltaAt(xz);
       marks = far.yz;
-      profile.x = clamp(profile.x + far.x, ${floorHeight}.0, HEIGHT);
-      if (uUseFar && all(greaterThanEqual(xz, uFarBounds.xy - FAR_STEP)) && all(lessThanEqual(xz, uFarBounds.zw + FAR_STEP))) {
-        const vec2 stepXZ = vec2(FAR_STEP, 0.0);
-        vec2 gradient = vec2(farDeltaAt(xz + stepXZ.xy).x - farDeltaAt(xz - stepXZ.xy).x,
-                             farDeltaAt(xz + stepXZ.yx).x - farDeltaAt(xz - stepXZ.yx).x) / (2.0 * FAR_STEP);
+      profile.x = clamp(baseH + far.x, ${floorHeight}.0, HEIGHT);
+      delta = profile.x - baseH;
+      if (uUseFar && all(greaterThanEqual(xz, uFarBounds.xy - FAR_STEP * 1.5)) && all(lessThanEqual(xz, uFarBounds.zw + FAR_STEP * 1.5))) {
+        const float d = FAR_STEP * 0.65;
+        float h00 = farDeltaAt(xz + vec2(-d, -d)).x;
+        float h10 = farDeltaAt(xz + vec2( d, -d)).x;
+        float h01 = farDeltaAt(xz + vec2(-d,  d)).x;
+        float h11 = farDeltaAt(xz + vec2( d,  d)).x;
+        vec2 gradient = vec2((h10 + h11) - (h00 + h01), (h01 + h11) - (h00 + h10)) / (4.0 * d);
         profile.yz = (profile.yz + gradient) * smoothstep(0.0, 0.045, profile.x);
       }
       return profile;
+    }
+    float farSunOcclusion(vec2 xz, float ground) {
+      if (!uUseFar || any(lessThan(xz, uFarBounds.xy - vec2(0.5, 3.5))) || any(greaterThan(xz, uFarBounds.zw + vec2(5.6, 0.5)))) return 0.0;
+      vec3 ray = vec3(-0.81, 0.39, 0.46) / length(vec2(-0.81, 0.46));
+      float occ = 0.0;
+      for (int i = 0; i < 6; i++) {
+        float dist = 0.45 + float(i) * (0.65 + 0.09 * float(i));
+        vec2 at = xz + ray.xz * dist;
+        float sampleY = frozenHeight(at);
+        float rayY = ground + ray.y * dist + 0.08;
+        float penumbra = 0.12 + dist * 0.065;
+        occ = max(occ, smoothstep(-penumbra * 0.25, penumbra, sampleY - rayY));
+      }
+      return occ * 0.85;
     }
     float sunOcclusion(vec3 world, vec2 cell, float last) {
       vec3 ray = vec3(-0.81, 0.39, 0.46) / length(vec2(-0.81, 0.46));
@@ -685,21 +708,24 @@
       vec2 xz, slope;
       vOcclusion = 0.0;
       vFrozen = vec2(0.0);
+      vDelta = 0.0;
       if (vertex < n * n) {
         ivec2 p = ivec2(vertex % n, vertex / n);
         xz = uMap.xy + vec2(p) * uMap.z;
         float weight = liveWeight(vec2(p), float(last));
         if (weight == 0.0) {
-          vec3 profile = frozenProfile(xz, vFrozen);
+          vec3 profile = frozenProfile(xz, vFrozen, vDelta);
           h = profile.x;
           slope = profile.yz;
+          if (uDetail) vOcclusion = farSunOcclusion(xz, h);
         } else {
           h = loadHeight(uHeight, p, uPacked);
           float dx = loadHeight(uHeight, p + ivec2(1, 0), uPacked) - loadHeight(uHeight, p - ivec2(1, 0), uPacked);
           float dz = loadHeight(uHeight, p + ivec2(0, 1), uPacked) - loadHeight(uHeight, p - ivec2(0, 1), uPacked);
           slope = vec2(dx, dz) * (0.5 / uMap.z);
           if (weight < 1.0) {
-            vec3 profile = frozenProfile(xz, vFrozen);
+            float farDelta = 0.0;
+            vec3 profile = frozenProfile(xz, vFrozen, farDelta);
             float liveStone = 1.0 - smoothstep(0.011, 0.055, h);
             vFrozen = vec2(mix(vFrozen.x, liveStone * 0.82, weight), vFrozen.y * (1.0 - weight));
             vec2 t = renderEdge(vec2(p), float(last));
@@ -708,17 +734,26 @@
             slope = mix(profile.yz, slope, weight) + gradient * (h - profile.x);
             h = mix(profile.x, h, weight);
           }
+          vDelta = h - worldSandHeight(xz);
           if (uDetail) {
             float shadowWeight = edgeWeight(vec2(p), float(last));
-            if (shadowWeight > 0.0) vOcclusion = shadowWeight * sunOcclusion(vec3(xz.x, h + ${groundY}, xz.y), vec2(p), float(last));
+            float liveOcc = shadowWeight > 0.0 ? sunOcclusion(vec3(xz.x, h + ${groundY}, xz.y), vec2(p), float(last)) : 0.0;
+            float farOcc = shadowWeight < 1.0 ? farSunOcclusion(xz, h) : 0.0;
+            vOcclusion = mix(farOcc, liveOcc, shadowWeight);
           }
         }
       } else {
         xz = horizonXZ(vertex - n * n);
         vec2 offset = xz - uEye.xz;
-        vec3 profile = dot(offset, offset) < 10000.0 ? frozenProfile(xz, vFrozen) : vec3(1.0, 0.0, 0.0);
-        h = profile.x;
-        slope = profile.yz;
+        if (dot(offset, offset) < 10000.0) {
+          vec3 profile = frozenProfile(xz, vFrozen, vDelta);
+          h = profile.x;
+          slope = profile.yz;
+          if (uDetail) vOcclusion = farSunOcclusion(xz, h);
+        } else {
+          h = 1.0;
+          slope = vec2(0.0);
+        }
       }
       vNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
       vWorld = vec3(xz.x, h + ${groundY}, xz.y);
@@ -730,6 +765,7 @@
     in vec3 vWorld, vNormal;
     in float vOcclusion;
     in vec2 vFrozen;
+    in float vDelta;
     uniform bool uDetail, uHigh;
     uniform vec3 uEye;
     uniform vec2 uWorldAnchor;
@@ -788,8 +824,14 @@
       float occlusion = vOcclusion;
       float sunlight = lightAmount * (1.0 - 0.84 * occlusion);
       vec3 sand = vec3(0.79, 0.52, 0.32) * (0.77 + sunlight * 0.51 + mottling * 0.026);
+      float freshPile = smoothstep(0.08, 0.70, vDelta);
+      float slipFace = smoothstep(0.09, 0.24, slope);
+      float baseCrease = smoothstep(0.02, 0.18, vDelta) * (1.0 - smoothstep(0.22, 0.75, vDelta)) * smoothstep(0.04, 0.18, slope);
       sand = mix(sand, sand * vec3(0.68, 0.72, 0.84), occlusion);
+      sand *= 1.0 - baseCrease * 0.14;
+      sand *= 1.0 - smoothstep(0.08, 0.30, slope) * smoothstep(0.55, 0.10, lightAmount) * 0.16;
       sand += vec3(0.05, 0.038, 0.022) * smoothstep(0.35, 2.5, vWorld.y) * (1.0 - 0.64 * occlusion);
+      sand += vec3(0.048, 0.034, 0.017) * freshPile * smoothstep(0.35, 0.90, lightAmount) * (1.0 - 0.70 * occlusion);
       {
         if (uHigh) {
           float relief = smoothstep(0.06, 0.65, slope);
@@ -801,7 +843,8 @@
           float phase = dot(p, vec2(7.4, 16.5)) + 3.1 * sin(p.x * 0.72 + p.y * 0.18) + 3.6 * vWorld.y;
           float atten = (1.0 - smoothstep(0.8, 3.15, fwidth(phase))) * detailFade;
           float ripples = sin(phase) + 0.3 * sin(phase * 2.0 + 0.7) * atten;
-          sand += vec3(0.041, 0.028, 0.014) * ripples * atten * (0.74 + 0.26 * mottling) * (1.0 - 0.52 * occlusion);
+          float rippleMask = (1.0 - slipFace * 0.85) * (1.0 - freshPile * 0.75);
+          sand += vec3(0.041, 0.028, 0.014) * ripples * atten * rippleMask * (0.74 + 0.26 * mottling) * (1.0 - 0.52 * occlusion);
           sand = mix(sand, sand * vec3(1.19, 0.89, 0.76), smoothstep(0.06, 0.45, slope) * detailFade);
           float density = uHigh ? 124.0 : 90.0;
           float fleck = hash(floor(p * density));
@@ -1089,6 +1132,12 @@
   let sandUnlimited = false;
   const chunkCells = chunkSize ** 2;
   const deltaBytes = new Uint8Array(chunkCells * 4);
+  const relaxMax = 120;
+  const relaxBase = new Float32Array(relaxMax * relaxMax);
+  const relaxA = new Float32Array(relaxMax * relaxMax);
+  const relaxB = new Float32Array(relaxMax * relaxMax);
+  const cpuRelax = {x0: 0, z0: 0, x1: 0, z1: 0, passes: 0};
+  const relaxTouched = new Set();
   const emptyFarBytes = new Uint8Array(farSize ** 2 * 4);
   for (let i = 0; i < emptyFarBytes.length; i += 4) emptyFarBytes[i] = 128;
   const farBlockBytes = new Uint8Array(farBlock ** 2 * 4);
@@ -1551,7 +1600,14 @@
       for (let col = 0; col < farBlock; col++, byte += 4) {
         const ix = x + col;
         const x0 = Math.ceil((ix - 0.5) * scale), x1 = Math.ceil((ix + 0.5) * scale);
-        let sum = 0, low = 0, high = 0, rock = 0;
+        let sum = 0, totalW = 0, low = 0, high = 0, rock = 0;
+        for (let sz = z0; sz < z1; sz++) {
+          const wz = 1.15 - Math.abs((sz + 0.5) / scale - iz);
+          for (let sx = x0; sx < x1; sx++) {
+            const wx = 1.15 - Math.abs((sx + 0.5) / scale - ix);
+            totalW += Math.max(0.15, wx * wz);
+          }
+        }
         for (let cz = Math.floor(z0 / chunkSize); cz <= Math.floor((z1 - 1) / chunkSize); cz++) {
           for (let cx = Math.floor(x0 / chunkSize); cx <= Math.floor((x1 - 1) / chunkSize); cx++) {
             const values = deltaChunks.get(`${cx},${cz}`);
@@ -1560,9 +1616,12 @@
             const endX = Math.min(x1, left + chunkSize), endZ = Math.min(z1, bottom + chunkSize);
             for (let sz = Math.max(z0, bottom); sz < endZ; sz++) {
               const offset = (sz - bottom) * chunkSize - left;
+              const wz = 1.15 - Math.abs((sz + 0.5) / scale - iz);
               for (let sx = Math.max(x0, left); sx < endX; sx++) {
                 const delta = values[offset + sx];
-                sum += delta;
+                const wx = 1.15 - Math.abs((sx + 0.5) / scale - ix);
+                const w = Math.max(0.15, wx * wz);
+                sum += delta * w;
                 low = Math.min(low, delta);
                 high = Math.max(high, delta);
                 if (delta < -0.15 && worldSandHeight(sx * step, sz * step) + delta < 0.045) rock++;
@@ -1571,11 +1630,10 @@
           }
         }
         const count = (x1 - x0) * (z1 - z0);
-        const mean = sum / count;
+        const mean = sum / Math.max(totalW, 0.0001);
         const rockRatio = rock / count;
         const exposed = rock ? Math.min(1, rockRatio * 1.25) : 0;
-        const extreme = mean < 0 ? low : high;
-        let delta = mix(mean, extreme, 0.35);
+        let delta = mean < 0 ? mix(mean, low, 0.25) : mean;
         if (rock) {
           const base = worldSandHeight(ix * farStep, iz * farStep);
           delta = Math.min(delta, mix(mean, floorHeight - base, exposed));
@@ -1715,7 +1773,7 @@
             gl.enable(gl.SCISSOR_TEST);
           }
           for (let i = 0, byte = 0; i < chunkCells; i++, byte += 4) {
-            const code = Math.round(values[i] * deltaScale) + 32768;
+            const code = clamp(Math.round(values[i] * deltaScale) + 32768, 0, 65535);
             deltaBytes[byte] = code >> 8;
             deltaBytes[byte + 1] = code & 255;
           }
@@ -1760,6 +1818,7 @@
       terrain = map;
       gridIndex = index;
       heightDirty = true;
+      cpuRelax.passes = 0;
       releaseSnapshot();
       releasePatches();
       flowUntil = performance.now() + settleTime;
@@ -1991,6 +2050,117 @@
         if (changed) rememberChunk(key, values, map);
       }
     }
+    if (flowing && minX <= maxX && minZ <= maxZ) queueCpuRelax(map, minX, minZ, maxX, maxZ, id === 2 ? 50 : 20);
+  }
+
+  function queueCpuRelax(map, minX, minZ, maxX, maxZ, passes = 50) {
+    const margin = Math.ceil(1.8 / map.cellSize);
+    const maxSpan = relaxMax - 2;
+    let x0 = minX - margin, z0 = minZ - margin, x1 = maxX + margin, z1 = maxZ + margin;
+    if (cpuRelax.passes > 0) {
+      x0 = Math.min(x0, cpuRelax.x0);
+      z0 = Math.min(z0, cpuRelax.z0);
+      x1 = Math.max(x1, cpuRelax.x1);
+      z1 = Math.max(z1, cpuRelax.z1);
+    }
+    if (x1 - x0 + 1 > maxSpan) {
+      const midX = Math.round((minX + maxX) * 0.5);
+      x0 = midX - Math.floor(maxSpan * 0.5);
+      x1 = x0 + maxSpan - 1;
+    }
+    if (z1 - z0 + 1 > maxSpan) {
+      const midZ = Math.round((minZ + maxZ) * 0.5);
+      z0 = midZ - Math.floor(maxSpan * 0.5);
+      z1 = z0 + maxSpan - 1;
+    }
+    cpuRelax.x0 = x0;
+    cpuRelax.z0 = z0;
+    cpuRelax.x1 = x1;
+    cpuRelax.z1 = z1;
+    cpuRelax.passes = Math.max(cpuRelax.passes, passes);
+  }
+
+  function stepCpuRelax(map, strides) {
+    if (!map || !flowing || !persistenceEnabled || cpuRelax.passes <= 0) return;
+    const x0 = Math.max(map.originCellX, cpuRelax.x0);
+    const z0 = Math.max(map.originCellZ, cpuRelax.z0);
+    const x1 = Math.min(map.originCellX + map.size - 1, cpuRelax.x1);
+    const z1 = Math.min(map.originCellZ + map.size - 1, cpuRelax.z1);
+    const w = x1 - x0 + 1, h = z1 - z0 + 1;
+    if (w < 3 || h < 3 || w > relaxMax || h > relaxMax) { cpuRelax.passes = 0; return; }
+    const step = map.cellSize;
+    for (let lz = 0; lz < h; lz++) {
+      const wz = z0 + lz, row = lz * w;
+      for (let lx = 0; lx < w; lx++) {
+        const wx = x0 + lx, idx = row + lx;
+        const base = worldSandHeight(wx * step, wz * step);
+        relaxBase[idx] = base;
+        relaxA[idx] = clamp(base + deltaAtCell(deltaChunks, wx, wz), floorHeight, maxHeight);
+      }
+    }
+    const rate = 0.135, dRate = rate * 0.5;
+    let src = relaxA, dst = relaxB;
+    for (let iter = 0; iter < strides.length; iter++) {
+      const s = strides[iter];
+      if (w <= s * 2 || h <= s * 2) continue;
+      const threshold = 0.61 * step * s;
+      const diag = threshold * Math.SQRT2;
+      const sw = s * w;
+      dst.set(src.subarray(0, w * h));
+      for (let lz = s; lz < h - s; lz++) {
+        const row = lz * w;
+        for (let lx = s; lx < w - s; lx++) {
+          const idx = row + lx;
+          const center = src[idx];
+          let delta = 0, diff, excess;
+          diff = src[idx - s] - center; excess = Math.abs(diff) - threshold;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * rate;
+          diff = src[idx + s] - center; excess = Math.abs(diff) - threshold;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * rate;
+          diff = src[idx - sw] - center; excess = Math.abs(diff) - threshold;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * rate;
+          diff = src[idx + sw] - center; excess = Math.abs(diff) - threshold;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * rate;
+          diff = src[idx - sw - s] - center; excess = Math.abs(diff) - diag;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * dRate;
+          diff = src[idx - sw + s] - center; excess = Math.abs(diff) - diag;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * dRate;
+          diff = src[idx + sw - s] - center; excess = Math.abs(diff) - diag;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * dRate;
+          diff = src[idx + sw + s] - center; excess = Math.abs(diff) - diag;
+          if (excess > 0) delta += (diff > 0 ? 1 : -1) * excess * dRate;
+          dst[idx] = clamp(center + delta, floorHeight, maxHeight);
+        }
+      }
+      const tmp = src; src = dst; dst = tmp;
+    }
+    relaxTouched.clear();
+    for (let lz = 1; lz < h - 1; lz++) {
+      const wz = z0 + lz, row = lz * w;
+      const cz = Math.floor(wz / chunkSize), rz = (wz - cz * chunkSize) * chunkSize;
+      for (let lx = 1; lx < w - 1; lx++) {
+        const wx = x0 + lx, idx = row + lx;
+        const nextDelta = Math.fround(src[idx] - relaxBase[idx]);
+        const cx = Math.floor(wx / chunkSize);
+        const key = `${cx},${cz}`;
+        let values = deltaChunks.get(key);
+        const ci = rz + (wx - cx * chunkSize);
+        const oldDelta = values ? values[ci] : 0;
+        if (Math.abs(nextDelta - oldDelta) <= 0.0005) continue;
+        if (!values) {
+          if (Math.abs(nextDelta) <= 0.0005) continue;
+          values = new Float32Array(chunkCells);
+          deltaChunks.set(key, values);
+        }
+        values[ci] = nextDelta;
+        relaxTouched.add(key);
+      }
+    }
+    for (const key of relaxTouched) {
+      const values = deltaChunks.get(key);
+      if (values) rememberChunk(key, values, map);
+    }
+    cpuRelax.passes = Math.max(0, cpuRelax.passes - 1);
   }
 
   function cpuHeight(x, z) {
@@ -2019,7 +2189,7 @@
     return clamp(base + delta, floorHeight, maxHeight);
   }
 
-  function updateHeights(mode, dt, brush, dropCount, foot) {
+  function updateHeights(mode, dt, brush, dropCount, foot, stepStride = 1) {
     const map = terrain;
     const u = beginPass(map.back, map.size, gpu.update);
     bindHeight(map.front.texture, u);
@@ -2029,9 +2199,10 @@
     if (mode === 1) {
       // Symmetric transfers conserve height. Four full and four half-weight
       // edges at <= 0.14 of excess keep each cell within its neighbors' bounds.
-      const passes = isHigh() ? 3 : 1;
-      const coefficient = Math.min(0.14, 0.14 * dt * 60 * (128 / map.size));
+      const passes = isHigh() ? 3 : 2;
+      const coefficient = Math.min(0.14, 0.14 * dt * 60);
       gl.uniform1f(u.uFlow, 1 - Math.pow(1 - coefficient, 1 / (passes === 3 ? 1.6 : 1)));
+      gl.uniform1i(u.uStep, stepStride);
       const scale = 1 / map.cellSize;
       gl.uniform3f(u.uBubble, (player.x - map.x) * scale, (player.z - map.z) * scale, hasBubble() ? bubbleRadius() * scale : 0);
     } else {
@@ -2578,10 +2749,10 @@
   function emitPour(point, count) {
     const yaw = followCamera.yaw, sin = Math.sin(yaw), cos = Math.cos(yaw);
     const x = player.x + 0.40 * cos - 0.71 * sin, z = player.z - 0.40 * sin - 0.71 * cos;
-    const y = player.ground + player.jump + 0.95, footprint = clamp(radius * 0.24, 0.16, 0.48);
-    const unitVolume = (0.030 + strength * 0.030) * Math.PI * footprint ** 2 * 0.30;
+    const y = player.ground + player.jump + 0.95, footprint = clamp(radius * 0.42, 0.28, 0.95);
+    const unitVolume = (0.028 + strength * 0.028) * Math.PI * footprint ** 2 * 0.24;
     for (let i = 0; i < count && stream.length < streamCap && player.sand > 0.00001; i++) {
-      const angle = Math.random() * Math.PI * 2, spread = Math.sqrt(Math.random()) * radius * 0.57;
+      const angle = Math.random() * Math.PI * 2, spread = Math.sqrt(Math.random()) * radius * 0.72;
       const tx = point[0] + Math.sin(angle) * spread;
       const tz = point[1] + Math.cos(angle) * spread;
       const targetHeight = cpuHeight(tx, tz) + groundY;
@@ -2589,8 +2760,8 @@
       const volume = Math.min(player.sand, unitVolume);
       player.sand = Math.max(0, player.sand - volume);
       stream.push({x, y, z, vx: (tx - x) / duration, vz: (tz - z) / duration,
-        vy: (targetHeight - y) / duration + 5.2 * duration, shade: Math.random(), roll: 0, footprint,
-        amount: volume / (Math.PI * footprint ** 2 * 0.30)});
+        vy: (targetHeight - y) / duration + 5.2 * duration, shade: Math.random(), roll: 0, rollTotal: 0, footprint,
+        amount: volume / (Math.PI * footprint ** 2 * 0.24)});
     }
   }
 
@@ -2686,6 +2857,19 @@
       if (grain.roll > 0) {
         grain.roll -= dt;
         grain.y = surface + 0.026;
+        if (grain.roll <= 0 && (grain.rollTotal || 0) < 1.0) {
+          const gx = cpuHeight(grain.x - 0.25, grain.z) - cpuHeight(grain.x + 0.25, grain.z);
+          const gz = cpuHeight(grain.x, grain.z - 0.25) - cpuHeight(grain.x, grain.z + 0.25);
+          const grade = Math.hypot(gx, gz) * 2.0;
+          if (grade > 0.56) {
+            const inv = 1 / Math.max(grade * 0.5, 0.001);
+            const speed = clamp(1.8 + grade * 2.4, 2.0, 5.5);
+            grain.vx = gx * inv * speed;
+            grain.vz = gz * inv * speed;
+            grain.roll = 0.18;
+            grain.rollTotal = (grain.rollTotal || 0) + 0.18;
+          }
+        }
         if (grain.roll > 0) {
           stream[active++] = grain;
           continue;
@@ -2702,20 +2886,20 @@
         const hit = previousClearance / Math.max(0.0001, previousClearance + surface - grain.y);
         grain.x = mix(x, grain.x, hit);
         grain.z = mix(z, grain.z, hit);
-        // A few grains roll downhill on contact before adding their volume.
-        if (grain.shade < 0.44) {
-          const gx = cpuHeight(grain.x - 0.12, grain.z) - cpuHeight(grain.x + 0.12, grain.z);
-          const gz = cpuHeight(grain.x, grain.z - 0.12) - cpuHeight(grain.x, grain.z + 0.12);
-          const grade = Math.hypot(gx, gz);
-          if (grade > 0.060) {
-            const speed = Math.min(5.2, 1.5 / grade);
-            grain.vx = gx * speed;
-            grain.vz = gz * speed;
-            grain.y = cpuHeight(grain.x, grain.z) + 0.106;
-            grain.roll = 0.095 + grain.shade * 0.34;
-            stream[active++] = grain;
-            continue;
-          }
+        // Roll grains downhill whenever the slope approaches or exceeds the angle of repose.
+        const gx = cpuHeight(grain.x - 0.25, grain.z) - cpuHeight(grain.x + 0.25, grain.z);
+        const gz = cpuHeight(grain.x, grain.z - 0.25) - cpuHeight(grain.x, grain.z + 0.25);
+        const grade = Math.hypot(gx, gz) * 2.0;
+        if (grade > 0.56 || (grain.shade < 0.50 && grade > 0.22)) {
+          const inv = 1 / Math.max(grade * 0.5, 0.001);
+          const speed = clamp(1.8 + grade * 2.4, 2.0, 5.5);
+          grain.vx = gx * inv * speed;
+          grain.vz = gz * inv * speed;
+          grain.y = cpuHeight(grain.x, grain.z) + 0.106;
+          grain.roll = 0.20 + grain.shade * 0.35;
+          grain.rollTotal = (grain.rollTotal || 0) + grain.roll;
+          stream[active++] = grain;
+          continue;
         }
       }
       const key = `${Math.floor(grain.x * 5)},${Math.floor(grain.z * 5)}`;
@@ -2785,8 +2969,9 @@
     }
     flowRunning = flowing && (Boolean(benchmark) || now < flowUntil);
     if (flowRunning && dt > 0) {
-      const iterations = isHigh() ? 3 : 1;
-      for (let i = 0; i < iterations; i++) updateHeights(1, dt, null, 0);
+      const strides = isHigh() ? [6, 2, 1] : [4, 1];
+      for (let i = 0; i < strides.length; i++) updateHeights(1, dt, null, 0, null, strides[i]);
+      stepCpuRelax(terrain, strides);
     }
     if (character) submitPatches(now);
     else updateSnapshot(now);
@@ -3135,6 +3320,7 @@
     releaseSnapshot();
     releasePatches();
     deltaChunks.clear();
+    cpuRelax.passes = 0;
     clearFarMap();
     preset = {x: terrain.centerX, z: terrain.centerZ};
     transfer(terrain.back, terrain, terrain.format, heightTransfer.seed, terrain);
@@ -3152,6 +3338,7 @@
     releaseSnapshot();
     releasePatches();
     deltaChunks.clear();
+    cpuRelax.passes = 0;
     clearFarMap();
     farMap.x = farMap.z = -farSize / 2;
     terrain = null;
