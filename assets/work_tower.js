@@ -246,6 +246,30 @@
         return {pts, segs, total: safeTotal, posAtDist, closestPoint, distToPath};
     }
 
+    function buildRoadChevrons(mapPaths) {
+        const marks = [];
+        const {lanes, mergePoint} = mapPaths;
+        const spacing = 104;
+        function addMarks(lane, start, end) {
+            const {helper} = lane;
+            for (let d = start; d < end; d += spacing) {
+                const {x, y} = helper.posAtDist(d);
+                if (mergePoint && Math.hypot(x - mergePoint.x, y - mergePoint.y) < 44) continue;
+                if (marks.some((mark) => Math.hypot(x - mark.x, y - mark.y) < 40)) continue;
+                const before = helper.posAtDist(d - 6);
+                const after = helper.posAtDist(d + 6);
+                marks.push({x, y, angle: Math.atan2(after.y - before.y, after.x - before.x)});
+            }
+        }
+
+        if (mergePoint) addMarks(lanes[0], lanes[0].mergeDist + 52, lanes[0].roadEnd - 18);
+        for (const lane of lanes) {
+            const end = mergePoint ? Math.min(lane.mergeDist - 36, lane.roadEnd) : lane.roadEnd;
+            addMarks(lane, 76, end - 18);
+        }
+        return marks;
+    }
+
     function getMapInfo(mapData) {
         const biome = Object.hasOwn(BIOMES, mapData?.biome) ? mapData.biome : "forest";
         const direction = Object.hasOwn(DIRECTIONS, mapData?.direction) ? mapData.direction : "left_to_right";
@@ -282,6 +306,28 @@
             Math.max(0, a.left - b.right, b.left - a.right),
             Math.max(0, a.top - b.bottom, b.top - a.bottom),
         );
+    }
+
+    function roadSegmentWithinGap(bounds, segment, gap) {
+        if (rectGap(bounds, segment.bounds) >= gap) return false;
+        const {ax, ay, bx, by, dx, dy, len} = segment;
+        const {left, right, top, bottom} = bounds;
+        const tLeft = dx ? clamp((left - ax) / dx, 0, 1) : 0;
+        const tRight = dx ? clamp((right - ax) / dx, 0, 1) : 1;
+        const yLeft = ay + dy * tLeft;
+        const yRight = ay + dy * tRight;
+        // Check for an intersection before measuring the nearest corners and endpoints.
+        if (segment.bounds.left <= right && segment.bounds.right >= left &&
+            Math.min(yLeft, yRight) <= bottom && Math.max(yLeft, yRight) >= top) return true;
+        if (rectGap(bounds, {left: ax, right: ax, top: ay, bottom: ay}) < gap ||
+            rectGap(bounds, {left: bx, right: bx, top: by, bottom: by}) < gap) return true;
+        for (const x of [left, right]) {
+            for (const y of [top, bottom]) {
+                const t = len ? clamp(((x - ax) * dx + (y - ay) * dy) / (len * len), 0, 1) : 0;
+                if (Math.hypot(x - ax - t * dx, y - ay - t * dy) < gap) return true;
+            }
+        }
+        return false;
     }
 
     function badgeBounds(x, y, width) {
@@ -333,9 +379,12 @@
         const slots = mapData?.slots || [];
         const slotRadius = (Number(mapData?.slot_radius) || 24) + 4;
         const roadRadius = (Number(mapData?.path_width) || 50) / 2 + 6;
-        const roadBounds = lanes.flatMap((lane) => lane.helper.segs.map(({ax, ay, bx, by}) => ({
-            left: Math.min(ax, bx), right: Math.max(ax, bx), top: Math.min(ay, by), bottom: Math.max(ay, by),
-        })));
+        const roadSegments = lanes.flatMap((lane) => lane.helper.segs.map((segment) => {
+            const {ax, ay, bx, by} = segment;
+            return {...segment, bounds: {
+                left: Math.min(ax, bx), right: Math.max(ax, bx), top: Math.min(ay, by), bottom: Math.max(ay, by),
+            }};
+        }));
         lanes.forEach((lane) => {
             const edge = info.spawnEdge;
             const footprint = info.vertical
@@ -363,7 +412,7 @@
                         if (slots.some(({x, y}) => rectGap(bounds, {left: x, right: x, top: y, bottom: y}) < slotRadius) ||
                             occupiedBadges.some((other) => rectGap(bounds, other) < 4) ||
                             landmarks.some((other) => rectGap(bounds, other.bounds) < 4) ||
-                            roadBounds.some((road) => rectGap(bounds, road) < roadRadius)) continue;
+                            roadSegments.some((segment) => roadSegmentWithinGap(bounds, segment, roadRadius))) continue;
                         occupiedBadges.push(bounds);
                         return {x, y, width, bounds};
                     }
@@ -387,6 +436,9 @@
                 Object.assign(base, candidate, {badge});
                 break;
             }
+        }
+        if (!base.badge) {
+            base.badge = reserveBadge(base, 50, baseSides, [...horizontalOffsets, -72, 72, -80, 80, -88, 88], [12, 16, 20], 40);
         }
         const gateGaps = [8, 4, 12, 16, 20, 24, 30];
         const bossGaps = [...gateGaps, 36, 42, 48, 54, 60];
@@ -533,7 +585,7 @@
 
         function isClear(x, y, radius) {
             if (x < radius || x > LOGICAL_W - radius || y < radius || y > LOGICAL_H - radius) return false;
-            if (mapPaths.distToAnyPath(x, y) < halfPath + 8 + radius) return false;
+            if (mapPaths.distToAnyPath(x, y) < halfPath + 10 + radius) return false;
             if (mergePt && Math.hypot(x - mergePt.x, y - mergePt.y) < halfPath + 12 + radius) return false;
             const point = {left: x, right: x, top: y, bottom: y};
             if (landmarks.some((mark) => rectGap(point, mark.bounds) < radius + 5)) return false;
@@ -695,7 +747,7 @@
             });
         }
 
-        // Sample both axes. The extra half-step keeps the whole crossing clear between samples.
+        // The road clearance includes a four-pixel buffer for the eight-pixel sampling stride.
         const critterRoutes = [];
         if (biome !== "forest") {
             const radius = 24;
@@ -3051,6 +3103,7 @@
             mapPaths = buildMapPaths(serverRun.map_data || {});
             mapEnv = buildEnvironment(serverRun.map_data || {}, mapPaths);
             hudMapBadge.textContent = mapPaths.label;
+            hudMapBadge.title = serverRun.map_data?.archetype_label || mapPaths.label;
             ambientCritters.length = 0;
             nextCritterIn = 3;
             invalidateBgCache();
@@ -4488,27 +4541,29 @@
             if (mapPaths) {
                 const pw = Number(run?.map_data?.path_width || 50);
                 const mergePt = mapPaths.mergePoint;
-                const traceLane = ({helper, roadEnd}) => {
-                    const {pts} = helper;
-                    g.beginPath();
-                    g.moveTo(pts[0].x, pts[0].y);
-                    for (let i = 1; i < pts.length - 1; i++) g.lineTo(pts[i].x, pts[i].y);
-                    const end = helper.posAtDist(roadEnd);
+                const traceLane = ({helper}, stop) => {
+                    g.moveTo(helper.pts[0].x, helper.pts[0].y);
+                    for (const seg of helper.segs) {
+                        if (seg.end >= stop) break;
+                        g.lineTo(seg.bx, seg.by);
+                    }
+                    const end = helper.posAtDist(stop);
                     g.lineTo(end.x, end.y);
                 };
                 const strokeAllLanes = (color, width, offsetY = 0) => {
                     g.save();
                     if (offsetY) g.translate(0, offsetY);
+                    g.lineCap = "round";
+                    g.lineJoin = "round";
                     g.strokeStyle = color;
                     g.lineWidth = width;
-                    for (let i = 0; i < mapPaths.lanes.length; i++) {
-                        traceLane(mapPaths.lanes[i]);
-                        g.stroke();
-                    }
+                    g.beginPath();
+                    mapPaths.lanes.forEach((lane, i) => {
+                        traceLane(lane, i > 0 && mergePt ? lane.mergeDist : lane.roadEnd);
+                    });
+                    g.stroke();
                     g.restore();
                 };
-                g.lineCap = "round";
-                g.lineJoin = "round";
 
                 const road = sand
                     ? (dark ? ["#b08252", "#97613b", "#a26a45", "#db9d6655"]
@@ -4570,26 +4625,22 @@
                     });
                 }
 
-                // Subtle integrated directional chevrons along all lanes
+                // Draw the trunk once and leave space around the junction and adjacent bends.
                 g.strokeStyle = chevronColor;
                 g.lineWidth = 2.2;
-                mapPaths.lanes.forEach((lane, laneIdx) => {
-                    const helper = lane.helper;
-                    const end = laneIdx > 0 && mergePt ? lane.mergeDist - 28 : lane.roadEnd - 12;
-                    for (let d = 76; d < end; d += 104) {
-                        const pos = helper.posAtDist(d);
-                        if (mergePt && Math.abs(d - lane.mergeDist) < 28) continue;
-                        g.save();
-                        g.translate(pos.x, pos.y);
-                        g.rotate(pos.angle);
-                        g.beginPath();
-                        g.moveTo(-6, -6);
-                        g.lineTo(5, 0);
-                        g.lineTo(-6, 6);
-                        g.stroke();
-                        g.restore();
-                    }
-                });
+                g.lineCap = "round";
+                g.lineJoin = "round";
+                for (const {x, y, angle} of buildRoadChevrons(mapPaths)) {
+                    g.save();
+                    g.translate(x, y);
+                    g.rotate(angle);
+                    g.beginPath();
+                    g.moveTo(-6, -6);
+                    g.lineTo(5, 0);
+                    g.lineTo(-6, 6);
+                    g.stroke();
+                    g.restore();
+                }
             }
 
             // 3. Environmental props (trees, bushes, stones, crates)

@@ -167,10 +167,16 @@ class WorkTowerTests(unittest.TestCase):
             "bottom_to_top": (1, 540.0, 0.0, "bottom", "top", ["Jalur Kiri", "Jalur Kanan"]),
             "top_to_bottom": (1, 0.0, 540.0, "top", "bottom", ["Jalur Kiri", "Jalur Kanan"]),
         }
-        biomes_seen = set()
-        directions_seen = set()
+        archetype_labels = {
+            "classic_merge": "Klasik Kembar",
+            "asymmetric_split": "Pincang Asimetris",
+            "early_merge_serpent": "Serpentin Panjang",
+            "wide_flank": "Sayap Lebar",
+            "organic_scurve": "Lembah Berliku",
+        }
+        combinations_seen = set()
         boss_lanes_seen = set()
-        for seed in list(range(1, 121)) + [f"str-{i}" for i in range(20)]:
+        for seed in list(range(1, 401)) + [f"str-{i}" for i in range(20)]:
             with self.subTest(seed=seed):
                 mp = tower.generate_tower_map(seed)
                 self.assertEqual(mp["width"], 960)
@@ -185,8 +191,9 @@ class WorkTowerTests(unittest.TestCase):
                 cross_axis = 1 - axis
                 axis_size = (960.0, 540.0)[axis]
                 cross_size = (960.0, 540.0)[cross_axis]
-                biomes_seen.add(mp["biome"])
-                directions_seen.add(direction)
+                archetype = mp["archetype"]
+                self.assertEqual(mp["archetype_label"], archetype_labels[archetype])
+                combinations_seen.add((archetype, direction, mp["biome"]))
                 self.assertEqual((mp["spawn_edge"], mp["base_edge"]), (spawn_edge, base_edge))
                 self.assertEqual([p["label"] for p in mp["paths"]], labels)
                 merge = (mp["merge_point"]["x"], mp["merge_point"]["y"])
@@ -201,8 +208,11 @@ class WorkTowerTests(unittest.TestCase):
                 for p in mp["paths"]:
                     pts = [(pt["x"], pt["y"]) for pt in p["path_points"]]
                     actual_length = sum(math.dist(a, b) for a, b in zip(pts, pts[1:]))
-                    self.assertGreaterEqual(actual_length, tower.MIN_PATH_LENGTH)
+                    self.assertGreaterEqual(actual_length, 920.0)
                     self.assertEqual(p["path_length"], round(actual_length, 1))
+                    self.assertLessEqual(len(pts), 72)
+                    self.assertTrue(any(0 < math.dist(a, b) <= 20 and a[0] != b[0] and a[1] != b[1]
+                                        for a, b in zip(pts, pts[1:])))
                     self.assertEqual(pts[0][axis], spawn)
                     self.assertEqual(pts[-1][axis], base)
                     self.assertEqual(p["path_points"][-1], mp["base_point"])
@@ -223,7 +233,19 @@ class WorkTowerTests(unittest.TestCase):
                 self.assertGreaterEqual(l1_pts[0][cross_axis] - l0_pts[0][cross_axis], tower.PATH_WIDTH)
                 m0_idx = l0_pts.index(merge)
                 m1_idx = l1_pts.index(merge)
-                self.assertEqual(l0_pts[m0_idx:], l1_pts[m1_idx:])
+                trunk = l0_pts[m0_idx:]
+                self.assertEqual(trunk, l1_pts[m1_idx:])
+                merge_fraction = abs(merge[axis] - spawn) / axis_size
+                if archetype == "early_merge_serpent":
+                    self.assertTrue(0.299 <= merge_fraction <= 0.381)
+                    self.assertGreater(sum(math.dist(a, b) for a, b in zip(trunk, trunk[1:])),
+                                       max(p["path_length"] for p in mp["paths"]) / 2)
+                elif archetype == "wide_flank":
+                    self.assertTrue(0.679 <= merge_fraction <= 0.761)
+                    self.assertLess(min(pt[cross_axis] for pt in l0_pts[:m0_idx]), 0.15 * cross_size)
+                    self.assertGreater(max(pt[cross_axis] for pt in l1_pts[:m1_idx]), 0.85 * cross_size)
+                elif archetype == "asymmetric_split":
+                    self.assertGreaterEqual(abs(mp["paths"][0]["path_length"] - mp["paths"][1]["path_length"]), 180)
 
                 self.assertTrue(6 <= len(mp["slots"]) <= 9, f"slot count={len(mp['slots'])}")
                 slots = mp["slots"]
@@ -238,18 +260,18 @@ class WorkTowerTests(unittest.TestCase):
                     best_id, best_dist, best_seg, qx, qy = tower._closest_point_on_polylines(sx, sy, polylines)
                     self.assertEqual(slot["nearest_path_id"], best_id)
                     self.assertEqual(slot["nearest_path_index"], best_seg)
-                    self.assertGreaterEqual(best_dist, tower.MIN_SLOT_PATH_DIST - 0.2)
-                    self.assertLessEqual(best_dist, tower.MAX_SLOT_PATH_DIST + 0.2)
+                    self.assertGreaterEqual(best_dist, tower.MIN_SLOT_PATH_DIST)
+                    self.assertLessEqual(best_dist, tower.MAX_SLOT_PATH_DIST)
                     self.assertAlmostEqual(slot["nearest_path_x"], round(qx, 1), places=1)
                     self.assertAlmostEqual(slot["nearest_path_y"], round(qy, 1), places=1)
                     # Verify safe clearance from BOTH lanes, not just the nearest one.
                     for _, pts in polylines:
                         lane_dist, _, _, _ = tower._closest_point_on_polyline(sx, sy, pts)
-                        self.assertGreaterEqual(lane_dist, tower.MIN_SLOT_PATH_DIST - 0.2)
+                        self.assertGreaterEqual(lane_dist, tower.MIN_SLOT_PATH_DIST)
                     for other in slots[i + 1:]:
                         self.assertGreaterEqual(
                             math.hypot(sx - other["x"], sy - other["y"]),
-                            tower.MIN_SLOT_SEPARATION - 0.2,
+                            tower.MIN_SLOT_SEPARATION,
                         )
 
                 ws = tower._build_wave_specs(tower._DEFAULT_CONFIG, map_seed=seed)
@@ -260,8 +282,30 @@ class WorkTowerTests(unittest.TestCase):
                         self.assertEqual(g["path_id"], f"lane_{g['lane_index']}")
                 boss_lanes_seen.add(ws[2]["boss_lane_index"])
         self.assertEqual(boss_lanes_seen, {0, 1})
-        self.assertEqual(biomes_seen, set(biome_labels))
-        self.assertEqual(directions_seen, set(orientations))
+        self.assertEqual(combinations_seen, {
+            (archetype, direction, biome)
+            for archetype in archetype_labels for direction in orientations for biome in biome_labels
+        })
+
+    def test_map_retries_slots_before_using_classic_fallback(self):
+        find_slots = tower._generate_map_slots
+        failed_attempts = 0
+
+        def sparse_layout(*args):
+            nonlocal failed_attempts
+            failed_attempts += 1
+            slots = find_slots(*args)
+            return slots[:5] if failed_attempts <= 5 else slots
+
+        with patch.object(tower, "_generate_map_slots", side_effect=sparse_layout):
+            fallback = tower.generate_tower_map(1)
+        original = tower.generate_tower_map(1)
+        self.assertEqual(original["archetype"], "organic_scurve")
+        self.assertEqual(fallback["archetype"], "classic_merge")
+        self.assertNotEqual(fallback["paths"], original["paths"])
+        for field in ("map_seed", "biome", "direction"):
+            self.assertEqual(fallback[field], original[field])
+        self.assertGreaterEqual(len(fallback["slots"]), tower.MIN_SLOTS)
 
     # ═══════════════════════════════════════════════════════════════
     # 2. KAS DEFAULT 0, ANTI-MINUS & 1 RONDE AKTIF
@@ -1377,7 +1421,8 @@ class WorkTowerTests(unittest.TestCase):
         legacy_run["map_data"]["path_points"] = matching_path["path_points"]
         legacy_run["map_data"]["path_length"] = matching_path["path_length"]
         legacy_run["map_data"].pop("paths", None)
-        for field in ("biome", "biome_label", "direction", "spawn_edge", "base_edge", "base_point"):
+        for field in ("biome", "biome_label", "archetype", "archetype_label",
+                      "direction", "spawn_edge", "base_edge", "base_point"):
             del legacy_run["map_data"][field]
         legacy_run["map_data"]["slots"][0].pop("nearest_path_id", None)
         legacy_run["placements"][slot0["slot_id"]].pop("rally_x", None)
@@ -1388,6 +1433,8 @@ class WorkTowerTests(unittest.TestCase):
         legacy_map = self.get(self.state_url, self.worker).json()["active_run"]["map_data"]
         self.assertEqual(legacy_map["biome"], "forest")
         self.assertEqual(legacy_map["biome_label"], "Hutan")
+        self.assertEqual(legacy_map["archetype"], "classic_merge")
+        self.assertEqual(legacy_map["archetype_label"], "Klasik Kembar")
         self.assertEqual(legacy_map["direction"], "left_to_right")
         self.assertEqual(legacy_map["path_points"], matching_path["path_points"])
         legacy_moved = self.post(
@@ -1402,6 +1449,62 @@ class WorkTowerTests(unittest.TestCase):
         )
         self.assertEqual(legacy_moved.status_code, 200, legacy_moved.text)
         self.assertEqual(legacy_moved.json()["updated_unit"]["rally_path_id"], "lane_0")
+
+    def test_army_place_and_rally_snap_to_curved_maps(self):
+        self.seed_tower_pool(500)
+        for seed, archetype in ((1, "organic_scurve"), (7, "early_merge_serpent")):
+            with self.subTest(archetype=archetype):
+                with patch.object(tower.secrets, "randbits", return_value=seed):
+                    started = self.post(self.start_url, self.worker, {})
+                self.assertEqual(started.status_code, 200, started.text)
+                run = started.json()
+                mp = run["map_data"]
+                self.assertEqual(mp["archetype"], archetype)
+                chosen = None
+                for path in mp["paths"]:
+                    points = path["path_points"]
+                    if archetype == "early_merge_serpent":
+                        points = points[points.index(mp["merge_point"]):]
+                    for a, b in zip(points, points[1:]):
+                        dx, dy = b["x"] - a["x"], b["y"] - a["y"]
+                        length = math.hypot(dx, dy)
+                        if min(abs(dx), abs(dy)) < 5:
+                            continue
+                        targets = []
+                        for fraction in (0.25, 0.75):
+                            x, y = a["x"] + fraction * dx, a["y"] + fraction * dy
+                            tap = (x - 3 * dy / length, y + 3 * dx / length)
+                            if all(tower._is_safe_rally_point(*point, mp["direction"]) for point in ((x, y), tap)):
+                                targets.append(((x, y), tap))
+                        if len(targets) != 2:
+                            continue
+                        for slot in mp["slots"]:
+                            if all(math.dist((slot["x"], slot["y"]), pos) <= tower.ARMY_RALLY_COMMAND_RANGE
+                                   for pos, _ in targets):
+                                chosen = (slot, path["path_id"], targets)
+                                break
+                        if chosen:
+                            break
+                    if chosen:
+                        break
+                self.assertIsNotNone(chosen, "No diagonal segment with two safe taps near the same slot")
+                slot, path_id, targets = chosen
+                identifiers = {"run_id": run["run_id"], "slot_id": slot["slot_id"], "rally_path_id": path_id}
+                actions = (
+                    (self.place_url, {"unit_type": "army", "tier": 1}, "placed_unit"),
+                    (self.rally_url, {}, "updated_unit"),
+                )
+                for (url, extra, key), ((x, y), (tap_x, tap_y)) in zip(actions, targets):
+                    response = self.post(url, self.worker, {
+                        **identifiers, **extra, "rally_x": tap_x, "rally_y": tap_y,
+                    })
+                    self.assertEqual(response.status_code, 200, response.text)
+                    unit = response.json()[key]
+                    self.assertEqual(unit["rally_path_id"], path_id)
+                    self.assertAlmostEqual(unit["rally_x"], x, delta=0.1)
+                    self.assertAlmostEqual(unit["rally_y"], y, delta=0.1)
+                finished = self.post(self.finish_url, self.worker, {"run_id": run["run_id"], "outcome": "abandoned"})
+                self.assertEqual(finished.status_code, 200, finished.text)
 
     def test_army_place_and_rally_follow_map_orientation(self):
         self.seed_tower_pool(500)

@@ -50,6 +50,13 @@ MAP_WIDTH = 960
 MAP_HEIGHT = 540
 MAP_BIOMES = ("forest", "desert", "snow")
 _MAP_BIOME_LABELS = {"forest": "Hutan", "desert": "Gurun", "snow": "Salju"}
+MAP_ARCHETYPES = {
+    "classic_merge": "Klasik Kembar",
+    "asymmetric_split": "Pincang Asimetris",
+    "early_merge_serpent": "Serpentin Panjang",
+    "wide_flank": "Sayap Lebar",
+    "organic_scurve": "Lembah Berliku",
+}
 MAP_DIRECTIONS = ("left_to_right", "right_to_left", "bottom_to_top", "top_to_bottom")
 _MAP_DIRECTION_WEIGHTS = (30, 20, 25, 25)
 _MAP_DIRECTION_EDGES = {
@@ -696,100 +703,111 @@ def _closest_point_on_polyline(
     return best_dist, best_seg, best_x, best_y
 
 
-def _generate_dual_lane_paths(
-    rng: random.Random,
-) -> tuple[list[tuple[float, float]], list[tuple[float, float]], dict]:
-    merge_x = round(rng.uniform(540.0, 650.0), 1)
-    merge_y = round(rng.uniform(235.0, 305.0), 1)
+def _round_path_corners(
+    anchors: list[tuple[float, float]], radius: float,
+) -> list[tuple[float, float]]:
+    points = [anchors[0]]
+    for a, corner, b in zip(anchors, anchors[1:], anchors[2:]):
+        incoming = min(radius / math.dist(a, corner), 0.43)
+        outgoing = min(radius / math.dist(corner, b), 0.43)
+        start = tuple(c + (p - c) * incoming for p, c in zip(a, corner))
+        end = tuple(c + (p - c) * outgoing for p, c in zip(b, corner))
+        # Sample the quadratic only around the corner. Straight runs need just their endpoints.
+        steps = max(3, math.ceil((math.dist(start, corner) + math.dist(corner, end)) / 14))
+        for i in range(steps + 1):
+            t = i / steps
+            u = 1 - t
+            points.append(tuple(u * u * p + 2 * u * t * c + t * t * q
+                                for p, c, q in zip(start, corner, end)))
+    points.append(anchors[-1])
+    return points
 
-    # lane_0: Jalur Atas (tetap di belahan atas sebelum merge_point)
-    l0_x1 = round(rng.uniform(115.0, 185.0), 1)
-    l0_x2 = round(rng.uniform(290.0, 385.0), 1)
-    if rng.choice((True, False)):
-        l0_y0 = float(rng.randint(76, 118))
-        l0_y1 = float(rng.randint(166, 206))
-        l0_y2 = float(rng.randint(76, 118))
+
+def _generate_lane_geometry(rng: random.Random, archetype: str, direction: str) -> tuple[list, dict]:
+    vertical = direction in _VERTICAL_DIRECTIONS
+    depth, width = (MAP_HEIGHT, MAP_WIDTH) if vertical else (MAP_WIDTH, MAP_HEIGHT)
+    half_width = width / 2
+    # Layouts use fractions of travel depth and signed offsets from the arena center.
+    # Keep entry and approach aligned with the gate and fortress in either orientation.
+    merge_ranges = {
+        "classic_merge": (0.50, 0.57),
+        "asymmetric_split": (0.55, 0.63),
+        "early_merge_serpent": (0.30, 0.38),
+        "wide_flank": (0.68, 0.76),
+        "organic_scurve": (0.47, 0.64),
+    }
+    merge_u = rng.uniform(*merge_ranges[archetype])
+    merge_v = rng.uniform(-0.12, 0.12)
+    gate_u = 76 / depth
+    approach_u = 1 - 88 / depth
+    flank = rng.choice((-1, 1))
+    base_v = rng.uniform(-0.23, 0.23)
+    radius = 60 if archetype == "organic_scurve" else rng.uniform(18, 31)
+
+    branches = []
+    for side in (-1, 1):
+        start_v = side * rng.uniform(0.29, 0.49)
+        near = side * rng.uniform(0.24, 0.33)
+        far = side * rng.uniform(0.77, 0.83)
+        span = merge_u - gate_u
+        if archetype == "early_merge_serpent":
+            bends = [(0.30, far)]
+        elif archetype == "wide_flank":
+            bends = [(0.22, far), (0.66, far * rng.uniform(0.91, 1.02))]
+        elif archetype == "asymmetric_split" and side == flank:
+            bends = [(0.36, start_v * 0.8)]
+        elif archetype == "organic_scurve":
+            bends = [(0.30, far * 0.96), (0.71, near * 1.18)]
+        else:
+            bends = [(0.15, far), (0.47, far * 0.96), (0.66, near)]
+            if archetype == "asymmetric_split":
+                bends.append((0.84, far))
+        anchors = [(0, start_v), (gate_u, start_v)]
+        anchors.extend((gate_u + span * (u + rng.uniform(-0.035, 0.035)), v) for u, v in bends)
+        branches.append([*anchors, (merge_u, merge_v)])
+
+    swing = rng.uniform(0.62, 0.74) * flank
+    if vertical:
+        swing *= 0.70
+    trunk = [(merge_u, merge_v)]
+    turn_start = merge_u
+    if archetype == "early_merge_serpent":
+        # Let both gates feed a forward exit before the trunk swings back across the arena.
+        turn_start += 54 / depth
+        trunk.append((turn_start, merge_v))
+        turns = [(0.13, swing), (0.48, -swing), (0.82, swing * 0.84)]
+    elif archetype == "asymmetric_split":
+        turns = [(0.26, swing), (0.63, -swing * 0.77)]
+    elif archetype == "organic_scurve":
+        turns = [(0.34, swing), (0.72, -swing * 0.64)]
+        base_v = -swing * rng.uniform(0.25, 0.55)
+    elif archetype == "classic_merge":
+        turns = [(0.31, swing), (0.69, swing * 0.80)]
     else:
-        l0_y0 = float(rng.randint(166, 206))
-        l0_y1 = float(rng.randint(76, 118))
-        l0_y2 = float(rng.randint(166, 206))
-    lane0_pre = [
-        (0.0, l0_y0),
-        (l0_x1, l0_y0),
-        (l0_x1, l0_y1),
-        (l0_x2, l0_y1),
-        (l0_x2, l0_y2),
-        (merge_x, l0_y2),
-        (merge_x, merge_y),
+        turns = []
+    span = approach_u - turn_start
+    trunk.extend((turn_start + span * (u + rng.uniform(-0.04, 0.04)), v) for u, v in turns)
+    trunk.extend([(approach_u, base_v), (1, base_v)])
+
+    def to_canvas(layout):
+        points = []
+        for u, v in layout:
+            along = u * depth
+            across = (1 + v) * half_width
+            if direction in ("right_to_left", "bottom_to_top"):
+                along = depth - along
+            points.append((across, along) if vertical else (along, across))
+        return points
+
+    # Keep the junction an exact vertex on both lanes, with one shared exit polyline.
+    shared = _round_path_corners(to_canvas(trunk), radius)
+    lanes = [
+        [(round(x, 1), round(y, 1)) for x, y in
+         _round_path_corners(to_canvas(branch), radius)[:-1] + shared]
+        for branch in branches
     ]
-
-    # lane_1: Jalur Bawah (tetap di belahan bawah sebelum merge_point)
-    l1_x1 = round(rng.uniform(115.0, 185.0), 1)
-    l1_x2 = round(rng.uniform(290.0, 385.0), 1)
-    if rng.choice((True, False)):
-        l1_y0 = float(rng.randint(334, 374))
-        l1_y1 = float(rng.randint(422, 464))
-        l1_y2 = float(rng.randint(334, 374))
-    else:
-        l1_y0 = float(rng.randint(422, 464))
-        l1_y1 = float(rng.randint(334, 374))
-        l1_y2 = float(rng.randint(422, 464))
-    lane1_pre = [
-        (0.0, l1_y0),
-        (l1_x1, l1_y0),
-        (l1_x1, l1_y1),
-        (l1_x2, l1_y1),
-        (l1_x2, l1_y2),
-        (merge_x, l1_y2),
-        (merge_x, merge_y),
-    ]
-
-    # Ruas akhir bersama (trunk) dari merge_point ke MARKAS (x = 960)
-    tx1 = round(merge_x + rng.uniform(72.0, 110.0), 1)
-    tx2 = round(min(float(MAP_WIDTH - 68), tx1 + rng.uniform(78.0, 115.0)), 1)
-    trunk_y = float(rng.randint(115, 180) if merge_y >= 270.0 else rng.randint(360, 425))
-    y_end = float(rng.randint(215, 325))
-    trunk = [
-        (tx1, merge_y),
-        (tx1, trunk_y),
-        (tx2, trunk_y),
-        (tx2, y_end),
-        (float(MAP_WIDTH), y_end),
-    ]
-
-    lane0 = [(round(x, 1), round(y, 1)) for x, y in (lane0_pre + trunk)]
-    lane1 = [(round(x, 1), round(y, 1)) for x, y in (lane1_pre + trunk)]
-    return lane0, lane1, {"x": merge_x, "y": merge_y}
-
-
-def _generate_vertical_dual_lane_paths(
-    rng: random.Random,
-) -> tuple[list[tuple[float, float]], list[tuple[float, float]], dict]:
-    merge_x = float(rng.randint(435, 525))
-    merge_y = float(rng.randint(170, 195))
-    base_x = float(rng.randint(550, 610) if merge_x <= 480.0 else rng.randint(350, 410))
-    trunk = [(merge_x, 95.0), (base_x, 95.0), (base_x, 0.0)]
-    lanes = []
-    for right_lane in (False, True):
-        inner_x = float(rng.randint(320, 365))
-        outer_x = float(rng.randint(78, 110))
-        if right_lane:
-            inner_x = MAP_WIDTH - inner_x
-            outer_x = MAP_WIDTH - outer_x
-        # Dua belokan menyamping menambah sedikitnya 420 px pada lintasan vertikal.
-        lower_bend_y = float(rng.randint(405, 435))
-        upper_bend_y = float(rng.randint(275, 305))
-        lanes.append([
-            (inner_x, float(MAP_HEIGHT)),
-            (inner_x, lower_bend_y),
-            (outer_x, lower_bend_y),
-            (outer_x, upper_bend_y),
-            (inner_x, upper_bend_y),
-            (inner_x, merge_y),
-            (merge_x, merge_y),
-            *trunk,
-        ])
-    return lanes[0], lanes[1], {"x": merge_x, "y": merge_y}
+    mx, my = shared[0]
+    return [("lane_0", lanes[0]), ("lane_1", lanes[1])], {"x": round(mx, 1), "y": round(my, 1)}
 
 
 def _closest_point_on_polylines(
@@ -852,100 +870,77 @@ def _is_valid_slot(
     }
 
 
+def _generate_map_slots(rng, polylines, merge_point, direction) -> list[dict]:
+    target_slots = rng.randint(7, MAX_SLOTS)
+    candidates = []
+    # Sample along the road at a fixed interval, including rounded sections.
+    for _, pts in polylines:
+        distance_to_sample = rng.uniform(24, 48)
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            dx, dy = bx - ax, by - ay
+            length = math.hypot(dx, dy)
+            while distance_to_sample < length:
+                fraction = distance_to_sample / length
+                x, y = ax + dx * fraction, ay + dy * fraction
+                offset = rng.uniform(72, 103) / length
+                candidates.extend([(x - dy * offset, y + dx * offset), (x + dy * offset, y - dx * offset)])
+                distance_to_sample += 46
+            distance_to_sample -= length
+
+    merge_candidates = []
+    for angle in range(0, 360, 30):
+        rad = math.radians(angle)
+        distance = rng.uniform(74, 108)
+        merge_candidates.append((merge_point["x"] + math.cos(rad) * distance,
+                                 merge_point["y"] + math.sin(rad) * distance))
+
+    rng.shuffle(merge_candidates)
+    rng.shuffle(candidates)
+    accepted = []
+    for x, y in merge_candidates + candidates:
+        slot = _is_valid_slot(x, y, polylines, accepted, direction)
+        if slot is not None:
+            accepted.append(slot)
+            if len(accepted) == target_slots:
+                break
+
+    if len(accepted) < MIN_SLOTS:
+        grid = [(x, y) for y in range(52, MAP_HEIGHT - 51, 20) for x in range(52, MAP_WIDTH - 51, 20)]
+        rng.shuffle(grid)
+        for x, y in grid:
+            slot = _is_valid_slot(x, y, polylines, accepted, direction)
+            if slot is not None:
+                accepted.append(slot)
+                if len(accepted) == MIN_SLOTS:
+                    break
+
+    return accepted
+
+
 def generate_tower_map(map_seed) -> dict:
     """Bangkitkan peta Tower Defense 2 jalur bercabang yang menyatu secara deterministik (960x540)."""
     seed_int = _normalize_seed_int(map_seed)
-    rng = random.Random(seed_int)
     biome = random.Random(f"tower-biome:{seed_int}").choice(MAP_BIOMES)
     direction = random.Random(f"tower-direction:{seed_int}").choices(
         MAP_DIRECTIONS, weights=_MAP_DIRECTION_WEIGHTS, k=1,
     )[0]
+    archetype = random.Random(f"tower-archetype:{seed_int}").choice(tuple(MAP_ARCHETYPES))
     spawn_edge, base_edge = _MAP_DIRECTION_EDGES[direction]
-    vertical = direction in _VERTICAL_DIRECTIONS
-    if vertical:
-        lane0_pts, lane1_pts, merge_point = _generate_vertical_dual_lane_paths(rng)
-        labels = ("Jalur Kiri", "Jalur Kanan")
-    else:
-        lane0_pts, lane1_pts, merge_point = _generate_dual_lane_paths(rng)
-        labels = ("Jalur Atas", "Jalur Bawah")
+    labels = ("Jalur Kiri", "Jalur Kanan") if direction in _VERTICAL_DIRECTIONS else ("Jalur Atas", "Jalur Bawah")
 
-    if direction == "right_to_left":
-        lane0_pts = [(round(MAP_WIDTH - x, 1), y) for x, y in lane0_pts]
-        lane1_pts = [(round(MAP_WIDTH - x, 1), y) for x, y in lane1_pts]
-        merge_point["x"] = round(MAP_WIDTH - merge_point["x"], 1)
-    elif direction == "top_to_bottom":
-        lane0_pts = [(x, MAP_HEIGHT - y) for x, y in lane0_pts]
-        lane1_pts = [(x, MAP_HEIGHT - y) for x, y in lane1_pts]
-        merge_point["y"] = MAP_HEIGHT - merge_point["y"]
-
-    polylines = [("lane_0", lane0_pts), ("lane_1", lane1_pts)]
-    target_slots = rng.randint(7, MAX_SLOTS)
-    candidates: list[tuple[float, float]] = []
-
-    # 1. Kandidat strategis dekat segmen kedua jalur.
-    for _, pts in polylines:
-        for i in range(len(pts) - 1):
-            ax, ay = pts[i]
-            bx, by = pts[i + 1]
-            dx = bx - ax
-            dy = by - ay
-            seg_len = math.hypot(dx, dy)
-            if seg_len < 40.0:
-                continue
-            nx = -dy / seg_len
-            ny = dx / seg_len
-            for frac in (0.35, 0.5, 0.65):
-                mx = ax + dx * frac
-                my = ay + dy * frac
-                offset = rng.uniform(70.0, 96.0)
-                candidates.append((mx + nx * offset, my + ny * offset))
-                candidates.append((mx - nx * offset, my - ny * offset))
-
-    # 2. Kandidat dekat sudut tikungan.
-    for _, pts in polylines:
-        for i in range(1, len(pts) - 1):
-            vx, vy = pts[i]
-            for angle_deg in (45, 135, 225, 315):
-                rad = math.radians(angle_deg)
-                dist = rng.uniform(74.0, 102.0)
-                candidates.append((vx + math.cos(rad) * dist, vy + math.sin(rad) * dist))
-
-    # 3. Kandidat prioritas di sekitar merge_point.
-    mx0 = merge_point["x"]
-    my0 = merge_point["y"]
-    merge_candidates: list[tuple[float, float]] = []
-    for angle_deg in range(0, 360, 30):
-        rad = math.radians(angle_deg)
-        dist = rng.uniform(72.0, 108.0)
-        merge_candidates.append((mx0 + math.cos(rad) * dist, my0 + math.sin(rad) * dist))
-
-    rng.shuffle(merge_candidates)
-    rng.shuffle(candidates)
-    accepted: list[dict] = []
-    for cx, cy in merge_candidates + candidates:
-        if len(accepted) >= target_slots:
+    # Retry only the geometry and slots. The direction and biome are independent of retries.
+    attempts = [(archetype, f"tower-layout:{seed_int}:{attempt}") for attempt in range(5)]
+    attempts.append(("classic_merge", "tower-classic-fallback"))
+    for archetype, layout_seed in attempts:
+        rng = random.Random(layout_seed)
+        polylines, merge_point = _generate_lane_geometry(rng, archetype, direction)
+        if any(_polyline_length(pts) < MIN_PATH_LENGTH for _, pts in polylines):
+            continue
+        accepted = _generate_map_slots(rng, polylines, merge_point, direction)
+        if len(accepted) >= MIN_SLOTS:
             break
-        slot = _is_valid_slot(cx, cy, polylines, accepted, direction)
-        if slot is not None:
-            accepted.append(slot)
-
-    # 4. Fallback scan grid deterministik agar selalu mencapai minimal MIN_SLOTS slot.
-    if len(accepted) < MIN_SLOTS:
-        grid: list[tuple[float, float]] = []
-        y_val = 52.0
-        while y_val <= MAP_HEIGHT - 52.0:
-            x_val = 52.0
-            while x_val <= MAP_WIDTH - 52.0:
-                grid.append((x_val, y_val))
-                x_val += 20.0
-            y_val += 20.0
-        rng.shuffle(grid)
-        for gx, gy in grid:
-            if len(accepted) >= MIN_SLOTS:
-                break
-            slot = _is_valid_slot(gx, gy, polylines, accepted, direction)
-            if slot is not None:
-                accepted.append(slot)
+    else:
+        raise work.WorkServiceError("Peta Menara Taktis tidak dapat dibangkitkan.")
 
     accepted.sort(key=lambda s: (s["x"], s["y"]))
     slots = [
@@ -969,6 +964,8 @@ def generate_tower_map(map_seed) -> dict:
         "map_seed": map_seed,
         "biome": biome,
         "biome_label": _MAP_BIOME_LABELS[biome],
+        "archetype": archetype,
+        "archetype_label": MAP_ARCHETYPES[archetype],
         "direction": direction,
         "spawn_edge": spawn_edge,
         "base_edge": base_edge,
@@ -1270,6 +1267,8 @@ def _public_run(run: dict | None) -> dict | None:
     map_data.setdefault("biome", "forest")
     map_data.setdefault("biome_label", _MAP_BIOME_LABELS[map_data["biome"]])
     map_data.setdefault("direction", "left_to_right")
+    map_data.setdefault("archetype", "classic_merge")
+    map_data.setdefault("archetype_label", MAP_ARCHETYPES.get(map_data["archetype"], MAP_ARCHETYPES["classic_merge"]))
     return {
         "run_id": run["run_id"],
         "status": run["status"],
