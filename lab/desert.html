@@ -39,6 +39,7 @@
   .setting { justify-content: space-between; }
   .setting select { padding: 3px 6px; max-width: 58%; }
   .toolset { display: grid; grid-template-columns: repeat(4, auto); gap: 4px; }
+  .toolset.character { grid-template-columns: repeat(3, 1fr); }
   .toolset button { min-height: 30px; padding: 3px 4px; font-size: 11px; }
   .toolset [aria-pressed=true] { color: #24160e; background: #f7b67e; border-color: #f7b67e; font-weight: 700; }
   .slider { display: grid; grid-template-columns: 80px minmax(45px, 1fr) 43px; align-items: center; gap: 5px; font-size: 12px; }
@@ -85,6 +86,7 @@
   <fieldset class="group rows">
     <legend>Tahap &amp; benchmark</legend>
     <button id="load" class="action primary" type="button">Muat Pasir (Heightfield)</button>
+    <button id="startCharacter" class="action" type="button">Mulai Mode Karakter</button>
     <div class="pair">
       <label class="toggle"><input id="flow" type="checkbox">Aliran Longsor</label>
       <label class="toggle"><input id="detail" type="checkbox">Ilusi Detail</label>
@@ -98,13 +100,13 @@
     </div>
     <button id="auto" class="action" type="button">Uji Sampai Batas (Auto)</button>
     <div class="pair">
-      <button id="preset" class="action" type="button">Bentuk Bukit Awal</button>
+      <button id="preset" class="action" type="button">Preset Bukit</button>
       <button id="reset" class="action" type="button">Reset / Kosongkan</button>
     </div>
   </fieldset>
   <fieldset class="group rows">
     <legend>Alat pasir</legend>
-    <div class="toolset" role="group" aria-label="Alat pasir">
+    <div id="tools" class="toolset" role="group" aria-label="Alat pasir">
       <button data-tool="dig" type="button" aria-pressed="false">Gali</button>
       <button data-tool="pile" type="button" aria-pressed="true">Tumpuk</button>
       <button data-tool="pour" type="button" aria-pressed="false">Tuang Pasir</button>
@@ -116,8 +118,17 @@
   <fieldset class="group rows">
     <legend>Tampilan</legend>
     <label class="setting" for="quality">Kualitas <select id="quality"><option>Medium</option><option>High</option></select></label>
-    <label class="setting" for="cameraMode">Kamera <select id="cameraMode"><option value="still">Diam</option><option value="orbit">Orbit Otomatis</option></select></label>
+    <label class="setting" for="cameraMode">Kamera (V) <select id="cameraMode"><option value="third">Orang Ketiga</option><option value="first">Orang Pertama</option><option value="free" selected>Bebas / Benchmark</option></select></label>
+    <label class="toggle"><input id="orbit" type="checkbox">Orbit Otomatis</label>
     <label class="toggle"><input id="lockDpr" type="checkbox" checked>Kunci DPR 1.0 <span id="dprMode">· Aktif</span></label>
+  </fieldset>
+  <fieldset class="group rows">
+    <legend>Simulasi lokal</legend>
+    <div class="pair">
+      <label class="toggle"><input id="bubble" type="checkbox" checked>Lingkaran Aktif</label>
+      <label class="toggle"><input id="bubbleRing" type="checkbox" checked>Cincin batas</label>
+    </div>
+    <label class="slider" for="bubbleRadius">Radius Aktif <input id="bubbleRadius" type="range" min="15" max="45" value="27"><output id="bubbleValue" for="bubbleRadius">27%</output></label>
   </fieldset>
 </aside>
 <aside class="metrics card" aria-labelledby="metricsTitle">
@@ -132,6 +143,10 @@
       <div><dt>Butiran instanced</dt><dd id="grainCount">0</dd></div>
       <div><dt>Draw calls</dt><dd id="drawCalls">—</dd></div>
       <div><dt>Backend FBO</dt><dd id="backend">—</dd></div>
+      <div><dt>Mode Kamera</dt><dd id="cameraStatus">Bebas / Benchmark</dd></div>
+      <div><dt>Alat Aktif</dt><dd id="toolStatus">—</dd></div>
+      <div><dt>Lingkaran Aktif</dt><dd id="bubbleStatus">—</dd></div>
+      <div title="Perkiraan isi ransel berkapasitas 6 m³."><dt>Pasir Terkumpul</dt><dd id="sandStatus">—</dd></div>
     </dl>
     <p id="status" role="status"></p>
     <p id="peak" aria-live="polite"></p>
@@ -139,7 +154,7 @@
     <textarea id="copyFallback" aria-label="Log ukur Markdown" readonly hidden></textarea>
   </div>
 </aside>
-<p class="hint"><span class="desktop-hint">Klik/seret untuk kuas · Klik kanan atau Shift + seret untuk orbit · Roda untuk zoom · F11 layar penuh</span><span class="touch-hint">Satu jari untuk kuas · Dua jari untuk orbit dan zoom</span></p>
+<p class="hint"><span id="desktopHint" class="desktop-hint"></span><span id="touchHint" class="touch-hint"></span></p>
 <p id="notice" class="notice card" role="status" hidden></p>
 <noscript><p class="notice card">Aktifkan JavaScript untuk menjalankan laboratorium WebGL2.</p></noscript>
 <script>
@@ -152,7 +167,9 @@
   const sizes = [128, 192, 256, 384, 512];
   const cap = 2000000, half = 8, maxHeight = 5, bed = 0.23;
   const grainSteps = [100000, 250000, 500000, 750000, 1000000, 1250000, 1500000, cap];
-  const sampleSize = 128, maxDrops = 16, streamCap = 768, focal = 2.52;
+  const sampleSize = 128, patchSize = 5, maxDrops = 16, streamCap = 768, focal = 2.52;
+  const groundY = 0.08, characterGrid = sizes.indexOf(384), characterGrains = 40000;
+  const tankCapacity = 6, settleTime = 2800;
   const stepTime = 1500, stableFps = 58, limitFps = 55, warmup = 120, gpuBudget = 1000 / 60;
   const maxGpuQueries = 8;
   const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
@@ -160,6 +177,10 @@
   const decimal = new Intl.NumberFormat('id-ID', {minimumFractionDigits: 1, maximumFractionDigits: 1});
   const gpuDecimal = new Intl.NumberFormat('id-ID', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const integer = new Intl.NumberFormat('id-ID');
+  const cameraModes = ['third', 'first', 'free'];
+  const characterTools = ['dig', 'pour', 'level'];
+  const characterToolLabels = {dig: '1 · Sedot / Kumpulkan', pour: '2 · Tuang / Tumpuk', level: '3 · Ratakan'};
+  const freeToolLabels = {dig: 'Gali', pile: 'Tumpuk', pour: 'Tuang Pasir', level: 'Ratakan'};
 
   const fullVertex = `#version 300 es
     precision highp float;
@@ -273,10 +294,16 @@
     uniform bool uPacked;
     uniform int uMode, uBrush, uDropCount;
     uniform float uFlow, uRadius, uAmount, uLevel;
-    uniform vec4 uStroke, uDrops[${maxDrops}];
+    uniform vec4 uStroke, uDrops[${maxDrops}], uFoot;
+    uniform vec3 uBubble;
     out vec4 color;
     ${heightCode}
-    float exchange(float from, float to, float threshold, float weight) {
+    float exchange(float from, ivec2 cell, ivec2 stepTo, float threshold, float weight, bool boundary) {
+      if (boundary) {
+        vec2 offset = vec2(cell + stepTo) - uBubble.xy;
+        if (dot(offset, offset) > uBubble.z * uBubble.z) return 0.0;
+      }
+      float to = loadHeight(uHeight, cell + stepTo, uPacked);
       float difference = to - from;
       float amount = max(abs(difference) - threshold, 0.0) * uFlow * weight;
       if (uPacked) amount = floor(amount * (65535.0 / HEIGHT)) * (HEIGHT / 65535.0);
@@ -288,26 +315,43 @@
     void main() {
       ivec2 cell = ivec2(gl_FragCoord.xy);
       ivec2 edge = textureSize(uHeight, 0) - 1;
-      float h = loadHeight(uHeight, cell, uPacked);
+      vec4 old = texelFetch(uHeight, cell, 0);
+      float h = decodeHeight(old, uPacked);
       if (uMode == 1) {
+        vec2 offset = vec2(cell) - uBubble.xy;
+        float distanceSquared = dot(offset, offset);
+        if (uBubble.z > 0.0 && distanceSquared > uBubble.z * uBubble.z) {
+          color = old;
+          return;
+        }
+        // Limit both directions of exchange at the edge to conserve sand across passes.
+        float interior = uBubble.z - 1.415;
+        bool boundary = uBubble.z > 0.0 && distanceSquared > interior * interior;
         float threshold = 0.61 * SPAN / float(edge.x);
         float diagonal = threshold * 1.41421356;
         float delta = 0.0;
         if (cell.x > 0) {
-          delta += exchange(h, loadHeight(uHeight, cell + ivec2(-1, 0), uPacked), threshold, 1.0);
-          if (cell.y > 0) delta += exchange(h, loadHeight(uHeight, cell + ivec2(-1, -1), uPacked), diagonal, 0.5);
-          if (cell.y < edge.y) delta += exchange(h, loadHeight(uHeight, cell + ivec2(-1, 1), uPacked), diagonal, 0.5);
+          delta += exchange(h, cell, ivec2(-1, 0), threshold, 1.0, boundary);
+          if (cell.y > 0) delta += exchange(h, cell, ivec2(-1, -1), diagonal, 0.5, boundary);
+          if (cell.y < edge.y) delta += exchange(h, cell, ivec2(-1, 1), diagonal, 0.5, boundary);
         }
         if (cell.x < edge.x) {
-          delta += exchange(h, loadHeight(uHeight, cell + ivec2(1, 0), uPacked), threshold, 1.0);
-          if (cell.y > 0) delta += exchange(h, loadHeight(uHeight, cell + ivec2(1, -1), uPacked), diagonal, 0.5);
-          if (cell.y < edge.y) delta += exchange(h, loadHeight(uHeight, cell + ivec2(1, 1), uPacked), diagonal, 0.5);
+          delta += exchange(h, cell, ivec2(1, 0), threshold, 1.0, boundary);
+          if (cell.y > 0) delta += exchange(h, cell, ivec2(1, -1), diagonal, 0.5, boundary);
+          if (cell.y < edge.y) delta += exchange(h, cell, ivec2(1, 1), diagonal, 0.5, boundary);
         }
-        if (cell.y > 0) delta += exchange(h, loadHeight(uHeight, cell + ivec2(0, -1), uPacked), threshold, 1.0);
-        if (cell.y < edge.y) delta += exchange(h, loadHeight(uHeight, cell + ivec2(0, 1), uPacked), threshold, 1.0);
+        if (cell.y > 0) delta += exchange(h, cell, ivec2(0, -1), threshold, 1.0, boundary);
+        if (cell.y < edge.y) delta += exchange(h, cell, ivec2(0, 1), threshold, 1.0, boundary);
         h += delta;
       } else {
         vec2 world = (vec2(cell) / vec2(edge) - 0.5) * SPAN;
+        if (uFoot.w > 0.0) {
+          vec2 relative = world - uFoot.xy;
+          vec2 forward = vec2(sin(uFoot.z), cos(uFoot.z));
+          float sole = length(vec2(dot(relative, forward) / 0.155,
+                                   dot(relative, vec2(forward.y, -forward.x)) / 0.097));
+          h -= (1.0 - smoothstep(0.45, 1.0, sole)) * min(h * 0.38, uFoot.w);
+        }
         if (uBrush != 0) {
           vec2 path = uStroke.zw - uStroke.xy;
           float t = clamp(dot(world - uStroke.xy, path) / max(dot(path, path), 0.00001), 0.0, 1.0);
@@ -322,6 +366,20 @@
         }
       }
       color = encodeHeight(h, uPacked);
+    }`;
+
+  const patchFragment = `#version 300 es
+    precision highp float;
+    uniform highp sampler2D uHeight;
+    uniform bool uSourcePacked, uReadTool;
+    uniform vec3 uFootPatch, uToolPatch;
+    out vec4 color;
+    ${heightCode}
+    void main() {
+      vec2 cell = floor(gl_FragCoord.xy);
+      vec3 region = cell.y < 5.0 || !uReadTool ? uFootPatch : uToolPatch;
+      vec2 world = region.xy + vec2(cell.x - 2.0, mod(cell.y, 5.0) - 2.0) * region.z;
+      color = encodeHeight(sampleHeight(uHeight, world / SPAN + 0.5, uSourcePacked), true);
     }`;
 
   const sandVertex = `#version 300 es
@@ -370,7 +428,8 @@
     uniform highp sampler2D uHeight;
     uniform bool uDetail, uHigh, uPacked, uShadowLinear;
     uniform vec3 uEye;
-    uniform vec4 uCursor;
+    uniform vec4 uCursor, uExplorer;
+    uniform vec3 uBubbleRing;
     uniform float uTime;
     out vec4 color;
     ${heightCode}
@@ -420,6 +479,21 @@
       float crest = smoothstep(0.38, 1.34, world.y) * smoothstep(0.025, 0.27, 1.0 - normal.y);
       return crest * threads * gust * (0.64 + 0.36 * smoothstep(-0.20, 0.45, dot(normal.xz, WIND)));
     }
+    vec3 ruins(vec2 p, float sunlight) {
+      vec2 tiled = p * mat2(0.934, -0.357, 0.357, 0.934) * vec2(1.85, 2.55);
+      tiled.x += mod(floor(tiled.y), 2.0) * 0.5;
+      vec2 tile = floor(tiled), local = fract(tiled);
+      float seed = hash(tile);
+      vec2 edge = min(local, 1.0 - local);
+      float bevel = min(edge.x, edge.y) - 0.045 * abs(sin(local.x * 13.0 + local.y * 11.0 + seed * 8.0));
+      float wear = sin(dot(p, vec2(91.0, 69.0))) * sin(dot(p, vec2(38.0, -128.0)));
+      float crack = abs(local.x - 0.45 - 0.24 * local.y - 0.047 * sin(local.y * 13.0 + seed));
+      vec3 stone = mix(vec3(0.31, 0.32, 0.31), vec3(0.57, 0.51, 0.42), seed);
+      stone *= (0.84 + sunlight * 0.52) * (0.97 + 0.075 * wear);
+      stone *= mix(0.59, 1.0, smoothstep(0.01, 0.047, crack + 0.10 * step(0.39, seed)));
+      stone += vec3(0.095, 0.084, 0.063) * (1.0 - smoothstep(0.022, 0.090, bevel));
+      return mix(vec3(0.19, 0.16, 0.15), stone, smoothstep(0.020, 0.051, bevel));
+    }
     void main() {
       vec3 normal = normalize(vNormal);
       vec3 light = normalize(SUN);
@@ -461,6 +535,22 @@
           sand = mix(sand, vec3(1.0, 0.77, 0.48), dust);
           sand += vec3(0.31, 0.16, 0.067) * rim;
         }
+        if (vWorld.y < 0.135) {
+          float exposed = 1.0 - smoothstep(0.091, 0.135, vWorld.y);
+          sand = mix(sand, ruins(p, sunlight), exposed);
+        }
+        if (uExplorer.w > 0.0) {
+          vec2 shadow = p - uExplorer.xy - vec2(0.48, -0.26);
+          vec2 elongated = vec2(dot(shadow, vec2(0.88, -0.48)), dot(shadow, vec2(0.48, 0.88)));
+          float coverage = 1.0 - smoothstep(0.14, 0.83, length(elongated * vec2(0.83, 2.55)) + uExplorer.z * 0.7);
+          sand *= 1.0 - coverage * 0.36;
+        }
+        if (uBubbleRing.z > 0.0) {
+          float edge = length(p - uBubbleRing.xy);
+          float aa = clamp(fwidth(edge), 0.009, 0.065);
+          float ring = 1.0 - smoothstep(0.013, 0.016 + aa, abs(edge - uBubbleRing.z));
+          sand = mix(sand, vec3(0.73, 0.90, 0.78), ring * 0.74);
+        }
         if (uCursor.w > 0.0) {
           float fromCenter = length(p - uCursor.xy);
           float d = fromCenter - uCursor.z;
@@ -468,7 +558,8 @@
           float ring = 1.0 - smoothstep(aa * 0.63, aa * 1.5, abs(d));
           float outline = 1.0 - smoothstep(aa * 1.35, aa * 2.65, abs(d));
           float center = 1.0 - smoothstep(aa * 0.55, aa * 1.55, fromCenter);
-          vec3 ringColor = uCursor.w == 1.0 ? vec3(1.0, 0.66, 0.49) : vec3(1.0, 0.92, 0.70);
+          vec3 ringColor = uCursor.w == 1.0 ? vec3(1.0, 0.66, 0.49) :
+            uCursor.w == 3.0 ? vec3(0.66, 0.93, 0.84) : vec3(1.0, 0.92, 0.70);
           sand = mix(sand, ringColor, (1.0 - smoothstep(-uCursor.z * 0.85, -aa, d)) * 0.075);
           sand = mix(sand, vec3(0.16, 0.078, 0.044), outline * 0.82);
           sand = mix(sand, ringColor, max(ring, center) * 0.96);
@@ -478,11 +569,59 @@
       color = vec4(mix(sand, vec3(0.91, 0.63, 0.43), distanceFade), 1.0);
     }`;
 
+  const explorerVertex = `#version 300 es
+    precision highp float;
+    layout(location=0) in vec3 aPosition;
+    layout(location=1) in vec3 aNormal;
+    layout(location=2) in vec4 aMaterial;
+    uniform vec3 uPosition;
+    uniform vec2 uFacing;
+    uniform vec3 uPose;
+    uniform float uTank;
+    uniform bool uFirst;
+    out vec3 vColor;
+    ${cameraCode}
+    void main() {
+      vec3 p = aPosition, n = aNormal;
+      float part = aMaterial.w;
+      if (uFirst && part != 3.0) {
+        gl_Position = vec4(2.0, 0.0, 0.0, 1.0);
+      } else if (uFirst) {
+        // The held tool sits at the lower-right edge of the view as the camera pitches.
+        vec3 tool = p - vec3(0.40, 0.92, 0.20);
+        vec3 world = uEye + uRight * (0.40 + tool.x) + uUp * (-0.30 + tool.y) + uForward * (0.74 + tool.z);
+        gl_Position = project(world);
+        n = uRight * n.x + uUp * n.y + uForward * n.z;
+      } else {
+        if (part == 1.0 || part == 2.0) {
+          float angle = (part == 1.0 ? -1.0 : 1.0) * uPose.x + uPose.z;
+          mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+          p.yz = turn * (p.yz - vec2(0.58, 0.0)) + vec2(0.58, 0.0);
+          n.yz = turn * n.yz;
+        } else {
+          p.y += uPose.y;
+        }
+        mat2 facing = mat2(uFacing.y, -uFacing.x, -uFacing.x, -uFacing.y);
+        p.xz = facing * p.xz;
+        n.xz = facing * n.xz;
+        gl_Position = project(p + uPosition);
+      }
+      float light = max(dot(n, normalize(vec3(-0.81, 0.53, 0.46))), 0.0);
+      vec3 material = part == 4.0 ? mix(aMaterial.rgb, vec3(1.0, 0.67, 0.23), sqrt(uTank)) : aMaterial.rgb;
+      vColor = material * (0.65 + light * 0.34) + 0.065;
+    }`;
+
+  const explorerFragment = `#version 300 es
+    precision mediump float;
+    in vec3 vColor;
+    out vec4 color;
+    void main() { color = vec4(vColor, 1.0); }`;
+
   const grainVertex = `#version 300 es
     precision highp float;
     layout(location=0) in vec4 aGrain;
     uniform highp sampler2D uHeight;
-    uniform bool uPacked, uStream;
+    uniform bool uPacked, uStream, uCharacter;
     uniform vec2 uFocus;
     uniform float uTime, uGrainOpacity;
     out vec3 vTint;
@@ -513,6 +652,13 @@
           opacity *= mix(1.0, 0.15, smoothstep(0.46, 1.0, c));
         }
         float h = sampleHeight(uHeight, xz / SPAN + 0.5, uPacked);
+        if (uCharacter && h < 0.045) {
+          gl_Position = vec4(2.0, 0.0, 0.0, 1.0);
+          gl_PointSize = 1.0;
+          vTint = vec3(0.0);
+          vOpacity = 0.0;
+          return;
+        }
         float hop = pow(max(0.0, sin(uTime * (1.2 + c) + a * 28.0)), 2.0);
         p = vec3(xz.x, h + 0.102 + hop * (0.025 + 0.23 * a), xz.y);
       }
@@ -546,7 +692,18 @@
   let frameWindow = [], frameWindowTime = 0;
   let gpuEpoch = 0, latestGpuMs = null;
   const history = [];
-  const camera = {yaw: 0.65, pitch: 0.33, distance: 26.0, targetY: 1.1};
+  const freeCameraHome = {yaw: 0.65, pitch: 0.33, distance: 26, x: 0, z: 0, targetY: 1.1};
+  const freeCamera = {...freeCameraHome};
+  const followCamera = {yaw: 0.25, pitch: 0.51, distance: 5.4};
+  const player = {x: 0, z: 0, ground: groundY, groundTarget: groundY, jump: 0, vy: 0,
+    stride: 0, pace: 0, foot: -1, stepDistance: 0, sand: 0, firing: false, pulse: false, jumpQueued: false,
+    aim: null, level: null};
+  const keys = new Set();
+  const movementKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
+    'ShiftLeft', 'ShiftRight', 'KeyQ', 'KeyE']);
+  let cameraMode = 'free', characterStarted = false, patchRead, footPatch, toolPatch;
+  let freeTool = 'pile', characterTool = 'dig', rightDrag = null, previousLocked = false;
+  let flowUntil = 0, flowRunning = false, bubbleEnabled = true, bubbleFraction = 0.27;
   const pointers = new Map();
   let pointer = null, stroke = null, orbitGesture = null, hover = null, view, focus = [0, 0];
   let tap = null, stream = [], pourFraction = 0;
@@ -556,7 +713,9 @@
 
   const shownTerrain = () => concealTerrain ? null : terrain;
   const isHigh = () => $('quality').value === 'High';
-  const isOrbit = () => $('cameraMode').value === 'orbit';
+  const inCharacter = () => cameraMode !== 'free' && characterStarted && !benchmark;
+  const hasBubble = () => inCharacter() && bubbleEnabled;
+  const bubbleRadius = () => 2 * half * bubbleFraction;
   const formatNumber = value => decimal.format(value);
   const cursorModes = {dig: 1, pile: 2, pour: 3, level: 4};
 
@@ -654,7 +813,7 @@
     gl.deleteTexture(target.texture);
   }
 
-  function target(size, format) {
+  function target(size, format, height = size) {
     const texture = gl.createTexture(), fbo = gl.createFramebuffer();
     const result = {texture, fbo};
     if (!texture || !fbo) { freeTarget(result); return null; }
@@ -664,7 +823,7 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, format.internal, size, size, 0, gl.RGBA, format.type, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, format.internal, size, height, 0, gl.RGBA, format.type, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
@@ -674,6 +833,77 @@
     if (complete && error === gl.NO_ERROR) return result;
     freeTarget(result);
     return null;
+  }
+
+  function makeExplorer() {
+    const vertices = [];
+    function face(points, tint, part) {
+      const [a, b, c] = points;
+      const ab = b.map((value, i) => value - a[i]), ac = c.map((value, i) => value - a[i]);
+      const normal = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+      const length = Math.hypot(...normal);
+      const unit = normal.map(value => value / length);
+      for (let i = 1; i < points.length - 1; i++) {
+        for (const vertex of [a, points[i], points[i + 1]]) vertices.push(...vertex, ...unit, ...tint, part);
+      }
+    }
+    function solid(x, y, z, w, h, d, tint, part = 0, sides = 4, taper = 1) {
+      const lower = [], upper = [];
+      const square = sides === 4 ? Math.SQRT2 : 1;
+      for (let i = 0; i < sides; i++) {
+        const angle = (i + 0.5) * 2 * Math.PI / sides;
+        const dx = Math.cos(angle) * w * 0.5 * square, dz = Math.sin(angle) * d * 0.5 * square;
+        lower.push([x + dx, y - h * 0.5, z + dz]);
+        upper.push([x + dx * taper, y + h * 0.5, z + dz * taper]);
+      }
+      for (let i = 0; i < sides; i++) {
+        const next = (i + 1) % sides;
+        face([lower[i], upper[i], upper[next], lower[next]], tint, part);
+      }
+      face(lower, tint, part);
+      face(upper.reverse(), tint, part);
+    }
+    const field = [0.14, 0.49, 0.43], sleeve = [0.22, 0.57, 0.49], cloth = [0.27, 0.30, 0.25];
+    const leather = [0.29, 0.16, 0.11], canvasTint = [0.79, 0.56, 0.32], skin = [0.72, 0.44, 0.28];
+    const metal = [0.26, 0.31, 0.30], brass = [0.69, 0.46, 0.24];
+    for (const side of [-1, 1]) {
+      const part = side < 0 ? 1 : 2;
+      solid(side * 0.13, 0.34, 0.00, 0.205, 0.47, 0.225, cloth, part);
+      solid(side * 0.13, 0.085, 0.065, 0.225, 0.17, 0.34, leather, part);
+      solid(side * 0.13, 0.028, 0.069, 0.231, 0.056, 0.345, metal, part);
+      solid(side * 0.18, 0.96, -0.145, 0.064, 0.53, 0.045, leather);
+    }
+    solid(0, 0.88, 0, 0.49, 0.60, 0.33, field, 0, 4, 1.13);
+    solid(0, 0.625, 0.0, 0.51, 0.09, 0.36, leather);
+    solid(0, 1.19, 0, 0.31, 0.09, 0.30, [0.71, 0.31, 0.15]);
+    solid(0, 1.34, 0.015, 0.32, 0.30, 0.30, skin, 0, 8);
+    solid(0, 1.384, 0.163, 0.25, 0.064, 0.043, metal);
+    solid(0, 1.48, 0.018, 0.65, 0.052, 0.56, canvasTint, 0, 10);
+    solid(0, 1.57, 0.0, 0.40, 0.18, 0.35, canvasTint, 0, 10, 0.74);
+    solid(0, 1.52, 0.0, 0.405, 0.043, 0.354, leather, 0, 10);
+    solid(0, 0.96, -0.275, 0.43, 0.48, 0.28, leather, 0, 8, 0.94);
+    solid(0, 1.19, -0.273, 0.39, 0.10, 0.30, canvasTint, 0, 8);
+    solid(0, 0.975, -0.428, 0.26, 0.22, 0.045, [0.20, 0.26, 0.22], 4);
+    solid(0, 0.84, -0.43, 0.28, 0.065, 0.065, brass);
+    solid(-0.32, 0.92, 0.01, 0.17, 0.44, 0.22, sleeve);
+    solid(-0.32, 0.67, 0.03, 0.14, 0.11, 0.15, skin);
+    solid(0.32, 0.97, 0.064, 0.19, 0.30, 0.23, sleeve);
+    solid(0.37, 0.894, 0.23, 0.153, 0.15, 0.23, sleeve, 3);
+    solid(0.37, 0.896, 0.375, 0.15, 0.115, 0.12, skin, 3);
+    solid(0.405, 0.945, 0.445, 0.144, 0.12, 0.39, metal, 3);
+    solid(0.405, 0.945, 0.64, 0.20, 0.155, 0.12, brass, 3);
+    solid(0.405, 0.945, 0.71, 0.113, 0.081, 0.035, [0.11, 0.13, 0.12], 3);
+    const vao = gl.createVertexArray(), buffer = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
+    for (const [location, size, offset] of [[0, 3, 0], [1, 3, 12], [2, 4, 24]]) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, 40, offset);
+    }
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    return {vao, count: vertices.length / 10};
   }
 
   function initGpu() {
@@ -710,8 +940,10 @@
       backdrop: program(fullVertex, backdropFragment, 'Langit dan grid'),
       transfer: program(fullVertex, transferFragment, 'Transfer heightmap'),
       update: program(fullVertex, updateFragment, 'Edit dan longsor'),
+      patch: program(fullVertex, patchFragment, 'Pembacaan pijakan'),
       sand: program(sandVertex, sandFragment, 'Permukaan pasir'),
       grain: program(grainVertex, grainFragment, 'Butiran'),
+      explorer: {...program(explorerVertex, explorerFragment, 'Penjelajah'), ...makeExplorer()},
     };
   }
 
@@ -763,9 +995,9 @@
     gl.uniform1i(uniforms.uHeight, 0);
   }
 
-  function beginPass(destination, size, shader) {
+  function beginPass(destination, size, shader, height = size) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, destination.fbo);
-    gl.viewport(0, 0, size, size);
+    gl.viewport(0, 0, size, height);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
     gl.bindVertexArray(gpu.emptyVao);
@@ -807,6 +1039,8 @@
       terrain = map;
       gridIndex = index;
       heightDirty = true;
+      releasePatches();
+      flowUntil = performance.now() + settleTime;
       freeTerrain(previous);
       return true;
     }
@@ -858,7 +1092,103 @@
     if (snapshot.fence) { heightDirty = false; gl.flush(); }
   }
 
+  function releasePatches() {
+    if (patchRead) {
+      if (patchRead.fence) gl.deleteSync(patchRead.fence);
+      gl.deleteBuffer(patchRead.buffer);
+      freeTarget(patchRead.target);
+    }
+    patchRead = footPatch = toolPatch = null;
+  }
+
+  function pollPatches() {
+    if (!patchRead?.fence) return;
+    const status = gl.clientWaitSync(patchRead.fence, 0, 0);
+    if (status === gl.TIMEOUT_EXPIRED) return;
+    gl.deleteSync(patchRead.fence);
+    patchRead.fence = null;
+    if (status === gl.WAIT_FAILED) { patchRead.dirty = true; return; }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, patchRead.buffer);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, patchRead.bytes, 0, patchRead.byteCount);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const decode = (patch, offset) => {
+      for (let i = 0; i < patch.values.length; i++, offset += 4) {
+        patch.values[i] = (patchRead.bytes[offset] * 256 + patchRead.bytes[offset + 1]) * maxHeight / 65535;
+      }
+      return patch;
+    };
+    footPatch = decode(patchRead.foot, 0);
+    if (patchRead.tool) {
+      toolPatch = decode(patchRead.tool, patchSize ** 2 * 4);
+      for (const {point, amount, brushRadius} of toolPatch.removals) sampledRemoval(toolPatch, point, amount, brushRadius, true);
+      toolPatch.removals.length = 0;
+    }
+  }
+
+  function submitPatches(now) {
+    if (!patchRead) {
+      const targetFbo = target(patchSize, gpu.packed, patchSize * 2), buffer = gl.createBuffer();
+      if (!targetFbo || !buffer) { freeTarget(targetFbo); gl.deleteBuffer(buffer); return; }
+      const bytes = new Uint8Array(patchSize ** 2 * 8);
+      patchRead = {target: targetFbo, buffer, bytes, next: 0, dirty: true, fence: null};
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes.byteLength, gl.STREAM_READ);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    }
+    if (patchRead.fence || now < patchRead.next) return;
+    const moved = !footPatch || Math.hypot(player.x - footPatch.x, player.z - footPatch.z) > 0.035;
+    const movedAim = !toolPatch || toolPatch.step !== radius * 0.46 ||
+      Math.hypot(player.aim[0] - toolPatch.x, player.aim[1] - toolPatch.z) > 0.13;
+    if (!patchRead.dirty && !moved && !movedAim) return;
+    const makePatch = (x, z, step) => ({x, z, step, values: new Float32Array(patchSize ** 2)});
+    const foot = makePatch(player.x, player.z, Math.max(0.118, 2 * half / (terrain.size - 1)));
+    const sampleTool = movedAim || patchRead.dirty || player.firing;
+    const tool = sampleTool ? makePatch(...player.aim, radius * 0.46) : null;
+    if (tool) tool.removals = [];
+    const u = beginPass(patchRead.target, patchSize, gpu.patch, tool ? patchSize * 2 : patchSize);
+    bindHeight(terrain.front.texture, u);
+    gl.uniform1i(u.uSourcePacked, terrain.format.packed);
+    gl.uniform1i(u.uReadTool, Boolean(tool));
+    gl.uniform3f(u.uFootPatch, foot.x, foot.z, foot.step);
+    if (tool) gl.uniform3f(u.uToolPatch, tool.x, tool.z, tool.step);
+    triangle();
+    const bytesPerPatch = patchSize ** 2 * 4;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, patchRead.buffer);
+    gl.readPixels(0, 0, patchSize, patchSize, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    if (tool) gl.readPixels(0, patchSize, patchSize, patchSize, gl.RGBA, gl.UNSIGNED_BYTE, bytesPerPatch);
+    patchRead.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    Object.assign(patchRead, {foot, tool, byteCount: tool ? bytesPerPatch * 2 : bytesPerPatch, next: now + 30,
+      dirty: !patchRead.fence});
+    if (patchRead.fence) gl.flush();
+  }
+
+  function patchHeight(patch, x, z) {
+    const last = patchSize - 1;
+    const fx = clamp((x - patch.x) / patch.step + last / 2, 0, last);
+    const fz = clamp((z - patch.z) / patch.step + last / 2, 0, last);
+    const x0 = Math.min(Math.floor(fx), last - 1), z0 = Math.min(Math.floor(fz), last - 1);
+    const index = z0 * patchSize + x0, heights = patch.values;
+    return mix(mix(heights[index], heights[index + 1], fx - x0),
+      mix(heights[index + patchSize], heights[index + patchSize + 1], fx - x0), fz - z0);
+  }
+
+  function presetHeight(x, z) {
+    if (baseShape !== 2) return bed;
+    const dune = ((x + 2.4) / 3) ** 2 + ((z - 0.5) / 2.05) ** 2;
+    const crater = Math.hypot(x - 2.8, (z + 0.4) / 0.85);
+    return bed + 1.62 * Math.exp(-dune) + 0.66 * Math.exp(-(((crater - 1.38) / 0.51) ** 2)) - 0.17 * Math.exp(-(crater ** 2) * 1.2);
+  }
+
   function cpuHeight(x, z) {
+    if (inCharacter()) {
+      const footDistance = footPatch ? Math.max(Math.abs(x - footPatch.x), Math.abs(z - footPatch.z)) : Infinity;
+      if (footPatch && footDistance <= footPatch.step * 2.2) return patchHeight(footPatch, x, z);
+      if (toolPatch && Math.max(Math.abs(x - toolPatch.x), Math.abs(z - toolPatch.z)) <= toolPatch.step * 2.25) {
+        return patchHeight(toolPatch, x, z);
+      }
+      return footDistance < 0.48 ? patchHeight(footPatch, x, z) : presetHeight(x, z);
+    }
     if (snapshot?.valid) {
       const n = sampleSize - 1;
       const fx = clamp(x / (2 * half) + 0.5, 0, 1) * n;
@@ -868,13 +1198,10 @@
       return mix(mix(heights[z0 * sampleSize + x0], heights[z0 * sampleSize + x1], fx - x0),
                  mix(heights[z1 * sampleSize + x0], heights[z1 * sampleSize + x1], fx - x0), fz - z0);
     }
-    if (baseShape !== 2) return bed;
-    const dune = ((x + 2.4) / 3) ** 2 + ((z - 0.5) / 2.05) ** 2;
-    const crater = Math.hypot(x - 2.8, (z + 0.4) / 0.85);
-    return bed + 1.62 * Math.exp(-dune) + 0.66 * Math.exp(-(((crater - 1.38) / 0.51) ** 2)) - 0.17 * Math.exp(-(crater ** 2) * 1.2);
+    return presetHeight(x, z);
   }
 
-  function updateHeights(mode, dt, brush, dropCount) {
+  function updateHeights(mode, dt, brush, dropCount, foot) {
     const map = terrain;
     const u = beginPass(map.back, map.size, gpu.update);
     bindHeight(map.front.texture, u);
@@ -886,29 +1213,41 @@
       const passes = isHigh() ? 3 : 1;
       const coefficient = Math.min(0.14, 0.14 * dt * 60 * (128 / map.size));
       gl.uniform1f(u.uFlow, 1 - Math.pow(1 - coefficient, 1 / (passes === 3 ? 1.6 : 1)));
+      const scale = (map.size - 1) / (2 * half);
+      gl.uniform3f(u.uBubble, (player.x + half) * scale, (player.z + half) * scale, hasBubble() ? bubbleRadius() * scale : 0);
     } else {
       gl.uniform1i(u.uBrush, brush ? brush.id : 0);
       if (brush) {
         gl.uniform4f(u.uStroke, brush.from[0], brush.from[1], brush.to[0], brush.to[1]);
         gl.uniform1f(u.uRadius, radius);
-        gl.uniform1f(u.uAmount, brush.id === 3 ? 1 - Math.exp(-dt * strength * 10) : dt * strength * 3.0);
+        gl.uniform1f(u.uAmount, brush.amount ?? (brush.id === 3 ? 1 - Math.exp(-dt * strength * 10) : dt * strength * 3.0));
         gl.uniform1f(u.uLevel, brush.level);
       }
       gl.uniform1i(u.uDropCount, dropCount);
       if (dropCount) gl.uniform4fv(u.uDrops, dropData, 0, dropCount * 4);
+      gl.uniform4f(u.uFoot, foot?.x ?? 0, foot?.z ?? 0, foot?.yaw ?? 0, foot?.depth ?? 0);
     }
     triangle();
     swapHeights(map);
     heightDirty = true;
+    if (patchRead) patchRead.dirty = true;
   }
 
   function makeView() {
-    const {yaw, pitch, distance, targetY} = camera;
+    const character = inCharacter();
+    const {yaw, pitch, distance} = character ? followCamera : freeCamera;
     const sin = Math.sin(yaw), cos = Math.cos(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
     const forward = [-sin * cp, -sp, -cos * cp];
-    return {forward, eye: [-forward[0] * distance, targetY - forward[1] * distance, -forward[2] * distance],
-      right: [cos, 0, -sin], up: [-sin * sp, cp, -cos * sp],
-      projection: [focal, canvas.width / canvas.height, canvas.clientWidth > 820 ? 0.19 : 0.0, -0.13]};
+    const right = [cos, 0, -sin], up = [-sin * sp, cp, -cos * sp];
+    const first = character && cameraMode === 'first';
+    const length = first ? 0 : distance;
+    const x = character ? player.x : freeCamera.x;
+    const z = character ? player.z : freeCamera.z;
+    const y = character ? player.ground + player.jump + (first ? 1.48 : 0.87) : freeCamera.targetY;
+    const offset = first ? -0.11 : character ? -0.36 : 0;
+    return {forward, right, up, eye: [x - forward[0] * length + right[0] * offset, y - forward[1] * length,
+      z - forward[2] * length + right[2] * offset], projection: [character ? (first ? 1.48 : 1.83) : focal,
+      canvas.width / canvas.height, !character && canvas.clientWidth > 820 ? 0.19 : 0, character ? 0 : -0.13]};
   }
 
   function setView(u) {
@@ -917,6 +1256,22 @@
     gl.uniform3fv(u.uUp, view.up);
     gl.uniform3fv(u.uForward, view.forward);
     gl.uniform4fv(u.uView, view.projection);
+  }
+
+  function drawExplorer() {
+    const explorer = gpu.explorer;
+    gl.useProgram(explorer.id);
+    gl.bindVertexArray(explorer.vao);
+    const u = explorer.u;
+    setView(u);
+    gl.uniform3f(u.uPosition, player.x, player.ground + player.jump, player.z);
+    gl.uniform2f(u.uFacing, Math.sin(followCamera.yaw), Math.cos(followCamera.yaw));
+    gl.uniform3f(u.uPose, Math.sin(player.stride) * 0.62 * player.pace, Math.abs(Math.sin(player.stride)) * 0.045 * player.pace,
+      player.jump > 0 ? -0.24 : 0);
+    gl.uniform1f(u.uTank, player.sand / tankCapacity);
+    gl.uniform1i(u.uFirst, cameraMode === 'first');
+    gl.drawArrays(gl.TRIANGLES, 0, explorer.count);
+    drawCalls++;
   }
 
   function render() {
@@ -945,10 +1300,14 @@
     gl.uniform1i(u.uHigh, isHigh());
     gl.uniform1i(u.uShadowLinear, map.format.linear);
     gl.uniform1f(u.uTime, sceneTime);
-    const brush = !benchmark && (hover || stroke?.point);
+    const character = inCharacter();
+    const brush = !benchmark && (character ? player.aim : hover || stroke?.point);
     gl.uniform4f(u.uCursor, brush ? brush[0] : 0, brush ? brush[1] : 0, radius, brush ? cursorModes[stroke?.tool ?? tool] : 0);
+    gl.uniform4f(u.uExplorer, player.x, player.z, player.jump, character ? 1 : 0);
+    gl.uniform3f(u.uBubbleRing, player.x, player.z, hasBubble() && $('bubbleRing').checked ? bubbleRadius() : 0);
     gl.drawElements(gl.TRIANGLE_STRIP, map.count, map.indexType, 0);
     drawCalls++;
+    if (character) drawExplorer();
     if (!grains && !stream.length) return;
 
     gl.enable(gl.BLEND);
@@ -958,9 +1317,10 @@
     setView(particle);
     bindHeight(map.front.texture, particle);
     gl.uniform1i(particle.uPacked, map.format.packed);
+    gl.uniform1i(particle.uCharacter, character);
     gl.uniform2fv(particle.uFocus, focus);
     gl.uniform1f(particle.uTime, sceneTime);
-    const ambientCount = Math.min(grains, cap - stream.length);
+    const ambientCount = character ? Math.max(0, grains - stream.length) : Math.min(grains, cap - stream.length);
     if (ambientCount) {
       gl.bindVertexArray(gpu.emptyVao);
       gl.uniform1i(particle.uStream, 0);
@@ -1026,9 +1386,14 @@
   }
 
   function orbit(dx, dy, zoom = 1) {
-    camera.yaw -= dx * 0.007;
-    camera.pitch = clamp(camera.pitch + dy * 0.006, 0.18, 1.25);
-    camera.distance = clamp(camera.distance * zoom, 10, 48);
+    const character = inCharacter();
+    const camera = character ? followCamera : freeCamera;
+    camera.yaw -= dx * (character ? 0.0032 : 0.007);
+    camera.pitch = clamp(camera.pitch + dy * (character ? 0.0030 : 0.006),
+      character && cameraMode === 'first' ? -1.15 : character ? 0.30 : 0.18, 1.25);
+    if (!character || cameraMode === 'third') {
+      camera.distance = clamp(camera.distance * zoom, character ? 2.85 : 10, character ? 10 : 48);
+    }
   }
 
   function twoTouches() {
@@ -1048,6 +1413,12 @@
     }
     pointers.clear();
     pointer = stroke = orbitGesture = hover = tap = null;
+    if (rightDrag && canvas.hasPointerCapture(rightDrag.id)) canvas.releasePointerCapture(rightDrag.id);
+    rightDrag = null;
+    player.firing = player.pulse = player.jumpQueued = false;
+    player.level = null;
+    keys.clear();
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
     pourFraction = 0;
     canvas.classList.remove('orbiting');
   }
@@ -1061,6 +1432,20 @@
     if (!ready || benchmark || (event.button > 2)) return;
     event.preventDefault();
     const pos = pointerPosition(event);
+    if (inCharacter()) {
+      if (event.button === 2 && document.pointerLockElement !== canvas) {
+        rightDrag = pos;
+        canvas.setPointerCapture(pos.id);
+        canvas.classList.add('orbiting');
+      } else if (event.button === 0) {
+        if (!pos.touch && !rightDrag && document.pointerLockElement !== canvas) {
+          try { canvas.requestPointerLock?.()?.catch(() => {}); } catch { /* Right drag remains available. */ }
+        }
+        player.firing = player.pulse = true;
+        player.level = null;
+      }
+      return;
+    }
     pointers.set(pos.id, pos);
     pointer = pos;
     canvas.setPointerCapture(pos.id);
@@ -1077,6 +1462,13 @@
   canvas.addEventListener('pointermove', event => {
     if (!ready || benchmark) return;
     const pos = pointerPosition(event);
+    if (inCharacter()) {
+      if (rightDrag?.id === pos.id && document.pointerLockElement !== canvas) {
+        orbit(pos.x - rightDrag.x, pos.y - rightDrag.y);
+        rightDrag = pos;
+      }
+      return;
+    }
     if (pointers.has(pos.id)) pointers.set(pos.id, pos);
     if (orbitGesture) {
       const current = orbitGesture.touch ? twoTouches() : orbitGesture.id === pos.id ? pos : null;
@@ -1091,6 +1483,17 @@
   });
 
   function pointerEnd(event) {
+    if (inCharacter()) {
+      if (event.button === 0 || event.type === 'pointercancel') {
+        player.firing = false;
+        if (event.type === 'pointercancel') player.pulse = false;
+      }
+      if (rightDrag?.id === event.pointerId) {
+        rightDrag = null;
+        canvas.classList.remove('orbiting');
+      }
+      return;
+    }
     if (!pointers.has(event.pointerId)) return;
     pointers.delete(event.pointerId);
     if (stroke?.id === event.pointerId) {
@@ -1115,6 +1518,103 @@
     if (!benchmark && !stroke) orbit(0, 0, Math.exp(clamp(event.deltaY, -120, 120) * 0.002));
   }, {passive: false});
 
+  document.addEventListener('mousemove', event => {
+    if (inCharacter() && document.pointerLockElement === canvas) orbit(event.movementX, event.movementY);
+  });
+  document.addEventListener('pointerlockchange', () => {
+    const locked = document.pointerLockElement === canvas;
+    if (locked && !inCharacter()) document.exitPointerLock();
+    if (previousLocked && !locked) {
+      player.firing = player.pulse = false;
+      keys.clear();
+    }
+    previousLocked = locked;
+  });
+  window.addEventListener('mouseup', event => { if (event.button === 0) player.firing = false; });
+  window.addEventListener('blur', endGestures);
+  window.addEventListener('keydown', event => {
+    if (!ready || benchmark || event.altKey || event.ctrlKey || event.metaKey ||
+        event.target.closest?.('input, select, textarea, [contenteditable]')) return;
+    if (event.code === 'Escape' && document.pointerLockElement === canvas) {
+      document.exitPointerLock();
+    } else if (event.code === 'KeyV' && shownTerrain()) {
+      event.preventDefault();
+      if (!event.repeat) changeCamera(cameraModes[(cameraModes.indexOf(cameraMode) + 1) % cameraModes.length]);
+    } else if (inCharacter() && /^Digit[123]$/.test(event.code)) {
+      if (!event.repeat) selectTool(characterTools[Number(event.code.at(-1)) - 1]);
+    } else if (inCharacter() && event.code === 'Space' && !event.target.closest?.('button')) {
+      event.preventDefault();
+      if (!event.repeat) player.jumpQueued = true;
+    } else if (movementKeys.has(event.code)) {
+      if (!event.code.startsWith('Shift')) event.preventDefault();
+      keys.add(event.code);
+    }
+  });
+  window.addEventListener('keyup', event => keys.delete(event.code));
+
+  function moveAxes(yaw) {
+    const side = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+    const forward = Number(keys.has('KeyW') || keys.has('ArrowUp')) - Number(keys.has('KeyS') || keys.has('ArrowDown'));
+    const length = Math.hypot(side, forward) || 1;
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
+    return [(side * cos - forward * sin) / length, (-side * sin - forward * cos) / length];
+  }
+
+  function sprinting() { return keys.has('ShiftLeft') || keys.has('ShiftRight'); }
+
+  function moveFreeCamera(dt) {
+    const [x, z] = moveAxes(freeCamera.yaw);
+    const step = dt * (sprinting() ? 12 : 5);
+    freeCamera.x = clamp(freeCamera.x + x * step, -24, 24);
+    freeCamera.z = clamp(freeCamera.z + z * step, -24, 24);
+    freeCamera.targetY = clamp(freeCamera.targetY + (Number(keys.has('KeyE')) - Number(keys.has('KeyQ'))) * step, 0, 18);
+  }
+
+  function moveCharacter(dt) {
+    const yaw = followCamera.yaw;
+    const [dx, dz] = moveAxes(yaw);
+    const speed = sprinting() ? 4.20 : 2.52;
+    const uphill = (cpuHeight(player.x + dx * 0.12, player.z + dz * 0.12) -
+      cpuHeight(player.x - dx * 0.12, player.z - dz * 0.12)) / 0.24;
+    const distance = dt * speed * (1 - clamp((uphill - 0.22) * 0.35, 0, 0.33));
+    const x = player.x, z = player.z;
+    player.x = clamp(x + dx * distance, -half + 0.23, half - 0.23);
+    player.z = clamp(z + dz * distance, -half + 0.23, half - 0.23);
+    const travel = Math.hypot(player.x - x, player.z - z);
+    const height = footPatch ? patchHeight(footPatch, player.x, player.z) : cpuHeight(player.x, player.z);
+    player.groundTarget = Math.max(groundY, groundY + height);
+    player.ground = Math.max(groundY, player.groundTarget - 0.023,
+      mix(player.ground, player.groundTarget, 1 - Math.exp(-dt * 22)));
+    if (player.jumpQueued && player.jump === 0) player.vy = 3.15;
+    player.jumpQueued = false;
+    const airborne = player.vy !== 0 || player.jump > 0;
+    if (airborne) {
+      player.vy -= dt * 13;
+      player.jump = Math.max(0, player.jump + dt * player.vy);
+      if (player.jump === 0 && player.vy < 0) player.vy = 0;
+    }
+    const reach = clamp(1.22 + radius * 0.66, 1.45, 3.12);
+    const aimDistance = hasBubble() ? Math.min(reach, bubbleRadius() * 0.82) : reach;
+    player.aim = [clamp(player.x - Math.sin(yaw) * aimDistance, -half + 0.10, half - 0.10),
+      clamp(player.z - Math.cos(yaw) * aimDistance, -half + 0.10, half - 0.10)];
+    focus = player.aim;
+    const stepping = player.jump === 0 && travel > 0.0001;
+    const stepLength = sprinting() ? 0.60 : 0.47;
+    player.pace = mix(player.pace, stepping ? 1 : 0, 1 - Math.exp(-dt * 15));
+    if (!stepping) return null;
+    player.stride = (player.stride + travel * Math.PI / stepLength) % (2 * Math.PI);
+    player.stepDistance += travel;
+    if (player.stepDistance < stepLength && !airborne) return null;
+    player.stepDistance %= stepLength;
+    player.foot *= -1;
+    const fx = clamp(player.x - dz * player.foot * 0.127 + dx * 0.14, -half, half);
+    const fz = clamp(player.z + dx * player.foot * 0.127 + dz * 0.14, -half, half);
+    const sand = cpuHeight(fx, fz);
+    if (sand < 0.045) return null;
+    emitDust(fx, fz, groundY + sand, dx, dz);
+    return {x: fx, z: fz, yaw: Math.atan2(-dx, -dz), depth: sprinting() ? 0.041 : 0.035};
+  }
+
   function emit(point, count) {
     const [x, z] = point;
     const y = cpuHeight(x, z) + 0.08 + clamp(1.70 + radius * 0.31, 1.8, 2.65);
@@ -1132,10 +1632,118 @@
     }
   }
 
+  function emitDust(x, z, y, dx, dz) {
+    for (let i = 0; i < 12 && stream.length < streamCap; i++) {
+      const spread = (Math.random() - 0.5) * 0.8;
+      stream.push({x: x + dz * spread * 0.12, y: y + 0.026, z: z - dx * spread * 0.12,
+        vx: -dx * Math.random() + dz * spread, vz: -dz * Math.random() - dx * spread,
+        vy: 0.65 + Math.random() * 1.1, shade: Math.random(), dust: true});
+    }
+  }
+
+  function emitSuction(point, count) {
+    for (let i = 0; i < count && stream.length < streamCap; i++) {
+      const angle = Math.random() * Math.PI * 2, scatter = Math.sqrt(Math.random()) * radius * 0.82;
+      const x = clamp(point[0] + Math.sin(angle) * scatter, -half, half);
+      const z = clamp(point[1] + Math.cos(angle) * scatter, -half, half);
+      const h = cpuHeight(x, z);
+      if (h > 0.014) stream.push({x, z, y: groundY + h + 0.036, age: 0, shade: Math.random(), suction: true});
+    }
+  }
+
+  function emitPour(point, count) {
+    const yaw = followCamera.yaw, sin = Math.sin(yaw), cos = Math.cos(yaw);
+    const x = player.x + 0.40 * cos - 0.71 * sin, z = player.z - 0.40 * sin - 0.71 * cos;
+    const y = player.ground + player.jump + 0.95, footprint = clamp(radius * 0.24, 0.16, 0.48);
+    const unitVolume = (0.030 + strength * 0.030) * Math.PI * footprint ** 2 * 0.30;
+    for (let i = 0; i < count && stream.length < streamCap && player.sand > 0.00001; i++) {
+      const angle = Math.random() * Math.PI * 2, spread = Math.sqrt(Math.random()) * radius * 0.57;
+      const tx = clamp(point[0] + Math.sin(angle) * spread, -half + 0.04, half - 0.04);
+      const tz = clamp(point[1] + Math.cos(angle) * spread, -half + 0.04, half - 0.04);
+      const targetHeight = cpuHeight(tx, tz) + groundY;
+      const duration = 0.39 + Math.random() * 0.25;
+      const volume = Math.min(player.sand, unitVolume);
+      player.sand -= volume;
+      stream.push({x, y, z, vx: (tx - x) / duration, vz: (tz - z) / duration,
+        vy: (targetHeight - y) / duration + 5.2 * duration, shade: Math.random(), roll: 0, footprint,
+        amount: volume / (Math.PI * footprint ** 2 * 0.30)});
+    }
+  }
+
+  function sampledRemoval(patch, point, amount, brushRadius, commit = false) {
+    let volume = 0;
+    const {x, z, step, values} = patch;
+    for (let i = 0; i < values.length; i++) {
+      const px = x + (i % patchSize - 2) * step, pz = z + (Math.floor(i / patchSize) - 2) * step;
+      if (Math.abs(px) > half || Math.abs(pz) > half) continue;
+      const t = clamp(Math.hypot(px - point[0], pz - point[1]) / brushRadius, 0, 1);
+      const removed = Math.min(values[i], amount * (1 - t * t * (3 - 2 * t)));
+      volume += removed * step ** 2;
+      if (commit) values[i] -= removed;
+    }
+    return volume;
+  }
+
+  function characterBrush(dt) {
+    if (!player.firing && !player.pulse) { pourFraction = 0; return null; }
+    const tap = player.pulse && !player.firing;
+    const amountTime = tap ? Math.max(dt, 0.06) : dt;
+    const point = player.aim;
+    if (tool === 'level') {
+      if (player.level === null) player.level = cpuHeight(...point);
+      player.pulse = false;
+      return {id: 3, from: point, to: point, level: player.level, amount: 1 - Math.exp(-amountTime * strength * 10)};
+    }
+    if (tool === 'pour') {
+      player.pulse = false;
+      pourFraction += amountTime * (42 + strength * 175);
+      const count = Math.floor(pourFraction);
+      pourFraction -= count;
+      emitPour(point, count);
+      return null;
+    }
+    if (player.sand >= tankCapacity - 0.00001) { player.pulse = false; return null; }
+    // A short click can wait for the first matching tool patch.
+    if (!toolPatch || toolPatch.step !== radius * 0.46 ||
+        Math.hypot(point[0] - toolPatch.x, point[1] - toolPatch.z) > toolPatch.step * 0.88) return null;
+    let amount = amountTime * strength * 3.6;
+    const volume = sampledRemoval(toolPatch, point, amount, radius);
+    player.pulse = false;
+    if (volume <= 0.000005) return null;
+    const remaining = tankCapacity - player.sand;
+    if (volume > remaining) {
+      let low = 0, high = amount;
+      for (let i = 0; i < 7; i++) {
+        const mid = (low + high) * 0.5;
+        if (sampledRemoval(toolPatch, point, mid, radius) > remaining) high = mid;
+        else low = mid;
+      }
+      amount = low;
+      if (!amount) { player.sand = tankCapacity; return null; }
+    }
+    pourFraction += amountTime * (56 + strength * 214);
+    const count = Math.floor(pourFraction);
+    emitSuction(point, count);
+    pourFraction -= count;
+    player.sand = Math.min(tankCapacity, player.sand + sampledRemoval(toolPatch, point, amount, radius, true));
+    // A queued sample describes the terrain before edits submitted behind its fence.
+    if (patchRead?.fence && patchRead.tool) patchRead.tool.removals.push({point, amount, brushRadius: radius});
+    return {id: 1, from: point, to: point, level: 0, amount};
+  }
+
   function advanceStream(dt) {
     let active = 0;
     for (const grain of stream) {
       const {x, y, z} = grain;
+      if (grain.suction) {
+        grain.age += dt;
+        const pull = 1 - Math.exp(-dt * (3.5 + grain.age * 17));
+        grain.x = mix(x, player.x + Math.sin(followCamera.yaw) * 0.33, pull);
+        grain.z = mix(z, player.z + Math.cos(followCamera.yaw) * 0.33, pull);
+        grain.y = mix(y, player.ground + player.jump + 1.03, pull) + dt * Math.max(0, 1.8 - grain.age * 7);
+        if (grain.age < 0.45) stream[active++] = grain;
+        continue;
+      }
       grain.x = clamp(x + grain.vx * dt, -half + 0.025, half - 0.025);
       grain.z = clamp(z + grain.vz * dt, -half + 0.025, half - 0.025);
       const surface = cpuHeight(grain.x, grain.z) + 0.08;
@@ -1153,6 +1761,7 @@
           stream[active++] = grain;
           continue;
         }
+        if (grain.dust) continue;
         const previousClearance = Math.max(0, y - cpuHeight(x, z) - 0.08);
         const hit = previousClearance / Math.max(0.0001, previousClearance + surface - grain.y);
         grain.x = mix(x, grain.x, hit);
@@ -1195,7 +1804,7 @@
     return count;
   }
 
-  function simulate(now, dt) {
+  function freeBrush(now, dt) {
     let brush = null, brushDt = dt;
     const ids = {dig: 1, pile: 2, level: 3};
     hover = !benchmark && !orbitGesture ? raycast(pointer) : null;
@@ -1225,13 +1834,24 @@
       }
       tap = null;
     }
+    return {brush, brushDt};
+  }
+
+  function simulate(now, dt, foot) {
+    const character = inCharacter();
+    const {brush, brushDt} = character ? {brush: characterBrush(dt), brushDt: dt} : freeBrush(now, dt);
     const dropCount = stream.length || impacts.size ? advanceStream(dt) : 0;
-    if (brush || dropCount) updateHeights(0, brushDt, brush, dropCount);
-    if (flowing && dt > 0) {
+    if (brush || dropCount || foot) {
+      updateHeights(0, brushDt, brush, dropCount, foot);
+      flowUntil = now + settleTime;
+    }
+    flowRunning = flowing && (Boolean(benchmark) || now < flowUntil);
+    if (flowRunning && dt > 0) {
       const iterations = isHigh() ? 3 : 1;
       for (let i = 0; i < iterations; i++) updateHeights(1, dt, null, 0);
     }
-    updateSnapshot(now);
+    if (character) submitPatches(now);
+    else updateSnapshot(now);
   }
 
   function activeDpr() {
@@ -1286,7 +1906,9 @@
     const map = shownTerrain();
     return {phase, run: benchmark?.run ?? 0, grid: map?.size ?? 0, grains: map ? grains : 0,
       flow: Boolean(map && flowing), detail: Boolean(map && detailed), fbo: map?.format.name || '—',
-      quality: $('quality').value, camera: $('cameraMode').selectedOptions[0].textContent,
+      quality: $('quality').value, camera: $('cameraMode').selectedOptions[0].textContent +
+        (cameraMode === 'free' && $('orbit').checked ? ' · Orbit otomatis' : ''),
+      bubble: hasBubble() ? Math.round(bubbleFraction * 100) : 0,
       width: canvas.width, height: canvas.height, dpr: activeDpr()};
   }
 
@@ -1408,10 +2030,28 @@
   function syncUi() {
     const map = shownTerrain();
     const blocked = !ready || Boolean(benchmark);
+    const character = inCharacter();
     $('load').disabled = blocked || Boolean(map);
+    $('startCharacter').disabled = blocked || character;
     for (const id of ['flow', 'detail', 'preset', 'radius', 'strength']) $(id).disabled = blocked || !map;
     for (const button of toolButtons) button.disabled = blocked || !map;
-    for (const id of ['quality', 'cameraMode', 'lockDpr']) $(id).disabled = blocked;
+    for (const id of ['quality', 'lockDpr']) $(id).disabled = blocked;
+    $('cameraMode').disabled = blocked || !map;
+    $('cameraMode').value = cameraMode;
+    $('orbit').disabled = blocked || character;
+    $('bubble').disabled = blocked || !character;
+    $('bubbleRadius').disabled = $('bubbleRing').disabled = blocked || !hasBubble();
+    $('tools').classList.toggle('character', character);
+    for (const button of toolButtons) {
+      const name = button.dataset.tool;
+      button.hidden = character && name === 'pile';
+      button.textContent = character ? characterToolLabels[name]?.replace(' / Kumpulkan', '').replace(' / Tumpuk', '') ?? '' : freeToolLabels[name];
+      button.setAttribute('aria-pressed', name === tool);
+    }
+    $('desktopHint').textContent = character
+      ? 'WASD / Panah bergerak · Shift lari · Spasi lompat · Klik untuk kunci mouse · Esc lepas · Seret kanan putar · Roda zoom · 1–3 alat · V kamera'
+      : 'Klik / seret untuk kuas · Seret kanan untuk orbit · Roda zoom · WASD geser · Q/E turun/naik · V kamera';
+    $('touchHint').textContent = character ? 'Sentuh kanvas untuk memakai alat · Pilih Bebas untuk kuas sentuh' : 'Satu jari untuk kuas · Dua jari untuk orbit dan zoom';
     $('moreGrid').disabled = blocked || !map || gridIndex >= sizes.length - 1;
     for (const button of grainButtons) button.disabled = blocked || !map || grains >= cap;
     $('auto').disabled = !ready;
@@ -1426,11 +2066,21 @@
     $('gpuMs').textContent = gpuHudValue();
     $('status').textContent = notice;
     $('peak').textContent = peak;
+    showCharacterHud();
   }
 
   function gpuHudValue() {
     if (ready && !gpuTimer) return 'Tidak didukung';
     return latestGpuMs === null ? '—' : gpuDecimal.format(latestGpuMs);
+  }
+
+  function showCharacterHud() {
+    const map = shownTerrain();
+    $('cameraStatus').textContent = $('cameraMode').selectedOptions[0].textContent;
+    $('toolStatus').textContent = inCharacter() ? characterToolLabels[tool] : map ? freeToolLabels[tool] : '—';
+    $('bubbleStatus').textContent = !map ? '—' : !flowing ? 'Longsor mati' :
+      `${flowRunning ? 'Aktif' : 'Sleep'} · ${hasBubble() ? `${Math.round(bubbleFraction * 100)}%` : 'Peta penuh'}`;
+    $('sandStatus').textContent = characterStarted && map ? `${formatNumber(player.sand / tankCapacity * 100)}%` : '—';
   }
 
   function showHud(now) {
@@ -1443,6 +2093,7 @@
     $('renderSize').textContent = `${canvas.width}×${canvas.height} · ${formatNumber(activeDpr())}`;
     $('grainCount').textContent = integer.format(renderedGrains);
     $('drawCalls').textContent = drawCalls;
+    showCharacterHud();
     if (benchmark && currentStage) {
       const tally = clamp(Math.floor(currentStage.total / stepTime * 100), 0, 100);
       const message = currentStage.lowTime > 0 ? ' · FPS rendah, memantau' : '';
@@ -1459,11 +2110,21 @@
     sceneTime += dt;
     pollGpuTimer();
     resize();
-    if (isOrbit() && !stroke && !orbitGesture && !tap) camera.yaw += dt * 0.22;
-    view = makeView();
+    if (!inCharacter()) {
+      if ($('orbit').checked && !stroke && !orbitGesture && !tap) freeCamera.yaw += dt * 0.22;
+      if (!benchmark) moveFreeCamera(dt);
+    }
     drawCalls = 0;
     const query = beginGpuFrame(now);
-    if (shownTerrain()) simulate(now, dt);
+    if (shownTerrain()) {
+      if (inCharacter()) pollPatches();
+      const foot = inCharacter() ? moveCharacter(dt) : null;
+      view = makeView();
+      simulate(now, dt, foot);
+    } else {
+      flowRunning = false;
+      view = makeView();
+    }
     render();
     endGpuFrame(query);
     showHud(now);
@@ -1482,29 +2143,101 @@
     focus = [0, 0];
   }
 
+  function placeCharacter() {
+    const x = -1.64, z = 3.35;
+    const ground = groundY + presetHeight(x, z);
+    Object.assign(player, {x, z, ground, groundTarget: ground, jump: 0, vy: 0, stride: 0, pace: 0,
+      foot: -1, stepDistance: 0.28, sand: 0, firing: false, pulse: false, jumpQueued: false, aim: null, level: null});
+  }
+
+  function presetTerrain() {
+    clearInteraction();
+    releaseSnapshot();
+    releasePatches();
+    transfer(terrain.back, terrain.size, terrain.format, 2, terrain);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    swapHeights(terrain);
+    baseShape = 2;
+    heightDirty = true;
+    flowUntil = performance.now() + settleTime;
+    if (characterStarted) placeCharacter();
+  }
+
   function emptyWorld() {
     clearInteraction();
     freeTerrain(terrain);
     releaseSnapshot();
+    releasePatches();
     terrain = null;
     gridIndex = grains = renderedGrains = baseShape = 0;
     flowing = detailed = heightDirty = concealTerrain = false;
-    Object.assign(camera, {yaw: 0.65, pitch: 0.33, distance: 26, targetY: 1.1});
+    cameraMode = 'free';
+    characterStarted = flowRunning = false;
+    flowUntil = 0;
+    Object.assign(freeCamera, freeCameraHome);
+    Object.assign(followCamera, {yaw: 0.25, pitch: 0.51, distance: 5.4});
+    freeTool = 'pile';
+    characterTool = 'dig';
+    tool = freeTool;
+    placeCharacter();
     sceneTime = 0;
   }
 
   function selectTool(name) {
     tool = name;
+    if (inCharacter()) {
+      characterTool = name;
+      player.level = null;
+      pourFraction = 0;
+    } else freeTool = name;
     for (const button of toolButtons) button.setAttribute('aria-pressed', button.dataset.tool === name);
+    showCharacterHud();
   }
 
-  $('load').addEventListener('click', () => {
+  function changeCamera(mode) {
+    if (mode === cameraMode || benchmark) return;
+    if (mode !== 'free' && !characterStarted) { startCharacter(mode); return; }
+    if (mode === 'free' || cameraMode === 'free') {
+      endGestures();
+      releasePatches();
+      releaseSnapshot();
+      heightDirty = true;
+      flowUntil = performance.now() + settleTime;
+    }
+    cameraMode = mode;
+    if (mode === 'third') followCamera.pitch = Math.max(0.30, followCamera.pitch);
+    tool = mode === 'free' ? freeTool : characterTool;
     notice = '';
-    if (setGrid(0)) markStage('Muat pasir');
-    else syncUi();
-  });
+    markStage(mode === 'free' ? 'Kamera bebas' : 'Mode karakter');
+  }
+
+  function startCharacter(mode = 'third') {
+    notice = '';
+    if (characterStarted) { changeCamera(mode); return; }
+    const fresh = !terrain;
+    if (gridIndex < characterGrid && !setGrid(characterGrid)) { syncUi(); return; }
+    clearInteraction();
+    releaseSnapshot();
+    releasePatches();
+    if (fresh) presetTerrain();
+    placeCharacter();
+    characterStarted = true;
+    cameraMode = mode;
+    tool = characterTool;
+    grains = characterGrains;
+    flowing = true;
+    $('quality').value = 'High';
+    flowUntil = performance.now() + settleTime;
+    document.activeElement?.blur();
+    markStage('Mode karakter');
+  }
+
+  $('load').addEventListener('click', () => startCharacter());
+  $('startCharacter').addEventListener('click', () => startCharacter());
   $('flow').addEventListener('change', () => {
     flowing = $('flow').checked;
+    flowUntil = performance.now() + settleTime;
+    flowRunning = flowing;
     notice = '';
     markStage(flowing ? 'Aliran longsor' : 'Longsor dimatikan');
   });
@@ -1526,13 +2259,7 @@
     });
   }
   $('preset').addEventListener('click', () => {
-    clearInteraction();
-    releaseSnapshot();
-    transfer(terrain.back, terrain.size, terrain.format, 2, terrain);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    swapHeights(terrain);
-    baseShape = 2;
-    heightDirty = true;
+    presetTerrain();
     notice = '';
     markStage('Preset bukit dan kawah');
   });
@@ -1551,6 +2278,10 @@
     }
     finishStage('Pengukuran parsial');
     clearInteraction();
+    releasePatches();
+    releaseSnapshot();
+    cameraMode = 'free';
+    tool = freeTool;
     benchmark = {run: ++runNumber, best: null};
     concealTerrain = true;
     flowing = detailed = false;
@@ -1560,7 +2291,19 @@
     markStage('Dunia kosong');
   });
 
-  for (const id of ['quality', 'cameraMode', 'lockDpr']) {
+  $('cameraMode').addEventListener('change', () => changeCamera($('cameraMode').value));
+  $('bubble').addEventListener('change', () => {
+    bubbleEnabled = $('bubble').checked;
+    flowUntil = performance.now() + settleTime;
+    markStage(bubbleEnabled ? 'Lingkaran aktif' : 'Longsor peta penuh');
+  });
+  $('bubbleRadius').addEventListener('input', () => {
+    bubbleFraction = Number($('bubbleRadius').value) / 100;
+    $('bubbleValue').value = `${$('bubbleRadius').value}%`;
+    flowUntil = performance.now() + settleTime;
+  });
+  $('bubbleRadius').addEventListener('change', () => markStage('Radius aktif'));
+  for (const id of ['quality', 'orbit', 'lockDpr']) {
     $(id).addEventListener('change', () => { notice = ''; markStage(phase); });
   }
   for (const button of toolButtons) button.addEventListener('click', () => selectTool(button.dataset.tool));
@@ -1597,12 +2340,12 @@
     }
     const lines = ['# Log ukur · Laboratorium Pasir', '',
       'FPS dihitung dari interval frame browser. GPU ms adalah rata-rata sampel GPU untuk simulasi dan render pada tiap tahap, terpisah dari VSync.', '',
-      '| Uji | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Butiran | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
-      '| --- | --- | --- | --- | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
+      '| Uji | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
+      '| --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
     for (const row of rows) {
       const record = [row.run || 'Manual', row.phase, `${row.quality} / ${row.camera}`,
         `${row.width}×${row.height} / ${formatNumber(row.dpr)}`, row.grid ? `${row.grid}×${row.grid}` : '—',
-        `${row.flow ? 'Ya' : '—'} / ${row.detail ? 'Ya' : '—'}`, integer.format(row.grains), formatNumber(row.draws),
+        `${row.flow ? 'Ya' : '—'} / ${row.detail ? 'Ya' : '—'}`, row.bubble ? `${row.bubble}%` : '—', integer.format(row.grains), formatNumber(row.draws),
         row.fbo, formatGpuMean(row.gpu), formatNumber(row.fps), formatNumber(row.mean), formatNumber(row.p95), row.samples, row.result];
       lines.push(`| ${record.join(' | ')} |`);
     }
@@ -1657,7 +2400,7 @@
     clearInteraction();
     if (benchmark) endBenchmark('Konteks WebGL2 terputus.', true);
     else finishStage('Konteks WebGL2 terputus');
-    terrain = snapshot = gpu = gpuTimer = null;
+    terrain = snapshot = patchRead = footPatch = toolPatch = gpu = gpuTimer = null;
     phase = 'Konteks terputus';
     notice = 'Menunggu pemulihan WebGL2.';
     $('notice').textContent = 'Koneksi ke GPU terputus. Laboratorium akan kembali ke dunia kosong saat WebGL2 pulih.';
