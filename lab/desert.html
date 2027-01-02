@@ -330,10 +330,11 @@
   const sizes = [128, 192, 256, 384, 512];
   const cap = 2000000, span = 16, maxHeight = 8;
   const potatoCap = 500000, potatoDynMax = 4096, potatoesPerM3 = 220, potatoDynRadius = 7.8;
+  const potatoWrapFeather = 2.15;
   const potatoBenchSteps = [15000, 30000, 60000, 100000, 150000, 250000, 350000, potatoCap];
   const potatoRingDefs = [
-    {share: 0.30, tileSize: 1.0, gridSide: 20, range: [-2.0, -1.0, 8.6, 10.6], sizeBoost: 1.04, seed: 1, outerR: 10.6, innerR: 0.0},
-    {share: 0.35, tileSize: 2.0, gridSide: 24, range: [8.4, 10.4, 21.0, 23.8], sizeBoost: 1.18, seed: 2, outerR: 23.8, innerR: 8.4},
+    {share: 0.30, tileSize: 1.0, gridSide: 20, range: [-2.0, -1.0, 7.0, 9.4], sizeBoost: 1.04, seed: 1, outerR: 9.4, innerR: 0.0},
+    {share: 0.35, tileSize: 2.0, gridSide: 24, range: [6.8, 10.8, 21.0, 23.8], sizeBoost: 1.12, seed: 2, outerR: 23.8, innerR: 6.8},
     {share: 0.35, tileSize: 4.0, gridSide: 24, range: [20.8, 23.4, 38.0, 45.0], sizeBoost: 1.42, seed: 3, outerR: 45.0, innerR: 20.8},
   ];
   const grainSteps = [100000, 250000, 500000, 750000, 1000000, 1250000, 1500000, cap];
@@ -347,7 +348,7 @@
   const horizonSnap = 0.25, horizonHole = 8.25, grainHalf = 6;
   const horizonRings = [[20, 0.25], [44, 0.5], [80, 1], [144, 2], [192, 4], [256, 8]];
   const farSize = 512, farStep = 0.5, farBlock = 8, farInterval = 110;
-  const renderFeather = 1.45;
+  const renderFeather = 2.30;
   // Each ring leaves room for a stitched strip along its inner perimeter.
   const horizonGrids = horizonRings.map(([half, step], i) => ({half, step, row: 2 * half / step + 1,
     hole: i ? horizonRings[i - 1][0] + step : horizonHole}));
@@ -872,7 +873,7 @@
         float t = (float(i) + 0.65) / float(steps);
         float distanceAlongRay = 0.10 + t * t * 4.45;
         vec2 at = cell + ray.xz * (distanceAlongRay / uMap.z);
-        float weight = edgeWeight(at, last);
+        float weight = liveWeight(at, last);
         if (weight == 0.0) break;
         float sampleY;
         if (uShadowLinear) {
@@ -913,8 +914,7 @@
           if (weight < 1.0) {
             float farDelta = 0.0;
             vec3 profile = frozenProfile(xz, 0.0, vFrozen, farDelta);
-            float liveStone = 1.0 - smoothstep(0.011, 0.055, h);
-            vFrozen = vec2(mix(vFrozen.x, liveStone * 0.82, weight), vFrozen.y * (1.0 - weight));
+            vFrozen *= 1.0 - weight;
             vec2 t = renderEdge(vec2(p), float(last));
             vec2 w = t * t * (3.0 - 2.0 * t);
             vec2 gradient = sign(float(last) * 0.5 - vec2(p)) * (6.0 / ${renderFeather.toFixed(2)}) * t * (1.0 - t) * w.yx;
@@ -923,7 +923,7 @@
           }
           vDelta = h - worldSandHeight(xz);
           if (uDetail) {
-            float shadowWeight = edgeWeight(vec2(p), float(last));
+            float shadowWeight = weight;
             float liveOcc = shadowWeight > 0.0 ? sunOcclusion(vec3(xz.x, h + ${groundY}, xz.y), vec2(p), float(last)) : 0.0;
             float farOcc = shadowWeight < 1.0 ? farSunOcclusion(xz, h) : 0.0;
             vOcclusion = mix(farOcc, liveOcc, shadowWeight);
@@ -1391,6 +1391,26 @@
     out vec4 color;
     void main() { color = vec4(vTint, 1.0); }`;
 
+  const potatoAppearance = `
+    uniform vec3 uPotatoFocus;
+    uniform vec2 uPotatoWorldOrigin;
+    float potatoOwnership(vec2 xz) {
+      if (uPotatoFocus.z < 0.5) return -1.0;
+      const float cellSize = 0.29;
+      vec2 cell = floor((xz + uPotatoWorldOrigin) / cellSize);
+      vec2 relative = (cell + 0.5) * cellSize - uPotatoWorldOrigin - uPotatoFocus.xy;
+      float distance = max(abs(relative.x), abs(relative.y));
+      float weight = 1.0 - smoothstep(${potatoDynRadius - potatoWrapFeather}, ${potatoDynRadius}, distance);
+      float rank = 0.09 + 0.82 * fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
+      return weight - rank;
+    }
+    float potatoCover(vec2 surface) {
+      return smoothstep(ROCK_TOP, 0.145, surface.x) * (1.0 - smoothstep(0.28, 0.65, surface.y));
+    }
+    vec3 potatoScale(float size, vec3 seed) {
+      return size * mix(vec3(0.86, 0.82, 0.86), vec3(1.18, 1.16, 1.16), seed);
+    }`;
+
   const potatoAmbientVertex = `#version 300 es
     precision highp float;
     precision highp int;
@@ -1411,6 +1431,7 @@
     ${farCode}
     ${cameraCode}
     ${contactSurfaceCode}
+    ${potatoAppearance}
     uint hashPotato(uint x) {
       x ^= x >> 16u;
       x *= 0x7feb352du;
@@ -1514,10 +1535,10 @@
       vec2 surface = terrainContact(uHeight, xz, uPacked, uLinear);
       if (bareRock(surface)) { cull(); return; }
       float h = surface.x;
-      float pileScale = smoothstep(ROCK_TOP, 0.145, h) * (1.0 - smoothstep(0.28, 0.65, surface.y));
+      float pileScale = potatoCover(surface) * smoothstep(0.0, 0.09, -potatoOwnership(xz));
       if (pileScale <= 0.005) { cull(); return; }
       float baseScale = mix(0.068, 0.118, rSize) * uSizeBoost * lodScale * pileScale;
-      vec3 scaleVec = baseScale * vec3(mix(0.86, 1.18, rA), mix(0.82, 1.16, rB), mix(0.86, 1.16, rC));
+      vec3 scaleVec = potatoScale(baseScale, vec3(rA, rB, rC));
       mat3 R = rotEuler(rot);
       vec3 center = vec3(xz.x, h + ${groundY} + scaleVec.y * 0.34 + yLift, xz.y);
       vec3 worldPos = center + R * (aPosition * scaleVec);
@@ -1545,6 +1566,7 @@
     ${worldCode}
     ${farCode}
     ${contactSurfaceCode}
+    ${potatoAppearance}
     mat3 rotEuler(vec3 ang) {
       float cx = cos(ang.x), sx = sin(ang.x);
       float cy = cos(ang.y), sy = sin(ang.y);
@@ -1558,11 +1580,13 @@
     void main() {
       float s = aInstPosScale.w;
       bool seated = aInstRotTone.w < 0.0;
+      bool inFlight = aInstRotTone.w >= 1.0;
       vec3 center = aInstPosScale.xyz;
+      if (!inFlight) s *= smoothstep(0.0, 0.09, potatoOwnership(center.xz));
       if (seated && s > 0.001) {
         vec2 surface = terrainContact(uHeight, center.xz, uPacked, uLinear);
-        if (bareRock(surface)) s = 0.0;
-        center.y = ${groundY} + surface.x + s * 0.38;
+        s *= bareRock(surface) ? 0.0 : potatoCover(surface);
+        center.y = ${groundY} + surface.x;
       }
       if (s <= 0.001) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -1573,16 +1597,18 @@
         vDist = 100.0;
         return;
       }
-      float tone = seated ? -1.0 - aInstRotTone.w : aInstRotTone.w;
+      float tone = seated ? -1.0 - aInstRotTone.w : fract(aInstRotTone.w);
       float rA = fract(tone * 7.13 + float(gl_InstanceID & 31) * 0.031);
       float rB = fract(tone * 13.37 + float((gl_InstanceID >> 5) & 31) * 0.047);
-      vec3 scaleVec = s * vec3(mix(0.88, 1.18, rA), mix(0.84, 1.14, rB), mix(0.88, 1.14, fract(rA + rB)));
+      float rC = fract(tone * 19.29 + float(gl_InstanceID & 63) * 0.061);
+      vec3 scaleVec = potatoScale(s, vec3(rA, rB, rC));
+      if (seated) center.y += scaleVec.y * 0.34;
       mat3 R = rotEuler(aInstRotTone.xyz);
       vec3 worldPos = center + R * (aPosition * scaleVec);
       vWorld = worldPos;
       vNormal = normalize(R * (aNormal / max(scaleVec, vec3(0.001))));
       vLocalPos = aPosition;
-      vSeed = vec3(tone, rA, rB);
+      vSeed = vec3(tone, rA, rC);
       vDist = length(uEye - worldPos);
       gl_Position = project(worldPos);
     }`;
@@ -1624,7 +1650,7 @@
         vec3 f = fract(q) - 0.5;
         float h = hash31(g);
         if (h > 0.70) {
-          float eyeSpot = smoothstep(0.17, 0.05, length(f)) * (1.0 - smoothstep(9.0, 15.0, vDist));
+          float eyeSpot = (1.0 - smoothstep(0.05, 0.17, length(f))) * (1.0 - smoothstep(9.0, 15.0, vDist));
           skin = mix(skin, skin * vec3(0.42, 0.31, 0.22), eyeSpot * 0.72);
         }
         vec3 sq = vLocalPos * 10.5 + vSeed.z * 7.0;
@@ -1632,7 +1658,7 @@
         vec3 sf = fract(sq) - 0.5;
         float speck = hash31(sg);
         if (speck > 0.86) {
-          float dotMask = smoothstep(0.32, 0.08, length(sf)) * (1.0 - smoothstep(8.0, 14.0, vDist));
+          float dotMask = (1.0 - smoothstep(0.08, 0.32, length(sf))) * (1.0 - smoothstep(8.0, 14.0, vDist));
           skin *= mix(1.0, 0.80, dotMask);
         }
       }
@@ -1641,7 +1667,8 @@
       vec3 amb = mix(vec3(0.24, 0.16, 0.11), vec3(0.54, 0.42, 0.30), n.y * 0.5 + 0.5);
       float baseAo = 0.72 + 0.28 * smoothstep(-0.6, 0.35, n.y);
       vec3 col = skin * (amb * 0.68 + wrapDiff * 0.86) * baseAo;
-      float spec = pow(max(dot(n, normalize(light + eyeDir)), 0.0), 22.0) * 0.12 * baseAo;
+      float spec = pow(max(dot(n, normalize(light + eyeDir)), 0.0), 18.0)
+        * mix(0.092, 0.055, smoothstep(6.0, 14.0, vDist)) * baseAo;
       col += vec3(0.95, 0.84, 0.68) * spec;
       float fog = smoothstep(10.0, 92.0, vDist);
       color = vec4(mix(col, haze, fog), 1.0);
@@ -1838,6 +1865,8 @@
   let potatoEditDirty = false, potatoEditX = 0, potatoEditZ = 0, potatoEditR = 0;
   const potatoStats = {l0: 0, l1: 0, l2: 0, dynActive: 0, estTriangles: 0, rawTriangles: 0};
   const dynX = new Float32Array(potatoDynMax), dynY = new Float32Array(potatoDynMax), dynZ = new Float32Array(potatoDynMax);
+  const dynHomeX = new Float64Array(potatoDynMax), dynHomeZ = new Float64Array(potatoDynMax);
+  const dynReturn = new Float32Array(potatoDynMax);
   const dynVx = new Float32Array(potatoDynMax), dynVy = new Float32Array(potatoDynMax), dynVz = new Float32Array(potatoDynMax);
   const dynRx = new Float32Array(potatoDynMax), dynRy = new Float32Array(potatoDynMax), dynRz = new Float32Array(potatoDynMax);
   const dynAvx = new Float32Array(potatoDynMax), dynAvy = new Float32Array(potatoDynMax), dynAvz = new Float32Array(potatoDynMax);
@@ -1880,7 +1909,7 @@
   const rockBatches = new Float32Array([0.92, 0.76, 0.86, 0.83, 0.91, 0.75]);
   let bodyCount = 0, awakeBodies = 0, propPhysics = true, physicsMs = 0;
 
-  const potatoHashLimit = 448, potatoHashSide = 24, potatoHashStep = 0.27, potatoCellChecks = 12;
+  const potatoHashLimit = 448, potatoHashSide = 28, potatoHashStep = 0.27, potatoCellChecks = 12;
   const potatoHashHead = new Int32Array(potatoHashSide ** 2);
   const potatoHashNext = new Int32Array(potatoHashLimit);
   const potatoHashIndex = new Int32Array(potatoHashLimit);
@@ -3310,6 +3339,7 @@
   }
 
   function addRigidBody(kind, x, y, z, vx, vz) {
+    // The fixed pool rejects new rocks/crates at 128; existing bodies keep their slots.
     if (bodyCount >= propLimit) return;
     const i = bodyCount++, b = i * propStride;
     for (let slot = 0; slot < blastLimit; slot++) shockHits[slot * shockTargets + i] = 0;
@@ -3725,7 +3755,7 @@
       const dist = Math.hypot(dx, dz);
       potatoEditX = (potatoEditX + x) * 0.5;
       potatoEditZ = (potatoEditZ + z) * 0.5;
-      potatoEditR = Math.max(potatoEditR, r, dist * 0.5 + r);
+      potatoEditR = Math.max(potatoEditR, r) + dist * 0.5;
     } else {
       potatoEditX = x;
       potatoEditZ = z;
@@ -3787,6 +3817,7 @@
     const side = Math.ceil(Math.sqrt(activeMax));
     const spanD = potatoDynRadius * 2;
     const step = spanD / side;
+    dynReturn.fill(0);
     let activePlaced = 0;
     for (let i = 0; i < potatoDynMax; i++) {
       if (i >= activeMax) {
@@ -3809,9 +3840,9 @@
       const x = cx - potatoDynRadius + (gx + jx) * step;
       const z = cz - potatoDynRadius + (gz + jz) * step;
       const h = physicsHeight(x, z);
-      const s = 0.072 + hashSeed(i * 11 + 7) * 0.048;
-      dynX[i] = x;
-      dynZ[i] = z;
+      const s = 0.068 + hashSeed(i * 11 + 7) * 0.050;
+      dynX[i] = dynHomeX[i] = x;
+      dynZ[i] = dynHomeZ[i] = z;
       dynY[i] = groundY + h + s * 0.38;
       dynVx[i] = dynVy[i] = dynVz[i] = 0;
       dynRx[i] = hashSeed(i * 11 + 13) * tau;
@@ -3828,8 +3859,7 @@
       potatoDynUpload[o + 1] = dynY[i];
       potatoDynUpload[o + 2] = z - worldFrame.z;
       const edgeDist = Math.max(Math.abs(x - cx), Math.abs(z - cz));
-      const t = clamp((edgeDist - (potatoDynRadius - 1.3)) / 1.3, 0, 1);
-      const fade = 1 - t * t * (3 - 2 * t);
+      const fade = potatoEdgeFade(edgeDist);
       potatoDynUpload[o + 3] = dynState[i] === 4 ? 0 : s * fade;
       potatoDynUpload[o + 4] = dynRx[i];
       potatoDynUpload[o + 5] = dynRy[i];
@@ -3842,6 +3872,17 @@
     potatoPourFrac = potatoSuckFrac = 0;
     potatoEditDirty = false;
     potatoDynInitialized = true;
+  }
+
+  function potatoEdgeFade(distance) {
+    const t = clamp((distance - (potatoDynRadius - potatoWrapFeather)) / potatoWrapFeather, 0, 1);
+    return 1 - t * t * (3 - 2 * t);
+  }
+
+  function potatoWrapOffset(offset) {
+    if (offset >= -potatoDynRadius && offset < potatoDynRadius) return 0;
+    const period = potatoDynRadius * 2;
+    return Math.floor((offset + potatoDynRadius) / period) * period;
   }
 
   function addPotatoImpact(x, z, rad, amount) {
@@ -3908,11 +3949,11 @@
     for (let k = 0; k < count; k++) {
       if (isCharacter && player.sand <= 0.00001) break;
       let idx = -1;
-      for (let scan = 0; scan < 48; scan++) {
+      for (let scan = 0; scan < potatoDynCount; scan++) {
         const cand = (potatoPourCursor + scan) % potatoDynCount;
         if (dynState[cand] === 4 || dynState[cand] === 0) { idx = cand; break; }
       }
-      if (idx < 0) idx = potatoPourCursor % potatoDynCount;
+      if (idx < 0) break;
       potatoPourCursor = (idx + 1) % potatoDynCount;
       let volAmt = freeAmount;
       if (isCharacter) {
@@ -3936,6 +3977,7 @@
       dynAvy[idx] = (Math.random() - 0.5) * 10;
       dynAvz[idx] = (Math.random() - 0.5) * 10;
       dynTimer[idx] = 0;
+      dynReturn[idx] = 0;
       dynVolume[idx] = volAmt;
       dynState[idx] = 3;
     }
@@ -3967,7 +4009,7 @@
 
   function spatialHashPotatoes(fx, fz, dt) {
     if (dt <= 0) return;
-    const side = potatoHashSide, reach = 3.0;
+    const side = potatoHashSide, reach = 3.6;
     const left = fx - reach, bottom = fz - reach;
     const correction = Math.min(0.34, dt * 16);
     potatoHashHead.fill(-1);
@@ -3978,7 +4020,7 @@
       for (let i = 0; i < potatoDynCount && count < potatoHashLimit; i++) {
         if (dynState[i] > 1) continue;
         const x = dynX[i], z = dynZ[i], distance = (x - fx) ** 2 + (z - fz) ** 2;
-        if (ring ? distance <= 6.25 || distance >= 9 : distance > 6.25) continue;
+        if (ring ? distance <= 6.25 || distance >= reach * reach : distance > 6.25) continue;
         if (dynY[i] < groundY + 0.24 && cpuHeightPotato(x, z) <= rockTop) continue;
         const cx = Math.floor((x - left) / potatoHashStep), cz = Math.floor((z - bottom) / potatoHashStep);
         const cell = cz * side + cx;
@@ -4008,13 +4050,15 @@
             const horizontal = Math.hypot(dx, dz);
             if (horizontal < 0.0001) { dx = i % 2 ? 1 : -1; dz = 0; }
             else { dx /= horizontal; dz /= horizontal; }
-            const overlap = (min - Math.sqrt(d2)) * correction;
+            const distance = Math.max(Math.hypot(dynX[i] - fx, dynZ[i] - fz), Math.hypot(dynX[j] - fx, dynZ[j] - fz));
+            const weight = brushFalloff(Math.max(0, distance - 2.35), reach - 2.35);
+            const overlap = (min - Math.sqrt(d2)) * correction * weight;
             dynX[i] -= dx * overlap;
             dynZ[i] -= dz * overlap;
             dynX[j] += dx * overlap;
             dynZ[j] += dz * overlap;
             const approach = (dynVx[i] - dynVx[j]) * dx + (dynVz[i] - dynVz[j]) * dz;
-            const nudge = clamp(approach * 0.17 + overlap * 2.3, 0, 0.19);
+            const nudge = clamp(approach * 0.17 * weight + overlap * 2.3, 0, 0.19 * weight);
             dynVx[i] -= dx * nudge;
             dynVz[i] -= dz * nudge;
             dynVx[j] += dx * nudge;
@@ -4045,7 +4089,6 @@
     const fx = character ? player.x : freeCamera.x;
     const fz = character ? player.z : freeCamera.z;
     refreshChunkCache(fx, fz);
-    const period = potatoDynRadius * 2;
     const checkEdit = potatoEditDirty;
     const ex = potatoEditX, ez = potatoEditZ, er2 = potatoEditR * potatoEditR;
     potatoEditDirty = false;
@@ -4059,12 +4102,14 @@
     const drag = Math.exp(-dt * 7.2);
     const angDrag = Math.exp(-dt * 5.2);
     const splashR2 = 1.55 * 1.55;
-    let activeCount = 0;
 
     for (let i = 0; i < potatoDynCount; i++) {
       let st = dynState[i];
       let x = dynX[i], y = dynY[i], z = dynZ[i];
-      let s = dynScale[i];
+      const s = dynScale[i];
+      const homeX = dynHomeX[i] -= potatoWrapOffset(dynHomeX[i] - fx);
+      const homeZ = dynHomeZ[i] -= potatoWrapOffset(dynHomeZ[i] - fz);
+      let homeFade = Math.min(0, dynReturn[i] + dt * 3.0);
 
       if (st === 2) {
         const age = dynTimer[i] + dt;
@@ -4078,10 +4123,9 @@
         dynRy[i] += dynAvy[i] * dt;
         dynRz[i] += dynAvz[i] * dt;
         if (age >= 0.42) {
-          const ang = (i * 2.39996 + age * 13.7) % tau;
-          const rad = potatoDynRadius * (0.80 + (i % 7) * 0.026);
-          x = fx + Math.cos(ang) * rad;
-          z = fz + Math.sin(ang) * rad;
+          x = homeX;
+          z = homeZ;
+          homeFade = -1;
           const h = cpuHeightPotato(x, z);
           y = groundY + h + s * 0.38;
           dynVx[i] = dynVy[i] = dynVz[i] = 0;
@@ -4113,13 +4157,11 @@
         }
       } else {
         // Wrap around focus point
-        let dx = x - fx, dz = z - fz;
-        let wrapped = false;
-        if (dx > potatoDynRadius) { x -= period; dx -= period; wrapped = true; }
-        else if (dx < -potatoDynRadius) { x += period; dx += period; wrapped = true; }
-        if (dz > potatoDynRadius) { z -= period; dz -= period; wrapped = true; }
-        else if (dz < -potatoDynRadius) { z += period; dz += period; wrapped = true; }
-        if (wrapped) {
+        const wrapX = potatoWrapOffset(x - fx), wrapZ = potatoWrapOffset(z - fz);
+        if (wrapX || wrapZ) {
+          x = homeX;
+          z = homeZ;
+          homeFade = -1;
           const h = cpuHeightPotato(x, z);
           y = groundY + h + s * 0.38;
           dynVx[i] = dynVy[i] = dynVz[i] = 0;
@@ -4127,6 +4169,7 @@
           dynTimer[i] = 0;
           st = h <= rockTop ? 4 : 0;
         }
+        const dx = x - fx, dz = z - fz;
 
         // Tight organic calf/boot wake & settling-back behind heels (no bald disk around feet)
         if (character && (st === 0 || st === 1) && player.jump < 0.85) {
@@ -4226,9 +4269,9 @@
               st = h <= rockTop ? 4 : 0;
             }
           }
-        } else if (checkEdit) {
+        } else if (checkEdit || st === 4) {
           const edx = x - ex, edz = z - ez;
-          if (edx * edx + edz * edz <= er2) {
+          if (st === 4 || edx * edx + edz * edz <= er2) {
             const h = cpuHeightPotato(x, z);
             if (h <= rockTop) {
               st = 4;
@@ -4240,6 +4283,21 @@
         }
       }
 
+      // Effects may borrow any slot. Once settled, return displaced slots to
+      // their own lattice cells so repeated pours cannot drain nearby coverage.
+      if ((st === 0 || st === 4) && (x - homeX) ** 2 + (z - homeZ) ** 2 > 0.80 ** 2) {
+        homeFade = st === 4 ? 1 : Math.max(0, dynReturn[i]) + dt * 3.0;
+        if (homeFade >= 1) {
+          x = homeX;
+          z = homeZ;
+          const h = cpuHeightPotato(x, z);
+          y = groundY + h + s * 0.38;
+          st = h <= rockTop ? 4 : 0;
+          homeFade = -1;
+        }
+      }
+      dynReturn[i] = homeFade;
+
       dynState[i] = st;
       dynX[i] = x;
       dynY[i] = y;
@@ -4248,14 +4306,9 @@
       const edgeDist = Math.max(Math.abs(x - fx), Math.abs(z - fz));
       let effScale = 0;
       if (st !== 4) {
-        let fade = 1;
-        if (st !== 2 && st !== 3) {
-          const t = clamp((edgeDist - (potatoDynRadius - 1.3)) / 1.3, 0, 1);
-          fade = 1 - t * t * (3 - 2 * t);
-        }
+        const fade = st === 2 || st === 3 ? 1 : potatoEdgeFade(edgeDist) * brushFalloff(Math.abs(homeFade), 1);
         const shrink = st === 2 ? Math.max(0, 1 - dynTimer[i] / 0.42) : 1;
         effScale = s * fade * shrink;
-        if (effScale > 0.002) activeCount++;
       }
       const o = i * 8;
       potatoDynUpload[o] = x - worldFrame.x;
@@ -4265,7 +4318,7 @@
       potatoDynUpload[o + 4] = dynRx[i];
       potatoDynUpload[o + 5] = dynRy[i];
       potatoDynUpload[o + 6] = dynRz[i];
-      potatoDynUpload[o + 7] = st === 0 ? -1 - dynTone[i] : dynTone[i];
+      potatoDynUpload[o + 7] = st === 0 ? -1 - dynTone[i] : dynTone[i] + (st === 2 || st === 3 ? 1 : 0);
     }
 
     if (character && localPotatoPile) {
@@ -4273,6 +4326,8 @@
       spatialHashPotatoes(fx, fz, dt);
       physicsMs += performance.now() - start;
     }
+    let activeCount = 0;
+    for (let i = 0; i < potatoDynCount; i++) if (dynState[i] !== 4) activeCount++;
     potatoStats.dynActive = activeCount;
     let outDrops = 0;
     for (let i = 0; i < potatoImpactCount; i++) {
@@ -4310,6 +4365,8 @@
     }
 
     const eyeX = view.eye[0], eyeZ = view.eye[2];
+    const focusX = (character ? player.x : freeCamera.x) - worldFrame.x;
+    const focusZ = (character ? player.z : freeCamera.z) - worldFrame.z;
     const {id: ambId, u: au} = gpu.potatoAmbient;
     gl.useProgram(ambId);
     setView(au);
@@ -4319,6 +4376,8 @@
     bindMap(map, au);
     bindWorld(au);
     bindFar(au);
+    gl.uniform3f(au.uPotatoFocus, focusX, focusZ, Number(potatoDynInitialized));
+    gl.uniform2f(au.uPotatoWorldOrigin, worldFrame.x, worldFrame.z);
     gl.uniform4f(au.uPlayerWake, player.x - worldFrame.x, player.z - worldFrame.z, 0.48, character ? 1.0 : 0.0);
     gl.uniform2f(au.uPlayerVel, character ? player.vx : 0.0, character ? player.vz : 0.0);
     const minSubPx = potatoSubpixelCull ? 2.0 : 0.0;
@@ -4373,6 +4432,8 @@
       bindWorld(du);
       bindMap(map, du);
       bindFar(du);
+      gl.uniform3f(du.uPotatoFocus, focusX, focusZ, 1);
+      gl.uniform2f(du.uPotatoWorldOrigin, worldFrame.x, worldFrame.z);
       gl.uniform1i(du.uPacked, map.format.packed);
       gl.uniform1i(du.uLinear, map.format.linear && !map.format.packed);
       gl.bindVertexArray(gpu.potatoDynVao);
