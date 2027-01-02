@@ -1584,3 +1584,27 @@ Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan s
   - **Inline JS (`work_portal.py`)**: cleanup audio Slot Mini (`safeDisconnect()` pada `onended`/error, cap polifoni `MAX_ACTIVE_VOICES = 18`, `audioCtx.suspend()` saat `hidden`), cooldown timer on-demand (`cooldownTimer` berhenti saat tidak ada `[data-cw-seconds]` aktif atau `hidden`), cleanup timer pre-lock (`window.__cwPreLockTimer`) dan konfeti (`layer._confettiTimer`), guard `MutationObserver`, serta `window.__ciWorkThemeCleanup()` di `_WORK_THEME_JS` untuk melepas observer dan listener sebelumnya.
 - **Verifikasi saat sinkronisasi** — Diff commit `872ce47` diperiksa langsung dari repository. `node --check` lulus pada `assets/work_race.js`, `assets/work_race3d.js`, `assets/work_shooter.js`, dan `assets/work_tower.js` (`NODE_EXIT=0`); `ast.parse` lulus pada `work_portal.py`. Tampilan browser dan suite `unittest` penuh tidak dijalankan ulang dalam sinkronisasi ini.
 - **Cakupan yang ditunda** — **`H8` (WAL journal lintas-ledger)** dan **`M8` (delta payload API)** secara eksplisit ditunda di luar Sesi Polish 2A & 2B dan belum diimplementasikan.
+
+## Riwayat Eksperimen Medan `lab/desert.html`
+
+### Tahap 5.1 — Interaksi Kaki, Tekstur Kentang & Benchmark (2027-01-02 01:10:15 WIB)
+
+- **Commit** `5e3f8de`. Memperbaiki lingkaran botak di kaki dengan radius organik dan *inward slump*; menyatukan warna, AO, dan pori bulat `potatoPileColor` & `potatoFragment`. Menambahkan preset `15K–500K`, toggle `Cull sub-piksel (<2 px)`, dan metrik `Segitiga vertex (raw)`.
+
+### Tahap 6 — Properti, Tumpukan Lokal & Bom Kawah (2027-01-02 01:45:45 WIB)
+
+- **Commit** `05c9304`. Menambahkan fisika properti `Batu` (`B`) & `Peti` (`K`), *spatial hash* `Tumpukan kentang lokal`, efek ledakan kawah (`G` / `4`), serta metrik `Properti (aktif/total)` & `CPU physics ms`.
+
+### Tahap 6.1 — Stabilitas Horizon, Grounding & Fisika Ledakan (2027-01-02 08:33:33 WIB)
+
+- **Commit** `bd7b465`. Memperbaiki duri/glitch bergerak di kejauhan melalui *per-ring grid snap*, decode `RGBA8` sebelum bilinear, dan smoothing. Memperbaiki kentang melayang pada transisi `Pasir → Kentang` dengan membaca tinggi sesudah geser XZ, *re-ground* pool dinamis, dan sinkronisasi mask lantai batu. Fisika ledakan mendapat gelombang kejut `32 m/s`, rasio massa peti vs batu, puing 3D memantul, dan reaksi berantai.
+
+### Perbaikan Kamera Pointer Lock & Wrap Kentang Dinamis (2027-01-02 08:53–09:11 WIB)
+
+- **Commit** `9484227` & `684e82c`. Menambahkan anti-spike `mousemove`, menghilangkan sentakan `pitch` saat pindah ke Orang Ketiga, serta menambahkan `Sensitivitas Kamera` & `Invert Y`. Memperbaiki wrap periode ganda dan fade satu lapisan per sel (`2,15 m`), serta mendokumentasikan *hard cap* `128` properti.
+
+### Tahap 6.2 — Atlas PBR, Triplanar & Lapisan Kentang (2027-01-02 09:50:59 WIB)
+
+- **Commit** `4e0bc0e`. Bake atlas PBR seamless dari `324` mesh kentang `LOD0` dengan mipmap dan anisotropi opsional; menambahkan *triplanar mapping* dinding kawah dan *parallax* jarak dekat. Mode `Hibrida Optimal` / `Bake Murni` / `Penuh / Stress (LOD)` tersedia; hasil eksperimen yang dilaporkan menunjukkan biaya GPU kawah turun dari `~19,2–19,9 ms` (`43–47 FPS`) menjadi `~4,3–4,8 ms` (`~60 FPS`) pada mode optimal/bake.
+
+- **Verifikasi saat sinkronisasi** — Urutan dan identitas commit diperiksa dari Git. Angka benchmark berasal dari laporan eksperimen yang disertakan dalam permintaan; benchmark browser tidak dijalankan ulang.

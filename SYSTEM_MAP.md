@@ -19,6 +19,19 @@
 
 ---
 
+### Laboratorium Medan `lab/desert.html`
+
+Prototipe standalone **Vanilla WebGL2 murni**, tanpa dependensi eksternal/CDN dan tanpa `readPixels` sinkron, telah *feature-complete* untuk eksperimen medan, simulasi, fisika ringan, dan benchmark Intel Iris Xe (Tahap 1–6.2). Angka berikut adalah hasil eksperimen yang dilaporkan, bukan pengujian ulang pada sinkronisasi dokumen ini.
+
+- **Medan & persistensi** — `Sparse Delta Chunks` di CPU dan `farDeltaTex` menyimpan delta bertanda 16-bit dalam `RGBA8`, dengan decode manual sebelum interpolasi bilinear. `horizonRings` memakai *snap* kisi per-ring dan *low-pass* sesuai resolusi mesh.
+- **Pasir Hibrida** — Relaksasi sudut longsor GPU/CPU dan hingga `2.000.000` kandidat butiran Hibrida; benchmark `~8,5–12,8 ms` GPU, `60,0 FPS` pada `High · 1920×948 / 1,5 · 512×512`.
+- **Kentang 3D PBR (Tahap 6.2)** — Atlas PBR tileable dibake dari `324` mesh `LOD0` sekali saat startup, dengan fallback `512²` tanpa anisotropi. *Triplanar mapping* melapisi dinding kawah dan *parallax* memudar dengan jarak. Lapisan tersedia sebagai `Hibrida Optimal`, `Bake Murni`, dan `Penuh / Stress (LOD)`. Pasca-kawah, dua mode pertama mencapai `~60 FPS` (`GPU 4,3–4,8 ms`); pada `Penuh / Stress (LOD)`, `High · 1920×948 / 1,5`, batas aman `60 FPS` sekitar `50.000` instance (`GPU 10,90 ms`).
+- **Fisika ringan CPU** — Pool properti `Batu` & `Peti` memakai `Float32Array` pra-alokasi, batas keras `128` objek, sistem `Sleep`, serta respons galian/ledakan. `Tumpukan kentang lokal` memakai *spatial hash* `O(N)`; bom kawah (`G` / `4`) memiliki gelombang kejut merambat `32 m/s`, reaksi berantai, dan puing 3D balistik. CPU physics tercatat `0,00–0,18 ms` idle/kentang lokal, `1,12–2,29 ms` dengan 11–12 properti aktif, dan puncak `~5,2 ms` saat ledakan.
+- **Kamera & input** — `Pointer Lock` meminta *unadjusted movement* dengan fallback aman; dua event awal menjadi *warmup*, nilai non-finite atau `> 250` dibuang, dan gerakan di-clamp `±120` per event/frame. `pitch` dibatasi `±1,48 rad`; tersedia slider `Sensitivitas Kamera` (`0,2×–2,5×`) dan `Invert Y`.
+- **Isolasi** — Semua state eksperimen hanya berada di RAM; belum ada *save/load* ke disk.
+
+---
+
 ## 2. Peta File & Folder Aktif
 
 | Area | File Utama (`D:\CelesteImperia\Main_Python\`) | File Data (`D:\CelesteImperia\data\`) |
