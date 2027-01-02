@@ -163,7 +163,35 @@ function sampleTerrainHeightAndNormal(px, pz, normal = null) {
   return bedH;
 }
 
+// Reused ground normal and collision result for unit bodies and debris.
+const groundSample = new Float32Array(4);
+const contactVelocity = new Float32Array(3);
+
+/**
+ * @param {number} vx
+ * @param {number} vy
+ * @param {number} vz
+ * @param {number} bounce
+ * @param {number} friction
+ * @param {number} threshold
+ */
+function resolveGroundVelocity(vx, vy, vz, bounce, friction, threshold) {
+  const nx=groundSample[1], ny=groundSample[2], nz=groundSample[3];
+  const approach=vx*nx+vy*ny+vz*nz;
+  if (approach<0) {
+    const tx=vx-nx*approach, ty=vy-ny*approach, tz=vz-nz*approach;
+    const speed=Math.hypot(tx,ty,tz), steep=Math.hypot(nx,nz);
+    const drag=friction*(1-smoothstep(.26,.54,steep)*.83);
+    const keep=Math.max(0,1-drag*-approach/Math.max(.001,speed));
+    const rebound=approach < -threshold ? -approach*bounce : 0;
+    vx=tx*keep+nx*rebound; vy=ty*keep+ny*rebound; vz=tz*keep+nz*rebound;
+  }
+  contactVelocity[0]=vx; contactVelocity[1]=vy; contactVelocity[2]=vz;
+  return approach;
+}
+
 export {
+  groundSample, contactVelocity, resolveGroundVelocity,
   RIVER_WATER_Y, FORD_Z, FORD_WIDTH, BRIDGE_Z, riverCenterX, riverSlopeX, riverHalfWidth,
   BRIDGE_X, BRIDGE_TX, BRIDGE_TZ, BRIDGE_UX, BRIDGE_UZ, BRIDGE_HALF_SPAN, BRIDGE_HALF_WIDTH,
   BRIDGE_CROWN_Y, BRIDGE_ARCH_DROP, BRIDGE_YAW, BRIDGE_SEG_LEN, BRIDGE_SEG_MAX_HP,

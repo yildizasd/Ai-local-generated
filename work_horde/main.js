@@ -1,32 +1,79 @@
 import {
-  TAU, PITCH_LIMIT, STEP, CAPACITY, CORPSE_CAP, PORTAL_CAP, EMPTY, WILD, CORPSE, RISEN, MINION,
-  WOLF, GOBLIN, OGRE, SKELETON, GOLEM, ARCHER, MAGE, ORC, BRUTE, WYVERN, isBoss, isRanged,
-  WILD_HP, RISEN_HP, BOSS_HEIGHT, MOB_MIX, BOSS_MIX, GROUND_BOSSES, BODY_MASS, BODY_BOUNCE,
-  BODY_FRICTION, BODY_RADIUS, BODY_CENTER, BODY_WIDTH, BODY_DEPTH, GRAVITY, GROUND_SKIN,
-  FAST_SPEED, SLAM_WINDUP, OGRE_CLUB_X, OGRE_CLUB_Z, IDLE, RUN, ATTACK, DEAD, RISING, FRIEND,
-  HOSTILE, CELL, TERRAIN_CELL, CROWD, PORTAL_LABEL, BALANCE, CORPSE_LIFE, RISE_TIME,
-  ARISE_RADIUS, BOLT_LIFE, BOLT_SPEED, BOLT_CAP, EFFECT_CAP, BOLT_RELEASE, BOLT_RECOVER,
-  ARISE_GESTURE, SHOULDER_X, SHOULDER_Y, SHOULDER_Z, UPPER_ARM, FOREARM, STAFF_TIP, CLIP_SNAP,
-  STREAM_CHUNK, REBASE_THRESHOLD, REBASE_STEP, GPU_PART_STATIC, GPU_PART_BURST, GPU_PART_CAP,
-  GPU_PART_FLOATS, VOICE_CAP, DEBRIS_CAP, BRIDGE_SEGS, DELTA_CELL, CHUNK_CELLS, TILE_SIZE,
+  TAU, GPU_PART_CAP, GPU_PART_FLOATS, GPU_PART_STATIC, GPU_PART_BURST, VOICE_CAP, SFX_SLAM,
+  SFX_GRAVE, SFX_OGRE_UPHEAVAL, SFX_WYV_SLAM, SFX_WYV_FIRE, SFX_ARISE, SFX_WYV_WING, SFX_DAGGER,
+  SFX_ROCK_BREAK, SFX_LEAP, SFX_STONE_BREAK, SFX_WOOD_CRACK, MINION, WILD, WYVERN, GOLEM, BRUTE,
+  ORC, MOB_MIX, REBASE_THRESHOLD, REBASE_STEP, BODY_CENTER, THROW, SLAM_WINDUP, LEAP, OGRE_CLUB_Z,
+  OGRE_CLUB_X, SHOULDER_Y, SHOULDER_Z, SHOULDER_X, OGRE, ARCHER, MAGE, GOBLIN, SKELETON, WOLF,
+  BOSS_HEIGHT, UPPER_ARM, FOREARM, STAFF_TIP, TILE_SIZE, TERRAIN_CELL, CHUNK_CELLS, CLIP_SNAP,
+  BRIDGE_SEGS, DEBRIS_CAP, CAPACITY, PORTAL_CAP, EFFECT_CAP, BOLT_CAP, GRAVITY, ARISE_RADIUS,
+  BALANCE, FRIEND, IDLE, BOLT_RECOVER, BOLT_RELEASE, ARISE_GESTURE, isRanged, isBoss, ATTACK,
+  RISING, RISEN, CORPSE, RISE_TIME, BODY_WIDTH, STOMP, WING_BUFFET, TAIL_SWIPE, SLAM, SHOOT, CAST,
+  SMASH, SWEEP, UPHEAVAL, CLOBBER, DEAD, CORPSE_LIFE, DELTA_CELL, PORTAL_LABEL, PITCH_LIMIT, STEP,
+  CROWD, GROUND_SKIN,
 } from './config/constants.js';
+import { clamp, norm3, norm2, mix, smoothstep, distance2, wrapAngle } from './core/math.js';
 import {
-  clamp, mix, smoothstep, wrapAngle, distance2, norm3, norm2,
-} from './core/math.js';
-import { bridgeSegIntact, deltaState, worldOrigin } from './core/state.js';
-import {
-  RIVER_WATER_Y, FORD_Z, FORD_WIDTH, BRIDGE_Z, riverCenterX, riverSlopeX, riverHalfWidth,
-  BRIDGE_X, BRIDGE_TX, BRIDGE_TZ, BRIDGE_UX, BRIDGE_UZ, BRIDGE_HALF_SPAN, BRIDGE_HALF_WIDTH,
-  BRIDGE_CROWN_Y, BRIDGE_ARCH_DROP, BRIDGE_YAW, BRIDGE_SEG_LEN, BRIDGE_SEG_MAX_HP,
-  BRIDGE_LINTEL_MAX_HP, bridgeDeckHeight, isOnBridge, isOnBridgeWorld, moorHeight,
-  sampleBedHeightAndNormal, sampleTerrainHeightAndNormal,
-} from './world/terrain.js';
-import {
-  deltaAtWorldCell, hasDeltaChunk, writeDeltaWorld, recenterDeltaWindow, resetCraterTerrain,
-  initDeltaTexture, uploadDirtyDeltaTexture,
-} from './world/deltaChunks.js';
+  simulation, worldOrigin, waterSample, camera, player, deltaState, playerMotion, staff,
+  initSimulationHooks, bridgeSegIntact,
+} from './core/state.js';
 import { createProgram } from './render/gl.js';
-import { glf, groundGLSL, buildAtmosphereGLSL } from './render/shaders/common.js';
+import { groundGLSL, glf, buildAtmosphereGLSL } from './render/shaders/common.js';
+import {
+  resetCombatEffects, regroundArea, rebaseBlasts, stepAgents, hasQueuedSkills, resolveSkills,
+  blastAt, stepBlasts, stepBodies, combatStats, collideBodies, SKILL_CONTACT, MAX_SHOCKS,
+  blastAge, blastRadius, blastSkill, shockReach, SHOCK_SPEED, blastX, blastZ, LEAP_WINDUP,
+  clearBlastHitsForUnit, startSkill,
+} from './sim/combat.js';
+import {
+  resetPlayerMotion, resetPlayerSpells, resetPlayerPose, updateCamera, aimDistance, resetGrave,
+  rebasePlayer, stepPlayer, stepGrave, stepSpells, grave, updateStaffPose, resolveAriseOrigin,
+  ariseOrigin, corpseInRange, spellState,
+  selectCorpse, keys, hitPlayer, pushPlayer, shakeAt, raiseCorpse,
+} from './sim/player.js';
+import {
+  resetPortals, portalState, rebasePortals, stepPortals, portalX, portalY, portalZ, portalYaw,
+  portalClock, portalFlash, openPortal, openPortalRing, togglePortals, clearPortals, movePortals,
+  setCrowdMode,
+} from './sim/portals.js';
+import {
+  resetBolts, resetMobShots, rebaseProjectiles, stepMobShots, SHOT_CAP, boltAge, boltX, boltVX,
+  boltY, boltVY, boltZ, boltVZ, effectType, effectAge, effectX, effectZ, effectY, effectYaw,
+  shotPool, shotSlots, shotType, shotX, shotY, shotZ, shotVX, shotVY, shotVZ, shotTeam, FIREBALL,
+  shotLandX, shotLandZ, shotAge, shotFlight, ROCK, ARROW, shotKinds, ORB, shotCaster,
+} from './sim/projectiles.js';
+import {
+  resetUnits, unitPool, counts, allocateAgent, rebaseUnits, buildHash, active, kind, x, z, y,
+  species, yaw, state, skill, animTimer, strike, wyvPhase, WYV_DIVE_TELEGRAPH, WYV_DIVING, tumble,
+  timer, vx, vz, roll, support, aimX, aimZ, wyvTimer, wyvWingPhase, phase, wyvPitch, pitch,
+  wyvBank, bedX, bedZ, barHp, WYV_GROUND, bySpecies, ogreCounts, wyvernCounts, goblinCounts,
+  bruteCounts, orcCounts, hp, targetId, vy, tumbleAge, knockupFlag, specialCooldown, wyvFireCd,
+  wyvAlt, wyvDiveStartX, wyvDiveStartZ, WYV_AIR, WYV_TAKEOFF,
+} from './sim/units.js';
+import { stepWyvern, floatWyvernCorpse } from './sim/wyvern.js';
+import {
+  resetDebris, rebaseDebris, stepDebris, debrisLife, debrisX, debrisY, debrisZ, debrisAge,
+  debrisMaterial, debrisSX, debrisSY, debrisSZ, debrisPitch, debrisYaw, debrisRoll, debrisStats,
+  spawnDebrisPiece, DEBRIS_WOOD_LOG, debrisActiveList, debrisVX, debrisVZ, debrisSleep,
+  debrisInWater,
+} from './world/debris.js';
+import {
+  resetCraterTerrain, recenterDeltaWindow, uploadDirtyDeltaTexture, hasDeltaChunk,
+  initDeltaTexture,
+} from './world/deltaChunks.js';
+import {
+  restoreAllDestructibles, updateStreamChunks, ensureSafeSpot, safePos, rebaseProps, stepProps,
+  PIER_POSITIONS, populateCentralProps, propStats, propType, propState, P_DESTROYED, propX, propY,
+  propZ, propScaleXZ, propScaleY, PROP_OAK, PROP_BUSH, P_STUMP, PROP_STUMP, propYaw, propSeed,
+  P_FALLING, propFallDirX, propFallDirZ, propFallAngle, propHitJiggle, PROP_TREE_LOD, bridgeMask,
+  bridgeSegJiggle, PROP_WALL, PROP_PILLAR, PROP_MONOLITH, PROP_PINE, loadedChunks, P_INTACT,
+  propId, propHp, hitStaticRuin,
+} from './world/props.js';
+import {
+  riverCenterX, riverSlopeX, riverHalfWidth, FORD_Z, FORD_WIDTH, sampleBedHeightAndNormal,
+  RIVER_WATER_Y, isOnBridge, sampleTerrainHeightAndNormal, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y,
+  BRIDGE_ARCH_DROP, BRIDGE_X, BRIDGE_UX, BRIDGE_TX, BRIDGE_Z, BRIDGE_UZ, BRIDGE_TZ,
+  BRIDGE_HALF_WIDTH, bridgeDeckHeight, BRIDGE_SEG_LEN,
+} from './world/terrain.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('world');
@@ -415,189 +462,15 @@ function stepWeather(dt) {
   }
 }
 
-let simTick = 0, culledCount = 0;
 
-const bridgeSegHp = new Float32Array(BRIDGE_SEGS);
-bridgeSegHp.fill(BRIDGE_SEG_MAX_HP);
-const bridgeSegJiggle = new Float32Array(8);
-const bridgeSegObsStart = new Int16Array(BRIDGE_SEGS);
-const bridgeSegObsCount = new Uint8Array(BRIDGE_SEGS);
-const bridgeMask = new Float32Array(8);
-bridgeMask.fill(1);
-let bridgeLintelIntact = 1, bridgeLintelHp = BRIDGE_LINTEL_MAX_HP;
-let destroyedTreeCount = 0, destroyedBridgeCount = 0, destroyedStoneCount = 0;
-const PIER_POSITIONS = [];
-for (const su of [-4.2, 4.2]) {
-  for (const sv of [-2.4, 2.4]) {
-    PIER_POSITIONS.push([
-      BRIDGE_X + BRIDGE_UX * su + BRIDGE_TX * sv,
-      BRIDGE_Z + BRIDGE_UZ * su + BRIDGE_TZ * sv
-    ]);
-  }
-}
-
-
-// Static obstacle spatial hash with active flag and prop link (for instant destruction unlock).
-const OBS_CAP = 2048, OBS_TREE = 0, OBS_RUIN = 1, OBS_BRIDGE_CURB = 2;
-const OBS_CELL = 4, OBS_HASH_SIZE = 4096;
-const obsX = new Float32Array(OBS_CAP), obsZ = new Float32Array(OBS_CAP);
-const obsR = new Float32Array(OBS_CAP), obsTopY = new Float32Array(OBS_CAP);
-const obsKind = new Uint8Array(OBS_CAP), obsActive = new Uint8Array(OBS_CAP);
-const obsPropIdx = new Int16Array(OBS_CAP);
-const obsHeads = new Int16Array(OBS_HASH_SIZE), obsStamp = new Uint32Array(OBS_HASH_SIZE);
-const obsNext = new Int16Array(OBS_CAP);
-const obsFree = new Int16Array(OBS_CAP);
-let obsStampNow = 1, obsCount = 0, obsFreeCount = 0, obsNeedsRebuild = false, treeCount = 0, ruinCount = 0, bushCount = 0;
-const obsHash = (cx, cz) => (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & (OBS_HASH_SIZE - 1);
-function rebuildObstacleHash() {
-  if (++obsStampNow === 0) { obsStamp.fill(0); obsStampNow = 1; }
-  for (let id = 0; id < obsCount; id++) {
-    if (!obsActive[id]) continue;
-    const bucket = obsHash(Math.floor(obsX[id] / OBS_CELL), Math.floor(obsZ[id] / OBS_CELL));
-    obsNext[id] = obsStamp[bucket] === obsStampNow ? obsHeads[bucket] : -1;
-    obsHeads[bucket] = id;
-    obsStamp[bucket] = obsStampNow;
-  }
-  obsNeedsRebuild = false;
-}
-function addObstacle(px, pz, radius, topY, type, propIdx = -1) {
-  let id;
-  if (obsFreeCount > 0) {
-    if (obsNeedsRebuild) rebuildObstacleHash();
-    id = obsFree[--obsFreeCount];
-  } else if (obsCount < OBS_CAP) id = obsCount++;
-  else return -1;
-  obsX[id] = px; obsZ[id] = pz; obsR[id] = radius; obsTopY[id] = topY;
-  obsKind[id] = type; obsActive[id] = 1; obsPropIdx[id] = propIdx;
-  const bucket = obsHash(Math.floor(px / OBS_CELL), Math.floor(pz / OBS_CELL));
-  obsNext[id] = obsStamp[bucket] === obsStampNow ? obsHeads[bucket] : -1;
-  obsHeads[bucket] = id;
-  obsStamp[bucket] = obsStampNow;
-  return id;
-}
-function deactivateObstacle(id) {
-  if (id < 0 || id >= obsCount || !obsActive[id]) return;
-  obsActive[id] = 0;
-  obsFree[obsFreeCount++] = id;
-  obsNeedsRebuild = true;
-}
-function resetObstacles() {
-  if (++obsStampNow === 0) { obsStamp.fill(0); obsStampNow = 1; }
-  obsActive.fill(0);
-  obsCount = 0;
-  obsFreeCount = 0;
-  obsNeedsRebuild = false;
-}
-function obsHeadAt(gx, gz) {
-  const b = obsHash(gx, gz);
-  return obsStamp[b] === obsStampNow ? obsHeads[b] : -1;
-}
-const safePos = new Float32Array(2);
-const slideOut = new Float32Array(4);
-function resolveStaticCollision(px, pz, radius, vxVal, vzVal, goalDx = 0, goalDz = 0, out = slideOut) {
-  let xNow = px, zNow = pz, vxn = vxVal, vzn = vzVal;
-  if (obsCount) {
-    const cx0 = Math.floor((xNow - radius - 2.6) / OBS_CELL), cx1 = Math.floor((xNow + radius + 2.6) / OBS_CELL);
-    const cz0 = Math.floor((zNow - radius - 2.6) / OBS_CELL), cz1 = Math.floor((zNow + radius + 2.6) / OBS_CELL);
-    for (let gz = cz0; gz <= cz1; gz++) for (let gx = cx0; gx <= cx1; gx++) {
-      for (let oid = obsHeadAt(gx, gz); oid !== -1; oid = obsNext[oid]) {
-        if (!obsActive[oid]) continue;
-        const ox = obsX[oid], oz = obsZ[oid], minR = obsR[oid] + radius;
-        const dx = xNow - ox, dz = zNow - oz, d2 = dx * dx + dz * dz;
-        if (d2 >= minR * minR) continue;
-        const d = Math.sqrt(d2);
-        let nx, nz;
-        if (d > 0.001) { nx = dx / d; nz = dz / d; }
-        else { nx = 1; nz = 0; }
-        const overlap = minR - d;
-        xNow += nx * overlap;
-        zNow += nz * overlap;
-        const vn = vxn * nx + vzn * nz;
-        if (vn < 0) {
-          vxn -= nx * vn;
-          vzn -= nz * vn;
-        }
-        const gLen = Math.hypot(goalDx, goalDz);
-        if (gLen > 0.05) {
-          const tx = -nz, tz = nx;
-          const proj = (goalDx * tx + goalDz * tz) / gLen;
-          const slide = Math.sign(proj || 1) * Math.min(2.2, Math.abs(proj) * 1.4 + 0.35);
-          vxn += tx * slide;
-          vzn += tz * slide;
-        }
-      }
-    }
-  }
-  out[0] = xNow; out[1] = zNow; out[2] = vxn; out[3] = vzn;
-  return out;
-}
-function hitStaticProp(px, py, pz, radius) {
-  if (!obsCount) return -1;
-  const cx0 = Math.floor((px - radius - 2.6) / OBS_CELL), cx1 = Math.floor((px + radius + 2.6) / OBS_CELL);
-  const cz0 = Math.floor((pz - radius - 2.6) / OBS_CELL), cz1 = Math.floor((pz + radius + 2.6) / OBS_CELL);
-  for (let gz = cz0; gz <= cz1; gz++) for (let gx = cx0; gx <= cx1; gx++) {
-    for (let oid = obsHeadAt(gx, gz); oid !== -1; oid = obsNext[oid]) {
-      if (!obsActive[oid]) continue;
-      if (py > obsTopY[oid] + radius) continue;
-      const dx = px - obsX[oid], dz = pz - obsZ[oid], r = obsR[oid] + radius;
-      if (dx * dx + dz * dz <= r * r) return obsPropIdx[oid] >= 0 ? obsPropIdx[oid] : 99999;
-    }
-  }
-  return -1;
-}
-function hitStaticRuin(px, py, pz, radius) {
-  if (!obsCount) return false;
-  const cx0 = Math.floor((px - radius - 2.6) / OBS_CELL), cx1 = Math.floor((px + radius + 2.6) / OBS_CELL);
-  const cz0 = Math.floor((pz - radius - 2.6) / OBS_CELL), cz1 = Math.floor((pz + radius + 2.6) / OBS_CELL);
-  for (let gz = cz0; gz <= cz1; gz++) for (let gx = cx0; gx <= cx1; gx++) {
-    for (let oid = obsHeadAt(gx, gz); oid !== -1; oid = obsNext[oid]) {
-      if (!obsActive[oid] || obsKind[oid] === OBS_TREE) continue;
-      if (py > obsTopY[oid] + radius) continue;
-      const dx = px - obsX[oid], dz = pz - obsZ[oid], r = obsR[oid] + radius;
-      if (dx * dx + dz * dz <= r * r) return true;
-    }
-  }
-  return false;
-}
-function ensureSafeSpot(px, pz, clearance = 2.6, out = safePos) {
-  let sx = px, sz = pz;
-  for (let iter = 0; iter < 5; iter++) {
-    const wz = sz + worldOrigin.originZ;
-    if (waterDepthAt(sx, sz) > 0.35) {
-      const rcx = riverCenterX(wz) - worldOrigin.originX;
-      const side = sx >= rcx ? 1 : -1;
-      sx = rcx + side * (riverHalfWidth(wz) + clearance + 1.8);
-    }
-    if (obsCount) {
-      const cx0 = Math.floor((sx - clearance - 3) / OBS_CELL), cx1 = Math.floor((sx + clearance + 3) / OBS_CELL);
-      const cz0 = Math.floor((sz - clearance - 3) / OBS_CELL), cz1 = Math.floor((sz + clearance + 3) / OBS_CELL);
-      let pushed = false;
-      for (let gz = cz0; gz <= cz1; gz++) for (let gx = cx0; gx <= cx1; gx++) {
-        for (let oid = obsHeadAt(gx, gz); oid !== -1; oid = obsNext[oid]) {
-          if (!obsActive[oid]) continue;
-          const minR = obsR[oid] + clearance;
-          const dx = sx - obsX[oid], dz = sz - obsZ[oid], d2 = dx * dx + dz * dz;
-          if (d2 >= minR * minR) continue;
-          const d = Math.sqrt(d2);
-          const nx = d > 0.001 ? dx / d : 1, nz = d > 0.001 ? dz / d : 0;
-          sx += nx * (minR - d + 0.15);
-          sz += nz * (minR - d + 0.15);
-          pushed = true;
-        }
-      }
-      if (!pushed && waterDepthAt(sx, sz) <= 0.35) break;
-    } else if (waterDepthAt(sx, sz) <= 0.35) break;
-  }
-  out[0] = sx; out[1] = sz;
-  return out;
-}
+let culledCount = 0;
 
 // GPU instanced particle ring buffer (no CPU per-particle update loop).
 const gpuPartData = new Float32Array(GPU_PART_CAP * GPU_PART_FLOATS);
 let gpuPartBuf = null, gpuBurstCursor = 0, gpuBurstDirtyLo = GPU_PART_CAP, gpuBurstDirtyHi = -1;
 let gpuParticleCount = GPU_PART_STATIC;
 function emitGpuBurst(px, py, pz, count, type, dirX = 0, dirY = 0, dirZ = 0, speedScale = 1) {
-  const tNow = simTime || 0.01;
+  const tNow = simulation.time || 0.01;
   const hasDir = (dirX * dirX + dirY * dirY + dirZ * dirZ) > 0.0001;
   for (let i = 0; i < count; i++) {
     const slot = GPU_PART_STATIC + (gpuBurstCursor++ % GPU_PART_BURST);
@@ -653,8 +526,6 @@ function emitGpuBurst(px, py, pz, count, type, dirX = 0, dirY = 0, dirZ = 0, spe
   }
 }
 
-const groundSample = new Float32Array(4);
-
 
 // =========================================================================
 // Dynamic Virtual-Pipe Shallow-Water Solver (96x96 @ 1.875 m = 180x180 m)
@@ -689,7 +560,7 @@ let wDirtyMinX = WATER_N, wDirtyMinZ = WATER_N, wDirtyMaxX = -1, wDirtyMaxZ = -1
 let wDirtyFull = true, waterFlowTex = null;
 let waterSleeping = true, waterWakeTimer = 0, waterActiveCells = 0, waterCpuMs = 0;
 let waterStepAccum = 0, waterSplashTick = 0;
-const waterSample = new Float32Array(4); // [depth, surfaceY, flowVx, flowVz]
+
 
 function riverBaseFlow(wx, wz, out) {
   const cx = riverCenterX(wz), sl = riverSlopeX(wz);
@@ -995,113 +866,18 @@ function waterDepthAt(px, pz) {
   return sampleWaterAt(px, pz, waterSample)[0];
 }
 
-const x = new Float32Array(CAPACITY), z = new Float32Array(CAPACITY);
-const vx = new Float32Array(CAPACITY), vz = new Float32Array(CAPACITY), yaw = new Float32Array(CAPACITY);
-const y = new Float32Array(CAPACITY), vy = new Float32Array(CAPACITY);
-const pitch = new Float32Array(CAPACITY), roll = new Float32Array(CAPACITY);
-const angVelX = new Float32Array(CAPACITY), angVelY = new Float32Array(CAPACITY), angVelZ = new Float32Array(CAPACITY);
-const slideTimer = new Float32Array(CAPACITY), sleepFlag = new Float32Array(CAPACITY);
-const tumbleAge = new Float32Array(CAPACITY);
-const tumble = new Uint8Array(CAPACITY), fastBody = new Uint8Array(CAPACITY);
-const bedX = new Float32Array(CAPACITY), bedZ = new Float32Array(CAPACITY), support = new Float32Array(CAPACITY);
-const SLAM=1, SWEEP=2, LEAP=3, SMASH=4, THROW=5, SHOOT=6, CAST=7, STOMP=8, UPHEAVAL=9, CLOBBER=10, WING_BUFFET=11, TAIL_SWIPE=12;
-const LEAP_WINDUP=.56, LEAP_FLIGHT=.83;
-const SKILL_CONTACT=[0,SLAM_WINDUP,.73,LEAP_WINDUP+LEAP_FLIGHT,.96,.81,.52,.56,.45,.85,.62,.50,.48];
-const SKILL_DURATION=[0,1.26,1.23,1.85,1.62,1.37,.85,.91,.88,1.58,1.18,1.05,1.02];
-const SKILL_COOLDOWN=[0,1.23,1.15,1.72,1.54,1.84,1.14,1.35,.72,1.40,1.25,1.35,1.35];
-const WYV_AIR=0, WYV_DIVE_TELEGRAPH=1, WYV_DIVING=2, WYV_GROUND=3, WYV_TAKEOFF=4;
-const wyvPhase = new Uint8Array(CAPACITY);
-const wyvTimer = new Float32Array(CAPACITY);
-const wyvFireCd = new Float32Array(CAPACITY);
-const wyvAlt = new Float32Array(CAPACITY);
-const wyvOrbitSign = new Int8Array(CAPACITY);
-const wyvWingPhase = new Float32Array(CAPACITY);
-const wyvBank = new Float32Array(CAPACITY);
-const wyvPitch = new Float32Array(CAPACITY);
-const wyvDiveStartX = new Float32Array(CAPACITY);
-const wyvDiveStartY = new Float32Array(CAPACITY);
-const wyvDiveStartZ = new Float32Array(CAPACITY);
-const wyvDiveDur = new Float32Array(CAPACITY);
-const wyvBreathFlash = new Float32Array(CAPACITY);
-const isFlyingWyvern = id => species[id]===WYVERN && kind[id]!==CORPSE && kind[id]!==EMPTY && wyvPhase[id]!==WYV_GROUND;
-const wyvernWildCap = () => crowdMode==='flood' ? BALANCE.wyvern.maxWildFlood : crowdMode==='chaos' ? BALANCE.wyvern.maxWildChaos : BALANCE.wyvern.maxWildCalm;
-const skill = new Uint8Array(CAPACITY), patterns = new Uint8Array(CAPACITY);
-const leapCooldown = new Float32Array(CAPACITY);
-const specialCooldown = new Float32Array(CAPACITY);
-const knockupFlag = new Uint8Array(CAPACITY);
-const knockupTargets = new Uint16Array(CAPACITY);
-let knockupActiveCount = 0, playerKnockupImmunity = 0;
-const aimX = new Float32Array(CAPACITY), aimZ = new Float32Array(CAPACITY), aimY = new Float32Array(CAPACITY);
-const launchX = new Float32Array(CAPACITY), launchY = new Float32Array(CAPACITY), launchZ = new Float32Array(CAPACITY);
-const barHp = new Float32Array(CAPACITY);
-const invulnTimer = new Float32Array(CAPACITY);
-const ariseOrigin = new Float32Array(4);
-const arisePushed = new Uint32Array(CAPACITY);
-const ariseList = new Uint16Array(CAPACITY);
-let ariseSerial = 0;
-const hp = new Float32Array(CAPACITY), phase = new Float32Array(CAPACITY), timer = new Float32Array(CAPACITY);
-const animTimer = new Float32Array(CAPACITY), targetId = new Float32Array(CAPACITY);
-const kind = new Uint8Array(CAPACITY), species = new Uint8Array(CAPACITY);
-const team = new Uint8Array(CAPACITY), state = new Uint8Array(CAPACITY);
-const strike = new Uint8Array(CAPACITY), retarget = new Float32Array(CAPACITY), formation = new Float32Array(CAPACITY);
-const rangedOffset = new Float32Array(CAPACITY), strafePhase = new Float32Array(CAPACITY), strafeRate = new Float32Array(CAPACITY);
-function slotNoise(seed) {
-  let bits=Math.imul(seed^(seed>>>16),0x45d9f3b);
-  bits=Math.imul(bits^(bits>>>16),0x45d9f3b);
-  return ((bits^(bits>>>16))>>>0)/4294967296;
-}
-for (let id=0; id<CAPACITY; id++) {
-  rangedOffset[id]=2*slotNoise(id+1)-1;
-  strafePhase[id]=TAU*slotNoise(id+1+CAPACITY);
-  strafeRate[id]=Math.PI/(2.5+2.5*slotNoise(id+1+2*CAPACITY));
-}
-const freeSlots = new Uint16Array(CAPACITY), active = new Uint16Array(CAPACITY), activeIndex = new Uint16Array(CAPACITY);
-const counts = new Uint16Array(5);
-const bySpecies = Array.from({length:WYVERN+1},()=>new Uint16Array(5));
-const goblinCounts=bySpecies[GOBLIN], ogreCounts=bySpecies[OGRE], orcCounts=bySpecies[ORC], bruteCounts=bySpecies[BRUTE], wyvernCounts=bySpecies[WYVERN];
-let freeCount = 0, activeCount = 0, spawnSerial = 0, simTime = 0, accumulator = 0;
 
-const HASH_SIZE = 4096, hashHeads = new Int16Array(HASH_SIZE), hashStamp = new Uint32Array(HASH_SIZE), hashNext = new Int16Array(CAPACITY);
-const cellX = new Int16Array(CAPACITY), cellZ = new Int16Array(CAPACITY);
-let currentHashStamp = 1;
-const hash = (cx, cz) => (Math.imul(cx,73856093) ^ Math.imul(cz,19349663)) & (HASH_SIZE-1);
-const hashHeadAt = (cx, cz) => { const b = hash(cx, cz); return hashStamp[b] === currentHashStamp ? hashHeads[b] : -1; };
-const kineticList = new Uint16Array(CAPACITY);
-let kineticActiveCount = 0;
+let accumulator = 0;
 
-const portalX = new Float32Array(PORTAL_CAP), portalZ = new Float32Array(PORTAL_CAP), portalY = new Float32Array(PORTAL_CAP);
-const portalYaw = new Float32Array(PORTAL_CAP), portalClock = new Float64Array(PORTAL_CAP), portalFlash = new Float32Array(PORTAL_CAP);
-const portalSpecies = new Uint8Array(PORTAL_CAP), portalWave = new Uint32Array(PORTAL_CAP);
-const portalBoss = new Uint8Array(PORTAL_CAP);
-let crowdMode='chaos', crowd=CROWD.chaos;
-let portalCount = 0, portalsPaused = false, portalMode = 'mixed', ariseMode = 'mass';
-
-const boltX = new Float32Array(BOLT_CAP), boltY = new Float32Array(BOLT_CAP), boltZ = new Float32Array(BOLT_CAP);
-const boltVX = new Float32Array(BOLT_CAP), boltVY = new Float32Array(BOLT_CAP), boltVZ = new Float32Array(BOLT_CAP), boltAge = new Float32Array(BOLT_CAP);
-const boltPierce = new Uint8Array(BOLT_CAP), boltHit1 = new Int16Array(BOLT_CAP), boltHit2 = new Int16Array(BOLT_CAP);
-const effectX = new Float32Array(EFFECT_CAP), effectY = new Float32Array(EFFECT_CAP), effectZ = new Float32Array(EFFECT_CAP);
-const effectAge = new Float32Array(EFFECT_CAP), effectType = new Uint8Array(EFFECT_CAP), effectYaw=new Float32Array(EFFECT_CAP);
-let boltSlot = 0, effectSlot = 0, boltCooldown = 0, ariseCooldown = 0;
-let boltRequested = false, ariseRequested = false, boltWindup = 0;
-
-const player = {x:0,y:0,z:0,vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false,moveVX:0,moveVZ:0,moveSpeed:0};
-const staff = {upper:0,fore:0,angle:0,elbowY:0,elbowZ:0,gripY:0,gripZ:0,x:0,y:0,z:0,bob:0,boltTime:0,ariseTime:0};
-const camera = {mode:0,yaw:0,pitch:-.18,x:0,y:0,z:0, fx:0,fy:0,fz:-1, rx:1,rz:0, ux:0,uy:1,uz:0};
-let playerVX=0, playerVZ=0, playerGrounded=true, cameraShake=0;
 let renderEyeX=0, renderEyeY=0, renderEyeZ=0;
 const cameraNames = ['Orang Ketiga','Orang Pertama','Bebas'];
-const keys = new Set();
+
 let paused = false, ready = false, locked = false, lockPending = false, lockWarmup = 0;
-let pendingDx = 0, pendingDy = 0, dragging = false, firing = false, noticeUntil = 0;
+let pendingDx = 0, pendingDy = 0, dragging = false, noticeUntil = 0;
 let viewWidth = 0, viewHeight = 0, dpr = 1;
 
 // Short synthesized effects share a limiter and a bounded number of envelopes.
-const SFX_BOLT=0, SFX_MAGIC=1, SFX_DAGGER=2, SFX_BITE=3, SFX_BONE=4;
-const SFX_STEP=5, SFX_SLAM=6, SFX_GRAVE=7, SFX_ARISE=8;
-const SFX_ARROW=9, SFX_CAST=10, SFX_ROCK_THROW=11, SFX_ROCK_BREAK=12, SFX_SWEEP=13, SFX_LEAP=14;
-const SFX_WOOD_CRACK=15, SFX_STONE_BREAK=16, SFX_WATER_SPLASH=17;
-const SFX_ORC_STOMP=18, SFX_OGRE_UPHEAVAL=19;
-const SFX_WYV_FIRE=20, SFX_WYV_WING=21, SFX_WYV_SLAM=22;
+
 // Duration, initial and final pitch, filter cutoff, oscillator/noise balance, cooldown.
 const sfxProfiles=[
   [.15,470,135,1550,.14,.11], [.23,189,73,1030,.39,.095],
@@ -1275,179 +1051,40 @@ function playSfx(type, px, pz) {
   tone.stop(end); source.stop(end);
 }
 
+
 function resetArena() {
-  worldOrigin.originX = 0; worldOrigin.originZ = 0; worldOrigin.rebaseCount = 0; simTick = 0;
+  worldOrigin.originX = 0; worldOrigin.originZ = 0; worldOrigin.rebaseCount = 0; simulation.tick = 0;
   resetCraterTerrain();
-  resetCombatEffects();
+  resetArenaEffects();
   if (gpuPartBuf) {
     gpuBurstCursor=0;
     gpuBurstDirtyLo=GPU_PART_STATIC;
     gpuBurstDirtyHi=GPU_PART_CAP-1;
     for (let i=GPU_PART_STATIC*GPU_PART_FLOATS; i<gpuPartData.length; i++) gpuPartData[i]=0;
   }
-  accumulator=0;
-  playerVX=playerVZ=cameraShake=0;
-  playerGrounded=true;
-  kind.fill(EMPTY);
-  counts.fill(0);
-  for (const population of bySpecies) population.fill(0);
-  for (let i=0; i<CAPACITY; i++) freeSlots[i] = CAPACITY-1-i;
-  freeCount = CAPACITY;
-  activeCount = portalCount = spawnSerial = 0;
-  kineticActiveCount = 0;
-  knockupActiveCount = 0;
-  playerKnockupImmunity = 0;
-  specialCooldown.fill(0);
-  knockupFlag.fill(0);
-  wyvPhase.fill(0);
-  wyvTimer.fill(0);
-  wyvFireCd.fill(0);
-  wyvAlt.fill(0);
-  wyvOrbitSign.fill(1);
-  wyvWingPhase.fill(0);
-  wyvBank.fill(0);
-  wyvPitch.fill(0);
-  wyvDiveStartX.fill(0);
-  wyvDiveStartY.fill(0);
-  wyvDiveStartZ.fill(0);
-  wyvDiveDur.fill(0);
-  wyvBreathFlash.fill(0);
-  portalsPaused = false;
-  effectType.fill(0);
-  boltAge.fill(0);
-  boltPierce.fill(0);
-  boltHit1.fill(-1);
-  boltHit2.fill(-1);
-  invulnTimer.fill(0);
-  arisePushed.fill(0);
-  ariseOrigin.fill(0);
-  ariseSerial = 0;
-  boltCooldown = ariseCooldown = boltWindup = staff.boltTime = staff.ariseTime = 0;
-  boltRequested = ariseRequested = false;
-  if (++currentHashStamp === 0) { hashStamp.fill(0); currentHashStamp = 1; }
+  accumulator = 0;
+  resetPlayerMotion();
+  resetUnits();
+  combatStats.knockupActiveCount = 0;
+  resetPortals();
+  resetBolts();
+  resetPlayerSpells();
   weather.lightningFlash = 0;
   weather.lightningAge = 99;
   weather.thunderQueue.length = 0;
   weather.lightningNext = 3.5;
   restoreAllDestructibles();
   initWaterSolver();
-  Object.assign(player,{x:0,z:0,y:sampleTerrainHeightAndNormal(0,0),vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false,moveVX:0,moveVZ:0,moveSpeed:0});
-  Object.assign(camera,{mode:0,yaw:0,pitch:-.18});
-  if (typeof updateStreamChunks === 'function') updateStreamChunks(0, 0, true);
+  resetPlayerPose();
+  updateStreamChunks(0, 0, true);
   updateCamera();
   syncControls();
 }
 
-function setKind(id, type) {
-  const previous = kind[id], population=bySpecies[species[id]];
-  if (previous!==EMPTY) { counts[previous]--; population[previous]--; }
-  if (type!==EMPTY) { counts[type]++; population[type]++; }
-  kind[id] = type;
-}
-function allocateAgent(type, px, pz, heading, creature = WOLF) {
-  if (!freeCount) return -1;
-  const id = freeSlots[--freeCount];
-  activeIndex[id] = activeCount;
-  active[activeCount++] = id;
-  species[id] = type===MINION ? SKELETON : creature;
-  clearBodyMotion(id);
-  const wyvernUnit = species[id] === WYVERN;
-  y[id] = wyvernUnit ? Math.max(sampleTerrainHeightAndNormal(px,pz), RIVER_WATER_Y) + mix(BALANCE.wyvern.airAltMin, BALANCE.wyvern.airAltMax, slotNoise(id + 23)) : sampleTerrainHeightAndNormal(px,pz)+GROUND_SKIN;
-  setKind(id,type);
-  team[id] = type === WILD ? HOSTILE : FRIEND;
-  x[id] = px;
-  z[id] = pz;
-  yaw[id] = heading;
-  vx[id] = vz[id] = animTimer[id] = 0;
-  timer[id] = isRanged(species[id]) ? .18+strafePhase[id]*.12 : 0;
-  hp[id] = (type===RISEN ? RISEN_HP : WILD_HP)[species[id]];
-  barHp[id]=1;
-  invulnTimer[id]=0;
-  skill[id]=patterns[id]=0;
-  leapCooldown[id]=0;
-  specialCooldown[id] = species[id]===ORC ? 1.0+slotNoise(id+11)*1.4 : species[id]===BRUTE ? 1.5+slotNoise(id+17)*1.8 : 0;
-  if (wyvernUnit) {
-    wyvPhase[id] = WYV_AIR;
-    wyvAlt[id] = mix(BALANCE.wyvern.airAltMin, BALANCE.wyvern.airAltMax, slotNoise(id + 23));
-    wyvTimer[id] = mix(BALANCE.wyvern.airDurationMin, BALANCE.wyvern.airDurationMax, slotNoise(id + 29));
-    wyvFireCd[id] = 1.0 + slotNoise(id + 31) * 0.9;
-    wyvOrbitSign[id] = (id & 1) ? 1 : -1;
-    wyvWingPhase[id] = (spawnSerial * 2.39996323) % TAU;
-    wyvBank[id] = wyvPitch[id] = wyvBreathFlash[id] = 0;
-    wyvDiveStartX[id] = px; wyvDiveStartY[id] = y[id]; wyvDiveStartZ[id] = pz; wyvDiveDur[id] = 0.5;
-  } else {
-    wyvPhase[id] = WYV_GROUND; wyvAlt[id] = 0; wyvTimer[id] = 0; wyvFireCd[id] = 0; wyvBreathFlash[id] = 0;
-  }
-  // A new occupant can be hit independently of a previous occupant of this slot.
-  for (let i=0; i<MAX_SHOCKS; i++) blastHit[i*(CAPACITY+1)+id]=0;
-  state[id] = IDLE;
-  strike[id] = 0;
-  phase[id] = (spawnSerial * 2.39996323) % TAU;
-  formation[id] = spawnSerial++ % 251;
-  targetId[id] = -1;
-  retarget[id] = id%17*.007;
-  return id;
-}
-function releaseAgent(id) {
-  setKind(id,EMPTY);
-  const index = activeIndex[id], tail = active[--activeCount];
-  active[index] = tail;
-  activeIndex[tail] = index;
-  team[id] = 0;
-  freeSlots[freeCount++] = id;
-}
-function killWild(id) {
-  if (kind[id] !== WILD) return;
-  if (counts[CORPSE] === CORPSE_CAP) {
-    let oldest = -1, age = -1;
-    for (let i=0; i<activeCount; i++) {
-      const other = active[i];
-      if (kind[other] === CORPSE && timer[other] > age) { oldest = other; age = timer[other]; }
-    }
-    releaseAgent(oldest);
-  }
-  const wasAirWyvern = species[id]===WYVERN && wyvPhase[id]!==WYV_GROUND;
-  if (species[id]===WYVERN) {
-    wyvPhase[id]=WYV_GROUND;
-    wyvTimer[id]=0;
-    wyvBank[id]=0;
-    wyvPitch[id]=0;
-    wyvBreathFlash[id]=0;
-  }
-  setKind(id,CORPSE);
-  state[id] = DEAD;
-  team[id] = 0;
-  timer[id] = animTimer[id] = 0;
-  targetId[id] = -1;
-  sleepFlag[id]=0;
-  slideTimer[id]=0;
-  if (!tumble[id]) {
-    tumble[id]=1;
-    tumbleAge[id]=0;
-    kineticList[kineticActiveCount++]=id;
-  }
-  if (wasAirWyvern) {
-    vy[id]=Math.min(vy[id],1.2);
-    angVelX[id]+=1.35;
-  }
-  angVelZ[id]+=(id%2 ? 1 : -1)*(isBoss(species[id]) ? 2.8 : 4.6);
-  if (isBoss(species[id])) {
-    emitDebris(x[id],z[id],1.7,18,8);
-    shakeAt(x[id],z[id],.12,9);
-    playSfx(SFX_STEP,x[id],z[id]);
-  }
-}
-function damageAgent(id, amount) {
-  if (invulnTimer[id] > 0) return;
-  hp[id] -= amount;
-  if (hp[id] > 0) return;
-  if (kind[id] === WILD) killWild(id);
-  else releaseAgent(id);
-}
 function summon(amount) {
   let made = 0;
-  const start = spawnSerial;
-  for (let i=0; i<amount && freeCount; i++) {
+  const start = unitPool.spawnSerial;
+  for (let i=0; i<amount && unitPool.freeCount; i++) {
     const angle = (start + i)*2.39996323;
     const radius = 2.7 + 1.11*Math.sqrt(i + Math.min(counts[MINION],70)*.46);
     ensureSafeSpot(player.x+Math.sin(angle)*radius, player.z+Math.cos(angle)*radius, 0.85, safePos);
@@ -1456,75 +1093,9 @@ function summon(amount) {
   }
   announce(made === amount ? `${made} prajurit tengkorak dipanggil` : `${made} prajurit dipanggil · kapasitas arena penuh`);
 }
-function addPortal(px, pz, face) {
-  const index = portalCount++;
-  ensureSafeSpot(px, pz, 2.8, safePos);
-  portalX[index] = safePos[0];
-  portalZ[index] = safePos[1];
-  portalY[index] = sampleTerrainHeightAndNormal(portalX[index],portalZ[index]);
-  portalYaw[index] = face;
-  portalSpecies[index] = index % MOB_MIX.length;
-  portalBoss[index] = index % 3;
-  portalClock[index] = portalFlash[index] = portalWave[index] = 0;
-}
-function openPortal() {
-  if (portalCount === PORTAL_CAP) { announce('10 portal sudah terbuka · gunakan Hapus Portal'); return; }
-  let px = player.x + Math.sin(camera.yaw)*13, pz = player.z - Math.cos(camera.yaw)*13;
-  if (camera.mode === 2) {
-    const aim = aimDistance(28);
-    px = camera.x+camera.fx*aim;
-    pz = camera.z+camera.fz*aim;
-  }
-  addPortal(px,pz,-camera.yaw);
-  syncControls();
-  announce(`Portal terbuka · ${portalCount}/10`);
-}
-function openPortalRing() {
-  portalCount = 0;
-  for (let i=0; i<PORTAL_CAP; i++) {
-    const angle = i*TAU/PORTAL_CAP + .18, radius = 36 + 4.4*Math.sin(i*2.16);
-    addPortal(Math.sin(angle)*radius,Math.cos(angle)*radius,angle+Math.PI);
-  }
-  syncControls();
-  announce('10 portal mengelilingi arena');
-}
-function stepPortals(dt) {
-  for (let i=0; i<portalCount; i++) {
-    portalFlash[i]=Math.max(0,portalFlash[i]-dt);
-    if (portalsPaused) continue;
-    portalClock[i]+=dt;
-    if (portalClock[i]+1e-8<crowd.period) continue;
-    portalClock[i]=Math.max(0,portalClock[i]-crowd.period);
-    const wave=++portalWave[i], angle=portalYaw[i];
-    const amount=crowd.low+(crowd.low>1 ? (wave+i)%2 : 0);
-    const bossWave=portalMode==='boss' && (wave+i*3)%7===0;
-    let spawned=0;
-    for (let j=0; j<amount && counts[WILD]<crowd.cap && freeCount; j++) {
-      let creature=portalMode==='wolf' ? WOLF : portalMode==='goblin' ? GOBLIN :
-        portalMode==='orc' ? ORC :
-        portalMode==='ranged' ? ((portalSpecies[i]++&1) ? MAGE : ARCHER) : MOB_MIX[portalSpecies[i]%MOB_MIX.length];
-      if (bossWave && j===0) {
-        let boss=BOSS_MIX[portalBoss[i]++%BOSS_MIX.length];
-        if (boss===WYVERN && (bySpecies[WYVERN][WILD]>=wyvernWildCap() || (crowdMode==='calm' && wave<BALANCE.wyvern.calmMinWave))) {
-          boss=GROUND_BOSSES[(portalBoss[i]+i)%GROUND_BOSSES.length];
-        }
-        const totalWildBoss=bySpecies[OGRE][WILD]+bySpecies[GOLEM][WILD]+bySpecies[BRUTE][WILD]+bySpecies[WYVERN][WILD];
-        const bossRoom=boss===WYVERN ? bySpecies[WYVERN][WILD]<wyvernWildCap() : bySpecies[boss][WILD]<6;
-        if (bossRoom && totalWildBoss<16) creature=boss;
-      }
-      if (!isBoss(creature) && (portalMode==='mixed' || portalMode==='boss')) portalSpecies[i]++;
-      const spread=(j-(amount-1)*.5)*.87;
-      const px=portalX[i]+Math.sin(angle)*1.25+Math.cos(angle)*spread;
-      const pz=portalZ[i]+Math.cos(angle)*1.25-Math.sin(angle)*spread;
-      allocateAgent(WILD,px,pz,angle,creature);
-      spawned++;
-    }
-    portalFlash[i]=spawned ? .83 : .19;
-  }
-}
 
 function spawnBoss(creature) {
-  if (counts[WILD]>=crowd.cap || !freeCount) { announce('Kapasitas unit liar penuh'); return; }
+  if (counts[WILD]>=portalState.crowd.cap || !unitPool.freeCount) { announce('Kapasitas unit liar penuh'); return; }
   const distance=camera.mode===2 ? aimDistance(creature===WYVERN ? 26 : 23) : creature===WYVERN ? 18 : creature===GOLEM ? 17 : creature===BRUTE ? 14 : 11;
   const px=camera.mode===2 ? camera.x+camera.fx*distance : player.x+Math.sin(camera.yaw)*distance;
   const pz=camera.mode===2 ? camera.z+camera.fz*distance : player.z-Math.cos(camera.yaw)*distance;
@@ -1535,7 +1106,7 @@ function spawnBoss(creature) {
 }
 
 function spawnOrc() {
-  if (counts[WILD]>=crowd.cap || !freeCount) { announce('Kapasitas unit liar penuh'); return; }
+  if (counts[WILD]>=portalState.crowd.cap || !unitPool.freeCount) { announce('Kapasitas unit liar penuh'); return; }
   const distance=camera.mode===2 ? aimDistance(20) : 9;
   const px=camera.mode===2 ? camera.x+camera.fx*distance : player.x+Math.sin(camera.yaw)*distance;
   const pz=camera.mode===2 ? camera.z+camera.fz*distance : player.z-Math.cos(camera.yaw)*distance;
@@ -1547,2249 +1118,40 @@ function spawnOrc() {
 
 function spawnCrowd() {
   let made=0;
-  for (; made<40 && counts[WILD]<crowd.cap && freeCount; made++) {
-    const angle=made*TAU/40+simTime*.28, radius=19+made%5*3.1;
+  for (; made<40 && counts[WILD]<portalState.crowd.cap && unitPool.freeCount; made++) {
+    const angle=made*TAU/40+simulation.time*.28, radius=19+made%5*3.1;
     ensureSafeSpot(player.x+Math.sin(angle)*radius, player.z+Math.cos(angle)*radius, 1.0, safePos);
     allocateAgent(WILD, safePos[0], safePos[1], angle+Math.PI, MOB_MIX[made%MOB_MIX.length]);
   }
   announce(made ? made+' musuh memasuki arena' : 'Kapasitas unit liar penuh');
 }
 
-function buildHash() {
-  if (++currentHashStamp === 0) { hashStamp.fill(0); currentHashStamp = 1; }
-  for (let i=0; i<activeCount; i++) {
-    const id = active[i];
-    const cx = Math.floor(x[id]/CELL), cz = Math.floor(z[id]/CELL);
-    cellX[id] = cx;
-    cellZ[id] = cz;
-    const bucket = hash(cx,cz);
-    hashNext[id] = hashStamp[bucket] === currentHashStamp ? hashHeads[bucket] : -1;
-    hashHeads[bucket] = id;
-    hashStamp[bucket] = currentHashStamp;
-  }
-}
-function isLiveWildTarget(target) {
-  return target>=0 && kind[target]===WILD && hp[target]>0;
-}
-
-function nearestEnemy(id, range, maxPlayerDist = 0, canHitAir = true) {
-  const px = x[id], pz = z[id], friend = team[id];
-  if (friend===FRIEND ? !counts[WILD] : !(counts[MINION]+counts[RISEN])) return -1;
-  const maxPD2 = maxPlayerDist > 0 ? maxPlayerDist * maxPlayerDist : 0;
-  const use3D = canHitAir && (wyvernCounts[WILD] + wyvernCounts[RISEN]) > 0;
-  const myY = use3D ? bodyCenterY(id) : 0;
-  const hashCap = Math.min(range, 27);
-  const firstPass = hashCap > 12 ? 0 : 1;
-  for (let pass = firstPass; pass < 2; pass++) {
-    const limit = pass === 0 ? 12 : hashCap;
-    let best = limit*limit, result = -1;
-    for (let cz=Math.floor((pz-limit)/CELL), endZ=Math.floor((pz+limit)/CELL); cz<=endZ; cz++) {
-      const dz=Math.max(0,cz*CELL-pz,pz-(cz+1)*CELL);
-      const width=Math.sqrt(Math.max(0,best-dz*dz));
-      for (let cx=Math.floor((px-width)/CELL), endX=Math.floor((px+width)/CELL); cx<=endX; cx++) {
-        for (let other=hashHeadAt(cx,cz); other!==-1; other=hashNext[other]) {
-          if (cellX[other] !== cx || cellZ[other] !== cz || !team[other] || team[other] === friend) continue;
-          if (!canHitAir && isFlyingWyvern(other)) continue;
-          if (maxPD2 && distance2(x[other]-player.x, z[other]-player.z) > maxPD2) continue;
-          let d = distance2(x[other]-px,z[other]-pz);
-          if (use3D) {
-            const dy = bodyCenterY(other) - myY;
-            d += dy * dy;
-          }
-          if (d < best) { best = d; result = other; }
-        }
-      }
-    }
-    if (result >= 0) return result;
-  }
-  if (range > 27) {
-    let best = range * range, result = -1;
-    for (let i = 0; i < activeCount; i++) {
-      const other = active[i];
-      if (!team[other] || team[other] === friend) continue;
-      if (!canHitAir && isFlyingWyvern(other)) continue;
-      if (maxPD2 && distance2(x[other]-player.x, z[other]-player.z) > maxPD2) continue;
-      let d = distance2(x[other]-px, z[other]-pz);
-      if (use3D) {
-        const dy = bodyCenterY(other) - myY;
-        d += dy * dy;
-      }
-      if (d < best) { best = d; result = other; }
-    }
-    return result;
-  }
-  return -1;
-}
-
-const contactVelocity = new Float32Array(3);
-let chainHits=0, debrisBounces=0, kineticCount=0;
-
-function clearBodyMotion(id) {
-  vx[id]=vy[id]=vz[id]=pitch[id]=roll[id]=angVelX[id]=angVelY[id]=angVelZ[id]=0;
-  slideTimer[id]=sleepFlag[id]=support[id]=bedX[id]=bedZ[id]=0;
-  tumble[id]=0;
-  tumbleAge[id]=0;
-  knockupFlag[id]=0;
-}
-
-function wakeBody(id, preserveSlope = false) {
-  sleepFlag[id]=0;
-  slideTimer[id]=0;
-  if (!tumble[id]) {
-    tumble[id]=1;
-    tumbleAge[id]=0;
-    kineticList[kineticActiveCount++]=id;
-  }
-  if (!preserveSlope) bedX[id]=bedZ[id]=0;
-  if (state[id]===ATTACK) { state[id]=IDLE; timer[id]=Math.max(.45,timer[id]); }
-}
-
-function impulseBody(id, ix, iy, iz, nx, nz) {
-  if (state[id] === RISING && invulnTimer[id] > 0) return;
-  const t=species[id], inverse=1/BODY_MASS[t], size=BODY_RADIUS[t];
-  const dx=ix*inverse, dy=iy*inverse, dz=iz*inverse;
-  if (isFlyingWyvern(id)) {
-    vx[id]+=dx*.22; vy[id]+=dy*.14; vz[id]+=dz*.22;
-    return;
-  }
-  wakeBody(id);
-  tumbleAge[id]=0;
-  vx[id]+=dx; vy[id]+=dy; vz[id]+=dz;
-  const side=(id%2 ? 1 : -1)*size*.24;
-  const rx=-nx*size*.46+side*nz, ry=-size*.23, rz=-nz*size*.46-side*nx;
-  const inertia=1.65/(size*size);
-  // Pitch is rotation about local +X, with the YZ convention shared by the vertex shader.
-  const wx=(ry*dz-rz*dy)*inertia, wz=(rx*dy-ry*dx)*inertia;
-  const c=Math.cos(yaw[id]), s=Math.sin(yaw[id]);
-  angVelX[id]+=c*wx-s*wz;
-  angVelY[id]+=(rz*dx-rx*dz)*inertia;
-  angVelZ[id]+=s*wx+c*wz;
-}
-
-function resolveGroundVelocity(vx, vy, vz, bounce, friction, threshold) {
-  const nx=groundSample[1], ny=groundSample[2], nz=groundSample[3];
-  const approach=vx*nx+vy*ny+vz*nz;
-  if (approach<0) {
-    const tx=vx-nx*approach, ty=vy-ny*approach, tz=vz-nz*approach;
-    const speed=Math.hypot(tx,ty,tz), steep=Math.hypot(nx,nz);
-    const drag=friction*(1-smoothstep(.26,.54,steep)*.83);
-    const keep=Math.max(0,1-drag*-approach/Math.max(.001,speed));
-    const rebound=approach < -threshold ? -approach*bounce : 0;
-    vx=tx*keep+nx*rebound; vy=ty*keep+ny*rebound; vz=tz*keep+nz*rebound;
-  }
-  contactVelocity[0]=vx; contactVelocity[1]=vy; contactVelocity[2]=vz;
-  return approach;
-}
-
-function updateSupport(id) {
-  const type=species[id], p=pitch[id], r=roll[id];
-  support[id]=Math.abs(Math.cos(r)*Math.cos(p))*BODY_CENTER[type]
-    +Math.abs(Math.sin(r))*BODY_WIDTH[type]+Math.abs(Math.cos(r)*Math.sin(p))*BODY_DEPTH[type];
-}
-
-function stepBody(id, dt) {
-  const type=species[id], corpse=kind[id]===CORPSE;
-  tumbleAge[id]+=dt;
-  if (!Number.isFinite(x[id]) || !Number.isFinite(y[id]) || !Number.isFinite(z[id]) ||
-      !Number.isFinite(vx[id]+vy[id]+vz[id]+pitch[id]+roll[id]+angVelX[id]+angVelY[id]+angVelZ[id]+yaw[id])) {
-    x[id]=Number.isFinite(x[id]) ? x[id] : player.x;
-    z[id]=Number.isFinite(z[id]) ? z[id] : player.z;
-    y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
-    yaw[id]=0;
-    clearBodyMotion(id);
-    tumble[id]=Number(corpse);
-  }
-  const air=1-.31*dt;
-  let dx=clamp(vx[id]*air,-26,26), dz=clamp(vz[id]*air,-26,26);
-  let dy=clamp(vy[id]-GRAVITY*dt,-29,19);
-  x[id]+=dx*dt;
-  z[id]+=dz*dt;
-  const floor=sampleTerrainHeightAndNormal(x[id],z[id],groundSample);
-  y[id]+=dy*dt;
-  const bodyHit=resolveStaticCollision(x[id],z[id],BODY_RADIUS[type]*.72,dx,dz,0,0,slideOut);
-  if (bodyHit[0]!==x[id] || bodyHit[1]!==z[id]) {
-    x[id]=bodyHit[0]; z[id]=bodyHit[1];
-    dx=bodyHit[2]*.65; dz=bodyHit[3]*.65;
-  }
-  // Shallow-water drift & drag on floating/wading corpses and tumbling units.
-  sampleWaterAt(x[id], z[id], waterSample);
-  const wD = waterSample[0], wSurf = waterSample[1], wFx = waterSample[2], wFz = waterSample[3];
-  const inFlow = wD > 0.14 && y[id] < wSurf + 0.15;
-  const wyvernFloat = corpse && type === WYVERN && wD > 0.30;
-  if (inFlow) {
-    const flowK = corpse ? (type === WYVERN ? 0.32 : isBoss(type) ? 0.25 : 0.62) : 0.18;
-    dx += (wFx * flowK - dx) * Math.min(1, 2.2 * dt);
-    dz += (wFz * flowK - dz) * Math.min(1, 2.2 * dt);
-    if (corpse && !isBoss(type) && wD > 0.35 && y[id] < wSurf - 0.18) {
-      dy += (wSurf - 0.18 - y[id]) * 9.5 * dt;
-    } else if (wyvernFloat) {
-      const floatY = wSurf - 0.24;
-      const targetDy = clamp((floatY - y[id]) * 5.2, -2.5, 4.5);
-      dy += (targetDy - dy) * Math.min(1, 8.0 * dt);
-    }
-  }
-  const contact=y[id]<=floor+.001;
-  if (contact) {
-    y[id]=floor+GROUND_SKIN;
-    resolveGroundVelocity(dx,dy,dz,BODY_BOUNCE[type],BODY_FRICTION[type],1.65);
-    dx=contactVelocity[0]; dy=contactVelocity[1]; dz=contactVelocity[2];
-    if (!corpse) {
-      const groundDamp = Math.max(0, 1 - 2.6 * dt);
-      dx *= groundDamp;
-      dz *= groundDamp;
-    }
-  }
-  vx[id]=dx; vy[id]=dy; vz[id]=dz;
-  const angularDrag=1-(contact ? 5.6 : .73)*dt;
-  angVelX[id]=clamp(angVelX[id],-15,15)*angularDrag;
-  angVelY[id]=clamp(angVelY[id],-15,15)*angularDrag;
-  angVelZ[id]=clamp(angVelZ[id],-15,15)*angularDrag;
-  pitch[id]=wrapAngle(pitch[id]+angVelX[id]*dt);
-  yaw[id]=wrapAngle(yaw[id]+angVelY[id]*dt);
-  roll[id]=wrapAngle(roll[id]+angVelZ[id]*dt);
-  const speed=Math.hypot(dx,dy,dz);
-  const slope=Math.hypot(groundSample[1],groundSample[3]);
-  const flowSpd = inFlow ? Math.hypot(wFx, wFz) : 0;
-  const spin=Math.abs(angVelX[id])+Math.abs(angVelY[id])+Math.abs(angVelZ[id]);
-  if (!corpse) {
-    if (contact && speed<3.2) {
-      pitch[id]+=wrapAngle(-pitch[id])*dt*11;
-      roll[id]+=wrapAngle(-roll[id])*dt*11;
-      const blend=dt*9;
-      bedX[id]=mix(bedX[id],.35*groundSample[1],blend);
-      bedZ[id]=mix(bedZ[id],.35*groundSample[3],blend);
-      slideTimer[id]=speed<1.35 && spin<2.2 ? slideTimer[id]+dt : 0;
-    } else {
-      slideTimer[id]=0;
-      bedX[id]*=.83; bedZ[id]*=.83;
-    }
-    if ((contact && slideTimer[id]>0.22) || (contact && tumbleAge[id]>0.85) || tumbleAge[id]>2.4) {
-      y[id]=Math.max(y[id],floor+GROUND_SKIN);
-      clearBodyMotion(id);
-      return;
-    }
-    updateSupport(id);
-    return;
-  }
-  if (wyvernFloat && Math.abs(y[id] - (wSurf - 0.24)) < 0.38 && speed < 1.9) {
-    const lie=(id%2 ? 1 : -1)*Math.PI*.5;
-    pitch[id]+=wrapAngle(-pitch[id])*dt*6;
-    roll[id]+=wrapAngle(lie-roll[id])*dt*6;
-    y[id]=mix(y[id], wSurf - 0.24, Math.min(1, dt * 6));
-    vy[id]*=0.82;
-    angVelX[id]*=0.82; angVelY[id]*=0.82; angVelZ[id]*=0.82;
-    slideTimer[id]=speed<0.95 && spin<1.1 ? slideTimer[id]+dt : 0;
-    if (slideTimer[id]>.42) {
-      bedX[id]=0; bedZ[id]=0;
-      support[id]=BODY_WIDTH[type];
-    }
-    updateSupport(id);
-    return;
-  }
-  if (contact && speed<1.7) {
-    const lie=(id%2 ? 1 : -1)*Math.PI*.5;
-    pitch[id]+=wrapAngle(-pitch[id])*dt*7;
-    roll[id]+=wrapAngle(lie-roll[id])*dt*7;
-    const blend=dt*9;
-    bedX[id]=mix(bedX[id],groundSample[1],blend);
-    bedZ[id]=mix(bedZ[id],groundSample[3],blend);
-    slideTimer[id]=speed<.52 && spin<.72 && slope<.41 && flowSpd<.12 ? slideTimer[id]+dt : 0;
-    if (slideTimer[id]>.29) {
-      clearBodyMotion(id);
-      sleepFlag[id]=1;
-      roll[id]=lie; bedX[id]=groundSample[1]; bedZ[id]=groundSample[3];
-      support[id]=BODY_WIDTH[type];
-      return;
-    }
-  } else {
-    slideTimer[id]=0;
-    bedX[id]*=.83; bedZ[id]*=.83;
-  }
-  updateSupport(id);
-}
-
-function applyKnockup(id, ox, oz, radius, dmg, upVel, radialVel, isBossSource, side) {
-  if (!kind[id] || (state[id]===RISING && invulnTimer[id]>0)) return;
-  const dx=x[id]-ox, dz=z[id]-oz, d=Math.hypot(dx,dz);
-  if (d>radius) return;
-  const nx=d>.02 ? dx/d : Math.cos(id*2.4), nz=d>.02 ? dz/d : Math.sin(id*2.4);
-  const fade=1-smoothstep(radius*.25,radius,d)*.45;
-  const t=species[id];
-  const massScale=isBoss(t) ? (isBossSource ? .42 : .16) : clamp(Math.sqrt(55/BODY_MASS[t]),.62,1.12);
-  const allyHit=side===HOSTILE && team[id]===FRIEND;
-  const impMult=fade*massScale*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-  wakeBody(id);
-  tumbleAge[id]=0;
-  knockupFlag[id]=1;
-  vx[id]+=nx*radialVel*impMult;
-  vz[id]+=nz*radialVel*impMult;
-  vy[id]=Math.min(18.5,Math.max(vy[id]*.35,0)+upVel*impMult);
-  const spinScale=impMult*(isBossSource ? 2.5 : 1.6);
-  angVelX[id]+=((id&1) ? 1 : -1)*spinScale;
-  angVelY[id]+=(slotNoise(id+7)-.5)*spinScale;
-  angVelZ[id]+=(id%3===0 ? 1 : -1)*spinScale*.8;
-  if (team[id] && team[id]!==side) {
-    damageAgent(id,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
-  }
-}
-
-function knockupAt(px, pz, radius, dmg, upVel, radialVel, side, caster, isBossSource) {
-  const r2=radius*radius;
-  const py=sampleTerrainHeightAndNormal(px,pz);
-  let count=0;
-  for (let cz=Math.floor((pz-radius)/CELL), endZ=Math.floor((pz+radius)/CELL); cz<=endZ; cz++) {
-    for (let cx=Math.floor((px-radius)/CELL), endX=Math.floor((px+radius)/CELL); cx<=endX; cx++) {
-      for (let other=hashHeadAt(cx,cz); other!==-1; other=hashNext[other]) {
-        if (other===caster || cellX[other]!==cx || cellZ[other]!==cz || !team[other] || team[other]===side) continue;
-        if (distance2(x[other]-px,z[other]-pz)>r2 || Math.abs(y[other]-py)>3.2) continue;
-        knockupTargets[count++]=other;
-      }
-    }
-  }
-  for (let i=0; i<count; i++) {
-    applyKnockup(knockupTargets[i],px,pz,radius,dmg,upVel,radialVel,isBossSource,side);
-  }
-  if (side===HOSTILE && camera.mode!==2) {
-    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
-    if (d<=radius && Math.abs(player.y-py)<3.2) {
-      hitPlayer(Math.ceil(dmg*(isBossSource ? .62 : .55)*(1-.45*clamp(d/radius,0,1))));
-      if (playerKnockupImmunity<=0) {
-        const fpScale=camera.mode===1 ? BALANCE.knockup.firstPersonScale : 1;
-        const pUp=(isBossSource ? BALANCE.knockup.playerBossUpVel : BALANCE.knockup.playerSmallUpVel)*fpScale;
-        const pRad=(isBossSource ? BALANCE.knockup.playerBossRadVel : BALANCE.knockup.playerSmallRadVel)*fpScale;
-        const nx=d>.02 ? dx/d : Math.sin(camera.yaw), nz=d>.02 ? dz/d : -Math.cos(camera.yaw);
-        playerVX+=nx*pRad;
-        playerVZ+=nz*pRad;
-        player.vy=Math.max(player.vy,pUp);
-        playerGrounded=false;
-        playerKnockupImmunity=BALANCE.knockup.playerImmunity;
-      }
-    }
-  }
-  addEffect(isBossSource ? (side===FRIEND ? 11 : 9) : (side===FRIEND ? 10 : 8),px,py+.06,pz);
-  if (waterDepthAt(px,pz)>.05) {
-    emitGpuBurst(px,RIVER_WATER_Y+.08,pz,isBossSource ? 16 : 8,3);
-    playSfx(SFX_WATER_SPLASH,px,pz);
-  } else {
-    emitGpuBurst(px,py+.22,pz,isBossSource ? 16 : 8,4);
-  }
-  shakeAt(px,pz,isBossSource ? .25 : .085,isBossSource ? 9 : 6);
-  playSfx(isBossSource ? SFX_OGRE_UPHEAVAL : SFX_ORC_STOMP,px,pz);
-}
-
-function stepBodies(dt) {
-  kineticCount=0;
-  knockupActiveCount=0;
-  for (let i=kineticActiveCount-1; i>=0; i--) {
-    const id=kineticList[i];
-    if (!kind[id] || !tumble[id] || sleepFlag[id]) {
-      kineticList[i]=kineticList[--kineticActiveCount];
-      continue;
-    }
-    stepBody(id,dt);
-    if (tumble[id] && !sleepFlag[id]) {
-      kineticCount++;
-      if (knockupFlag[id]) knockupActiveCount++;
-    } else kineticList[i]=kineticList[--kineticActiveCount];
-  }
-}
-
-function bodyCenterY(id) {
-  return y[id]+(tumble[id] || kind[id]===CORPSE ? support[id] : BODY_CENTER[species[id]]);
-}
-
-function collideBodies() {
-  if (!kineticCount) return;
-  for (let i=0; i<activeCount; i++) {
-    const id=active[i];
-    fastBody[id]=tumble[id] && vx[id]**2+vy[id]**2+vz[id]**2>FAST_SPEED**2 ? 1 : 0;
-  }
-  for (let i=0; i<activeCount; i++) {
-    const a=active[i], fast=fastBody[a], corpse=kind[a]===CORPSE;
-    if (!fast && !(corpse && tumble[a])) continue;
-    const cx=cellX[a], cz=cellZ[a], ra=BODY_RADIUS[species[a]];
-    for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
-      for (let b=hashHeadAt(gx,gz); b!==-1; b=hashNext[b]) {
-        if (a===b || cellX[b]!==gx || cellZ[b]!==gz) continue;
-        const rb=BODY_RADIUS[species[b]], reach=ra+rb;
-        const dx=x[b]-x[a], dz=z[b]-z[a], flat=dx*dx+dz*dz;
-        if (flat>=reach*reach) continue;
-        // Apply one small split when a grounded corpse settles beside another body.
-        if (corpse && kind[b]===CORPSE && (!tumble[b] || a<b) &&
-            flat<(reach*.72)**2 && Math.abs(y[a]-y[b])<.48 && Math.abs(vy[a])<.85) {
-          const d=Math.sqrt(flat), nx=d>.005 ? dx/d : a<b ? 1 : -1, nz=d>.005 ? dz/d : .15;
-          const push=Math.min(.47,(reach*.72-d)*1.35);
-          vx[a]-=nx*push; vz[a]-=nz*push;
-          if (!sleepFlag[b]) { vx[b]+=nx*push; vz[b]+=nz*push; }
-        }
-        if (!fast || fastBody[b] && a>b) continue;
-        const dy=bodyCenterY(b)-bodyCenterY(a), square=flat+dy*dy;
-        if (square>=reach*reach) continue;
-        const d=Math.sqrt(square), nx=d>.001 ? dx/d : 1, ny=d>.001 ? dy/d : 0, nz=d>.001 ? dz/d : 0;
-        const approach=(vx[b]-vx[a])*nx+(vy[b]-vy[a])*ny+(vz[b]-vz[a])*nz;
-        if (approach>=-2.3) continue;
-        const restitution=Math.min(BODY_BOUNCE[species[a]],BODY_BOUNCE[species[b]])*.85;
-        const impulse=-(1+restitution)*approach/(1/BODY_MASS[species[a]]+1/BODY_MASS[species[b]]);
-        impulseBody(a,-impulse*nx,-impulse*ny,-impulse*nz,-nx,-nz);
-        impulseBody(b,impulse*nx,impulse*ny,impulse*nz,nx,nz);
-        const px=mix(x[a],x[b],.5), pz=mix(z[a],z[b],.5);
-        chainHits++;
-        addEffect(3,px,mix(bodyCenterY(a),bodyCenterY(b),.5),pz);
-        playSfx(SFX_BONE,px,pz);
-      }
-    }
-  }
-}
-
-function ogreFootfall(id) {
-  const px=x[id], pz=z[id], cx=cellX[id], cz=cellZ[id];
-  shakeAt(px,pz,.069,5);
-  playSfx(SFX_STEP,px,pz);
-  for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
-    for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
-      if (other===id || isBoss(species[other]) || cellX[other]!==gx || cellZ[other]!==gz) continue;
-      const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
-      if (d<.02 || d>1.95 || Math.abs(y[other]-y[id])>.8) continue;
-      const nx=dx/d, nz=dz/d, force=135*(1-d/2.15);
-      if (force>30) impulseBody(other,force*nx,force*.23,force*nz,nx,nz);
-    }
-  }
-}
-
-// Resolve damage after the agent loop so hash chains and the active list stay stable.
-const hitTarget = new Int16Array(CAPACITY), hitDamage = new Uint8Array(CAPACITY);
-let hitCount = 0;
-const skillQueue=new Uint16Array(CAPACITY);
-let skillCount=0;
-
-function startSkill(id, action, tx, tz, ty) {
-  skill[id]=action;
-  state[id]=ATTACK;
-  animTimer[id]=strike[id]=0;
-  const face=yaw[id]=Math.atan2(tx-x[id],tz-z[id]);
-  vx[id]=vz[id]=0;
-  if (action===SLAM) {
-    const s=Math.sin(face), c=Math.cos(face);
-    aimX[id]=x[id]+c*OGRE_CLUB_X+s*OGRE_CLUB_Z;
-    aimZ[id]=z[id]-s*OGRE_CLUB_X+c*OGRE_CLUB_Z;
-  } else if (action===SMASH || action===SWEEP) {
-    const reach=action===SMASH ? 1.08 : 1.5;
-    aimX[id]=x[id]+Math.sin(face)*reach;
-    aimZ[id]=z[id]+Math.cos(face)*reach;
-  } else if (action===STOMP) {
-    aimX[id]=x[id];
-    aimZ[id]=z[id];
-    specialCooldown[id]=mix(BALANCE.orc.stompCooldownMin,BALANCE.orc.stompCooldownMax,slotNoise(id+1+(5+patterns[id]++)*CAPACITY));
-  } else if (action===UPHEAVAL) {
-    aimX[id]=x[id]+Math.sin(face)*1.95;
-    aimZ[id]=z[id]+Math.cos(face)*1.95;
-    specialCooldown[id]=mix(BALANCE.ogreBoss.upheavalCooldownMin,BALANCE.ogreBoss.upheavalCooldownMax,slotNoise(id+1+(7+patterns[id]++)*CAPACITY));
-  } else if (action===CLOBBER) {
-    aimX[id]=x[id]+Math.sin(face)*2.45;
-    aimZ[id]=z[id]+Math.cos(face)*2.45;
-  } else if (action===WING_BUFFET || action===TAIL_SWIPE) {
-    aimX[id]=x[id];
-    aimZ[id]=z[id];
-  } else {
-    aimX[id]=tx;
-    aimZ[id]=tz;
-  }
-  aimY[id]=ty;
-  if (action===LEAP) {
-    launchX[id]=x[id]; launchY[id]=y[id]; launchZ[id]=z[id];
-    leapCooldown[id]=7.2;
-  }
-}
-
-function advanceSkill(id, target, tx, tz, dt) {
-  const action=skill[id], age=animTimer[id]+=dt, contact=SKILL_CONTACT[action];
-  if (action===LEAP && age>=LEAP_WINDUP && !strike[id]) {
-    const t=clamp((age-LEAP_WINDUP)/LEAP_FLIGHT,0,1);
-    const floor=sampleTerrainHeightAndNormal(aimX[id],aimZ[id]);
-    const px=mix(launchX[id],aimX[id],t), pz=mix(launchZ[id],aimZ[id],t);
-    x[id]=px; z[id]=pz;
-    vx[id]=t<1 ? (aimX[id]-launchX[id])/LEAP_FLIGHT : 0;
-    vz[id]=t<1 ? (aimZ[id]-launchZ[id])/LEAP_FLIGHT : 0;
-    vy[id]=t<1 ? (floor-launchY[id]+13.6*(1-2*t))/LEAP_FLIGHT : 0;
-    const arc=mix(launchY[id],floor,t)+13.6*t*(1-t);
-    y[id]=Math.max(sampleTerrainHeightAndNormal(px,pz)+GROUND_SKIN,arc);
-  }
-  if ((action===THROW || action===SHOOT || action===CAST) && !strike[id]) {
-    if (team[id]===FRIEND && !isLiveWildTarget(target)) {
-      state[id]=IDLE;
-      skill[id]=0;
-      return;
-    }
-    const targetY=target<0 ? player.y+1.05 : bodyCenterY(target);
-    const tracking=dt*8;
-    aimX[id]=mix(aimX[id],tx,tracking);
-    aimZ[id]=mix(aimZ[id],tz,tracking);
-    aimY[id]=mix(aimY[id],targetY,tracking);
-    yaw[id]+=wrapAngle(Math.atan2(aimX[id]-x[id],aimZ[id]-z[id])-yaw[id])*dt*9;
-  }
-  if (!strike[id] && age>=contact) {
-    strike[id]=1;
-    skillQueue[skillCount++]=id;
-  }
-  if (age>=SKILL_DURATION[action]) {
-    state[id]=IDLE;
-    timer[id]=(action===SHOOT || action===CAST)
-      ? SKILL_COOLDOWN[action]*(.8+.4*slotNoise(id+1+(3+patterns[id]++)*CAPACITY))
-      : SKILL_COOLDOWN[action]+id%11*.043;
-  }
-}
-
-function wyvernDiveImpact(id) {
-  const ix=x[id], iz=z[id], side=team[id], risen=side===FRIEND;
-  const dmg=risen ? BALANCE.wyvern.diveDamageRisen : BALANCE.wyvern.diveDamageWild;
-  knockupAt(ix,iz,BALANCE.wyvern.diveRadius,dmg,BALANCE.wyvern.diveUpVel,BALANCE.wyvern.diveRadialVel,side,id,true);
-  cutCrater(ix,iz,BALANCE.wyvern.diveCraterRadius,BALANCE.wyvern.diveCraterDepth);
-  settleCrater(ix,iz,BALANCE.wyvern.diveCraterRadius);
-  damagePropsInRadius(ix,iz,BALANCE.wyvern.diveRadius*1.08,BALANCE.wyvern.divePropDamage,640);
-  damageBridgeInRadius(ix,iz,BALANCE.wyvern.diveRadius,BALANCE.wyvern.divePropDamage);
-  emitDebris(ix,iz,3.6,26,7.5);
-  const fy=Math.max(sampleTerrainHeightAndNormal(ix,iz),RIVER_WATER_Y);
-  emitGpuBurst(ix,fy+.42,iz,24,risen ? 8 : 7,0,0.4,0,1.45);
-  emitGpuBurst(ix,fy+.35,iz,12,9,0,0.3,0,1.2);
-  shakeAt(ix,iz,.28,12);
-  playSfx(SFX_WYV_SLAM,ix,iz);
-}
-
-function stepWyvern(id, dt) {
-  const type=kind[id], enemy=type===WILD, risen=type===RISEN;
-  const px=x[id], pz=z[id], py=y[id];
-  wyvBreathFlash[id]=Math.max(0,wyvBreathFlash[id]-dt);
-  retarget[id]-=dt;
-  const targetRange=36, maxAggro=targetRange+BALANCE.aggro.allyBonusRange;
-  const allyEngRange=58, allyLeash=72;
-  const playerDistance=Math.hypot(px-player.x,pz-player.z);
-  const aggroRange=enemy
-    ? (playerDistance<BALANCE.aggro.playerThreatMin ? playerDistance : Math.min(maxAggro,playerDistance/BALANCE.aggro.allyBias))
-    : (playerDistance<=allyLeash ? allyEngRange : 18);
-  let target=targetId[id];
-  const keepRange=enemy ? aggroRange+6 : allyEngRange+8;
-  const outOfLeash=!enemy && target>=0 && (playerDistance>allyLeash+6 || distance2(x[target]-player.x,z[target]-player.z)>(allyLeash+4)**2);
-  if (target>=0 && (outOfLeash || !team[target] || team[target]===team[id] || distance2(x[target]-px,z[target]-pz)>keepRange*keepRange)) {
-    target=-1;
-  }
-  if (wyvPhase[id]!==WYV_DIVE_TELEGRAPH && wyvPhase[id]!==WYV_DIVING && state[id]!==ATTACK && retarget[id]<=0) {
-    target=nearestEnemy(id,aggroRange,enemy ? 0 : allyLeash,true);
-    retarget[id]=target<0 ? .28+id%13*.018 : .42+id%11*.02;
-  }
-  targetId[id]=target;
-  let tx=player.x, tz=player.z;
-  const fighting=target>=0 || enemy;
-  if (target>=0) {
-    tx=x[target]+vx[target]*.12;
-    tz=z[target]+vz[target]*.12;
-  } else if (!enemy) {
-    const slot=formation[id], orbit=slot*2.39996323+simTime*.25;
-    tx+=Math.sin(orbit)*10.5;
-    tz+=Math.cos(orbit)*10.5;
-  }
-  const dx=tx-px, dz=tz-pz, dist=Math.hypot(dx,dz);
-  const ph=wyvPhase[id];
-  if (ph===WYV_AIR) {
-    wyvWingPhase[id]=(wyvWingPhase[id]+dt*5.2)%TAU;
-    wyvFireCd[id]=Math.max(0,wyvFireCd[id]-dt);
-    wyvTimer[id]-=dt;
-    // Orbit comfortably around target at airAlt above local terrain/water.
-    const orbitR=BALANCE.wyvern.orbitRadius;
-    const radial=Math.max(.1,dist), dirX=dx/radial, dirZ=dz/radial;
-    const sign=wyvOrbitSign[id] || 1;
-    const tangX=-dirZ*sign, tangZ=dirX*sign;
-    const rErr=clamp((radial-orbitR)*.22,-.85,.95);
-    let steerX=(tangX+dirX*rErr)*BALANCE.wyvern.airSpeed;
-    let steerZ=(tangZ+dirZ*rErr)*BALANCE.wyvern.airSpeed;
-    const floor=Math.max(sampleTerrainHeightAndNormal(px,pz),RIVER_WATER_Y);
-    let desiredY=floor+wyvAlt[id]+Math.sin(simTime*1.35+id)*.45;
-    // 3D separation between flying Wyverns so ~10.8 m wingspans never clip through each other.
-    if ((wyvernCounts[WILD]+wyvernCounts[RISEN])>1) {
-      let sepX=0, sepY=0, sepZ=0;
-      for (let k=0; k<activeCount; k++) {
-        const o=active[k];
-        if (o===id || species[o]!==WYVERN || !isFlyingWyvern(o)) continue;
-        const sx=px-x[o], sy=py-y[o], sz=pz-z[o];
-        const d3=Math.hypot(sx,sy,sz);
-        if (d3<11.5) {
-          const push=(11.5-d3)*.85/Math.max(.2,d3);
-          sepX+=sx*push; sepY+=sy*push*.55; sepZ+=sz*push;
-        }
-      }
-      steerX+=sepX*2.4; steerZ+=sepZ*2.4; desiredY+=clamp(sepY,-2.5,2.5);
-    }
-    const blend=Math.min(1,dt*3.2);
-    vx[id]+=(steerX-vx[id])*blend;
-    vz[id]+=(steerZ-vz[id])*blend;
-    vy[id]+=(clamp((desiredY-py)*3.2,-6.5,6.5)-vy[id])*Math.min(1,dt*4.5);
-    x[id]+=vx[id]*dt; z[id]+=vz[id]*dt;
-    y[id]=Math.max(sampleTerrainHeightAndNormal(x[id],z[id])+2.5,py+vy[id]*dt);
-    const spd=Math.hypot(vx[id],vz[id]);
-    if (spd>.4) yaw[id]+=wrapAngle(Math.atan2(vx[id],vz[id])-yaw[id])*Math.min(1,dt*4.6);
-    wyvBank[id]=mix(wyvBank[id],clamp(sign*.34,-.5,.5),Math.min(1,dt*3.6));
-    wyvPitch[id]=mix(wyvPitch[id],clamp(-vy[id]*.04,-.25,.25),Math.min(1,dt*4));
-    // Breath fireball during air phase.
-    if (fighting && wyvFireCd[id]<=0 && dist<=34) {
-      launchWyvernFireball(id,target,tx,tz);
-      wyvFireCd[id]=mix(BALANCE.wyvern.fireballCooldownMin,BALANCE.wyvern.fireballCooldownMax,slotNoise(id+1+(11+patterns[id]++)*CAPACITY));
-      wyvBreathFlash[id]=.45;
-    }
-    // Transition to Dive Slam telegraph when air timer expires.
-    if (wyvTimer[id]<=0 && fighting && dist<=36) {
-      const safeDive=resolveStaticCollision(tx,tz,1.8,0,0,0,0,slideOut);
-      aimX[id]=safeDive[0]; aimZ[id]=safeDive[1];
-      aimY[id]=sampleTerrainHeightAndNormal(aimX[id],aimZ[id]);
-      wyvPhase[id]=WYV_DIVE_TELEGRAPH;
-      wyvTimer[id]=BALANCE.wyvern.diveTelegraphTime;
-      state[id]=IDLE; skill[id]=0;
-      vx[id]*=.25; vz[id]*=.25; vy[id]=0;
-      playSfx(SFX_WYV_SLAM,px,pz);
-    }
-    return;
-  }
-  if (ph===WYV_DIVE_TELEGRAPH) {
-    wyvWingPhase[id]=(wyvWingPhase[id]+dt*7.8)%TAU;
-    wyvTimer[id]-=dt;
-    yaw[id]+=wrapAngle(Math.atan2(aimX[id]-px,aimZ[id]-pz)-yaw[id])*Math.min(1,dt*8);
-    wyvBank[id]=mix(wyvBank[id],0,Math.min(1,dt*6));
-    wyvPitch[id]=mix(wyvPitch[id],-.28,Math.min(1,dt*6));
-    vx[id]*=Math.max(0,1-4*dt); vz[id]*=Math.max(0,1-4*dt);
-    x[id]+=vx[id]*dt; z[id]+=vz[id]*dt;
-    if (wyvTimer[id]<=0) {
-      wyvDiveStartX[id]=x[id]; wyvDiveStartY[id]=y[id]; wyvDiveStartZ[id]=z[id];
-      aimY[id]=sampleTerrainHeightAndNormal(aimX[id],aimZ[id]);
-      const diveDist=Math.hypot(aimX[id]-x[id],aimY[id]-y[id],aimZ[id]-z[id]);
-      wyvDiveDur[id]=clamp(diveDist/BALANCE.wyvern.diveSpeed,.32,.85);
-      wyvPhase[id]=WYV_DIVING;
-      wyvTimer[id]=0;
-      playSfx(SFX_WYV_WING,x[id],z[id]);
-    }
-    return;
-  }
-  if (ph===WYV_DIVING) {
-    wyvTimer[id]+=dt;
-    const t=clamp(wyvTimer[id]/Math.max(.05,wyvDiveDur[id]),0,1);
-    const e=Math.pow(t,1.35);
-    // Live elevation refresh so collapsing bridges or carved craters update the landing spot.
-    aimY[id]=sampleTerrainHeightAndNormal(aimX[id],aimZ[id]);
-    const nx=mix(wyvDiveStartX[id],aimX[id],t);
-    const nz=mix(wyvDiveStartZ[id],aimZ[id],t);
-    const ny=mix(wyvDiveStartY[id],aimY[id]+GROUND_SKIN,e);
-    vx[id]=(nx-px)/Math.max(.008,dt); vz[id]=(nz-pz)/Math.max(.008,dt); vy[id]=(ny-py)/Math.max(.008,dt);
-    x[id]=nx; z[id]=nz; y[id]=Math.max(aimY[id]+GROUND_SKIN,ny);
-    yaw[id]=Math.atan2(aimX[id]-wyvDiveStartX[id],aimZ[id]-wyvDiveStartZ[id]);
-    wyvPitch[id]=mix(wyvPitch[id],.62,Math.min(1,dt*10));
-    wyvBank[id]=0;
-    wyvWingPhase[id]=(wyvWingPhase[id]+dt*3.2)%TAU;
-    if ((simTick&1)===0) emitGpuBurst(x[id],y[id]+1.2,z[id],2,risen ? 8 : 7,0,0.2,0,0.7);
-    if (t>=1 || y[id]<=aimY[id]+.12) {
-      const landed=resolveStaticCollision(aimX[id],aimZ[id],BODY_RADIUS[WYVERN]*.85,0,0,0,0,slideOut);
-      x[id]=landed[0]; z[id]=landed[1];
-      y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
-      vx[id]=vy[id]=vz[id]=0;
-      wyvPitch[id]=wyvBank[id]=0;
-      wyvernDiveImpact(id);
-      wyvPhase[id]=WYV_GROUND;
-      wyvTimer[id]=mix(BALANCE.wyvern.groundDurationMin,BALANCE.wyvern.groundDurationMax,slotNoise(id+1+(17+patterns[id]++)*CAPACITY));
-      timer[id]=.55;
-      state[id]=IDLE; skill[id]=0;
-    }
-    return;
-  }
-  if (ph===WYV_GROUND) {
-    wyvTimer[id]-=dt;
-    wyvPitch[id]=mix(wyvPitch[id],0,Math.min(1,dt*8));
-    wyvBank[id]=mix(wyvBank[id],0,Math.min(1,dt*8));
-    if (state[id]===ATTACK) {
-      advanceSkill(id,target,tx,tz,dt);
-      const fl=sampleTerrainHeightAndNormal(x[id],z[id]);
-      y[id]=fl+GROUND_SKIN;
-      return;
-    }
-    if (dist>.05) yaw[id]+=wrapAngle(Math.atan2(dx,dz)-yaw[id])*Math.min(1,dt*6.2);
-    if (fighting && timer[id]<=0 && dist<=6.2) {
-      const action=(patterns[id]++&1)===0 ? WING_BUFFET : TAIL_SWIPE;
-      startSkill(id,action,tx,tz,target<0 ? player.y+1.05 : bodyCenterY(target));
-      return;
-    }
-    if (wyvTimer[id]<=0) {
-      wyvPhase[id]=WYV_TAKEOFF;
-      wyvTimer[id]=0;
-      launchY[id]=y[id];
-      state[id]=IDLE; skill[id]=0;
-      const fx=Math.sin(yaw[id]), fz=Math.cos(yaw[id]);
-      emitGpuBurst(px,py+.6,pz,12,10,fx,.35,fz,1.6);
-      playSfx(SFX_WYV_WING,px,pz);
-      return;
-    }
-    let speed=dist>4.4 ? BALANCE.wyvern.groundSpeed : 0;
-    sampleWaterAt(px,pz,waterSample);
-    if (waterSample[0]>.45) speed*=.88;
-    const len=Math.max(.1,dist);
-    const gx=dx/len*speed, gz=dz/len*speed;
-    vx[id]+=(gx-vx[id])*Math.min(1,dt*6);
-    vz[id]+=(gz-vz[id])*Math.min(1,dt*6);
-    const hit=resolveStaticCollision(px+vx[id]*dt,pz+vz[id]*dt,BODY_RADIUS[WYVERN]*.88,vx[id],vz[id],gx,gz,slideOut);
-    x[id]=hit[0]; z[id]=hit[1]; vx[id]=hit[2]; vz[id]=hit[3];
-    y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
-    const spdNow=Math.hypot(vx[id],vz[id]);
-    state[id]=spdNow>.25 ? RUN : IDLE;
-    phase[id]=(phase[id]+dt*spdNow*1.75)%TAU;
-    wyvWingPhase[id]=(wyvWingPhase[id]+dt*2.4)%TAU;
-    return;
-  }
-  // WYV_TAKEOFF
-  wyvTimer[id]+=dt;
-  const t=clamp(wyvTimer[id]/BALANCE.wyvern.takeoffDuration,0,1);
-  const ease=smoothstep(0,1,t);
-  const targetAlt=Math.max(sampleTerrainHeightAndNormal(px,pz),RIVER_WATER_Y)+wyvAlt[id];
-  const ny=mix(launchY[id],targetAlt,ease);
-  const fx=Math.sin(yaw[id]), fz=Math.cos(yaw[id]);
-  vx[id]=fx*BALANCE.wyvern.airSpeed*.45*ease;
-  vz[id]=fz*BALANCE.wyvern.airSpeed*.45*ease;
-  vy[id]=(ny-py)/Math.max(.008,dt);
-  x[id]+=vx[id]*dt; z[id]+=vz[id]*dt; y[id]=Math.max(sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN,ny);
-  wyvWingPhase[id]=(wyvWingPhase[id]+dt*8.5)%TAU;
-  wyvPitch[id]=-.25*(1-t);
-  wyvBank[id]=0;
-  if (t>=1) {
-    wyvPhase[id]=WYV_AIR;
-    wyvTimer[id]=mix(BALANCE.wyvern.airDurationMin,BALANCE.wyvern.airDurationMax,slotNoise(id+1+(23+patterns[id]++)*CAPACITY));
-    wyvFireCd[id]=1.1+slotNoise(id+1+(31+patterns[id]++)*CAPACITY)*.8;
-  }
-}
-
-function stepAgents(dt) {
-  hitCount = skillCount = 0;
-  for (let i=0; i<activeCount; i++) {
-    const id = active[i], type = kind[id];
-    if (type === CORPSE) {
-      timer[id] += dt;
-      if (timer[id] >= CORPSE_LIFE) { releaseAgent(id); i--; }
-      continue;
-    }
-    const creature=species[id], boss=isBoss(creature);
-    if (boss) {
-      barHp[id]=mix(barHp[id],clamp(hp[id]/(type===WILD ? WILD_HP[creature] : RISEN_HP[creature]),0,1),dt*10);
-      leapCooldown[id]=Math.max(0,leapCooldown[id]-dt);
-    }
-    if (specialCooldown[id] > 0) specialCooldown[id] = Math.max(0, specialCooldown[id] - dt);
-    if (invulnTimer[id] > 0) invulnTimer[id] = Math.max(0, invulnTimer[id] - dt);
-    if (state[id] === RISING) {
-      animTimer[id] += dt;
-      if (animTimer[id] < RISE_TIME) continue;
-      state[id] = IDLE;
-    }
-    timer[id] = Math.max(0,timer[id]-dt);
-    if (creature === WYVERN) {
-      if (tumble[id]) continue;
-      stepWyvern(id, dt);
-      continue;
-    }
-    if (tumble[id]) continue;
-    retarget[id] -= dt;
-    const px=x[id], pz=z[id], enemy=type===WILD;
-    const goblin=creature===GOBLIN, ogre=creature===OGRE, orc=creature===ORC, brute=creature===BRUTE, ranged=isRanged(creature);
-    const canHitAir = ranged || creature === GOLEM;
-    const targetRange=creature===GOLEM ? 30 : ranged ? 27 : (ogre || brute) ? 21 : orc ? 17 : 15;
-    const playerDist = distance2(px-player.x,pz-player.z);
-    const playerDistance = Math.sqrt(playerDist);
-    const maxAggro = targetRange + BALANCE.aggro.allyBonusRange;
-    const allyEngRange = creature===GOLEM ? 56 : brute ? 54 : ranged ? 52 : ogre ? 50 : 46;
-    const allyLeash = 72;
-    const aggroRange = enemy
-      ? (playerDistance < BALANCE.aggro.playerThreatMin
-          ? playerDistance
-          : Math.min(maxAggro, playerDistance / BALANCE.aggro.allyBias))
-      : (playerDistance <= allyLeash ? allyEngRange : 18);
-    let target = targetId[id];
-    const keepRange = enemy ? aggroRange + 2 : allyEngRange + 6;
-    const outOfLeash = !enemy && target >= 0 && (playerDistance > allyLeash + 6 || distance2(x[target]-player.x, z[target]-player.z) > (allyLeash + 4)*(allyLeash + 4));
-    if (target >= 0 && (outOfLeash || !team[target] || team[target] === team[id] || (!canHitAir && isFlyingWyvern(target)) || distance2(x[target]-px,z[target]-pz) > keepRange*keepRange)) {
-      target = -1;
-    }
-    const farUnit = playerDistance > 105;
-    const midUnit = playerDistance > 45;
-    const doSteer = farUnit ? (((simTick + id) & 3) === 0) : midUnit ? (((simTick + id) & 1) === 0) : true;
-    if (state[id] !== ATTACK && retarget[id] <= 0 && (!farUnit || doSteer)) {
-      target = nearestEnemy(id, aggroRange, enemy ? 0 : allyLeash, canHitAir);
-      retarget[id] = target < 0 ? .23 + id%17*.015 : .37 + id%13*.019;
-    }
-    targetId[id] = target;
-    let tx = player.x, tz = player.z;
-    const fighting = target >= 0 || enemy;
-    if (target >= 0) {
-      tx = x[target] + vx[target]*.09;
-      tz = z[target] + vz[target]*.09;
-    } else if (!enemy) {
-      const slot = formation[id], orbit = slot*2.39996323 + simTime*(type === RISEN ? .29 : .19);
-      const radius = (type === RISEN ? 2.6 : 3.2) + .75*Math.sqrt(slot%100);
-      tx += Math.sin(orbit)*radius;
-      tz += Math.cos(orbit)*radius;
-    }
-    let dx = tx-px, dz = tz-pz;
-    const dist=Math.hypot(dx,dz);
-    const rangedCombat=ranged && fighting, archer=creature===ARCHER;
-    const rangeError=rangedCombat ? dist-((archer ? 17.5 : 15.5)+rangedOffset[id]*(archer ? 3.5 : 2.8)) : 0;
-    const reach=ogre ? 4.65 : brute ? 5.0 : creature===GOLEM ? 6 : orc ? BALANCE.orc.meleeCleaveRadius : goblin ? 1.13 : type===MINION ? 1.55 : 1.48;
-    if (dist>.025 && !((boss || ranged) && state[id]===ATTACK)) {
-      yaw[id]+=wrapAngle(Math.atan2(dx,dz)-yaw[id])*Math.min(1,dt*(boss ? 7 : 12));
-    }
-    if (fighting && timer[id]<=0 && state[id]!==ATTACK) {
-      let action=0;
-      if (ogre) {
-        if (dist<=reach) action=patterns[id]++%2 ? SWEEP : SLAM;
-        else if (enemy && dist>=7 && dist<=16 && !leapCooldown[id]) action=LEAP;
-      } else if (brute) {
-        if (dist<=5.6 && specialCooldown[id]<=0) action=UPHEAVAL;
-        else if (dist<=reach) action=CLOBBER;
-      } else if (creature===GOLEM) {
-        if (dist<=reach) action=SMASH;
-        else if (dist>=10 && dist<=26) action=THROW;
-      } else if (orc) {
-        if (dist<=BALANCE.orc.stompTriggerRange && specialCooldown[id]<=0) action=STOMP;
-        else if (dist<=reach) {
-          state[id]=ATTACK; skill[id]=0;
-          animTimer[id]=strike[id]=0;
-        }
-      } else if (ranged) {
-        const min = archer ? 3.5 : 3.2, max = archer ? 28.0 : 25.5;
-        if (dist >= min && dist <= max) action = archer ? SHOOT : CAST;
-      } else if (dist<=reach) {
-        state[id]=ATTACK; skill[id]=0;
-        animTimer[id]=strike[id]=0;
-      }
-      if (action) startSkill(id,action,tx,tz,target<0 ? player.y+1.05 : bodyCenterY(target));
-    }
-    if ((boss || ranged || (orc && skill[id]===STOMP)) && state[id]===ATTACK) {
-      advanceSkill(id,target,tx,tz,dt);
-      continue;
-    }
-    let speed = brute ? (enemy ? 1.56 : 1.78) : ogre ? (enemy ? 1.95 : 2.25) : boss ? 1.67 : ranged ? 4.3 :
-      orc ? (enemy ? 4.35 : 4.65) : goblin ? (enemy ? 5.85 : 6.1) : type === MINION ? 3.25 : enemy ? 4.65 : 5.15;
-    sampleWaterAt(px, pz, waterSample);
-    const wDepth = waterSample[0], wFlowX = waterSample[2], wFlowZ = waterSample[3];
-    if (wDepth > 0.45) speed *= boss ? 0.94 : 0.88;
-    let strafe=0;
-    if (!fighting) speed*=clamp((dist-.3)*.66,0,1);
-    else if (rangedCombat) {
-      speed*=clamp(rangeError*.52,-.78,1);
-      const error=Math.abs(rangeError);
-      if (dist >= 4.0 && dist <= (archer ? 27 : 24.5)) {
-        strafe = 1.65 * (1 - smoothstep(2.5, 9.0, error) * 0.65) * Math.sin(simTime * strafeRate[id] + strafePhase[id]);
-      }
-    } else if (dist<reach*.82) speed=0;
-    if (state[id]===ATTACK) {
-      animTimer[id]+=dt;
-      const contact=orc ? .24 : goblin ? .14 : .22;
-      speed=type===MINION ? .34 : animTimer[id]<contact ? (goblin ? 3.55 : orc ? 2.45 : 3.05) : .42;
-      if (!strike[id] && animTimer[id]>=contact) {
-        strike[id]=1;
-        if (dist<=reach+.32 && (target>=0 ? Math.abs(y[target]-y[id])<2.1 : enemy && playerGrounded)) {
-          const cx=mix(px,tx,.67), cz=mix(pz,tz,.67);
-          addEffect(3,cx,sampleTerrainHeightAndNormal(cx,cz)+.65,cz);
-          playSfx(goblin || orc ? SFX_DAGGER : type===MINION ? SFX_BONE : SFX_BITE,cx,cz);
-          if (creature===WOLF && target>=0) {
-            const nx=Math.sin(yaw[id]), nz=Math.cos(yaw[id]);
-            impulseBody(target,nx*99,37,nz*99,nx,nz);
-          }
-          const primaryDmg = orc ? (enemy ? BALANCE.orc.meleeDamageWild : BALANCE.orc.meleeDamageRisen) :
-            goblin ? (enemy ? 9 : 17) : type===MINION ? 24 : enemy ? 12 : 21;
-          hitTarget[hitCount]=target;
-          hitDamage[hitCount++]=primaryDmg;
-          if (orc) {
-            const fx=Math.sin(yaw[id]), fz=Math.cos(yaw[id]), cleaveR=BALANCE.orc.meleeCleaveRadius;
-            let extra=0;
-            for (let gz=cellZ[id]-1; gz<=cellZ[id]+1 && extra<2; gz++) {
-              for (let gx=cellX[id]-1; gx<=cellX[id]+1 && extra<2; gx++) {
-                for (let other=hashHeadAt(gx,gz); other!==-1 && extra<2; other=hashNext[other]) {
-                  if (other===target || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===team[id]) continue;
-                  const odx=x[other]-px, odz=z[other]-pz, od=Math.hypot(odx,odz);
-                  if (od>cleaveR+.25 || odx*fx+odz*fz<od*.25 || Math.abs(y[other]-y[id])>2.1) continue;
-                  hitTarget[hitCount]=other;
-                  hitDamage[hitCount++]=Math.round(primaryDmg*.7);
-                  extra++;
-                }
-              }
-            }
-          }
-        }
-      }
-      if (creature===WOLF && animTimer[id]>=contact) {
-        wakeBody(id);
-        vx[id]=Math.sin(yaw[id])*7.5; vy[id]=1.3; vz[id]=Math.cos(yaw[id])*7.5;
-        timer[id]=.55;
-      }
-      if (animTimer[id]>=(orc ? .56 : goblin ? .32 : .48)) {
-        state[id]=RUN;
-        timer[id]=orc ? (enemy ? .68 : .50) : goblin ? (enemy ? .44 : .31) : enemy ? .65 : .42;
-      }
-    } else state[id]=Math.abs(speed)+Math.abs(strafe)>.18 ? RUN : IDLE;
-    if (tumble[id]) continue;
-    const length=Math.max(.1,dist), tangentX=rangedCombat ? dz/length : 0, tangentZ=rangedCombat ? -dx/length : 0;
-    const inv=speed/length;
-    dx=dx*inv+tangentX*strafe;
-    dz=dz*inv+tangentZ*strafe;
-    if (doSteer) {
-      const cx = cellX[id], cz = cellZ[id];
-      let sx = 0, sz = 0;
-      for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
-        for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
-          if (other===id || !team[other] || cellX[other]!==gx || cellZ[other]!==gz || Math.abs(y[other]-y[id])>1.65) continue;
-          const ax = px-x[other], az = pz-z[other], d = ax*ax+az*az;
-          const sameTeam=team[other]===team[id], rangedPair=ranged && sameTeam && isRanged(species[other]);
-          const radius=boss || isBoss(species[other]) ? 2.05 : rangedPair ? 1.68 : sameTeam ? 1.23 : .81;
-          if (d >= radius*radius) continue;
-          if (d < .00001) { sx += id > other ? 1.8 : -1.8; continue; }
-          const push = (radius/Math.sqrt(d)-1)*5.2;
-          sx += ax*push;
-          sz += az*push;
-          if (rangedPair && rangedCombat) {
-            const lateral=(ax*tangentX+az*tangentZ)*push*.45;
-            sx+=tangentX*lateral;
-            sz+=tangentZ*lateral;
-          }
-        }
-      }
-      if (playerDist < 1.21 && playerDist > .00001) {
-        const push = (1.1/Math.sqrt(playerDist)-1)*4;
-        sx += (px-player.x)*push;
-        sz += (pz-player.z)*push;
-      }
-      const steer = Math.min(1,dt*(farUnit ? 22 : midUnit ? 16 : 10));
-      const maxSep = Math.max(1.4, Math.abs(speed) * 0.72 + (rangedCombat ? 1.2 : 0.4));
-      const separationLimit = Math.max(1, Math.hypot(sx, sz) / maxSep);
-      let sepX = sx / separationLimit, sepZ = sz / separationLimit;
-      if (fighting && !rangedCombat && Math.abs(speed) > 0.5) {
-        const gLen2 = dx * dx + dz * dz;
-        if (gLen2 > 0.04) {
-          const opp = (sepX * dx + sepZ * dz) / gLen2;
-          if (opp < 0) {
-            const flankSign = (id & 1) ? 1 : -1;
-            sepX -= dx * opp * 0.65;
-            sepZ -= dz * opp * 0.65;
-            sepX += -dz * flankSign * Math.min(1.4, -opp * 0.55);
-            sepZ += dx * flankSign * Math.min(1.4, -opp * 0.55);
-          }
-        }
-      }
-      vx[id] += (dx + sepX - vx[id]) * steer;
-      vz[id] += (dz + sepZ - vz[id]) * steer;
-    }
-    const flowDrift = wDepth > 0.30 ? (boss ? 0.08 : 0.16) : 0;
-    let driftX = wFlowX * flowDrift, driftZ = wFlowZ * flowDrift;
-    const driftCap = 0.35 * Math.max(1.5, Math.abs(speed));
-    const driftSpd = Math.hypot(driftX, driftZ);
-    if (driftSpd > driftCap) { const k = driftCap / driftSpd; driftX *= k; driftZ *= k; }
-    let nextX = px + (vx[id] + driftX) * dt;
-    let nextZ = pz + (vz[id] + driftZ) * dt;
-    const hit=resolveStaticCollision(nextX,nextZ,boss ? BODY_RADIUS[creature]*.88 : BODY_RADIUS[creature]*.75,vx[id],vz[id],dx,dz,slideOut);
-    x[id]=hit[0];
-    z[id]=hit[1];
-    vx[id]=hit[2];
-    vz[id]=hit[3];
-    const floorNow=sampleTerrainHeightAndNormal(x[id],z[id]);
-    if (y[id] > floorNow + 0.55) {
-      wakeBody(id);
-      vy[id] = Math.min(vy[id], -0.5);
-    } else {
-      y[id]=floorNow+GROUND_SKIN;
-    }
-    const speedNow=Math.hypot(vx[id],vz[id]), oldPhase=phase[id];
-    phase[id]=(oldPhase+dt*(boss ? speedNow*2.05 : 2.1+speedNow*2.85))%TAU;
-    if (!farUnit && wDepth > 0.12 && speedNow > 1.25 && Math.floor(simTime*5+id)!==Math.floor((simTime-dt)*5+id)) {
-      emitGpuBurst(x[id], waterSample[1] > -1e5 ? waterSample[1] + 0.04 : RIVER_WATER_Y + 0.04, z[id], 3, 3);
-    }
-    if (boss && speedNow>.75 && (oldPhase<Math.PI)!==(phase[id]<Math.PI)) ogreFootfall(id);
-  }
-  // Apply all hits before releasing any slots, including simultaneous strikes.
-  for (let i=0; i<hitCount; i++) {
-    const target = hitTarget[i];
-    if (target < 0) hitPlayer(hitDamage[i]);
-    else if (team[target] && invulnTimer[target] <= 0) hp[target] -= hitDamage[i];
-  }
-  for (let i=0; i<hitCount; i++) {
-    const id = hitTarget[i];
-    if (id >= 0 && team[id] && hp[id] <= 0) damageAgent(id,0);
-  }
-}
-
-function clobberAt(caster) {
-  const side=team[caster], cx=aimX[caster], cz=aimZ[caster], py=y[caster];
-  const r=BALANCE.ogreBoss.clubRadius, r2=r*r;
-  const baseDmg=side===HOSTILE ? BALANCE.ogreBoss.clubDamageWild : BALANCE.ogreBoss.clubDamageRisen;
-  let count=0;
-  for (let gz=Math.floor((cz-r)/CELL); gz<=Math.floor((cz+r)/CELL); gz++) {
-    for (let gx=Math.floor((cx-r)/CELL); gx<=Math.floor((cx+r)/CELL); gx++) {
-      for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
-        if (other===caster || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===side) continue;
-        if (distance2(x[other]-cx,z[other]-cz)>r2 || Math.abs(y[other]-py)>2.6) continue;
-        knockupTargets[count++]=other;
-      }
-    }
-  }
-  const fx=Math.sin(yaw[caster]), fz=Math.cos(yaw[caster]);
-  for (let i=0; i<count; i++) {
-    const other=knockupTargets[i];
-    const dx=x[other]-cx, dz=z[other]-cz, d=Math.hypot(dx,dz);
-    const nx=d>.02 ? dx/d : fx, nz=d>.02 ? dz/d : fz;
-    const allyHit=side===HOSTILE && team[other]===FRIEND;
-    const fade=1-smoothstep(r*.25,r,d)*.55;
-    const force=BALANCE.ogreBoss.clubForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-    impulseBody(other,nx*force+fx*force*.28,force*.36,nz*force+fz*force*.28,nx,nz);
-    damageAgent(other,baseDmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
-  }
-  if (side===HOSTILE && camera.mode!==2) {
-    const dx=player.x-cx, dz=player.z-cz, d=Math.hypot(dx,dz);
-    if (d<=r && Math.abs(player.y-py)<2.6) {
-      pushPlayer(d>.02 ? dx/d : fx,d>.02 ? dz/d : fz,6.5*(1-d/r*.55),2.2,Math.round(baseDmg*.55));
-    }
-  }
-  damagePropsInRadius(cx,cz,3.0,65,360);
-  damageBridgeInRadius(cx,cz,3.0,65);
-  emitGpuBurst(cx,sampleTerrainHeightAndNormal(cx,cz)+.35,cz,8,4);
-  playSfx(SFX_SWEEP,cx,cz);
-  shakeAt(cx,cz,.12,7);
-}
-
-function wingBuffetAt(caster) {
-  const side=team[caster], risen=side===FRIEND, px=x[caster], pz=z[caster], py=y[caster];
-  const fx=Math.sin(yaw[caster]), fz=Math.cos(yaw[caster]);
-  const r=BALANCE.wyvern.wingBuffetRadius, r2=r*r;
-  const dmg=risen ? BALANCE.wyvern.wingBuffetDamageRisen : BALANCE.wyvern.wingBuffetDamageWild;
-  let count=0;
-  for (let gz=Math.floor((pz-r)/CELL); gz<=Math.floor((pz+r)/CELL); gz++) {
-    for (let gx=Math.floor((px-r)/CELL); gx<=Math.floor((px+r)/CELL); gx++) {
-      for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
-        if (other===caster || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===side) continue;
-        const dx=x[other]-px, dz=z[other]-pz, d2=dx*dx+dz*dz;
-        if (d2>r2 || Math.abs(y[other]-py)>2.8) continue;
-        const d=Math.sqrt(d2);
-        if (d>.2 && (dx*fx+dz*fz)/d<BALANCE.wyvern.wingBuffetArcCos) continue;
-        knockupTargets[count++]=other;
-      }
-    }
-  }
-  for (let i=0; i<count; i++) {
-    const other=knockupTargets[i];
-    const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
-    const nx=d>.05 ? dx/d : fx, nz=d>.05 ? dz/d : fz;
-    const allyHit=side===HOSTILE && team[other]===FRIEND;
-    const fade=1-smoothstep(r*.25,r,d)*.48;
-    const force=BALANCE.wyvern.wingBuffetForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-    impulseBody(other,nx*force+fx*force*.35,force*.34,nz*force+fz*force*.35,nx,nz);
-    damageAgent(other,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
-  }
-  if (side===HOSTILE && camera.mode!==2) {
-    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
-    if (d<=r && Math.abs(player.y-py)<2.8 && (d<.3 || (dx*fx+dz*fz)/d>=BALANCE.wyvern.wingBuffetArcCos)) {
-      pushPlayer(d>.05 ? dx/d : fx,d>.05 ? dz/d : fz,8.5*(1-d/r*.45),2.4,Math.round(dmg*.55));
-    }
-  }
-  addEffect(risen ? 7 : 6,px,py+.05,pz,yaw[caster]);
-  emitGpuBurst(px+fx*2.0,py+1.35,pz+fz*2.0,18,10,fx,.25,fz,2.2);
-  shakeAt(px,pz,.14,9);
-  playSfx(SFX_WYV_WING,px,pz);
-}
-
-function tailSwipeAt(caster) {
-  const side=team[caster], risen=side===FRIEND, px=x[caster], pz=z[caster], py=y[caster];
-  const fx=Math.sin(yaw[caster]), fz=Math.cos(yaw[caster]);
-  const r=BALANCE.wyvern.tailSwipeRadius, r2=r*r;
-  const dmg=risen ? BALANCE.wyvern.tailSwipeDamageRisen : BALANCE.wyvern.tailSwipeDamageWild;
-  let count=0;
-  for (let gz=Math.floor((pz-r)/CELL); gz<=Math.floor((pz+r)/CELL); gz++) {
-    for (let gx=Math.floor((px-r)/CELL); gx<=Math.floor((px+r)/CELL); gx++) {
-      for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
-        if (other===caster || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===side) continue;
-        const dx=x[other]-px, dz=z[other]-pz, d2=dx*dx+dz*dz;
-        if (d2>r2 || Math.abs(y[other]-py)>2.6) continue;
-        const d=Math.sqrt(d2);
-        if (d>=2.4 && (dx*fx+dz*fz)/d>BALANCE.wyvern.tailSwipeArcCos) continue;
-        knockupTargets[count++]=other;
-      }
-    }
-  }
-  for (let i=0; i<count; i++) {
-    const other=knockupTargets[i];
-    const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
-    const nx=d>.05 ? dx/d : -fz, nz=d>.05 ? dz/d : fx;
-    const tx=-nz, tz=nx;
-    const allyHit=side===HOSTILE && team[other]===FRIEND;
-    const fade=1-smoothstep(r*.25,r,d)*.45;
-    const force=BALANCE.wyvern.tailSwipeForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-    impulseBody(other,nx*force*.78+tx*force*.48,force*.30,nz*force*.78+tz*force*.48,nx,nz);
-    damageAgent(other,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
-  }
-  if (side===HOSTILE && camera.mode!==2) {
-    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
-    if (d<=r && Math.abs(player.y-py)<2.6 && (d<2.4 || (dx*fx+dz*fz)/d<=BALANCE.wyvern.tailSwipeArcCos)) {
-      pushPlayer(d>.05 ? dx/d : -fz,d>.05 ? dz/d : fx,6.8*(1-d/r*.45),2.1,Math.round(dmg*.55));
-    }
-  }
-  addEffect(risen ? 10 : 8,px-fx*1.4,py+.08,pz-fz*1.4);
-  emitGpuBurst(px-fx*2.2,py+1.0,pz-fz*2.2,12,4,0,.25,0,1.4);
-  shakeAt(px,pz,.12,8);
-  playSfx(SFX_SWEEP,px,pz);
-}
-
-function resolveSkills() {
-  for (let i=0; i<skillCount; i++) {
-    const id=skillQueue[i], action=skill[id], side=team[id];
-    if (!side) continue;
-    if (action===SWEEP) sweepAt(id);
-    else if (action===SLAM) blastAt(aimX[id],aimZ[id],3.15,.65,535,side,id,SLAM);
-    else if (action===LEAP) blastAt(x[id],z[id],3.65,.58,610,side,id,LEAP);
-    else if (action===SMASH) blastAt(aimX[id],aimZ[id],4.85,1.63,890,side,id,SMASH);
-    else if (action===STOMP) {
-      knockupAt(x[id],z[id],BALANCE.orc.stompRadius,
-        side===HOSTILE ? BALANCE.orc.stompDamageWild : BALANCE.orc.stompDamageRisen,
-        BALANCE.orc.stompUpVel,BALANCE.orc.stompRadialVel,side,id,false);
-    } else if (action===UPHEAVAL) {
-      const ox=aimX[id], oz=aimZ[id];
-      knockupAt(ox,oz,BALANCE.ogreBoss.upheavalRadius,
-        side===HOSTILE ? BALANCE.ogreBoss.upheavalDamageWild : BALANCE.ogreBoss.upheavalDamageRisen,
-        BALANCE.ogreBoss.upheavalUpVel,BALANCE.ogreBoss.upheavalRadialVel,side,id,true);
-      cutCrater(ox,oz,BALANCE.ogreBoss.upheavalCraterRadius,BALANCE.ogreBoss.upheavalCraterDepth);
-      settleCrater(ox,oz,BALANCE.ogreBoss.upheavalCraterRadius);
-      emitDebris(ox,oz,3.8,28,7.2);
-      damagePropsInRadius(ox,oz,5.6,BALANCE.ogreBoss.upheavalPropDamage,620);
-      damageBridgeInRadius(ox,oz,5.4,BALANCE.ogreBoss.upheavalPropDamage);
-    } else if (action===CLOBBER) clobberAt(id);
-    else if (action===WING_BUFFET) wingBuffetAt(id);
-    else if (action===TAIL_SWIPE) tailSwipeAt(id);
-    else launchMobShot(id,action);
-  }
-}
-
-const GRAVE_RADIUS=BALANCE.graveBlast.radius, SHOCK_SPEED=34, SETTLE_TIME=.78, MAX_SHOCKS=20;
-const blastAge=new Float32Array(MAX_SHOCKS), blastX=new Float32Array(MAX_SHOCKS), blastZ=new Float32Array(MAX_SHOCKS);
-const blastRadius=new Float32Array(MAX_SHOCKS), blastPower=new Float32Array(MAX_SHOCKS);
-const blastTeam=new Uint8Array(MAX_SHOCKS), blastPass=new Uint8Array(MAX_SHOCKS);
-const blastSkill=new Uint8Array(MAX_SHOCKS);
-const shockReach = (radius,action) => radius*(action===SLAM ? 2.75 : action===SMASH ? 2.22 : 2.05);
-const blastCaster=new Int16Array(MAX_SHOCKS), blastHit=new Uint8Array(MAX_SHOCKS*(CAPACITY+1));
-const SETTLE_SIDE=Math.ceil(2*(GRAVE_RADIUS*1.24+.75)/DELTA_CELL)+2;
-const settlePatch=new Float32Array(SETTLE_SIDE**2);
-let nextBlast=0, graveRequested=false, graveCooldown=0, graveAge=0;
-let graveX=0, graveY=0, graveZ=0, graveVX=0, graveVY=0, graveVZ=0;
-
-const DEBRIS_STONE_BLOCK=0, DEBRIS_STONE_SLAB=1, DEBRIS_WOOD_LOG=2, DEBRIS_TWIG=3, DEBRIS_SOIL=4;
-const debrisAge=new Float32Array(DEBRIS_CAP), debrisLife=new Float32Array(DEBRIS_CAP);
-const debrisX=new Float32Array(DEBRIS_CAP), debrisY=new Float32Array(DEBRIS_CAP), debrisZ=new Float32Array(DEBRIS_CAP);
-const debrisVX=new Float32Array(DEBRIS_CAP), debrisVY=new Float32Array(DEBRIS_CAP), debrisVZ=new Float32Array(DEBRIS_CAP);
-const debrisPitch=new Float32Array(DEBRIS_CAP), debrisYaw=new Float32Array(DEBRIS_CAP), debrisRoll=new Float32Array(DEBRIS_CAP);
-const debrisAngVX=new Float32Array(DEBRIS_CAP), debrisAngVY=new Float32Array(DEBRIS_CAP), debrisAngVZ=new Float32Array(DEBRIS_CAP);
-const debrisSX=new Float32Array(DEBRIS_CAP), debrisSY=new Float32Array(DEBRIS_CAP), debrisSZ=new Float32Array(DEBRIS_CAP);
-const debrisMaterial=new Uint8Array(DEBRIS_CAP), debrisSleep=new Uint8Array(DEBRIS_CAP), debrisInWater=new Uint8Array(DEBRIS_CAP);
-const debrisActiveList=new Uint16Array(DEBRIS_CAP);
-let debrisCursor=0, debrisActive=0, debrisActiveCount=0, debrisSleepCount=0;
-
-function resetCombatEffects() {
-  blastAge.fill(-1);
-  shotCount=0;
-  shotKinds.fill(0);
-  shotCaster.fill(-1);
-  shotLandX.fill(0);
-  shotLandZ.fill(0);
-  shotFlight.fill(0);
-  for (let i=0; i<SHOT_CAP; i++) shotSlots[i]=i;
-  for (let i=0; i<EFFECT_CAP; i++) if (effectType[i]>=4) effectType[i]=0;
-  debrisLife.fill(0);
-  debrisSleep.fill(0);
-  debrisInWater.fill(0);
-  nextBlast=debrisCursor=debrisActive=debrisActiveCount=debrisSleepCount=kineticCount=chainHits=debrisBounces=0;
-  graveCooldown=graveAge=0;
-  graveRequested=false;
-}
-
-function allocDebrisSlot() {
-  // Prefer overwriting an expired/oldest sleeping slot before ringing over live debris.
-  for (let tries=0; tries<16; tries++) {
-    const cand=(debrisCursor+tries)%DEBRIS_CAP;
-    if (!debrisLife[cand] || debrisSleep[cand]) {
-      debrisCursor=(cand+1)%DEBRIS_CAP;
-      return cand;
-    }
-  }
-  const i=debrisCursor%DEBRIS_CAP;
-  debrisCursor=(debrisCursor+1)%DEBRIS_CAP;
-  return i;
-}
-function spawnDebrisPiece(px, py, pz, vx0, vy0, vz0, mat, scale, life=7.5) {
-  const i=allocDebrisSlot();
-  const wasLive=debrisLife[i]>0;
-  const wasSleep=debrisSleep[i]>0;
-  if (!wasLive) {
-    debrisActive++;
-    debrisActiveList[debrisActiveCount++]=i;
-  } else if (wasSleep) {
-    debrisSleepCount=Math.max(0,debrisSleepCount-1);
-  }
-  debrisSleep[i]=0;
-  debrisInWater[i]=0;
-  debrisX[i]=px; debrisY[i]=py; debrisZ[i]=pz;
-  debrisVX[i]=vx0; debrisVY[i]=vy0; debrisVZ[i]=vz0;
-  debrisPitch[i]=Math.random()*TAU;
-  debrisYaw[i]=Math.random()*TAU;
-  debrisRoll[i]=Math.random()*TAU;
-  const spin=mat===DEBRIS_STONE_SLAB ? 4.2 : mat===DEBRIS_WOOD_LOG ? 5.6 : 7.5;
-  debrisAngVX[i]=(Math.random()*2-1)*spin;
-  debrisAngVY[i]=(Math.random()*2-1)*spin;
-  debrisAngVZ[i]=(Math.random()*2-1)*spin;
-  debrisAge[i]=0; debrisLife[i]=life; debrisMaterial[i]=mat;
-  if (mat===DEBRIS_STONE_SLAB) {
-    debrisSX[i]=scale*1.55; debrisSY[i]=scale*0.42; debrisSZ[i]=scale*1.25;
-  } else if (mat===DEBRIS_WOOD_LOG) {
-    debrisSX[i]=scale*0.42; debrisSY[i]=scale*2.25; debrisSZ[i]=scale*0.42;
-  } else if (mat===DEBRIS_TWIG) {
-    debrisSX[i]=scale*0.24; debrisSY[i]=scale*1.15; debrisSZ[i]=scale*0.62;
-  } else if (mat===DEBRIS_SOIL) {
-    debrisSX[i]=scale*0.85; debrisSY[i]=scale*0.72; debrisSZ[i]=scale*0.85;
-  } else {
-    debrisSX[i]=scale*1.0; debrisSY[i]=scale*0.86; debrisSZ[i]=scale*0.92;
-  }
-  if (wasLive && wasSleep) {
-    // Ensure it is present in debrisActiveList when woken from sleep
-    let found=false;
-    for (let k=0; k<debrisActiveCount; k++) if (debrisActiveList[k]===i) { found=true; break; }
-    if (!found) debrisActiveList[debrisActiveCount++]=i;
-  }
-}
-function wakeDebrisInRadius(px, pz, radius) {
-  const r2=radius*radius;
-  for (let i=0; i<DEBRIS_CAP; i++) {
-    if (!debrisLife[i] || !debrisSleep[i]) continue;
-    const dx=debrisX[i]-px, dz=debrisZ[i]-pz;
-    if (dx*dx+dz*dz>r2) continue;
-    debrisSleep[i]=0;
-    debrisSleepCount=Math.max(0,debrisSleepCount-1);
-    debrisVY[i]=Math.max(debrisVY[i], 0.35);
-    debrisActiveList[debrisActiveCount++]=i;
-  }
-}
-
-function shakeAt(px,pz,intensity,range) {
-  cameraShake=Math.min(.32,cameraShake+intensity/(1+Math.hypot(camera.x-px,camera.z-pz)/range));
-}
-
-function regroundArea(px,pz,radius) {
-  const square=radius*radius;
-  for (let i=0; i<portalCount; i++) if (distance2(portalX[i]-px,portalZ[i]-pz)<square) {
-    portalY[i]=sampleTerrainHeightAndNormal(portalX[i],portalZ[i]);
-  }
-  for (let i=0; i<activeCount; i++) {
-    const id=active[i];
-    if (distance2(x[id]-px,z[id]-pz)>=square) continue;
-    const floor=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
-    if (kind[id]===CORPSE) {
-      const wasSleeping=sleepFlag[id];
-      wakeBody(id,true);
-      if (wasSleeping) updateSupport(id);
-      y[id]=Math.max(y[id],floor);
-    } else if (tumble[id] || isFlyingWyvern(id) || state[id]===ATTACK && skill[id]===LEAP && !strike[id] && animTimer[id]>=LEAP_WINDUP) {
-      y[id]=Math.max(y[id],floor);
-    } else y[id]=floor;
-  }
-  if (distance2(player.x-px,player.z-pz)<square) {
-    const floor=sampleTerrainHeightAndNormal(player.x,player.z);
-    player.y=playerGrounded ? floor : Math.max(player.y,floor);
-    updateCamera();
-  }
+function resetArenaEffects() {
+  resetCombatEffects();
+  resetMobShots();
+  resetDebris();
+  resetGrave();
 }
 
 function resetCraters() {
   resetCraterTerrain();
-  resetCombatEffects();
+  resetArenaEffects();
   initWaterSolver();
   regroundArea(0,0,180);
   announce('Kawah arena dibersihkan');
-}
-
-function cutCrater(px,pz,radius,depth) {
-  const ox = worldOrigin.originX, oz = worldOrigin.originZ;
-  const reach=radius*1.24;
-  const loX=Math.floor((px+ox-reach)/DELTA_CELL), loZ=Math.floor((pz+oz-reach)/DELTA_CELL);
-  const hiX=Math.ceil((px+ox+reach)/DELTA_CELL), hiZ=Math.ceil((pz+oz+reach)/DELTA_CELL);
-  for (let iz=loZ; iz<=hiZ; iz++) for (let ix=loX; ix<=hiX; ix++) {
-    const d=Math.hypot(ix*DELTA_CELL-(px+ox),iz*DELTA_CELL-(pz+oz))/radius;
-    if (d>=1.24) continue;
-    const bowl=1-smoothstep(.05,.99,d);
-    const e=clamp((d-.68)/.56,0,1), rim=(4*e*(1-e))**2;
-    const old=deltaAtWorldCell(ix,iz);
-    writeDeltaWorld(ix,iz,old-depth*bowl+Math.min(.29,depth*.15)*rim);
-  }
-  deltaState.craterCount++;
-  syncWaterTerrain(px,pz,reach);
-  wakeDebrisInRadius(px,pz,reach+2.5);
-  regroundArea(px,pz,reach+.6);
-}
-
-function settleCrater(px,pz,radius) {
-  const ox=worldOrigin.originX, oz=worldOrigin.originZ;
-  const reach=radius*1.24+.75, gx=(px+ox)/DELTA_CELL, gz=(pz+oz)/DELTA_CELL;
-  const loX=Math.floor(gx-reach/DELTA_CELL), loZ=Math.floor(gz-reach/DELTA_CELL);
-  const hiX=Math.ceil(gx+reach/DELTA_CELL), hiZ=Math.ceil(gz+reach/DELTA_CELL);
-  const width=hiX-loX+1;
-  if (width* (hiZ-loZ+1) > settlePatch.length) return;
-  for (let iz=loZ; iz<=hiZ; iz++) for (let ix=loX; ix<=hiX; ix++) {
-    const east=deltaAtWorldCell(ix+1,iz), west=deltaAtWorldCell(ix-1,iz);
-    const north=deltaAtWorldCell(ix,iz+1), south=deltaAtWorldCell(ix,iz-1);
-    const old=deltaAtWorldCell(ix,iz), average=(east+west+north+south)*.25;
-    const smooth=mix(old,average,.35);
-    const weight=1-smoothstep(reach-.7,reach,Math.hypot((ix-gx)*DELTA_CELL,(iz-gz)*DELTA_CELL));
-    const floor=Math.min(east,west,north,south)-.19, cap=Math.max(east,west,north,south)+.12;
-    settlePatch[(iz-loZ)*width+ix-loX]=mix(old,clamp(smooth,floor,cap),weight);
-  }
-  for (let iz=loZ; iz<=hiZ; iz++) for (let ix=loX; ix<=hiX; ix++) {
-    writeDeltaWorld(ix,iz,settlePatch[(iz-loZ)*width+ix-loX]);
-  }
-  syncWaterTerrain(px,pz,reach);
-  regroundArea(px,pz,reach+.4);
-}
-
-function emitDebris(px,pz,radius,count,power) {
-  for (let j=0; j<count; j++) {
-    const angle=(j+Math.random())*TAU/count, nx=Math.cos(angle), nz=Math.sin(angle);
-    const span=radius*(.26+Math.random()*.57), speed=1+Math.random()*power*.67;
-    const size=.14+Math.random()*.28;
-    const x0=px+nx*span, z0=pz+nz*span;
-    const y0=sampleTerrainHeightAndNormal(x0,z0)+size+.18;
-    const mat = j%7===0 ? DEBRIS_SOIL : j%3===0 ? DEBRIS_STONE_SLAB : DEBRIS_STONE_BLOCK;
-    spawnDebrisPiece(x0,y0,z0,nx*speed,2.4+Math.random()*power*.82,nz*speed,mat,size,4.2+Math.random()*3.0);
-  }
-}
-
-function stepDebris(dt) {
-  if (!debrisActiveCount) return;
-  for (let k=debrisActiveCount-1; k>=0; k--) {
-    const i=debrisActiveList[k];
-    if (!debrisLife[i]) {
-      debrisActiveList[k]=debrisActiveList[--debrisActiveCount];
-      continue;
-    }
-    if ((debrisAge[i]+=dt)>=debrisLife[i]) {
-      debrisLife[i]=0;
-      debrisSleep[i]=0;
-      debrisActive--;
-      debrisActiveList[k]=debrisActiveList[--debrisActiveCount];
-      continue;
-    }
-    const mat=debrisMaterial[i];
-    const isWood=mat===DEBRIS_WOOD_LOG || mat===DEBRIS_TWIG;
-    const halfH=debrisSY[i]*0.42;
-    let dx=debrisVX[i], dy=debrisVY[i], dz=debrisVZ[i];
-    const px=debrisX[i], py=debrisY[i], pz=debrisZ[i];
-    sampleWaterAt(px,pz,waterSample);
-    const wD=waterSample[0], wSurf=waterSample[1], wFx=waterSample[2], wFz=waterSample[3];
-    const submerged=wD>0.08 && py-halfH<wSurf;
-    if (submerged) {
-      if (!debrisInWater[i]) {
-        debrisInWater[i]=1;
-        if (dy < -1.8) {
-          emitGpuBurst(px,wSurf+0.05,pz,isWood ? 6 : 8,3);
-          playSfx(SFX_WATER_SPLASH,px,pz);
-        }
-      }
-      if (isWood) {
-        // Wood & twigs float and drift faithfully with actual river/crater flow (flowVx, flowVz).
-        const floatTarget=wSurf - halfH*0.25 + 0.04*Math.sin(simTime*3.4+i);
-        const buoy=(floatTarget - py)*18.0 - dy*4.6;
-        dy+=buoy*dt;
-        const wDrag=Math.min(1, 3.2*dt);
-        dx+=(wFx - dx)*wDrag;
-        dz+=(wFz - dz)*wDrag;
-        debrisAngVX[i]*=Math.max(0,1-4.0*dt);
-        debrisAngVZ[i]*=Math.max(0,1-4.0*dt);
-        debrisAngVY[i]*=Math.max(0,1-1.5*dt);
-      } else {
-        // Stone & soil sink through water with hydrodynamic drag.
-        dy-=GRAVITY*0.52*dt;
-        const wDrag=Math.max(0,1-2.8*dt);
-        dx*=wDrag; dy*=Math.max(0,1-2.4*dt); dz*=wDrag;
-        dx+=wFx*0.18*dt; dz+=wFz*0.18*dt;
-        debrisAngVX[i]*=Math.max(0,1-3.2*dt);
-        debrisAngVY[i]*=Math.max(0,1-3.2*dt);
-        debrisAngVZ[i]*=Math.max(0,1-3.2*dt);
-      }
-    } else {
-      debrisInWater[i]=0;
-      const air=1-(isWood ? .48 : .34)*dt;
-      dx*=air; dz*=air; dy-=GRAVITY*dt;
-    }
-    const nx=px+dx*dt, nz=pz+dz*dt, ny=py+dy*dt;
-    const floor=sampleTerrainHeightAndNormal(nx,nz,groundSample)+Math.max(0.06,Math.min(debrisSX[i],debrisSY[i],debrisSZ[i])*0.45);
-    let hitGround=false;
-    if (ny<=floor) {
-      debrisY[i]=floor;
-      hitGround=true;
-      const rest=isWood ? 0.42 : mat===DEBRIS_SOIL ? 0.16 : 0.28;
-      const fric=isWood ? 0.56 : 0.72;
-      const approach=resolveGroundVelocity(dx,dy,dz,rest,fric,0.65);
-      dx=contactVelocity[0]; dy=contactVelocity[1]; dz=contactVelocity[2];
-      if (approach<-0.75) {
-        debrisBounces++;
-        const k=Math.min(1,0.4+Math.hypot(dx,dz)*0.2);
-        debrisAngVX[i]*=k; debrisAngVZ[i]*=k;
-      } else {
-        debrisAngVX[i]*=Math.max(0,1-7.0*dt);
-        debrisAngVY[i]*=Math.max(0,1-7.0*dt);
-        debrisAngVZ[i]*=Math.max(0,1-7.0*dt);
-      }
-    } else {
-      debrisY[i]=ny;
-    }
-    debrisX[i]=nx; debrisZ[i]=nz;
-    debrisVX[i]=dx; debrisVY[i]=dy; debrisVZ[i]=dz;
-    debrisPitch[i]+=debrisAngVX[i]*dt;
-    debrisYaw[i]+=debrisAngVY[i]*dt;
-    debrisRoll[i]+=debrisAngVZ[i]*dt;
-    const spd2=dx*dx+dy*dy+dz*dz;
-    const slope=Math.hypot(groundSample[1],groundSample[3]);
-    const flowSpd=submerged ? Math.hypot(wFx,wFz) : 0;
-    const canSleep=hitGround && spd2<0.045 && slope<0.32 && (!isWood || !submerged || flowSpd<0.06);
-    if (canSleep && debrisAge[i]>0.6) {
-      debrisVX[i]=debrisVY[i]=debrisVZ[i]=0;
-      debrisAngVX[i]=debrisAngVY[i]=debrisAngVZ[i]=0;
-      debrisSleep[i]=1;
-      debrisSleepCount++;
-      debrisActiveList[k]=debrisActiveList[--debrisActiveCount];
-    }
-  }
-}
-
-function blastAt(px,pz,radius,depth,power,side,caster=-1,action=0) {
-  const i=nextBlast++%MAX_SHOCKS;
-  blastAge[i]=blastPass[i]=0;
-  blastX[i]=px; blastZ[i]=pz;
-  blastRadius[i]=radius; blastPower[i]=power; blastTeam[i]=side; blastCaster[i]=caster; blastSkill[i]=action;
-  blastHit.fill(0,i*(CAPACITY+1),(i+1)*(CAPACITY+1));
-  cutCrater(px,pz,radius,depth);
-  emitDebris(px,pz,radius,action===SMASH ? 40 : action===THROW ? 16 : action ? 24 : 34,power/84);
-  const blastDmg = action===SMASH ? 145 : action===LEAP ? 120 : action===SLAM ? 110 : action===THROW ? 75 : 155;
-  damagePropsInRadius(px,pz,radius*1.32,blastDmg,power);
-  damageBridgeInRadius(px,pz,radius*1.25,blastDmg);
-  if (waterDepthAt(px,pz)>0.05) {
-    emitGpuBurst(px,RIVER_WATER_Y+0.08,pz,16,3);
-    playSfx(SFX_WATER_SPLASH,px,pz);
-  } else {
-    emitGpuBurst(px,sampleTerrainHeightAndNormal(px,pz)+0.3,pz,action===SMASH ? 14 : 8,4);
-  }
-  shakeAt(px,pz,action===THROW ? .11 : .24,radius*1.4);
-  playSfx(action===LEAP ? SFX_LEAP : action===SMASH || action===THROW ? SFX_ROCK_BREAK :
-    action===SLAM ? SFX_SLAM : SFX_GRAVE,px,pz);
-}
-
-function stepBlasts(dt) {
-  for (let i=0; i<MAX_SHOCKS; i++) {
-    if (blastAge[i]<0) continue;
-    const age=blastAge[i]+=dt, radius=blastRadius[i], px=blastX[i], pz=blastZ[i];
-    if (age>SETTLE_TIME+.08) { blastAge[i]=-1; continue; }
-    if (blastPass[i]<6 && age>=SETTLE_TIME*(blastPass[i]+1)/6) {
-      blastPass[i]++;
-      settleCrater(px,pz,radius);
-    }
-    const action=blastSkill[i], limit=shockReach(radius,action), front=Math.min(limit,SHOCK_SPEED*age);
-    if (SHOCK_SPEED*(age-dt)>limit) continue;
-    const offset=i*(CAPACITY+1), caster=blastCaster[i], side=blastTeam[i];
-    const centerHeight=sampleTerrainHeightAndNormal(px,pz);
-    for (let j=activeCount-1; j>=0; j--) {
-      const id=active[j];
-      if (blastHit[offset+id] || id===caster || action && team[id]===side) continue;
-      const dx=x[id]-px, dz=z[id]-pz, d2=dx*dx+dz*dz;
-      if (d2>front*front) continue;
-      blastHit[offset+id]=1;
-      const d=Math.sqrt(d2), nx=d>.02 ? dx/d : Math.cos(id*2.4), nz=d>.02 ? dz/d : Math.sin(id*2.4);
-      const fade=1-smoothstep(radius*.25,limit+.45,d);
-      const floor=sampleTerrainHeightAndNormal(x[id],z[id]);
-      if (isFlyingWyvern(id) && (y[id]-floor)>3.2) continue;
-      const allyHit = side===HOSTILE && team[id]===FRIEND;
-      const force=blastPower[i]*fade/(1+Math.max(0,y[id]-floor)*.31)*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-      const lift=clamp(.64+(floor-centerHeight)*.11,.45,.87);
-      impulseBody(id,nx*force,lift*force,nz*force,nx,nz);
-      if (team[id] && team[id]!==side) {
-        const dmg = fade*(action===SMASH ? 65 : action===THROW ? 38 : action ? 42 : BALANCE.graveBlast.damage);
-        damageAgent(id, allyHit ? dmg * BALANCE.allyAoe.damageMult : dmg);
-      }
-    }
-    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
-    if (side===HOSTILE && !blastHit[offset+CAPACITY] && d<=front) {
-      const push=8*(1-smoothstep(.7,limit+.3,d));
-      blastHit[offset+CAPACITY]=1;
-      hitPlayer(Math.ceil(push*3.7));
-      playerVX+=push*(d>.02 ? dx/d : Math.sin(camera.yaw));
-      playerVZ+=push*(d>.02 ? dz/d : -Math.cos(camera.yaw));
-      player.vy=Math.max(player.vy,push*.57);
-      playerGrounded=false;
-    }
-  }
-}
-
-function pushPlayer(nx,nz,horizontal,lift,damage) {
-  hitPlayer(damage);
-  playerVX+=nx*horizontal; playerVZ+=nz*horizontal;
-  if (lift>0) {
-    player.vy=Math.max(player.vy,lift);
-    playerGrounded=false;
-  }
-}
-
-function sweepAt(caster) {
-  const side=team[caster], px=x[caster], pz=z[caster], py=y[caster];
-  const fx=Math.sin(yaw[caster]), fz=Math.cos(yaw[caster]);
-  const direction=side===HOSTILE ? 1 : -1, nx=-fz*direction, nz=fx*direction;
-  const reach=5.4;
-  addEffect(side===HOSTILE ? 6 : 7,px,py,pz,yaw[caster]);
-  playSfx(SFX_SWEEP,px,pz);
-  shakeAt(px,pz,.10,7);
-  for (let cz=Math.floor((pz-reach)/CELL); cz<=Math.floor((pz+reach)/CELL); cz++) {
-    for (let cx=Math.floor((px-reach)/CELL); cx<=Math.floor((px+reach)/CELL); cx++) {
-      for (let other=hashHeadAt(cx,cz); other!==-1; other=hashNext[other]) {
-        if (cellX[other]!==cx || cellZ[other]!==cz || !team[other] || team[other]===side) continue;
-        const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
-        if (d>reach || dx*fx+dz*fz<d*.13 || Math.abs(y[other]-py)>2.1) continue;
-        const allyHit=side===HOSTILE && team[other]===FRIEND;
-        const force=690*(1-smoothstep(2.3,reach+.4,d)*.68)*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-        impulseBody(other,nx*force+fx*force*.18,force*.31,nz*force+fz*force*.18,nx,nz);
-        damageAgent(other, allyHit ? 37*BALANCE.allyAoe.damageMult : 37);
-      }
-    }
-  }
-  const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
-  if (side===HOSTILE && d<reach && dx*fx+dz*fz>=d*.13 && Math.abs(player.y-py)<2.1) {
-    pushPlayer(nx,nz,12*(1-d/reach*.66),2.7,27);
-  }
-}
-
-// Packed active indices share a fixed pool. Removal swaps the last shot into the current index.
-const SHOT_CAP=1024;
-const shotSlots=new Uint16Array(SHOT_CAP), shotKinds=new Uint16Array(4);
-const shotX=new Float32Array(SHOT_CAP), shotY=new Float32Array(SHOT_CAP), shotZ=new Float32Array(SHOT_CAP);
-const shotVX=new Float32Array(SHOT_CAP), shotVY=new Float32Array(SHOT_CAP), shotVZ=new Float32Array(SHOT_CAP);
-const shotAge=new Float32Array(SHOT_CAP), shotLife=new Float32Array(SHOT_CAP);
-const shotType=new Uint8Array(SHOT_CAP), shotTeam=new Uint8Array(SHOT_CAP);
-const shotCaster=new Int16Array(SHOT_CAP);
-const shotLandX=new Float32Array(SHOT_CAP), shotLandZ=new Float32Array(SHOT_CAP), shotFlight=new Float32Array(SHOT_CAP);
-const ARROW=0, ORB=1, ROCK=2, FIREBALL=3, NO_HIT=-2, PLAYER_HIT=-1;
-const SHOT_RADIUS=[.17,.31,.71,.52];
-const SHOT_GRAVITY=[14,4.5,18,9.5];
-let shotCount=0;
-
-function launchMobShot(id, action) {
-  const tgt=targetId[id];
-  if (shotCount===SHOT_CAP || (team[id]===FRIEND && !isLiveWildTarget(tgt))) return;
-  const type=action===THROW ? ROCK : action===SHOOT ? ARROW : ORB;
-  const i=shotSlots[shotCount++], s=Math.sin(yaw[id]), c=Math.cos(yaw[id]);
-  const localX=type===ARROW ? .36 : type===ORB ? -.48 : -.02;
-  const front=type===ROCK ? 2.21 : type===ARROW ? .65 : .47;
-  const px=shotX[i]=x[id]+s*front+c*localX, pz=shotZ[i]=z[id]+c*front-s*localX;
-  const py=shotY[i]=y[id]+(type===ROCK ? 4.84 : type===ARROW ? 1.73 : 2.44);
-  let tx=aimX[id], ty=aimY[id], tz=aimZ[id];
-  let dist3=Math.hypot(tx-px,ty-py,tz-pz);
-  let flight=type===ROCK ? clamp(.73+dist3*.033,.98,1.60) : type===ARROW ? Math.max(.18,dist3/25) : Math.max(.18,dist3/16);
-  if (tgt>=0 && isFlyingWyvern(tgt)) {
-    tx+=vx[tgt]*flight*.42;
-    ty+=vy[tgt]*flight*.25;
-    tz+=vz[tgt]*flight*.42;
-    dist3=Math.hypot(tx-px,ty-py,tz-pz);
-    flight=type===ROCK ? clamp(.73+dist3*.033,.98,1.60) : type===ARROW ? Math.max(.18,dist3/25) : Math.max(.18,dist3/16);
-  }
-  const dx=tx-px, dz=tz-pz, distance=Math.hypot(dx,dz);
-  let vxShot=dx/flight, vzShot=dz/flight;
-  let vyShot=(ty-py)/flight+SHOT_GRAVITY[type]*flight*.5;
-  if (team[id]===HOSTILE && tgt<0 && (type===ARROW || type===ORB)) {
-    const pSpeed=player.moveSpeed;
-    const baseS=type===ARROW ? BALANCE.spread.arrowBase : BALANCE.spread.orbBase;
-    const moveS=type===ARROW ? BALANCE.spread.arrowMove : BALANCE.spread.orbMove;
-    const maxS=type===ARROW ? BALANCE.spread.arrowMax : BALANCE.spread.orbMax;
-    let spread;
-    if (pSpeed<=BALANCE.spread.stillSpeed) {
-      spread=baseS*.25;
-    } else {
-      const lateral=distance>.001 ? Math.abs(player.moveVX*-dz+player.moveVZ*dx)/(pSpeed*distance) : 0;
-      const effectiveSpeed=pSpeed*(.75+.45*lateral);
-      spread=Math.min(maxS,baseS+Math.max(0,effectiveSpeed-BALANCE.spread.stillSpeed)*moveS);
-    }
-    const yawErr=(Math.random()*2-1)*spread;
-    const cs=Math.cos(yawErr), sn=Math.sin(yawErr);
-    const rvx=vxShot*cs-vzShot*sn, rvz=vxShot*sn+vzShot*cs;
-    vxShot=rvx; vzShot=rvz;
-    const hSpeed=Math.hypot(vxShot,vzShot);
-    vyShot+=(Math.random()*2-1)*spread*.35*hSpeed;
-  }
-  if (!Number.isFinite(vxShot+vyShot+vzShot) || flight<.05) {
-    vxShot=Math.sin(yaw[id])*12; vyShot=1.5; vzShot=Math.cos(yaw[id])*12; flight=.5;
-  }
-  shotVX[i]=vxShot; shotVZ[i]=vzShot; shotVY[i]=vyShot;
-  shotLife[i]=Math.min(2.8,flight+(type===ORB ? .45 : .68));
-  shotAge[i]=0; shotType[i]=type; shotTeam[i]=team[id]; shotCaster[i]=id;
-  shotLandX[i]=tx; shotLandZ[i]=tz; shotFlight[i]=flight;
-  shotKinds[type]++;
-  playSfx(type===ROCK ? SFX_ROCK_THROW : type===ARROW ? SFX_ARROW : SFX_CAST,px,pz);
-}
-
-function launchWyvernFireball(id, target, tx, tz) {
-  const side=team[id], risen=side===FRIEND;
-  if (shotCount===SHOT_CAP || (risen && !isLiveWildTarget(target))) return;
-  const i=shotSlots[shotCount++];
-  const s=Math.sin(yaw[id]), c=Math.cos(yaw[id]);
-  const px=shotX[i]=x[id]+s*2.55, py=shotY[i]=y[id]+1.95, pz=shotZ[i]=z[id]+c*2.55;
-  let lx=tx, lz=tz;
-  if (side===HOSTILE && target<0) {
-    const dx=lx-px, dz=lz-pz, dist=Math.hypot(dx,dz);
-    const pSpeed=player.moveSpeed;
-    const spread=pSpeed<=BALANCE.spread.stillSpeed
-      ? BALANCE.wyvern.fireballSpreadBase*.25
-      : Math.min(BALANCE.wyvern.fireballSpreadMax,
-          BALANCE.wyvern.fireballSpreadBase+Math.max(0,pSpeed-BALANCE.spread.stillSpeed)*BALANCE.wyvern.fireballSpreadMove);
-    const ang=(Math.random()*2-1)*spread;
-    const cs=Math.cos(ang), sn=Math.sin(ang);
-    lx=px+(dx*cs-dz*sn);
-    lz=pz+(dx*sn+dz*cs);
-  }
-  const ly=Math.max(sampleTerrainHeightAndNormal(lx,lz),RIVER_WATER_Y);
-  const dist3=Math.hypot(lx-px,ly-py,lz-pz);
-  const flight=clamp(dist3/BALANCE.wyvern.fireballSpeed,.45,1.45);
-  let vxS=(lx-px)/flight, vzS=(lz-pz)/flight;
-  let vyS=(ly-py)/flight+SHOT_GRAVITY[FIREBALL]*flight*.5;
-  if (!Number.isFinite(vxS+vyS+vzS) || flight<.05) {
-    vxS=s*12; vyS=-2; vzS=c*12;
-  }
-  shotVX[i]=vxS; shotVY[i]=vyS; shotVZ[i]=vzS;
-  shotAge[i]=0; shotLife[i]=flight+.35;
-  shotType[i]=FIREBALL; shotTeam[i]=side; shotCaster[i]=id;
-  shotLandX[i]=lx; shotLandZ[i]=lz; shotFlight[i]=flight;
-  shotKinds[FIREBALL]++;
-  emitGpuBurst(px,py,pz,7,risen ? 8 : 7,s,-.2,c,1.1);
-  playSfx(SFX_WYV_FIRE,px,pz);
-}
-
-function shotTarget(px,py,pz,radius,side,caster=-1) {
-  const scan=radius+Math.max(BODY_RADIUS[GOLEM],BODY_RADIUS[BRUTE],BODY_RADIUS[WYVERN]*1.18);
-  for (let cz=Math.floor((pz-scan)/CELL); cz<=Math.floor((pz+scan)/CELL); cz++) {
-    for (let cx=Math.floor((px-scan)/CELL); cx<=Math.floor((px+scan)/CELL); cx++) {
-      for (let id=hashHeadAt(cx,cz); id!==-1; id=hashNext[id]) {
-        if (id===caster || cellX[id]!==cx || cellZ[id]!==cz || !team[id] || team[id]===side) continue;
-        const body=species[id];
-        const r=radius+(body===WYVERN ? BODY_RADIUS[WYVERN]*1.18 : BODY_RADIUS[body]);
-        const height=bodyCenterY(id);
-        const span=tumble[id] ? .58+support[id]*.42 : BODY_CENTER[body]*(body===WYVERN ? 1.05 : .96);
-        const dy=Math.max(0,Math.abs(py-height)-span);
-        if (distance2(x[id]-px,z[id]-pz)+dy*dy<=r*r) return id;
-      }
-    }
-  }
-  if (side===HOSTILE && py>=player.y-radius && py<=player.y+1.81+radius &&
-      distance2(player.x-px,player.z-pz)<(.47+radius)**2) return PLAYER_HIT;
-  return NO_HIT;
-}
-
-function detonateFireball(px,py,pz,side) {
-  const risen=side===FRIEND, reach=BALANCE.wyvern.fireballRadius;
-  const dmg=risen ? BALANCE.wyvern.fireballDamageRisen : BALANCE.wyvern.fireballDamageWild;
-  // Intentionally NO cutCrater() call — airborne fireballs must not carve deep craters.
-  for (let cz=Math.floor((pz-reach)/CELL); cz<=Math.floor((pz+reach)/CELL); cz++) {
-    for (let cx=Math.floor((px-reach)/CELL); cx<=Math.floor((px+reach)/CELL); cx++) {
-      for (let id=hashHeadAt(cx,cz); id!==-1; id=hashNext[id]) {
-        if (cellX[id]!==cx || cellZ[id]!==cz || !team[id] || team[id]===side) continue;
-        const dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
-        if (d>reach || Math.abs(bodyCenterY(id)-py)>3.4) continue;
-        const nx=d>.03 ? dx/d : 1, nz=d>.03 ? dz/d : 0;
-        const allyHit=side===HOSTILE && team[id]===FRIEND;
-        const fade=1-smoothstep(reach*.25,reach,d)*.55;
-        const force=BALANCE.wyvern.fireballForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-        impulseBody(id,nx*force,force*.48,nz*force,nx,nz);
-        damageAgent(id,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
-      }
-    }
-  }
-  if (side===HOSTILE && camera.mode!==2) {
-    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
-    if (d<reach && Math.abs(player.y+1-py)<3.4) {
-      pushPlayer(d>.03 ? dx/d : 1,d>.03 ? dz/d : 0,4.2*(1-d/reach*.45),1.5,Math.round(dmg*.52));
-    }
-  }
-  damagePropsInRadius(px,pz,reach*1.04,BALANCE.wyvern.fireballPropDamage,260);
-  sampleWaterAt(px,pz,waterSample);
-  if (waterSample[0]>.04) {
-    emitGpuBurst(px,waterSample[1]+.08,pz,14,3,0,.4,0,1.25);
-    playSfx(SFX_WATER_SPLASH,px,pz);
-  }
-  addEffect(risen ? 5 : 4,px,Math.max(sampleTerrainHeightAndNormal(px,pz)+.12,py),pz);
-  emitGpuBurst(px,py+.22,pz,16,risen ? 8 : 7,0,.35,0,1.3);
-  emitGpuBurst(px,py+.32,pz,8,9,0,.35,0,1.1);
-  shakeAt(px,pz,.11,9);
-  playSfx(SFX_WYV_FIRE,px,pz);
-}
-
-function splashOrb(px,py,pz,side,direct) {
-  const reach=2.3;
-  addEffect(side===FRIEND ? 5 : 4,px,py,pz);
-  playSfx(SFX_CAST,px,pz);
-  for (let cz=Math.floor((pz-reach)/CELL); cz<=Math.floor((pz+reach)/CELL); cz++) {
-    for (let cx=Math.floor((px-reach)/CELL); cx<=Math.floor((px+reach)/CELL); cx++) {
-      for (let id=hashHeadAt(cx,cz); id!==-1; id=hashNext[id]) {
-        if (cellX[id]!==cx || cellZ[id]!==cz || !team[id] || team[id]===side) continue;
-        const dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
-        if (id!==direct && (d>=reach || Math.abs(bodyCenterY(id)-py)>2.25)) continue;
-        const nx=d>.03 ? dx/d : 1, nz=d>.03 ? dz/d : 0;
-        const allyHit=side===HOSTILE && team[id]===FRIEND;
-        const force=mix(135,43,clamp(d/reach,0,1))*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
-        impulseBody(id,nx*force,force*.42,nz*force,nx,nz);
-        const dmg=id===direct ? 24 : mix(20,6,d/reach);
-        damageAgent(id, allyHit ? dmg*BALANCE.allyAoe.damageMult : dmg);
-      }
-    }
-  }
-  const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
-  if (side===HOSTILE && (direct===PLAYER_HIT || d<reach && Math.abs(player.y+1-py)<2.25)) {
-    pushPlayer(d>.03 ? dx/d : 1,d>.03 ? dz/d : 0,2.1,.7,direct===PLAYER_HIT ? 18 : 10);
-  }
-}
-
-function stepMobShots(dt) {
-  const slice=dt*.5;
-  const maxD2 = 165*165;
-  for (let activeShot=shotCount-1; activeShot>=0; activeShot--) {
-    const i=shotSlots[activeShot], type=shotType[i], side=shotTeam[i];
-    const radius=SHOT_RADIUS[type], gravity=SHOT_GRAVITY[type];
-    let target=NO_HIT, contact=false, hitProp=-1;
-    for (let sub=0; sub<2 && !contact; sub++) {
-      const px=shotX[i]+=shotVX[i]*slice, pz=shotZ[i]+=shotVZ[i]*slice;
-      const py=shotY[i]+=(shotVY[i]-gravity*slice*.5)*slice;
-      shotVY[i]-=gravity*slice;
-      if (distance2(px-player.x, pz-player.z)>maxD2) break;
-      hitProp=hitStaticProp(px,py,pz,radius);
-      if (hitProp>=0) { contact=true; break; }
-      target=shotTarget(px,py,pz,radius,side,shotCaster[i]);
-      const groundFloor=type===FIREBALL ? Math.max(sampleTerrainHeightAndNormal(px,pz),RIVER_WATER_Y) : sampleTerrainHeightAndNormal(px,pz);
-      contact=target!==NO_HIT || py<=groundFloor+radius;
-    }
-    shotAge[i]+=dt;
-    if (type===FIREBALL && !contact && ((simTick+i)&1)===0) {
-      emitGpuBurst(shotX[i],shotY[i],shotZ[i],1,side===FRIEND ? 8 : 7,0,.15,0,.65);
-    }
-    if (!contact && shotAge[i]<shotLife[i] && distance2(shotX[i]-player.x, shotZ[i]-player.z)<=maxD2) continue;
-    const px=shotX[i], py=shotY[i], pz=shotZ[i];
-    if (contact || type===FIREBALL) {
-      if (type===FIREBALL) {
-        detonateFireball(px,py,pz,side);
-      } else if (hitProp>=0) {
-        if (type===ROCK) blastAt(px,pz,1.72,.49,440,side,-1,THROW);
-        else if (type===ORB) {
-          if (hitProp<99999) damagePropByIdx(hitProp, 42, px, pz, 180);
-          damagePropsInRadius(px,pz,2.2,32,140);
-          damageBridgeInRadius(px,pz,2.0,28);
-          splashOrb(px,py,pz,side,NO_HIT);
-        } else {
-          if (hitProp<99999) damagePropByIdx(hitProp, 12, px, pz, 40);
-          emitGpuBurst(px,py,pz,5,4);
-          addEffect(3,px,py,pz);
-          playSfx(SFX_BONE,px,pz);
-        }
-      } else if (type===ROCK) {
-        if (target>=0) damageAgent(target, side===HOSTILE && team[target]===FRIEND ? 27*BALANCE.allyAoe.damageMult : 27);
-        blastAt(px,pz,1.72,.49,440,side,-1,THROW);
-      } else if (type===ORB) {
-        damagePropsInRadius(px,pz,2.2,32,140);
-        damageBridgeInRadius(px,pz,2.0,28);
-        splashOrb(px,py,pz,side,target);
-      } else {
-        if (target===PLAYER_HIT) hitPlayer(10);
-        else if (target>=0) damageAgent(target,side===FRIEND ? 21 : 14);
-        if (target!==NO_HIT) addEffect(side===FRIEND ? 5 : 3,px,py,pz);
-      }
-    }
-    shotKinds[type]--;
-    shotSlots[activeShot]=shotSlots[--shotCount];
-    shotSlots[shotCount]=i;
-  }
-}
-
-function launchGrave() {
-  updateStaffPose();
-  const ray=aimDistance(26);
-  graveX=camera.mode===2 ? camera.x+camera.fx*.8 : staff.x;
-  graveY=camera.mode===2 ? camera.y-.17 : staff.y;
-  graveZ=camera.mode===2 ? camera.z+camera.fz*.8 : staff.z;
-  const tx=camera.x+camera.fx*ray, tz=camera.z+camera.fz*ray;
-  const ground=sampleTerrainHeightAndNormal(tx,tz);
-  const duration=clamp(Math.hypot(tx-graveX,tz-graveZ)*.046,.56,1.16);
-  graveVX=(tx-graveX)/duration; graveVZ=(tz-graveZ)/duration;
-  graveVY=(ground-graveY)/duration+GRAVITY*duration*.5;
-  graveAge=.001;
-  graveCooldown=BALANCE.graveBlast.cooldown;
-}
-
-function stepGrave(dt) {
-  graveCooldown=Math.max(0,graveCooldown-dt);
-  if (graveRequested && graveCooldown<=0 && !graveAge) launchGrave();
-  graveRequested=false;
-  if (!graveAge) return;
-  graveAge+=dt;
-  for (let sub=0; sub<2; sub++) {
-    const slice=dt*.5;
-    graveX+=graveVX*slice; graveZ+=graveVZ*slice;
-    graveY+=(graveVY-GRAVITY*slice*.5)*slice;
-    graveVY-=GRAVITY*slice;
-    if (graveY<=sampleTerrainHeightAndNormal(graveX,graveZ)+.12 || hitStaticRuin(graveX,graveY,graveZ,.35) || graveAge>2.4) {
-      blastAt(graveX,graveZ,GRAVE_RADIUS,2.35,610,FRIEND);
-      graveAge=0;
-      break;
-    }
-  }
-}
-
-function hitPlayer(damage) {
-  player.hits++;
-  player.hit = 1;
-  if ($('sandbox').checked) return;
-  player.hp = Math.max(0,player.hp-damage);
-  if (player.hp > 0) return;
-  player.x=player.z=player.vy=playerVX=playerVZ=0;
-  playerGrounded=true;
-  player.y = sampleTerrainHeightAndNormal(0,0);
-  player.hp = 100;
-  announce('Necromancer kembali ke tengah arena');
-}
-
-function updateCameraAxes() {
-  const sinYaw = Math.sin(camera.yaw), cosYaw = Math.cos(camera.yaw);
-  const sinPitch = Math.sin(camera.pitch), cosPitch = Math.cos(camera.pitch);
-  camera.fx = sinYaw*cosPitch;
-  camera.fy = sinPitch;
-  camera.fz = -cosYaw*cosPitch;
-  camera.rx = cosYaw;
-  camera.rz = sinYaw;
-  camera.ux = -sinYaw*sinPitch;
-  camera.uy = cosPitch;
-  camera.uz = cosYaw*sinPitch;
-}
-function updateCamera() {
-  updateCameraAxes();
-  if (camera.mode === 2) return;
-  const distance = camera.mode === 0 ? 5.65 : 0;
-  const shoulder = camera.mode === 0 ? .73 : 0;
-  const eye = player.y + 1.68;
-  // Shorten the boom when a nearby uphill facet blocks the shoulder view.
-  let safe = distance;
-  for (let t=.65; t<=distance; t+=.55) {
-    const bx = player.x-camera.fx*t+camera.rx*shoulder, bz = player.z-camera.fz*t+camera.rz*shoulder;
-    if (eye-camera.fy*t < sampleTerrainHeightAndNormal(bx,bz)+.33) { safe = Math.max(.2,t-.55); break; }
-  }
-  camera.x = player.x-camera.fx*safe+camera.rx*shoulder;
-  camera.z = player.z-camera.fz*safe+camera.rz*shoulder;
-  camera.y = Math.max(eye-camera.fy*safe,sampleTerrainHeightAndNormal(camera.x,camera.z)+.29);
-}
-function stepPlayer(dt) {
-  if (playerKnockupImmunity > 0) playerKnockupImmunity = Math.max(0, playerKnockupImmunity - dt);
-  const forward = Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
-  const side = Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
-  const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
-  const speed = (camera.mode === 2 ? (sprint ? 21 : 9) : (sprint ? 8.2 : 4.7)) / Math.max(1,Math.hypot(forward,side));
-  if (camera.mode === 2) {
-    camera.x += dt*speed*(camera.fx*forward+camera.rx*side);
-    camera.z += dt*speed*(camera.fz*forward+camera.rz*side);
-    const lift = Number(keys.has('Space'))-Number(keys.has('KeyC'));
-    camera.y = clamp(camera.y+dt*speed*(camera.fy*forward+lift),sampleTerrainHeightAndNormal(camera.x,camera.z)+.35,140);
-    player.moveVX = player.moveVZ = player.moveSpeed = 0;
-  } else {
-    const prevX = player.x, prevZ = player.z;
-    sampleWaterAt(player.x, player.z, waterSample);
-    const pWater = waterSample[0], pFlowX = waterSample[2], pFlowZ = waterSample[3];
-    const wMult = pWater > 0.45 ? 0.88 : 1;
-    const pDrift = pWater > 0.35 ? 0.18 : 0;
-    const px = Math.sin(camera.yaw)*forward+camera.rx*side, pz = -Math.cos(camera.yaw)*forward+camera.rz*side;
-    const pNextX = player.x+(px*speed*wMult+playerVX+pFlowX*pDrift)*dt;
-    const pNextZ = player.z+(pz*speed*wMult+playerVZ+pFlowZ*pDrift)*dt;
-    const pHit = resolveStaticCollision(pNextX, pNextZ, 0.52, playerVX, playerVZ, px, pz, slideOut);
-    player.x = pHit[0];
-    player.z = pHit[1];
-    playerVX = pHit[2];
-    playerVZ = pHit[3];
-    player.moveVX = (player.x - prevX) / dt;
-    player.moveVZ = (player.z - prevZ) / dt;
-    player.moveSpeed = Math.hypot(player.moveVX, player.moveVZ);
-    if (pWater > 0.12 && player.moveSpeed > 1.5 && Math.floor(simTime*6)!==Math.floor((simTime-dt)*6)) {
-      emitGpuBurst(player.x, waterSample[1] > -1e5 ? waterSample[1] + 0.04 : RIVER_WATER_Y + 0.04, player.z, 4, 3);
-    }
-    const drag=Math.max(0,1-dt*(playerGrounded ? 7 : 1.6));
-    playerVX*=drag; playerVZ*=drag;
-    const ground = sampleTerrainHeightAndNormal(player.x,player.z);
-    if (playerGrounded) {
-      if (player.y > ground + 0.28) {
-        playerGrounded = false;
-        player.vy = Math.min(player.vy, -0.5);
-      } else {
-        player.y = ground;
-        player.vy = player.jump ? 6.5 : 0;
-        if (player.jump) playerGrounded=false;
-      }
-    }
-    if (!playerGrounded) {
-      player.vy-=GRAVITY*dt;
-      player.y += player.vy*dt;
-      if (player.y <= ground) { player.y=ground; player.vy=0; playerGrounded=true; }
-    }
-    player.yaw = Math.PI-camera.yaw;
-    player.speed = Math.min(1,Math.hypot(px,pz));
-    player.phase = (player.phase+player.speed*speed*dt*2.45)%TAU;
-  }
-  player.jump = false;
-  player.hit = Math.max(0,player.hit-dt*2.5);
-  updateCamera();
-}
-
-function aimDistance(limit, checkEnemies = false) {
-  for (let t=.6; t<=limit; t+=.48) {
-    const px = camera.x+camera.fx*t, pz = camera.z+camera.fz*t, py = camera.y+camera.fy*t;
-    if (py <= sampleTerrainHeightAndNormal(px,pz)+.12) return t;
-    if (!checkEnemies) continue;
-    const cx = Math.floor(px/CELL), cz = Math.floor(pz/CELL);
-    for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
-      for (let id=hashHeadAt(gx,gz); id!==-1; id=hashNext[id]) {
-        const sp=species[id];
-        if (kind[id] === WILD && cellX[id] === gx && cellZ[id] === gz
-          && distance2(x[id]-px,z[id]-pz)<(sp===WYVERN ? 5.2 : isBoss(sp) ? 2.4 : .78)
-          && py>=y[id]-(sp===WYVERN ? .5 : .12) && py<=y[id]+BODY_CENTER[sp]*(sp===WYVERN ? 2.3 : 2.1)) return t;
-      }
-    }
-  }
-  return limit;
-}
-function addEffect(type, px, py, pz, heading=0) {
-  const i = effectSlot++%EFFECT_CAP;
-  effectType[i] = type;
-  effectX[i] = px;
-  effectY[i] = py;
-  effectZ[i] = pz;
-  effectAge[i] = 0;
-  effectYaw[i] = heading;
-}
-function updateStaffPose() {
-  const gait = Math.sin(player.phase)*player.speed;
-  const boltAge = BOLT_RECOVER-staff.boltTime;
-  const windup = staff.boltTime ? Math.sin(Math.PI*clamp(boltAge/BOLT_RELEASE,0,1)) : 0;
-  const thrust = staff.boltTime ? (boltAge < BOLT_RELEASE ? Math.pow(boltAge/BOLT_RELEASE,3)
-    : 1-smoothstep(.147,BOLT_RECOVER,boltAge)) : 0;
-  const ariseAge = ARISE_GESTURE-staff.ariseTime;
-  const lift = staff.ariseTime ? smoothstep(0,.10,ariseAge)*(1-smoothstep(.10,.22,ariseAge)) : 0;
-  const stomp = staff.ariseTime ? smoothstep(.13,.22,ariseAge)*(1-smoothstep(.22,.42,ariseAge)) : 0;
-  const gesture = 1-thrust;
-  const closeView = camera.mode === 1;
-  const upperRest = closeView ? -.43 : -.21;
-  const foreRest = closeView ? -1.15 : -.94;
-  const staffRest = closeView ? .34 : .10;
-  staff.upper = mix(upperRest+gait*.24+.29*windup-.78*lift+.22*stomp,-1.31,thrust);
-  staff.fore = mix(foreRest+gait*.18+.28*windup-.73*lift+.23*stomp,-1.65,thrust);
-  staff.angle = mix(staffRest+gait*.10,Math.PI/2-clamp(camera.pitch,-.58,.78),thrust)
-    + gesture*(-.28*windup-.25*lift+.19*stomp);
-  staff.bob = Math.abs(gait)*.052;
-  staff.elbowY = SHOULDER_Y-Math.cos(staff.upper)*UPPER_ARM;
-  staff.elbowZ = SHOULDER_Z-Math.sin(staff.upper)*UPPER_ARM;
-  staff.gripY = staff.elbowY-Math.cos(staff.fore)*FOREARM;
-  staff.gripZ = staff.elbowZ-Math.sin(staff.fore)*FOREARM;
-  const tipZ = staff.gripZ+Math.sin(staff.angle)*STAFF_TIP;
-  const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
-  staff.x = player.x+cos*SHOULDER_X+sin*tipZ;
-  staff.y = player.y+staff.bob+staff.gripY+Math.cos(staff.angle)*STAFF_TIP;
-  staff.z = player.z-sin*SHOULDER_X+cos*tipZ;
-}
-
-function launchBolt() {
-  const aim = aimDistance(48,true), i = boltSlot++%BOLT_CAP;
-  boltX[i] = staff.x;
-  boltY[i] = staff.y;
-  boltZ[i] = staff.z;
-  const dx = camera.x+camera.fx*aim-boltX[i], dy = camera.y+camera.fy*aim-boltY[i], dz = camera.z+camera.fz*aim-boltZ[i];
-  const speed = BOLT_SPEED/Math.max(.001,Math.hypot(dx,dy,dz));
-  boltVX[i] = dx*speed;
-  boltVY[i] = dy*speed;
-  boltVZ[i] = dz*speed;
-  boltAge[i] = BOLT_LIFE;
-  boltPierce[i] = BALANCE.soulBolt.maxPierce;
-  boltHit1[i] = -1;
-  boltHit2[i] = -1;
-  playSfx(SFX_BOLT,staff.x,staff.z);
-}
-const splashTargets = new Uint16Array(CAPACITY);
-function impact(px, py, pz, skip1 = -1, skip2 = -1) {
-  addEffect(2,px,Math.max(sampleTerrainHeightAndNormal(px,pz)+.07,py),pz);
-  playSfx(SFX_MAGIC,px,pz);
-  const splashR2 = BALANCE.soulBolt.splashRadius * BALANCE.soulBolt.splashRadius;
-  let hits = 0;
-  for (let i=0; i<activeCount; i++) {
-    const id = active[i];
-    if (kind[id] !== WILD || id === skip1 || id === skip2) continue;
-    const sp = species[id];
-    const dy=py-clamp(py,y[id]+(sp===WYVERN ? -.2 : .26),y[id]+BODY_CENTER[sp]*(sp===WYVERN ? 2.2 : 1.89));
-    const rLimit = sp===WYVERN ? (BALANCE.soulBolt.splashRadius + 1.0)**2 : splashR2;
-    if (distance2(x[id]-px,z[id]-pz)+dy*dy<rLimit) splashTargets[hits++]=id;
-  }
-  for (let i=0; i<hits; i++) {
-    const id=splashTargets[i], dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
-    const nx=d>.03 ? dx/d : Math.sin(camera.yaw), nz=d>.03 ? dz/d : -Math.cos(camera.yaw);
-    if (!isBoss(species[id])) impulseBody(id,nx*112,52,nz*112,nx,nz);
-    damageAgent(id,isBoss(species[id]) ? BALANCE.soulBolt.bossDamage : BALANCE.soulBolt.splashDamage);
-  }
-}
-function stepBolts(dt) {
-  for (let i=0; i<BOLT_CAP; i++) {
-    if (!boltAge[i]) continue;
-    let hit = false;
-    // Two samples per fixed tick keep the collision volume continuous at full speed.
-    for (let sub=0; sub<2 && !hit; sub++) {
-      const px = boltX[i] += boltVX[i]*dt*.5, py = boltY[i] += boltVY[i]*dt*.5, pz = boltZ[i] += boltVZ[i]*dt*.5;
-      const hitProp = hitStaticProp(px,py,pz,.22);
-      if (hitProp >= 0) {
-        if (hitProp < 99999) damagePropByIdx(hitProp, 52, px, pz, 220);
-        emitGpuBurst(px,py,pz,8,4);
-        hit=true; break;
-      }
-      hit = py < sampleTerrainHeightAndNormal(px,pz)+.10;
-      const cx = Math.floor(px/CELL), cz = Math.floor(pz/CELL);
-      for (let gz=cz-1; gz<=cz+1 && !hit; gz++) for (let gx=cx-1; gx<=cx+1 && !hit; gx++) {
-        for (let id=hashHeadAt(gx,gz); id!==-1; id=hashNext[id]) {
-          if (kind[id]!==WILD || cellX[id]!==gx || cellZ[id]!==gz) continue;
-          if (id===boltHit1[i] || id===boltHit2[i]) continue;
-          const t=species[id];
-          if (t===WYVERN) {
-            const rad=BODY_RADIUS[WYVERN]*1.30;
-            const dy=Math.max(0,Math.abs(py-bodyCenterY(id))-BODY_CENTER[WYVERN]*.95);
-            if (distance2(x[id]-px,z[id]-pz)+dy*dy>rad*rad) continue;
-            hit=true; break;
-          }
-          const radius=isBoss(t) ? BODY_RADIUS[t] : .81;
-          if (distance2(x[id]-px,z[id]-pz)>radius*radius) continue;
-          if (py<y[id]-.11 || py>y[id]+BODY_CENTER[t]*2.08) continue;
-          if (!isBoss(t) && boltPierce[i]>0) {
-            if (boltHit1[i]<0) boltHit1[i]=id;
-            else boltHit2[i]=id;
-            boltPierce[i]--;
-            const hLen=Math.hypot(boltVX[i],boltVZ[i])||1, nx=boltVX[i]/hLen, nz=boltVZ[i]/hLen;
-            impulseBody(id,nx*95,42,nz*95,nx,nz);
-            addEffect(3,px,py,pz);
-            playSfx(SFX_MAGIC,px,pz);
-            damageAgent(id,BALANCE.soulBolt.pierceDamage);
-            continue;
-          }
-          hit=true; break;
-        }
-      }
-    }
-    boltAge[i] = Math.max(0,boltAge[i]-dt);
-    if (hit || !boltAge[i]) {
-      impact(boltX[i],boltY[i],boltZ[i],boltHit1[i],boltHit2[i]);
-      boltAge[i] = 0;
-    }
-  }
-  for (let i=0; i<EFFECT_CAP; i++) if (effectType[i]) {
-    effectAge[i] += dt;
-    const et = effectType[i];
-    const life = et===1 ? .92 : et===3 ? .24 : (et===6 || et===7) ? .38 : (et===8 || et===10) ? .42 : (et===9 || et===11) ? .65 : .55;
-    if (effectAge[i]>life) effectType[i]=0;
-  }
-}
-function resolveAriseOrigin() {
-  const maxRay = BALANCE.arise.castRange + 8;
-  const maxRange2 = BALANCE.arise.castRange * BALANCE.arise.castRange;
-  let prevT = 0.6, prevClear = camera.y + camera.fy * prevT - (sampleTerrainHeightAndNormal(camera.x + camera.fx * prevT, camera.z + camera.fz * prevT) + .14);
-  for (let t = .6; t <= maxRay; t += .45) {
-    const px = camera.x + camera.fx * t, pz = camera.z + camera.fz * t, py = camera.y + camera.fy * t;
-    if (counts[CORPSE]) {
-      const cx = Math.floor(px / CELL), cz = Math.floor(pz / CELL);
-      for (let gz = cz - 1; gz <= cz + 1; gz++) for (let gx = cx - 1; gx <= cx + 1; gx++) {
-        for (let id = hashHeadAt(gx, gz); id !== -1; id = hashNext[id]) {
-          if (kind[id] !== CORPSE || cellX[id] !== gx || cellZ[id] !== gz) continue;
-          const hitR = isBoss(species[id]) ? 1.85 : .95;
-          if (distance2(x[id] - px, z[id] - pz) > hitR * hitR) continue;
-          if (py < y[id] - .15 || py > y[id] + support[id] * 2.2 + .35) continue;
-          if (distance2(x[id] - player.x, z[id] - player.z) <= maxRange2) {
-            ariseOrigin[0] = x[id]; ariseOrigin[1] = y[id]; ariseOrigin[2] = z[id]; ariseOrigin[3] = 1;
-            return;
-          }
-        }
-      }
-    }
-    const gh = sampleTerrainHeightAndNormal(px, pz);
-    const clear = py - (gh + .14);
-    if (clear <= 0) {
-      const frac = prevClear > 0 && t > prevT ? prevClear / (prevClear - clear) : 1;
-      const hitT = mix(prevT, t, clamp(frac, 0, 1));
-      const hx = camera.x + camera.fx * hitT;
-      const hz = camera.z + camera.fz * hitT;
-      if (distance2(hx - player.x, hz - player.z) <= maxRange2) {
-        ariseOrigin[0] = hx; ariseOrigin[1] = sampleTerrainHeightAndNormal(hx, hz); ariseOrigin[2] = hz; ariseOrigin[3] = 1;
-        return;
-      }
-      break;
-    }
-    prevT = t; prevClear = clear;
-  }
-  ariseOrigin[0] = player.x; ariseOrigin[1] = player.y; ariseOrigin[2] = player.z; ariseOrigin[3] = 0;
-}
-function corpseInRange(id, ox = ariseOrigin[0], oz = ariseOrigin[2]) {
-  return kind[id] === CORPSE && distance2(ox-x[id],oz-z[id]) <= BALANCE.arise.radius**2;
-}
-function selectCorpse(ox = ariseOrigin[0], oz = ariseOrigin[2]) {
-  let aimed = -1, nearest = -1, bestRay = 1, bestOrigin = Infinity, bestDepth = Infinity;
-  for (let i=0; i<activeCount; i++) {
-    const id = active[i];
-    if (!corpseInRange(id, ox, oz)) continue;
-    const px = x[id], pz = z[id], originDist = distance2(px-ox,pz-oz);
-    if (originDist < bestOrigin) { bestOrigin = originDist; nearest = id; }
-    if (camera.mode === 2) continue;
-    const boss=isBoss(species[id]);
-    const dx=px-camera.x, dy=y[id]+support[id]-camera.y, dz=pz-camera.z;
-    const depth = dx*camera.fx+dy*camera.fy+dz*camera.fz;
-    if (depth <= 0) continue;
-    const rayDist=(dx*dx+dy*dy+dz*dz-depth*depth)/(boss ? 2.24 : .95)**2;
-    if (rayDist < bestRay || (rayDist === bestRay && depth < bestDepth)) {
-      bestRay = rayDist; bestDepth = depth; aimed = id;
-    }
-  }
-  return aimed >= 0 ? aimed : nearest;
-}
-function raiseCorpse(id) {
-  setKind(id,RISEN);
-  team[id] = FRIEND;
-  state[id] = RISING;
-  hp[id]=RISEN_HP[species[id]];
-  barHp[id]=1;
-  invulnTimer[id]=BALANCE.arise.riseInvuln;
-  skill[id]=patterns[id]=strike[id]=0;
-  specialCooldown[id]=species[id]===ORC ? 1.0+slotNoise(id+11)*1.4 : species[id]===BRUTE ? 1.5+slotNoise(id+17)*1.8 : 0;
-  clearBodyMotion(id);
-  y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
-  if (species[id]===WYVERN) {
-    wyvPhase[id]=WYV_TAKEOFF;
-    wyvTimer[id]=0;
-    wyvAlt[id]=mix(BALANCE.wyvern.airAltMin,BALANCE.wyvern.airAltMax,slotNoise(id+23));
-    wyvFireCd[id]=1.0+slotNoise(id+31)*.8;
-    wyvOrbitSign[id]=(id&1) ? 1 : -1;
-    wyvBank[id]=wyvPitch[id]=wyvBreathFlash[id]=0;
-    launchY[id]=y[id];
-  }
-  animTimer[id] = retarget[id] = 0;
-  timer[id] = isRanged(species[id]) ? .18+strafePhase[id]*.12 : 0;
-  targetId[id] = -1;
-  emitGpuBurst(x[id],y[id]+0.35,z[id],isBoss(species[id]) ? 10 : 4,5);
-}
-function ariseKnockback(px, pz) {
-  const r = BALANCE.arise.knockRadius, r2 = r * r;
-  for (let cz = Math.floor((pz - r) / CELL), endZ = Math.floor((pz + r) / CELL); cz <= endZ; cz++) {
-    for (let cx = Math.floor((px - r) / CELL), endX = Math.floor((px + r) / CELL); cx <= endX; cx++) {
-      for (let other = hashHeadAt(cx, cz); other !== -1; other = hashNext[other]) {
-        if (kind[other] !== WILD || cellX[other] !== cx || cellZ[other] !== cz) continue;
-        if (arisePushed[other] === ariseSerial) continue;
-        const dx = x[other] - px, dz = z[other] - pz, d2 = dx * dx + dz * dz;
-        if (d2 > r2) continue;
-        arisePushed[other] = ariseSerial;
-        const d = Math.sqrt(d2);
-        const nx = d > .02 ? dx / d : Math.cos(other * 2.4), nz = d > .02 ? dz / d : Math.sin(other * 2.4);
-        const force = BALANCE.arise.knockForce * (1 - .55 * (d / r));
-        impulseBody(other, nx * force, force * BALANCE.arise.knockLift, nz * force, nx, nz);
-      }
-    }
-  }
-}
-function arise() {
-  ariseCooldown = .70;
-  staff.ariseTime = ARISE_GESTURE;
-  buildHash();
-  resolveAriseOrigin();
-  const ox = ariseOrigin[0], oy = ariseOrigin[1], oz = ariseOrigin[2];
-  addEffect(1, ox, oy, oz);
-  let raised = 0;
-  if (ariseMode === 'single') {
-    const id = selectCorpse(ox, oz);
-    if (id >= 0) {
-      ariseList[raised++] = id;
-      raiseCorpse(id);
-    }
-  } else {
-    for (let i=0; i<activeCount; i++) {
-      const id = active[i];
-      if (corpseInRange(id, ox, oz)) {
-        ariseList[raised++] = id;
-        raiseCorpse(id);
-      }
-    }
-  }
-  if (raised) {
-    ariseSerial++;
-    for (let i = 0; i < raised; i++) {
-      const id = ariseList[i];
-      ariseKnockback(x[id], z[id]);
-    }
-    playSfx(SFX_ARISE, ox, oz);
-  }
-  announce(raised ? `Arise · ${raised} jasad bangkit` : `Arise · tidak ada jasad dalam ${BALANCE.arise.radius} m`);
-}
-
-function stepSpells(dt) {
-  stepBolts(dt);
-  boltCooldown = Math.max(0,boltCooldown-dt);
-  ariseCooldown = Math.max(0,ariseCooldown-dt);
-  staff.boltTime = Math.max(0,staff.boltTime-dt);
-  staff.ariseTime = Math.max(0,staff.ariseTime-dt);
-  if (ariseRequested && ariseCooldown <= 0) arise();
-  ariseRequested = false;
-  if ((firing || boltRequested) && boltCooldown <= 0) {
-    if (camera.mode === 2) player.yaw = Math.PI-camera.yaw;
-    boltCooldown = .36;
-    staff.boltTime = BOLT_RECOVER;
-    boltWindup = 1;
-    boltRequested = false;
-  }
-  if (boltWindup && BOLT_RECOVER-staff.boltTime >= BOLT_RELEASE) {
-    boltWindup = 0;
-    updateStaffPose();
-    launchBolt();
-  }
 }
 
 function rebaseOrigin(sx, sz) {
   worldOrigin.originX += sx;
   worldOrigin.originZ += sz;
   worldOrigin.rebaseCount++;
-  player.x -= sx; player.z -= sz;
-  camera.x -= sx; camera.z -= sz;
-  for (let i = 0; i < activeCount; i++) {
-    const id = active[i];
-    x[id] -= sx; z[id] -= sz;
-    aimX[id] -= sx; aimZ[id] -= sz;
-    launchX[id] -= sx; launchZ[id] -= sz;
-    wyvDiveStartX[id] -= sx; wyvDiveStartZ[id] -= sz;
-  }
-  for (let i = 0; i < portalCount; i++) {
-    portalX[i] -= sx; portalZ[i] -= sz;
-  }
-  for (let i = 0; i < BOLT_CAP; i++) if (boltAge[i]) {
-    boltX[i] -= sx; boltZ[i] -= sz;
-  }
-  for (let s = 0; s < shotCount; s++) {
-    const i = shotSlots[s];
-    shotX[i] -= sx; shotZ[i] -= sz;
-    shotLandX[i] -= sx; shotLandZ[i] -= sz;
-  }
-  if (graveAge) { graveX -= sx; graveZ -= sz; }
-  for (let i = 0; i < MAX_SHOCKS; i++) if (blastAge[i] >= 0) {
-    blastX[i] -= sx; blastZ[i] -= sz;
-  }
-  for (let i = 0; i < EFFECT_CAP; i++) if (effectType[i]) {
-    effectX[i] -= sx; effectZ[i] -= sz;
-  }
-  for (let i = 0; i < DEBRIS_CAP; i++) if (debrisLife[i]) {
-    debrisX[i] -= sx; debrisZ[i] -= sz;
-  }
-  for (let i = 0; i < propCount; i++) if (propType[i] !== 255) {
-    propX[i] -= sx; propZ[i] -= sz;
-  }
-  for (let i = 0; i < obsCount; i++) if (obsActive[i]) {
-    obsX[i] -= sx; obsZ[i] -= sz;
-  }
-  rebuildObstacleHash();
+  rebasePlayer(sx, sz);
+  rebaseUnits(sx, sz);
+  rebasePortals(sx, sz);
+  rebaseProjectiles(sx, sz);
+  rebaseBlasts(sx, sz);
+  rebaseDebris(sx, sz);
+  rebaseProps(sx, sz);
   for (let i = GPU_PART_STATIC; i < GPU_PART_CAP; i++) {
     const o = i * GPU_PART_FLOATS;
     if (gpuPartData[o + 11] > 0.5) {
@@ -3803,8 +1165,8 @@ function rebaseOrigin(sx, sz) {
 }
 
 function simulate(dt) {
-  simTime += dt;
-  simTick++;
+  simulation.time += dt;
+  simulation.tick++;
   stepWeather(dt);
   stepPlayer(dt);
   const focusX = camera.mode === 2 ? camera.x : player.x;
@@ -3821,19 +1183,19 @@ function simulate(dt) {
   updateStreamChunks(fWX, fWZ, false);
   stepPortals(dt);
   buildHash();
-  stepAgents(dt);
-  if (skillCount || shotCount) buildHash();
+  stepAgents(dt, stepWyvern);
+  if (hasQueuedSkills() || shotPool.count) buildHash();
   resolveSkills();
-  stepMobShots(dt);
+  stepMobShots(dt, blastAt);
   stepGrave(dt);
   stepBlasts(dt);
   stepProps(dt);
   stepWater(dt);
-  stepBodies(dt);
-  if (kineticCount) { buildHash(); collideBodies(); }
+  stepBodies(dt, floatWyvernCorpse);
+  if (combatStats.kineticCount) { buildHash(); collideBodies(); }
   stepSpells(dt);
   stepDebris(dt);
-  cameraShake*=1-5.4*dt;
+  playerMotion.cameraShake*=1-5.4*dt;
 }
 
 
@@ -6990,542 +4352,8 @@ function makeWaterGridMesh() {
   return baseGeometry(verts, 2, [2], indices);
 }
 
-// =========================================================================
-// SoA Destructible Prop Pool + Deterministic Outer-Chunk Streaming
-// =========================================================================
-const PROP_CAP = 1536;
-const PROP_PINE = 0, PROP_OAK = 1, PROP_BUSH = 2, PROP_PILLAR = 3, PROP_WALL = 4, PROP_MONOLITH = 5, PROP_STUMP = 6, PROP_TREE_LOD = 7;
-const MAT_WOOD = 0, MAT_STONE = 1, MAT_BUSH = 2;
-const P_INTACT = 0, P_FALLING = 1, P_DESTROYED = 2, P_STUMP = 3;
-const CENTRAL_CHUNK_KEY = -999999999;
 
-const propId = new Float64Array(PROP_CAP);
-const propType = new Uint8Array(PROP_CAP); propType.fill(255);
-const propMat = new Uint8Array(PROP_CAP);
-const propState = new Uint8Array(PROP_CAP);
-const propX = new Float32Array(PROP_CAP), propY = new Float32Array(PROP_CAP), propZ = new Float32Array(PROP_CAP);
-const propScaleXZ = new Float32Array(PROP_CAP), propScaleY = new Float32Array(PROP_CAP);
-const propYaw = new Float32Array(PROP_CAP), propSeed = new Float32Array(PROP_CAP);
-const propHp = new Float32Array(PROP_CAP), propMaxHp = new Float32Array(PROP_CAP);
-const propFallAngle = new Float32Array(PROP_CAP), propFallAngVel = new Float32Array(PROP_CAP);
-const propFallDirX = new Float32Array(PROP_CAP), propFallDirZ = new Float32Array(PROP_CAP);
-const propHitJiggle = new Float32Array(PROP_CAP);
-const propObsCount = new Uint8Array(PROP_CAP);
-const propObsList = new Int16Array(PROP_CAP * 6);
-const propChunkKey = new Int32Array(PROP_CAP);
-const propFree = new Int16Array(PROP_CAP);
-let propCount = 0, propFreeCount = 0;
-const fallingProps = new Uint16Array(128);
-let fallingCount = 0;
-const destroyedPropIds = new Set();
-const stumpPropIds = new Set();
-const loadedChunks = new Map();
-let lastStreamCX = 999999, lastStreamCZ = 999999;
-let centralGatePillarIdx = [-1, -1];
 let envBatches = [], debrisBatch = null;
-
-function propHashKey(cx, cz) {
-  return (cx + 16384) * 32768 + (cz + 16384);
-}
-function allocProp(id, type, mat, px, py, pz, sXZ, sY, yawAng, seed, maxHp, chunkKey) {
-  let idx;
-  if (propFreeCount > 0) idx = propFree[--propFreeCount];
-  else if (propCount < PROP_CAP) idx = propCount++;
-  else return -1;
-  propId[idx] = id; propType[idx] = type; propMat[idx] = mat;
-  propX[idx] = px; propY[idx] = py; propZ[idx] = pz;
-  propScaleXZ[idx] = sXZ; propScaleY[idx] = sY; propYaw[idx] = yawAng; propSeed[idx] = seed;
-  propMaxHp[idx] = maxHp; propHp[idx] = maxHp;
-  propFallAngle[idx] = 0; propFallAngVel[idx] = 0;
-  propFallDirX[idx] = 1; propFallDirZ[idx] = 0; propHitJiggle[idx] = 0;
-  propObsCount[idx] = 0; propChunkKey[idx] = chunkKey;
-  if (destroyedPropIds.has(id)) propState[idx] = P_DESTROYED;
-  else if (stumpPropIds.has(id)) propState[idx] = P_STUMP;
-  else propState[idx] = P_INTACT;
-  return idx;
-}
-function attachPropObs(idx, oid) {
-  if (oid < 0 || propObsCount[idx] >= 6) return;
-  propObsList[idx * 6 + propObsCount[idx]++] = oid;
-}
-function clearPropObs(idx) {
-  const n = propObsCount[idx];
-  for (let k = 0; k < n; k++) deactivateObstacle(propObsList[idx * 6 + k]);
-  propObsCount[idx] = 0;
-}
-function freeProp(idx) {
-  clearPropObs(idx);
-  propType[idx] = 255;
-  propFree[propFreeCount++] = idx;
-}
-
-function shatterRuinProp(idx, hitX, hitZ, power) {
-  const px = propX[idx], py = propY[idx], pz = propZ[idx];
-  const type = propType[idx], sXZ = propScaleXZ[idx], sY = propScaleY[idx];
-  propState[idx] = P_DESTROYED;
-  destroyedPropIds.add(propId[idx]);
-  clearPropObs(idx);
-  destroyedStoneCount++;
-  const pieces = type === PROP_WALL ? 22 : type === PROP_PILLAR ? 16 : 10;
-  const hTop = type === PROP_WALL ? 2.6 * sY : type === PROP_PILLAR ? 4.1 * sY : 2.5 * sY;
-  for (let j = 0; j < pieces; j++) {
-    const a = (j + Math.random()) * TAU / pieces;
-    const dx = px - hitX, dz = pz - hitZ, dl = Math.hypot(dx, dz) || 1;
-    const spd = (1.6 + Math.random() * 4.4) * clamp(power / 350, 0.7, 2.0);
-    const sx = px + Math.cos(a) * (0.4 + Math.random() * 0.9) * sXZ;
-    const sz = pz + Math.sin(a) * (0.4 + Math.random() * 0.9) * sXZ;
-    const sy = py + 0.4 + Math.random() * hTop;
-    const mat = j % 3 === 0 ? DEBRIS_STONE_SLAB : DEBRIS_STONE_BLOCK;
-    spawnDebrisPiece(sx, sy, sz,
-      Math.cos(a) * spd * 0.65 + (dx / dl) * spd * 0.55,
-      2.2 + Math.random() * 4.8,
-      Math.sin(a) * spd * 0.65 + (dz / dl) * spd * 0.55,
-      mat, 0.28 + Math.random() * 0.34, 8.5 + Math.random() * 3.5);
-  }
-  emitGpuBurst(px, py + 1.5 * sY, pz, 16, 4);
-  shakeAt(px, pz, 0.14, 14);
-  playSfx(SFX_STONE_BREAK, px, pz);
-  if (bridgeLintelIntact && (idx === centralGatePillarIdx[0] || idx === centralGatePillarIdx[1])) {
-    bridgeLintelIntact = 0;
-    bridgeMask[6] = 0;
-    destroyedStoneCount++;
-    const gX = (BRIDGE_X + BRIDGE_UX * -10.5) - worldOrigin.originX;
-    const gZ = (BRIDGE_Z + BRIDGE_UZ * -10.5) - worldOrigin.originZ;
-    emitGpuBurst(gX, BRIDGE_CROWN_Y + 4.3, gZ, 16, 4);
-    for (let j = 0; j < 14; j++) {
-      spawnDebrisPiece(gX + (Math.random()-0.5)*6, BRIDGE_CROWN_Y + 4.2, gZ + (Math.random()-0.5)*2,
-        (Math.random()-0.5)*4, 1+Math.random()*3, (Math.random()-0.5)*4,
-        j%2 ? DEBRIS_STONE_SLAB : DEBRIS_STONE_BLOCK, 0.38+Math.random()*0.28, 9.0);
-    }
-  }
-}
-
-function shatterBushProp(idx, hitX, hitZ, power) {
-  const px = propX[idx], py = propY[idx], pz = propZ[idx];
-  propState[idx] = P_DESTROYED;
-  destroyedPropIds.add(propId[idx]);
-  destroyedTreeCount++;
-  for (let j = 0; j < 6; j++) {
-    const a = Math.random() * TAU, spd = 1.5 + Math.random() * 3.2;
-    spawnDebrisPiece(px, py + 0.55, pz, Math.cos(a)*spd, 2.0+Math.random()*2.5, Math.sin(a)*spd, DEBRIS_TWIG, 0.25+Math.random()*0.2, 5.5);
-  }
-  emitGpuBurst(px, py + 0.7, pz, 12, 6);
-}
-
-function damagePropByIdx(idx, amount, hitX, hitZ, power = 320) {
-  if (idx < 0 || idx >= propCount || propType[idx] === 255 || propState[idx] !== P_INTACT) return;
-  propHp[idx] -= amount;
-  propHitJiggle[idx] = 1.0;
-  if (propHp[idx] > 0) return;
-  const mat = propMat[idx];
-  if (mat === MAT_BUSH) {
-    shatterBushProp(idx, hitX, hitZ, power);
-  } else if (mat === MAT_STONE) {
-    shatterRuinProp(idx, hitX, hitZ, power);
-  } else {
-    propState[idx] = P_FALLING;
-    stumpPropIds.add(propId[idx]);
-    clearPropObs(idx);
-    const dx = propX[idx] - hitX, dz = propZ[idx] - hitZ;
-    const len = Math.hypot(dx, dz) || 1;
-    propFallDirX[idx] = dx / len;
-    propFallDirZ[idx] = dz / len;
-    propFallAngle[idx] = 0.08;
-    propFallAngVel[idx] = 0.75 + Math.random() * 0.45;
-    fallingProps[fallingCount++] = idx;
-    playSfx(SFX_WOOD_CRACK, propX[idx], propZ[idx]);
-    emitGpuBurst(propX[idx], propY[idx] + 1.1, propZ[idx], 8, 6);
-  }
-}
-
-function damagePropsInRadius(px, pz, radius, baseDmg, power) {
-  const r2 = radius * radius;
-  for (let i = 0; i < propCount; i++) {
-    if (propType[i] === 255 || propState[i] !== P_INTACT) continue;
-    const dx = propX[i] - px, dz = propZ[i] - pz;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > r2) continue;
-    const d = Math.sqrt(d2);
-    const falloff = 1 - smoothstep(radius * 0.2, radius, d) * 0.72;
-    damagePropByIdx(i, baseDmg * falloff, px, pz, power);
-  }
-}
-
-function damageBridgeSegment(seg, amount, hitX, hitZ) {
-  if (seg < 0 || seg >= BRIDGE_SEGS || !bridgeSegIntact[seg]) return;
-  bridgeSegHp[seg] -= amount;
-  bridgeSegJiggle[seg] = 1.0;
-  if (bridgeSegHp[seg] > 0) return;
-  bridgeSegIntact[seg] = 0;
-  bridgeMask[seg] = 0;
-  destroyedBridgeCount++;
-  const uCenter = -BRIDGE_HALF_SPAN + (seg + 0.5) * BRIDGE_SEG_LEN;
-  const cx = BRIDGE_X + BRIDGE_UX * uCenter - worldOrigin.originX;
-  const cz = BRIDGE_Z + BRIDGE_UZ * uCenter - worldOrigin.originZ;
-  const deckY = BRIDGE_CROWN_Y - BRIDGE_ARCH_DROP * (uCenter / BRIDGE_HALF_SPAN) ** 2;
-  const os = bridgeSegObsStart[seg], on = bridgeSegObsCount[seg];
-  for (let k = 0; k < on; k++) deactivateObstacle(os + k);
-  if (Math.hypot(player.x - cx, player.z - cz) < 4.5 && player.y > sampleBedHeightAndNormal(player.x, player.z) + 0.3) {
-    playerGrounded = false;
-    player.vy = Math.min(player.vy, -0.8);
-  }
-  for (let i = 0; i < activeCount; i++) {
-    const id = active[i];
-    const du = ((x[id] + worldOrigin.originX) - BRIDGE_X) * BRIDGE_UX + ((z[id] + worldOrigin.originZ) - BRIDGE_Z) * BRIDGE_UZ;
-    const dv = ((x[id] + worldOrigin.originX) - BRIDGE_X) * BRIDGE_TX + ((z[id] + worldOrigin.originZ) - BRIDGE_Z) * BRIDGE_TZ;
-    if (Math.abs(du - uCenter) <= BRIDGE_SEG_LEN * 0.65 && Math.abs(dv) <= BRIDGE_HALF_WIDTH + 0.6) {
-      wakeBody(id);
-      vy[id] = Math.min(vy[id], -0.8);
-    }
-  }
-  for (let j = 0; j < 18; j++) {
-    const su = (Math.random() - 0.5) * BRIDGE_SEG_LEN;
-    const sv = (Math.random() - 0.5) * BRIDGE_HALF_WIDTH * 1.8;
-    const sx = cx + BRIDGE_UX * su + BRIDGE_TX * sv;
-    const sz = cz + BRIDGE_UZ * su + BRIDGE_TZ * sv;
-    spawnDebrisPiece(sx, deckY - 0.1 + Math.random() * 0.4, sz,
-      (Math.random() - 0.5) * 3.0, -0.4 + Math.random() * 2.2, (Math.random() - 0.5) * 3.0,
-      j % 2 === 0 ? DEBRIS_STONE_SLAB : DEBRIS_STONE_BLOCK, 0.34 + Math.random() * 0.32, 10.0);
-  }
-  const wx = cx + worldOrigin.originX, wz = cz + worldOrigin.originZ;
-  const loX = Math.floor((wx - 2.6) / DELTA_CELL), hiX = Math.ceil((wx + 2.6) / DELTA_CELL);
-  const loZ = Math.floor((wz - 2.6) / DELTA_CELL), hiZ = Math.ceil((wz + 2.6) / DELTA_CELL);
-  for (let iz = loZ; iz <= hiZ; iz++) for (let ix = loX; ix <= hiX; ix++) {
-    const d = Math.hypot(ix * DELTA_CELL - wx, iz * DELTA_CELL - wz);
-    if (d > 2.4) continue;
-    const bump = (1 - smoothstep(0.3, 2.4, d)) * 0.36;
-    const bedNow = moorHeight(ix * DELTA_CELL, iz * DELTA_CELL) + deltaAtWorldCell(ix, iz);
-    if (bedNow + bump < RIVER_WATER_Y - 0.42) writeDeltaWorld(ix, iz, deltaAtWorldCell(ix, iz) + bump);
-  }
-  syncWaterTerrain(cx, cz, 4.8);
-  emitGpuBurst(cx, RIVER_WATER_Y + 0.12, cz, 22, 3);
-  emitGpuBurst(cx, deckY + 0.25, cz, 12, 4);
-  shakeAt(cx, cz, 0.22, 18);
-  playSfx(SFX_STONE_BREAK, cx, cz);
-  playSfx(SFX_WATER_SPLASH, cx, cz);
-  announce(`Segmen jembatan ${seg + 1} runtuh!`);
-}
-
-function damageBridgeInRadius(px, pz, radius, baseDmg) {
-  const wx = px + worldOrigin.originX, wz = pz + worldOrigin.originZ;
-  for (let seg = 0; seg < BRIDGE_SEGS; seg++) {
-    if (!bridgeSegIntact[seg]) continue;
-    const uCenter = -BRIDGE_HALF_SPAN + (seg + 0.5) * BRIDGE_SEG_LEN;
-    const sx = BRIDGE_X + BRIDGE_UX * uCenter;
-    const sz = BRIDGE_Z + BRIDGE_UZ * uCenter;
-    const d = Math.hypot(wx - sx, wz - sz);
-    if (d <= radius + BRIDGE_SEG_LEN * 0.55) {
-      const f = 1 - smoothstep(1.2, radius + BRIDGE_SEG_LEN * 0.55, d) * 0.6;
-      damageBridgeSegment(seg, baseDmg * f, px, pz);
-    }
-  }
-}
-
-function stepProps(dt) {
-  for (let i = 0; i < 8; i++) if (bridgeSegJiggle[i] > 0) bridgeSegJiggle[i] = Math.max(0, bridgeSegJiggle[i] - dt * 3.8);
-  for (let i = 0; i < propCount; i++) {
-    if (propHitJiggle[i] > 0) propHitJiggle[i] = Math.max(0, propHitJiggle[i] - dt * 4.2);
-  }
-  for (let k = fallingCount - 1; k >= 0; k--) {
-    const idx = fallingProps[k];
-    if (propType[idx] === 255 || propState[idx] !== P_FALLING) {
-      fallingProps[k] = fallingProps[--fallingCount];
-      continue;
-    }
-    propFallAngVel[idx] += Math.sin(Math.max(0.24, propFallAngle[idx])) * 7.6 * dt;
-    propFallAngle[idx] += propFallAngVel[idx] * dt;
-    if (propFallAngle[idx] >= 1.48) {
-      propState[idx] = P_STUMP;
-      destroyedTreeCount++;
-      const px = propX[idx], py = propY[idx], pz = propZ[idx];
-      const dx = propFallDirX[idx], dz = propFallDirZ[idx];
-      const sY = propScaleY[idx];
-      let splashed = false;
-      const pieces = propType[idx] === PROP_OAK ? 12 : 10;
-      for (let j = 0; j < pieces; j++) {
-        const dist = 1.4 + (j / pieces) * 7.2 * sY;
-        const lx = px + dx * dist + (Math.random() - 0.5) * 1.4;
-        const lz = pz + dz * dist + (Math.random() - 0.5) * 1.4;
-        const ly = sampleBedHeightAndNormal(lx, lz) + 0.35 + Math.random() * 0.5;
-        const isLog = j < 6;
-        spawnDebrisPiece(lx, ly, lz,
-          dx * (0.8 + Math.random() * 1.6) + (Math.random() - 0.5) * 1.8,
-          1.4 + Math.random() * 2.4,
-          dz * (0.8 + Math.random() * 1.6) + (Math.random() - 0.5) * 1.8,
-          isLog ? DEBRIS_WOOD_LOG : DEBRIS_TWIG,
-          isLog ? 0.34 + Math.random() * 0.24 : 0.28 + Math.random() * 0.22,
-          12.0 + Math.random() * 5.0);
-        if (!splashed && waterDepthAt(lx, lz) > 0.08) {
-          splashed = true;
-          emitGpuBurst(lx, RIVER_WATER_Y + 0.14, lz, 22, 3);
-          playSfx(SFX_WATER_SPLASH, lx, lz);
-        }
-      }
-      emitGpuBurst(px + dx * 4.5 * sY, py + 0.8, pz + dz * 4.5 * sY, 16, 6);
-      emitGpuBurst(px + dx * 4.0 * sY, py + 0.5, pz + dz * 4.0 * sY, 8, 4);
-      shakeAt(px + dx * 4.0, pz + dz * 4.0, 0.10, 12);
-      playSfx(SFX_WOOD_CRACK, px + dx * 3.0, pz + dz * 3.0);
-      fallingProps[k] = fallingProps[--fallingCount];
-    }
-  }
-}
-
-function chunkRng(seed) {
-  let s = seed >>> 0;
-  return () => { s = (Math.imul(1664525, s) + 1013904223) >>> 0; return s / 4294967296; };
-}
-function spawnStreamChunk(cx, cz) {
-  const key = propHashKey(cx, cz);
-  if (loadedChunks.has(key)) return;
-  const list = [];
-  loadedChunks.set(key, list);
-  const seedBase = (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663) ^ 0x51a3c7) >>> 0;
-  const rng = chunkRng(seedBase);
-  const baseWX = cx * STREAM_CHUNK, baseWZ = cz * STREAM_CHUNK;
-  for (let i = 0; i < 8; i++) {
-    const wx = baseWX + rng() * STREAM_CHUNK;
-    const wz = baseWZ + rng() * STREAM_CHUNK;
-    if (Math.hypot(wx, wz) < 114) continue;
-    const lx = wx - worldOrigin.originX, lz = wz - worldOrigin.originZ;
-    if (waterDepthAt(lx, lz) > 0.04) continue;
-    const py = sampleBedHeightAndNormal(lx, lz) - 0.12;
-    const isOak = rng() < 0.36;
-    const sXZ = (isOak ? 0.88 : 0.80) + rng() * 0.56;
-    const sY = sXZ * (0.94 + rng() * 0.42);
-    const id = key * 32 + i;
-    const idx = allocProp(id, isOak ? PROP_OAK : PROP_PINE, MAT_WOOD, lx, py, lz, sXZ, sY, rng() * TAU, rng(), isOak ? 95 : 80, key);
-    if (idx < 0) break;
-    if (propState[idx] === P_INTACT) {
-      attachPropObs(idx, addObstacle(lx, lz, (isOak ? 0.5 : 0.4) * sXZ, py + 7 * sY, OBS_TREE, idx));
-    }
-    list.push(idx);
-  }
-  for (let i = 0; i < 3; i++) {
-    const wx = baseWX + rng() * STREAM_CHUNK;
-    const wz = baseWZ + rng() * STREAM_CHUNK;
-    if (Math.hypot(wx, wz) < 114) continue;
-    const lx = wx - worldOrigin.originX, lz = wz - worldOrigin.originZ;
-    if (waterDepthAt(lx, lz) > 0.04) continue;
-    const py = sampleBedHeightAndNormal(lx, lz) - 0.05;
-    const sc = 0.78 + rng() * 0.82;
-    const id = key * 32 + 16 + i;
-    const idx = allocProp(id, PROP_BUSH, MAT_BUSH, lx, py, lz, sc, sc * 0.9, rng() * TAU, rng(), 30, key);
-    if (idx >= 0) list.push(idx);
-  }
-  if (rng() < 0.55) {
-    const wx = baseWX + (0.2 + rng() * 0.6) * STREAM_CHUNK;
-    const wz = baseWZ + (0.2 + rng() * 0.6) * STREAM_CHUNK;
-    if (Math.hypot(wx, wz) >= 118) {
-      const lx = wx - worldOrigin.originX, lz = wz - worldOrigin.originZ;
-      if (waterDepthAt(lx, lz) <= 0.04) {
-        const py = sampleBedHeightAndNormal(lx, lz);
-        const type = rng() < 0.35 ? PROP_PILLAR : PROP_MONOLITH;
-        const sc = 0.82 + rng() * 0.48;
-        const id = key * 32 + 24;
-        const idx = allocProp(id, type, MAT_STONE, lx, py, lz, sc, sc, rng() * TAU, rng(), type === PROP_PILLAR ? 120 : 90, key);
-        if (idx >= 0) {
-          if (propState[idx] === P_INTACT) {
-            attachPropObs(idx, addObstacle(lx, lz, (type === PROP_PILLAR ? 0.85 : 0.65) * sc, py + 4.0 * sc, OBS_RUIN, idx));
-          }
-          list.push(idx);
-        }
-      }
-    }
-  }
-}
-function updateStreamChunks(focusWX, focusWZ, force = false) {
-  const pcx = Math.floor(focusWX / STREAM_CHUNK);
-  const pcz = Math.floor(focusWZ / STREAM_CHUNK);
-  if (!force && pcx === lastStreamCX && pcz === lastStreamCZ) return;
-  lastStreamCX = pcx; lastStreamCZ = pcz;
-  const loadR = 3, unloadR = 4;
-  let unloaded = false;
-  for (const [key, list] of loadedChunks.entries()) {
-    const cx = Math.floor(key / 32768) - 16384;
-    const cz = (key % 32768) - 16384;
-    if (Math.abs(cx - pcx) > unloadR || Math.abs(cz - pcz) > unloadR) {
-      for (let i = 0; i < list.length; i++) freeProp(list[i]);
-      loadedChunks.delete(key);
-      unloaded = true;
-    }
-  }
-  if (unloaded) rebuildObstacleHash();
-  for (let dz = -loadR; dz <= loadR; dz++) for (let dx = -loadR; dx <= loadR; dx++) {
-    spawnStreamChunk(pcx + dx, pcz + dz);
-  }
-}
-
-function populateCentralProps() {
-  resetObstacles();
-  propType.fill(255);
-  propCount = propFreeCount = fallingCount = 0;
-  loadedChunks.clear();
-  lastStreamCX = lastStreamCZ = 999999;
-  treeCount = ruinCount = bushCount = 0;
-  bridgeSegIntact.fill(1);
-  bridgeSegHp.fill(BRIDGE_SEG_MAX_HP);
-  bridgeSegJiggle.fill(0);
-  bridgeMask.fill(1);
-  bridgeLintelIntact = 1; bridgeLintelHp = BRIDGE_LINTEL_MAX_HP;
-  const ruinPoints = [];
-  let nextCentralId = 1;
-
-  for (let seg = 0; seg < BRIDGE_SEGS; seg++) {
-    bridgeSegObsStart[seg] = obsCount;
-    const u0 = -BRIDGE_HALF_SPAN + seg * BRIDGE_SEG_LEN + 0.75;
-    const u1 = u0 + BRIDGE_SEG_LEN - 1.5;
-    for (const side of [-1, 1]) {
-      for (const u of [u0, u1]) {
-        const px = BRIDGE_X + BRIDGE_UX * u + BRIDGE_TX * (side * (BRIDGE_HALF_WIDTH + 0.15));
-        const pz = BRIDGE_Z + BRIDGE_UZ * u + BRIDGE_TZ * (side * (BRIDGE_HALF_WIDTH + 0.15));
-        addObstacle(px, pz, 0.42, BRIDGE_CROWN_Y + 0.7, OBS_BRIDGE_CURB, -1);
-      }
-    }
-    bridgeSegObsCount[seg] = obsCount - bridgeSegObsStart[seg];
-  }
-  ruinCount++;
-
-  const addPillar = (px, pz, scale, yawAng, seed) => {
-    const py = sampleBedHeightAndNormal(px, pz);
-    const idx = allocProp(nextCentralId++, PROP_PILLAR, MAT_STONE, px, py, pz, scale, scale, yawAng, seed, 120, CENTRAL_CHUNK_KEY);
-    if (idx >= 0 && propState[idx] === P_INTACT) {
-      attachPropObs(idx, addObstacle(px, pz, 0.85 * scale, py + 4.4 * scale, OBS_RUIN, idx));
-    }
-    ruinPoints.push([px, py, pz]);
-    ruinCount++;
-    return idx;
-  };
-  const addWall = (px, pz, scaleXZ, scaleY, yawAng, seed) => {
-    const py = sampleBedHeightAndNormal(px, pz);
-    const idx = allocProp(nextCentralId++, PROP_WALL, MAT_STONE, px, py, pz, scaleXZ, scaleY, yawAng, seed, 155, CENTRAL_CHUNK_KEY);
-    if (idx >= 0 && propState[idx] === P_INTACT) {
-      const c = Math.cos(yawAng), s = Math.sin(yawAng);
-      for (const off of [-2.05, -0.85, 0.35, 1.55, 2.35]) {
-        attachPropObs(idx, addObstacle(px + c * off * scaleXZ, pz - s * off * scaleXZ, 0.82 * scaleXZ, py + (off < 0 ? 2.8 : 1.75) * scaleY, OBS_RUIN, idx));
-      }
-    }
-    ruinPoints.push([px, py, pz]);
-    ruinCount++;
-    return idx;
-  };
-  const addMonolith = (px, pz, scale, yawAng, seed) => {
-    const py = sampleBedHeightAndNormal(px, pz);
-    const idx = allocProp(nextCentralId++, PROP_MONOLITH, MAT_STONE, px, py, pz, scale, scale, yawAng, seed, 90, CENTRAL_CHUNK_KEY);
-    if (idx >= 0 && propState[idx] === P_INTACT) {
-      attachPropObs(idx, addObstacle(px, pz, 0.65 * scale, py + 2.9 * scale, OBS_RUIN, idx));
-    }
-    ruinPoints.push([px, py, pz]);
-    ruinCount++;
-    return idx;
-  };
-
-  const gateU = -10.5;
-  centralGatePillarIdx[0] = addPillar(BRIDGE_X + BRIDGE_UX*gateU - BRIDGE_TX*3.9, BRIDGE_Z + BRIDGE_UZ*gateU - BRIDGE_TZ*3.9, 1.05, BRIDGE_YAW, 0.21);
-  centralGatePillarIdx[1] = addPillar(BRIDGE_X + BRIDGE_UX*gateU + BRIDGE_TX*3.9, BRIDGE_Z + BRIDGE_UZ*gateU + BRIDGE_TZ*3.9, 1.05, BRIDGE_YAW, 0.63);
-  addPillar(BRIDGE_X + BRIDGE_UX*(gateU-3.2) - BRIDGE_TX*6.4, BRIDGE_Z + BRIDGE_UZ*(gateU-3.2) - BRIDGE_TZ*6.4, 0.72, 0.4, 0.41);
-  addPillar(BRIDGE_X + BRIDGE_UX*(gateU-2.8) + BRIDGE_TX*6.2, BRIDGE_Z + BRIDGE_UZ*(gateU-2.8) + BRIDGE_TZ*6.2, 0.68, 1.1, 0.88);
-  addWall(BRIDGE_X + BRIDGE_UX*12.5 - BRIDGE_TX*7.2, BRIDGE_Z + BRIDGE_UZ*12.5 - BRIDGE_TZ*7.2, 0.92, 0.88, BRIDGE_YAW + 0.55, 0.35);
-  addMonolith(BRIDGE_X + BRIDGE_UX*12.2 + BRIDGE_TX*6.5, BRIDGE_Z + BRIDGE_UZ*12.2 + BRIDGE_TZ*6.5, 1.15, 0.75, 0.52);
-
-  for (let i = 0; i < 6; i++) {
-    const a = i * TAU / 6 + 0.25;
-    addPillar(-27 + Math.cos(a)*7.8, -23 + Math.sin(a)*7.8, i % 2 ? 0.68 : 1.02, a, (i * 0.19) % 1);
-  }
-  addWall(-20, 29, 1.05, 1.0, 0.38, 0.14);
-  addWall(-11, 34, 0.95, 0.86, -0.72, 0.68);
-  addPillar(-25, 25, 1.12, 0.9, 0.47);
-  addPillar(-15, 22, 0.64, 1.5, 0.79);
-  addPillar(-7, 27, 0.96, 2.2, 0.26);
-  const fordCX = riverCenterX(FORD_Z);
-  addMonolith(fordCX - 8.2, FORD_Z - 4.8, 1.25, 0.3, 0.12);
-  addMonolith(fordCX - 8.6, FORD_Z + 5.2, 1.05, 1.1, 0.58);
-  addMonolith(fordCX + 8.5, FORD_Z - 4.4, 1.22, 2.4, 0.39);
-  addMonolith(fordCX + 8.2, FORD_Z + 5.0, 1.08, 0.8, 0.83);
-  addPillar(46, -6, 1.15, 0.5, 0.18);
-  addPillar(50, 2, 0.74, 1.4, 0.61);
-  addWall(49, -12, 0.95, 0.92, 1.2, 0.45);
-
-  const portalAnchors = [];
-  for (let i = 0; i < PORTAL_CAP; i++) {
-    const angle = i * TAU / PORTAL_CAP + 0.18, radius = 36 + 4.4 * Math.sin(i * 2.16);
-    ensureSafeSpot(Math.sin(angle)*radius, Math.cos(angle)*radius, 3.0, safePos);
-    portalAnchors.push([safePos[0], safePos[1]]);
-  }
-
-  let seed = 0x71e49a;
-  const rng = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
-
-  for (let i = 0; i < 16; i++) {
-    const a = i * TAU / 16 + (rng() - 0.5) * 0.25;
-    const rad = 43 + rng() * 14;
-    const px = Math.cos(a) * rad, pz = Math.sin(a) * rad;
-    if (waterDepthAt(px, pz) > 0.05 || isOnBridgeWorld(px, pz)) continue;
-    let blocked = false;
-    for (const [apx, apz] of portalAnchors) if (distance2(px - apx, pz - apz) < 42) blocked = true;
-    if (blocked) continue;
-    addMonolith(px, pz, 0.8 + rng() * 0.55, rng() * TAU, rng());
-  }
-
-  const treePositions = [];
-  const tryPlaceTree = (px, pz, minSpacing) => {
-    const dist = Math.hypot(px, pz);
-    if (dist < 22.5 || dist > 113) return false;
-    if (waterDepthAt(px, pz) > 0.02 || isOnBridgeWorld(px, pz)) return false;
-    const bDist = Math.abs((px - BRIDGE_X) * BRIDGE_TX + (pz - BRIDGE_Z) * BRIDGE_TZ);
-    const bSpan = Math.abs((px - BRIDGE_X) * BRIDGE_UX + (pz - BRIDGE_Z) * BRIDGE_UZ);
-    if (bDist < 8.5 && bSpan < 20) return false;
-    if (Math.abs(pz - FORD_Z) < 8.2 && Math.abs(px - riverCenterX(pz)) < 16) return false;
-    for (const [apx, apz] of portalAnchors) if (distance2(px - apx, pz - apz) < 42) return false;
-    for (const [rx, , rz] of ruinPoints) if (distance2(px - rx, pz - rz) < 15.5) return false;
-    const ms2 = minSpacing * minSpacing;
-    for (const [tx, tz] of treePositions) if (distance2(px - tx, pz - tz) < ms2) return false;
-    const py = sampleBedHeightAndNormal(px, pz) - 0.12;
-    const isOak = rng() < 0.36;
-    const sXZ = (isOak ? 0.85 : 0.78) + rng() * (dist > 52 ? 0.58 : 0.38);
-    const sY = sXZ * (0.92 + rng() * 0.42);
-    const idx = allocProp(nextCentralId++, isOak ? PROP_OAK : PROP_PINE, MAT_WOOD, px, py, pz, sXZ, sY, rng() * TAU, rng(), isOak ? 95 : 80, CENTRAL_CHUNK_KEY);
-    if (idx < 0) return false;
-    if (propState[idx] === P_INTACT) {
-      attachPropObs(idx, addObstacle(px, pz, (isOak ? 0.50 : 0.40) * sXZ, py + 7 * sY, OBS_TREE, idx));
-    }
-    treePositions.push([px, pz]);
-    treeCount++;
-    return true;
-  };
-  for (let attempt = 0; attempt < 900 && treeCount < 82; attempt++) {
-    const a = rng() * TAU, rad = 24 + rng() * 28;
-    tryPlaceTree(Math.cos(a) * rad, Math.sin(a) * rad, 5.2);
-  }
-  for (let attempt = 0; attempt < 2400 && treeCount < 355; attempt++) {
-    const a = rng() * TAU, rad = 50 + Math.sqrt(rng()) * 62;
-    tryPlaceTree(Math.cos(a) * rad, Math.sin(a) * rad, 4.1);
-  }
-  for (let attempt = 0; attempt < 900 && bushCount < 180; attempt++) {
-    let px, pz;
-    if (bushCount < 110 && treePositions.length) {
-      const [tx, tz] = treePositions[Math.floor(rng() * treePositions.length)];
-      const a = rng() * TAU, d = 1.6 + rng() * 3.8;
-      px = tx + Math.cos(a) * d; pz = tz + Math.sin(a) * d;
-    } else {
-      pz = (rng() - 0.5) * 140;
-      const side = rng() < 0.5 ? -1 : 1;
-      px = riverCenterX(pz) + side * (riverHalfWidth(pz) + 1.2 + rng() * 3.8);
-    }
-    if (Math.hypot(px, pz) < 18 || waterDepthAt(px, pz) > 0.02 || isOnBridgeWorld(px, pz)) continue;
-    const py = sampleBedHeightAndNormal(px, pz) - 0.05;
-    const sc = 0.72 + rng() * 0.85;
-    const idx = allocProp(nextCentralId++, PROP_BUSH, MAT_BUSH, px, py, pz, sc, sc * (0.75 + rng() * 0.45), rng() * TAU, rng(), 30, CENTRAL_CHUNK_KEY);
-    if (idx >= 0) bushCount++;
-  }
-  return ruinPoints;
-}
-
-function restoreAllDestructibles() {
-  destroyedPropIds.clear();
-  stumpPropIds.clear();
-  destroyedTreeCount = destroyedBridgeCount = destroyedStoneCount = 0;
-  populateCentralProps();
-}
 
 function initEnvironment() {
   const ruinPoints = populateCentralProps();
@@ -7755,9 +4583,9 @@ function updateViewProjection() {
   const sx=1/horizontalSpread, sy=1/verticalSpread;
   const rx=camera.rx, rz=camera.rz, ux=camera.ux, uy=camera.uy, uz=camera.uz;
   const fx=camera.fx, fy=camera.fy, fz=camera.fz;
-  const px=renderEyeX=camera.x+rx*cameraShake*Math.sin(simTime*61)*.37;
-  const py=renderEyeY=camera.y+cameraShake*Math.sin(simTime*73)*.46;
-  const pz=renderEyeZ=camera.z+rz*cameraShake*Math.sin(simTime*61)*.37;
+  const px=renderEyeX=camera.x+rx*playerMotion.cameraShake*Math.sin(simulation.time*61)*.37;
+  const py=renderEyeY=camera.y+playerMotion.cameraShake*Math.sin(simulation.time*73)*.46;
+  const pz=renderEyeZ=camera.z+rz*playerMotion.cameraShake*Math.sin(simulation.time*61)*.37;
   const forwardEye=fx*px+fy*py+fz*pz;
   vp[0]=rx*sx; vp[1]=ux*sy; vp[2]=fx*depth; vp[3]=fx;
   vp[4]=0;     vp[5]=uy*sy; vp[6]=fy*depth; vp[7]=fy;
@@ -7778,11 +4606,11 @@ function visible(px,py,pz,radius) {
 }
 function pushSprites() {
   const {sprite,wave}=batches;
-  if (graveAge) {
+  if (grave.age) {
     for (let j=0; j<8; j++) {
       const t=j*.019, scale=.49-j*.041;
-      pushInstance(sprite,graveX-graveVX*t,graveY-graveVY*t-GRAVITY*t*t*.5,graveZ-graveVZ*t,
-        0,scale,scale,1-j*.105,simTime*8+j*.4,7);
+      pushInstance(sprite,grave.x-grave.vx*t,grave.y-grave.vy*t-GRAVITY*t*t*.5,grave.z-grave.vz*t,
+        0,scale,scale,1-j*.105,simulation.time*8+j*.4,7);
     }
   }
   for (let i=0; i<MAX_SHOCKS; i++) {
@@ -7799,7 +4627,7 @@ function pushSprites() {
       for (let j=0; j<5; j++) {
         const angle=j*2.399963+i;
         pushInstance(sprite,px+Math.cos(angle)*span,py+.47+age*(1.8+j*.27),pz+Math.sin(angle)*span,
-          0,.48+age,.36+age*1.8,(1-age/.53)*.64,simTime*5+j,slam ? 6 : 7);
+          0,.48+age,.36+age*1.8,(1-age/.53)*.64,simulation.time*5+j,slam ? 6 : 7);
       }
     }
   }
@@ -7866,7 +4694,7 @@ function pushSprites() {
 }
 function pushMobShots() {
   const {arrow,rock,sprite,ground}=batches;
-  for (let index=0; index<shotCount; index++) {
+  for (let index=0; index<shotPool.count; index++) {
     const i=shotSlots[index], type=shotType[i], px=shotX[i], py=shotY[i], pz=shotZ[i];
     const dx=shotVX[i], dy=shotVY[i], dz=shotVZ[i], dark=shotTeam[i]===FRIEND;
     if (type===FIREBALL) {
@@ -7916,7 +4744,7 @@ function prepareInstances() {
   const shCX = shadowSnappedCenter[0] - worldOrigin.originX, shCZ = shadowSnappedCenter[2] - worldOrigin.originZ;
   const shHalf = SHADOW_EXTENT + 4.0;
   const blobDamp = wantShadow ? (1.0 - weather.active.shadowStrength * 0.72) : 1.0;
-  for (let i=0; i<propCount; i++) {
+  for (let i=0; i<propStats.count; i++) {
     const t=propType[i];
     if (t===255) continue;
     const st=propState[i];
@@ -7955,7 +4783,7 @@ function prepareInstances() {
     const air=player.y-sampleTerrainHeightAndNormal(player.x,player.z);
     pushInstance(ground,player.x,.024,player.z,player.yaw,.69+air*.1,.56+air*.08,(.36/(1+air*.7))*blobDamp,0,0);
   }
-  for (let i=0; i<activeCount; i++) {
+  for (let i=0; i<unitPool.activeCount; i++) {
     const id=active[i], type=kind[id], px=x[id], pz=z[id], py=y[id], creature=species[id], heading=yaw[id];
     const ogreUnit=creature===OGRE, goblinUnit=creature===GOBLIN, skeletonUnit=creature===SKELETON;
     const orcUnit=creature===ORC, bruteUnit=creature===BRUTE, wyvernUnit=creature===WYVERN, rangedUnit=isRanged(creature);
@@ -8030,13 +4858,13 @@ function prepareInstances() {
     const air=physical || thrown || (wyvernUnit && wyvPhase[id]!==WYV_GROUND) ? Math.max(0,py-sampleTerrainHeightAndNormal(px,pz)) : 0;
     pushInstance(ground,px,risen ? .043 : .034,pz,heading,shadowWidth/(1+air*.04),shadowDepth/(1+air*.04),(risen ? .56 : .38*blobDamp)/(1+air*(wyvernUnit ? .10 : .64)),0,risen ? 1 : 0);
     if (type===CORPSE && timer[id]>.20) {
-      const pulse=Math.sin(simTime*4.5+id)*.5+.5, size=boss ? 1.5 : 1;
+      const pulse=Math.sin(simulation.time*4.5+id)*.5+.5, size=boss ? 1.5 : 1;
       pushInstance(sprite,px+.12*Math.sin(id),py+bodyLift+.27+pulse*.20,pz+.12*Math.cos(id),
         0,(.16+pulse*.07)*size,(.23+pulse*.06)*size,(.76+pulse*.22)*Math.min(1,(CORPSE_LIFE-timer[id])*.8),0,1);
     } else if (risen) {
       if (distance2(px-camera.x, pz-camera.z) < 85*85) {
         for (let j=0; j<(boss ? 4 : 2); j++) {
-          const life=(simTime*.67+id*.662+j*.51)%1, orbit=simTime*2.5+id*.77+j*2.9;
+          const life=(simulation.time*.67+id*.662+j*.51)%1, orbit=simulation.time*2.5+id*.77+j*2.9;
           const radius=(.64+life*.48)*(boss ? 1.85 : 1), size=(.17+life*.14)*(boss ? 3.2 : 1);
           pushInstance(sprite,px+Math.cos(orbit)*radius,py-air+.13+life*(boss ? .80 : 1.12),pz+Math.sin(orbit)*radius,
             0,size,size*(boss ? 1.08 : 1.8),Math.sin(life*Math.PI)*(boss ? .95 : .75),0,boss ? 8 : 2);
@@ -8057,26 +4885,26 @@ function prepareInstances() {
     d[idx+4]=debrisSX[i]; d[idx+5]=debrisSY[i]; d[idx+6]=debrisSZ[i]; d[idx+7]=fade;
     d[idx+8]=debrisPitch[i]; d[idx+9]=debrisYaw[i]; d[idx+10]=debrisRoll[i]; d[idx+11]=0;
   }
-  for (let i=0; i<portalCount; i++) {
+  for (let i=0; i<portalState.count; i++) {
     const px=portalX[i], py=portalY[i], pz=portalZ[i];
     if (!visible(px,py+2.1,pz,4.6)) continue;
-    pushInstance(portal,px,py+2.08,pz,portalYaw[i],2.03,2.63,portalClock[i]/crowd.period,Math.min(1,portalFlash[i]*1.7),20,i*.84);
+    pushInstance(portal,px,py+2.08,pz,portalYaw[i],2.03,2.63,portalClock[i]/portalState.crowd.period,Math.min(1,portalFlash[i]*1.7),20,i*.84);
     pushInstance(ground,px,.034,pz,portalYaw[i],2.1,1.56,.49,clamp(.51+portalFlash[i],0,1),3);
   }
   if (counts[CORPSE] && !paused) {
     resolveAriseOrigin();
     const ox=ariseOrigin[0], oz=ariseOrigin[2];
     let hasCorpse=false;
-    for (let i=0; i<activeCount; i++) {
+    for (let i=0; i<unitPool.activeCount; i++) {
       if (corpseInRange(active[i],ox,oz)) { hasCorpse=true; break; }
     }
     if (hasCorpse) {
-      pushInstance(ring,ox,.068,oz,0,BALANCE.arise.radius/.86,BALANCE.arise.radius/.86,ariseMode==='mass' ? .52 : .34,0,11);
+      pushInstance(ring,ox,.068,oz,0,BALANCE.arise.radius/.86,BALANCE.arise.radius/.86,spellState.ariseMode==='mass' ? .52 : .34,0,11);
     }
-    if (ariseMode==='mass' && ariseOrigin[3]>.5) {
+    if (spellState.ariseMode==='mass' && ariseOrigin[3]>.5) {
       pushInstance(ring,ox,.072,oz,0,1.05,1.05,.65,0,11);
     }
-    if (ariseMode==='single') {
+    if (spellState.ariseMode==='single') {
       const id=selectCorpse(ox,oz);
       if (id>=0) {
         const ogreTarget=isBoss(species[id]);
@@ -8110,7 +4938,7 @@ function useProgram(entry) {
       gl.uniform4f(u.uDeltaBounds, 1e9, 1e9, -1e9, -1e9);
     }
   }
-  if (u.uTime) gl.uniform1f(u.uTime,simTime);
+  if (u.uTime) gl.uniform1f(u.uTime,simulation.time);
   if (u.uForward) gl.uniform3f(u.uForward,camera.fx,camera.fy,camera.fz);
   if (u.uRight) gl.uniform3f(u.uRight,camera.rx,0,camera.rz);
   if (u.uUp) gl.uniform3f(u.uUp,camera.ux,camera.uy,camera.uz);
@@ -8440,18 +5268,18 @@ function syncControls() {
   $('cameraMode').textContent=`${cameraNames[camera.mode]} · V`;
   $('cross').hidden=camera.mode===2 || paused;
   for (const control of document.querySelectorAll('[data-action="portalPause"]')) {
-    control.textContent=portalsPaused ? 'Resume Portal' : 'Pause Portal';
-    control.setAttribute('aria-pressed',String(portalsPaused));
+    control.textContent=portalState.paused ? 'Resume Portal' : 'Pause Portal';
+    control.setAttribute('aria-pressed',String(portalState.paused));
   }
   for (const control of document.querySelectorAll('[data-mode]')) {
-    control.value=control.dataset.mode==='arise' ? ariseMode : control.dataset.mode==='portal' ? portalMode : control.dataset.mode==='weather' ? (weather.autoMode ? 'auto' : weather.targetId) : crowdMode;
+    control.value=control.dataset.mode==='arise' ? spellState.ariseMode : control.dataset.mode==='portal' ? portalState.mode : control.dataset.mode==='weather' ? (weather.autoMode ? 'auto' : weather.targetId) : portalState.crowdMode;
   }
 }
 let lastGraveLabel='';
 function updateHud(now) {
   if (noticeUntil && now>=noticeUntil) { $('notice').hidden=true; noticeUntil=0; }
   $('hit').style.opacity=player.hit;
-  const graveLabel=graveCooldown>0 ? `Grave Blast · ${graveCooldown.toFixed(1)} dtk` : 'Grave Blast · Q';
+  const graveLabel=spellState.graveCooldown>0 ? `Grave Blast · ${spellState.graveCooldown.toFixed(1)} dtk` : 'Grave Blast · Q';
   if (graveLabel!==lastGraveLabel) {
     lastGraveLabel=graveLabel;
     $('graveButton').textContent=graveLabel;
@@ -8477,7 +5305,7 @@ function updateHud(now) {
   $('bruteCounts').textContent=speciesBreakdown(BRUTE);
   let wyvAir=0, wyvGnd=0;
   if (wyvernCounts[WILD]+wyvernCounts[RISEN]>0) {
-    for (let i=0; i<activeCount; i++) {
+    for (let i=0; i<unitPool.activeCount; i++) {
       const id=active[i];
       if (species[id]===WYVERN && kind[id]!==CORPSE) {
         if (wyvPhase[id]===WYV_GROUND) wyvGnd++; else wyvAir++;
@@ -8488,26 +5316,26 @@ function updateHud(now) {
   $('archerCounts').textContent=speciesBreakdown(ARCHER);
   $('mageCounts').textContent=speciesBreakdown(MAGE);
   $('projectiles').textContent=projectileBreakdown();
-  $('intensity').textContent=crowd.label;
+  $('intensity').textContent=portalState.crowd.label;
   $('craters').textContent=`${deltaState.craterCount} / ${deltaState.chunkCount}`;
-  $('destroyedProps').textContent=`${destroyedTreeCount} / ${destroyedBridgeCount} / ${destroyedStoneCount}`;
-  $('debris').textContent=`${debrisActiveCount} / ${debrisSleepCount}`;
+  $('destroyedProps').textContent=`${propStats.destroyedTrees} / ${propStats.destroyedBridgeSegments} / ${propStats.destroyedStone}`;
+  $('debris').textContent=`${debrisStats.active} / ${debrisStats.sleeping}`;
   $('waterStats').textContent=`${waterActiveCells} / ${msText(waterCpuMs)}`;
-  $('kinetic').textContent=kineticCount;
-  $('knockupStats').textContent=knockupActiveCount;
+  $('kinetic').textContent=combatStats.kineticCount;
+  $('knockupStats').textContent=combatStats.knockupActiveCount;
   const distOrigin = Math.round(Math.hypot(player.x + worldOrigin.originX, player.z + worldOrigin.originZ));
   $('originStats').textContent=`${distOrigin} m / ${worldOrigin.rebaseCount}`;
   $('culledStats').textContent=culledCount;
   $('wildGoblin').textContent=goblinCounts[WILD];
   $('corpses').textContent=speciesCounts(CORPSE);
   $('risen').textContent=speciesCounts(RISEN);
-  $('portals').textContent=portalsPaused ? `0/10 · ${portalCount} dijeda` : `${portalCount}/10`;
-  $('total').textContent=activeCount;
-  $('envProps').textContent=`${treeCount} / ${ruinCount}`;
+  $('portals').textContent=portalState.paused ? `0/10 · ${portalState.count} dijeda` : `${portalState.count}/10`;
+  $('total').textContent=unitPool.activeCount;
+  $('envProps').textContent=`${propStats.trees} / ${propStats.ruins}`;
   let liveBursts=0;
   for (let i=GPU_PART_STATIC; i<GPU_PART_CAP; i++) {
     const o=i*GPU_PART_FLOATS;
-    if (gpuPartData[o+11]>0.5 && simTime-gpuPartData[o+3]<=gpuPartData[o+7]) liveBursts++;
+    if (gpuPartData[o+11]>0.5 && simulation.time-gpuPartData[o+3]<=gpuPartData[o+7]) liveBursts++;
   }
   gpuParticleCount=GPU_PART_STATIC+liveBursts;
   $('gpuParticles').textContent=gpuParticleCount;
@@ -8527,37 +5355,37 @@ function speciesBreakdown(creature) {
   return count[WILD]+' / '+count[CORPSE]+' / '+count[RISEN];
 }
 function projectileBreakdown() {
-  let spells=Number(graveAge>0);
+  let spells=Number(grave.age>0);
   for (let i=0; i<BOLT_CAP; i++) spells+=Number(boltAge[i]>0);
   return shotKinds[ARROW]+' / '+shotKinds[ORB]+' / '+shotKinds[ROCK]+' / '+shotKinds[FIREBALL]+' / '+spells;
 }
 function populationLog() {
   let wyvAir=0, wyvGnd=0;
   if (wyvernCounts[WILD]+wyvernCounts[RISEN]>0) {
-    for (let i=0; i<activeCount; i++) {
+    for (let i=0; i<unitPool.activeCount; i++) {
       const id=active[i];
       if (species[id]===WYVERN && kind[id]!==CORPSE) {
         if (wyvPhase[id]===WYV_GROUND) wyvGnd++; else wyvAir++;
       }
     }
   }
-  return 'Intensitas '+crowd.label+' · Liar / Jasad / Bangkit · Serigala '+speciesBreakdown(WOLF)+
+  return 'Intensitas '+portalState.crowd.label+' · Liar / Jasad / Bangkit · Serigala '+speciesBreakdown(WOLF)+
     ' · Goblin '+speciesBreakdown(GOBLIN)+' · Orc '+speciesBreakdown(ORC)+
     ' · Raksasa '+speciesBreakdown(OGRE)+' · Golem '+speciesBreakdown(GOLEM)+' · Ogre '+speciesBreakdown(BRUTE)+
     ' · Wyvern '+speciesBreakdown(WYVERN)+' ('+wyvAir+'U/'+wyvGnd+'D)'+
     ' · Pemanah '+speciesBreakdown(ARCHER)+' · Penyihir '+speciesBreakdown(MAGE)+
     ' · Proyektil (panah / sihir / batu / api / mantra) '+projectileBreakdown()+
-    ' · Total unit aktif '+activeCount+' · Pohon / Reruntuhan '+treeCount+' / '+ruinCount+
+    ' · Total unit aktif '+unitPool.activeCount+' · Pohon / Reruntuhan '+propStats.trees+' / '+propStats.ruins+
     ' · GPU Particles '+gpuParticleCount+
     ' · Kawah / Chunk aktif '+deltaState.craterCount+' / '+deltaState.chunkCount+
-    ' · Objek hancur (phn/jmb/batu) '+destroyedTreeCount+' / '+destroyedBridgeCount+' / '+destroyedStoneCount+
-    ' · Puing aktif / tidur '+debrisActiveCount+' / '+debrisSleepCount+
+    ' · Objek hancur (phn/jmb/batu) '+propStats.destroyedTrees+' / '+propStats.destroyedBridgeSegments+' / '+propStats.destroyedStone+
+    ' · Puing aktif / tidur '+debrisStats.active+' / '+debrisStats.sleeping+
     ' · Air aktif / CPU air ms '+waterActiveCells+' / '+msText(waterCpuMs)+
     ' · Jarak origin / rebase '+Math.round(Math.hypot(player.x+worldOrigin.originX,player.z+worldOrigin.originZ))+' m / '+worldOrigin.rebaseCount+
     ' · Culled '+culledCount+
     ' · Cuaca '+(weather.autoMode ? 'Otomatis · ' : '')+WEATHER_PRESETS[weather.targetId].label+' · Shadow '+(shadowActive ? shadowSize+'² ('+shadowDrawCalls+' calls)' : 'skip')+' · IBL '+iblFormat+
     ' · Frame p95 / max ms '+msText(frameP95Ms)+' / '+msText(frameMaxMs)+
-    ' · Airborne / Tumbling '+kineticCount+' · Knockup aktif '+knockupActiveCount+' · Transfer momentum '+chainHits;
+    ' · Airborne / Tumbling '+combatStats.kineticCount+' · Knockup aktif '+combatStats.knockupActiveCount+' · Transfer momentum '+combatStats.chainHits;
 }
 function scenario() {
   const ogres=ogreCounts[WILD]+ogreCounts[RISEN];
@@ -8565,8 +5393,8 @@ function scenario() {
   const brutes=bruteCounts[WILD]+bruteCounts[RISEN];
   const wyverns=wyvernCounts[WILD]+wyvernCounts[RISEN];
   const orcs=orcCounts[WILD]+orcCounts[RISEN];
-  if (!portalCount && !activeCount) return 'Dunia Kosong';
-  return counts[MINION]+' minion + '+portalCount+' portal '+crowd.label+' '+PORTAL_LABEL[portalMode]+
+  if (!portalState.count && !unitPool.activeCount) return 'Dunia Kosong';
+  return counts[MINION]+' minion + '+portalState.count+' portal '+portalState.crowd.label+' '+PORTAL_LABEL[portalState.mode]+
     (orcs ? ' + '+orcs+' Orc' : '')+(ogres ? ' + '+ogres+' Raksasa' : '')+
     (golems ? ' + '+golems+' Golem' : '')+(brutes ? ' + '+brutes+' Ogre' : '')+
     (wyverns ? ' + '+wyverns+' Wyvern' : '');
@@ -8674,8 +5502,8 @@ function setPause(value) {
   $('pause').hidden=!value;
   $('hud').inert=value;
   accumulator=pendingDx=pendingDy=0;
-  firing=dragging=player.jump=false;
-  boltRequested=ariseRequested=graveRequested=false;
+  spellState.firing=dragging=player.jump=false;
+  spellState.boltRequested=spellState.ariseRequested=spellState.graveRequested=false;
   keys.clear();
   if (value) {
     cancelBenchmark();
@@ -8728,31 +5556,20 @@ function installControls() {
   };
   window.addEventListener('pointerdown',unlockAudio,{passive:true});
   window.addEventListener('keydown',unlockAudio);
-  const actions={one:openPortal,ring:openPortalRing,portalPause:()=>{
-    portalsPaused=!portalsPaused; syncControls(); announce(portalsPaused ? 'Portal dijeda' : 'Portal aktif kembali');
-  },clear:()=>{ portalCount=0; syncControls(); announce('Semua portal ditutup'); },
+  const actions={one:()=>openPortal(aimDistance),ring:openPortalRing,portalPause:togglePortals,clear:clearPortals,
   returnCenter:()=>{
     if (worldOrigin.originX || worldOrigin.originZ) rebaseOrigin(-worldOrigin.originX, -worldOrigin.originZ);
     player.x = 0; player.z = 0; player.y = sampleTerrainHeightAndNormal(0, 0); player.vy = 0;
-    playerVX = playerVZ = 0; playerGrounded = true;
+    playerMotion.vx = playerMotion.vz = 0; playerMotion.grounded = true;
     recenterDeltaWindow(0, 0); recenterWaterWindow(0, 0); updateStreamChunks(0, 0, true);
     updateCamera(); announce('Kembali ke tengah medan');
   },
-  movePortals:()=>{
-    for (let i = 0; i < portalCount; i++) {
-      const a = i * TAU / Math.max(1, portalCount) + 0.18, r = 28 + 3.5 * Math.sin(i * 2.16);
-      ensureSafeSpot(player.x + Math.sin(a) * r, player.z + Math.cos(a) * r, 3.0, safePos);
-      portalX[i] = safePos[0]; portalZ[i] = safePos[1];
-      portalY[i] = sampleTerrainHeightAndNormal(portalX[i], portalZ[i]);
-      portalYaw[i] = a + Math.PI;
-    }
-    announce(portalCount ? 'Portal dipindahkan ke sekitar pemain' : 'Tidak ada portal aktif');
-  },
+  movePortals,
   reset:()=>{
     resetArena(); announce('Arena dikosongkan');
   },craters:resetCraters,orc:()=>{ applyLook(); spawnOrc(); },ogre:()=>{ applyLook(); spawnBoss(OGRE); },
   golem:()=>{ applyLook(); spawnBoss(GOLEM); },brute:()=>{ applyLook(); spawnBoss(BRUTE); },wyvern:()=>{ applyLook(); spawnBoss(WYVERN); },crowd:spawnCrowd,grave:()=>{
-    if (!paused) graveRequested=true;
+    if (!paused) spellState.graveRequested=true;
   },audio:()=>{
     audioOn=!audioOn;
     if (audioOn) unlockAudio();
@@ -8767,16 +5584,13 @@ function installControls() {
     if (!paused) focusCanvas();
   };
   for (const control of document.querySelectorAll('[data-mode]')) control.onchange=()=>{
-    if (control.dataset.mode==='arise') ariseMode=control.value;
-    else if (control.dataset.mode==='portal') portalMode=control.value;
+    if (control.dataset.mode==='arise') spellState.ariseMode=control.value;
+    else if (control.dataset.mode==='portal') portalState.mode=control.value;
     else if (control.dataset.mode==='weather') {
       setWeather(control.value, false);
       announce(control.value === 'auto' ? `Cuaca · Otomatis (${WEATHER_PRESETS[weather.targetId].label})` : `Cuaca · ${WEATHER_PRESETS[control.value].label}`);
     } else {
-      const previousPeriod=crowd.period;
-      crowdMode=control.value;
-      crowd=CROWD[crowdMode];
-      for (let i=0; i<portalCount; i++) portalClock[i]*=crowd.period/previousPeriod;
+      setCrowdMode(control.value);
     }
     syncControls();
     if (!paused) focusCanvas();
@@ -8787,13 +5601,13 @@ function installControls() {
     event.preventDefault();
     focusCanvas();
     if (event.button===1) { dragging=true; return; }
-    if (event.button===2) { ariseRequested=true; return; }
+    if (event.button===2) { spellState.ariseRequested=true; return; }
     if (event.button!==0) return;
-    boltRequested=firing=true;
+    spellState.boltRequested=spellState.firing=true;
     requestLock();
   });
   window.addEventListener('mouseup',event=>{
-    if (event.button===0) firing=false;
+    if (event.button===0) spellState.firing=false;
     if (event.button===1) dragging=false;
   });
   document.addEventListener('mousemove',event=>{
@@ -8839,9 +5653,9 @@ function installControls() {
     keys.add(code);
     if (event.repeat) return;
     if (code==='KeyV') cycleCamera();
-    if (code==='KeyP') { applyLook(); openPortal(); }
-    if (code==='KeyE') ariseRequested=true;
-    if (code==='KeyQ') graveRequested=true;
+    if (code==='KeyP') { applyLook(); openPortal(aimDistance); }
+    if (code==='KeyE') spellState.ariseRequested=true;
+    if (code==='KeyQ') spellState.graveRequested=true;
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
 }
@@ -8880,6 +5694,13 @@ canvas.addEventListener('webglcontextlost',event=>{
   event.preventDefault();
   showFatal('Konteks WebGL2 terputus. Muat ulang halaman untuk memulai arena.');
 });
+
+initSimulationHooks({
+  emitGpuBurst, playSfx, sampleWaterAt, waterDepthAt, syncWaterTerrain, announce, syncControls,
+  isSandbox: () => $('sandbox').checked,
+  hitPlayer, pushPlayer, shakeAt, updateCamera, clearBlastHitsForUnit,
+});
+
 try {
   if (!gl) throw new Error('WebGL2 tidak tersedia di browser ini.');
   initGraphics();
@@ -8888,28 +5709,28 @@ try {
   ready=true;
   window.__hordeDebug = {
     getState: () => ({
-      originX: worldOrigin.originX, originZ: worldOrigin.originZ, rebaseCount: worldOrigin.rebaseCount, simTime, simTick, paused,
-      player: { x: player.x, y: player.y, z: player.z, wx: player.x + worldOrigin.originX, wz: player.z + worldOrigin.originZ, vy: player.vy, grounded: playerGrounded, hp: player.hp, hits: player.hits, knockupImmunity: playerKnockupImmunity },
+      originX: worldOrigin.originX, originZ: worldOrigin.originZ, rebaseCount: worldOrigin.rebaseCount, simTime: simulation.time, simTick: simulation.tick, paused,
+      player: { x: player.x, y: player.y, z: player.z, wx: player.x + worldOrigin.originX, wz: player.z + worldOrigin.originZ, vy: player.vy, grounded: playerMotion.grounded, hp: player.hp, hits: player.hits, knockupImmunity: playerMotion.knockupImmunity },
       camera: { mode: camera.mode, x: camera.x, y: camera.y, z: camera.z, yaw: camera.yaw, pitch: camera.pitch },
-      counts: { minions: counts[MINION], wild: counts[WILD], corpses: counts[CORPSE], risen: counts[RISEN], total: activeCount, portals: portalCount },
+      counts: { minions: counts[MINION], wild: counts[WILD], corpses: counts[CORPSE], risen: counts[RISEN], total: unitPool.activeCount, portals: portalState.count },
       bySpecies: {
         wolf: Array.from(bySpecies[WOLF]), goblin: Array.from(bySpecies[GOBLIN]), ogre: Array.from(bySpecies[OGRE]),
         skeleton: Array.from(bySpecies[SKELETON]), golem: Array.from(bySpecies[GOLEM]),
         archer: Array.from(bySpecies[ARCHER]), mage: Array.from(bySpecies[MAGE]),
         orc: Array.from(bySpecies[ORC]), brute: Array.from(bySpecies[BRUTE]), wyvern: Array.from(bySpecies[WYVERN])
       },
-      knockupActiveCount, kineticCount,
+      knockupActiveCount: combatStats.knockupActiveCount, kineticCount: combatStats.kineticCount,
       shotKinds: Array.from(shotKinds),
       gpuPartCap: GPU_PART_CAP, gpuPartBurstCap: GPU_PART_BURST, gpuParticleCount,
       craterCount: deltaState.craterCount, chunkCount: deltaState.chunkCount,
-      destroyed: { tree: destroyedTreeCount, bridge: destroyedBridgeCount, stone: destroyedStoneCount },
-      debris: { active: debrisActiveCount, sleeping: debrisSleepCount, total: debrisActive },
+      destroyed: { tree: propStats.destroyedTrees, bridge: propStats.destroyedBridgeSegments, stone: propStats.destroyedStone },
+      debris: { active: debrisStats.active, sleeping: debrisStats.sleeping, total: debrisStats.total },
       water: { sleeping: waterSleeping, activeCells: waterActiveCells, cpuMs: waterCpuMs, winX: wWinX, winZ: wWinZ },
       culledCount, drawCalls, shadowDrawCalls, cpuMs, gpuMs, fps, frameP95Ms, frameMaxMs,
       bridgeSegIntact: Array.from(bridgeSegIntact),
       balance: BALANCE, crowdCalm: CROWD.calm, voiceCap: VOICE_CAP,
-      propCount, loadedChunkCount: loadedChunks.size,
-      fallingCount,
+      propCount: propStats.count, loadedChunkCount: loadedChunks.size,
+      fallingCount: propStats.falling,
       gamma: displayGamma,
       weather: {
         currentId: weather.currentId, targetId: weather.targetId,
@@ -8975,7 +5796,7 @@ try {
       camera.mode = mode;
       const lx = wx - worldOrigin.originX, lz = wz - worldOrigin.originZ;
       player.x = lx; player.z = lz; player.y = sampleTerrainHeightAndNormal(lx, lz);
-      player.vy = 0; playerVX = playerVZ = 0; playerGrounded = true;
+      player.vy = 0; playerMotion.vx = playerMotion.vz = 0; playerMotion.grounded = true;
       camera.yaw = yawAng; camera.pitch = pitchAng;
       if (mode === 2) { camera.x = lx; camera.z = lz; camera.y = player.y + 8; }
       updateCamera(); syncControls();
@@ -8991,7 +5812,7 @@ try {
     bedHeightWorld: (wx, wz) => sampleBedHeightAndNormal(wx - worldOrigin.originX, wz - worldOrigin.originZ),
     findProps: (type, limit = 10) => {
       const out = [];
-      for (let i = 0; i < propCount && out.length < limit; i++) {
+      for (let i = 0; i < propStats.count && out.length < limit; i++) {
         if (propType[i] !== type || propState[i] !== P_INTACT) continue;
         out.push({ idx: i, id: propId[i], wx: propX[i] + worldOrigin.originX, wy: propY[i], wz: propZ[i] + worldOrigin.originZ, hp: propHp[i], state: propState[i] });
       }
@@ -9006,7 +5827,7 @@ try {
     getAgent: id => id < 0 ? null : ({ kind: kind[id], species: species[id], hp: hp[id], state: state[id], skill: skill[id], targetId: targetId[id], x: x[id], y: y[id], z: z[id], wx: x[id]+worldOrigin.originX, wz: z[id]+worldOrigin.originZ, aimWX: aimX[id]+worldOrigin.originX, aimWZ: aimZ[id]+worldOrigin.originZ, vx: vx[id], vy: vy[id], vz: vz[id], tumble: tumble[id], tumbleAge: tumbleAge[id], knockup: knockupFlag[id], specialCooldown: specialCooldown[id], wyvPhase: wyvPhase[id], wyvTimer: wyvTimer[id], wyvFireCd: wyvFireCd[id], wyvAlt: wyvAlt[id], wyvBank: wyvBank[id], wyvDiveStartWX: wyvDiveStartX[id]+worldOrigin.originX, wyvDiveStartWZ: wyvDiveStartZ[id]+worldOrigin.originZ }),
     getFireballs: () => {
       const out = [];
-      for (let s = 0; s < shotCount; s++) {
+      for (let s = 0; s < shotPool.count; s++) {
         const i = shotSlots[s];
         if (shotType[i] !== FIREBALL) continue;
         out.push({ slot: i, wx: shotX[i]+worldOrigin.originX, wy: shotY[i], wz: shotZ[i]+worldOrigin.originZ, landWX: shotLandX[i]+worldOrigin.originX, landWZ: shotLandZ[i]+worldOrigin.originZ, age: shotAge[i], flight: shotFlight[i], side: shotTeam[i], caster: shotCaster[i] });
@@ -9028,8 +5849,8 @@ try {
       return true;
     },
     ariseAt: (wx, wz, mode = 'mass') => {
-      const prevMode = ariseMode;
-      ariseMode = mode;
+      const prevMode = spellState.ariseMode;
+      spellState.ariseMode = mode;
       const lx = wx - worldOrigin.originX, lz = wz - worldOrigin.originZ;
       buildHash();
       let raised = 0;
@@ -9037,12 +5858,12 @@ try {
         const id = selectCorpse(lx, lz);
         if (id >= 0) { raiseCorpse(id); raised = 1; }
       } else {
-        for (let i = 0; i < activeCount; i++) {
+        for (let i = 0; i < unitPool.activeCount; i++) {
           const id = active[i];
           if (corpseInRange(id, lx, lz)) { raiseCorpse(id); raised++; }
         }
       }
-      ariseMode = prevMode;
+      spellState.ariseMode = prevMode;
       return raised;
     },
     getRendererInfo: () => {
@@ -9061,7 +5882,7 @@ try {
     }),
     spawnWoodAtWorld: (wx, wz, wy) => {
       spawnDebrisPiece(wx - worldOrigin.originX, wy !== undefined ? wy : RIVER_WATER_Y + 0.1, wz - worldOrigin.originZ, 0, 0, 0, DEBRIS_WOOD_LOG, 0.45, 30);
-      return debrisActiveList[debrisActiveCount - 1];
+      return debrisActiveList[debrisStats.active - 1];
     },
     getDebrisPos: i => ({ wx: debrisX[i] + worldOrigin.originX, wy: debrisY[i], wz: debrisZ[i] + worldOrigin.originZ, vx: debrisVX[i], vz: debrisVZ[i], mat: debrisMaterial[i], sleep: debrisSleep[i], inWater: debrisInWater[i], life: debrisLife[i] }),
     getWaterStats: () => {
