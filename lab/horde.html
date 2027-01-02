@@ -18,20 +18,28 @@
   #telemetry{position:absolute;right:24px;top:24px;display:grid;justify-items:end;gap:8px;max-width:calc(100vw - 32px)}
   #meters{padding:4px;gap:4px;background:#262121ed} #meters span{padding:0 9px;color:var(--muted);font-size:12px} #meters b{color:var(--ink);font-variant-numeric:tabular-nums}
   #metrics{width:min(360px,100%);max-height:calc(100vh - 110px);overflow:auto;padding:15px} #metrics h2{font:22px var(--serif);margin:0 0 9px} dl{margin:0 0 12px} dl div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #9d807338} dt{color:var(--muted)} dd{margin:0;font-variant-numeric:tabular-nums} #measureStatus{display:block;margin-top:8px;min-height:18px;color:var(--cool);font-size:12px}
-  #toolbar{position:absolute;bottom:25px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 28px);padding:9px 12px;display:grid;gap:8px;justify-items:center}
+  #bottomHud{position:absolute;inset:auto 24px 25px;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end}
+  #toolbar{min-width:0;padding:9px 12px;display:grid;gap:8px;justify-items:center}
   #toolbar .row{justify-content:center} .mode-group{display:inline-flex;align-items:center;gap:5px} .mode-group select{padding:4px 8px;font-size:12px} .hint{font-size:12px;color:var(--muted)} kbd{font:inherit;background:#57423a;color:#fff0e3;border:1px solid #876a5a;border-radius:3px;padding:1px 5px;margin-right:3px} .caption{font-size:11px;color:var(--muted);margin-right:3px} .split{width:1px;height:22px;background:var(--line);margin:0 3px}
-  #vitals{position:absolute;bottom:26px;left:24px;padding:9px 12px;font-size:12px;color:var(--muted)} #vitals strong{color:var(--ink)} #hpTrack{width:142px;background:#543a36;height:4px;margin-top:7px;border-radius:5px;overflow:hidden} #hpFill{height:100%;background:#cc8d7b;transform-origin:left}
+  #vitals{justify-self:start;padding:9px 12px;font-size:12px;color:var(--muted);white-space:nowrap} #vitals strong{color:var(--ink)} #hpTrack{width:142px;background:#543a36;height:4px;margin-top:7px;border-radius:5px;overflow:hidden} #hpFill{height:100%;background:#cc8d7b;transform-origin:left}
   #cross{position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%) rotate(45deg);border:1px solid #f7e7dcb0;box-shadow:0 0 4px #20151d;border-radius:2px} #cross:after{content:'';position:absolute;inset:4px;border-radius:50%;background:#fff0e0}
-  #hit{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse,transparent 52%,#912941a1 100%)} #notice{position:absolute;bottom:137px;left:50%;transform:translateX(-50%);font-size:12px;background:#282023ed;padding:7px 11px;color:#ffdfc7;border:1px solid var(--line);border-radius:4px;max-width:85%;text-align:center}
+  #hit{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse,transparent 52%,#912941a1 100%)} #notice{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);font-size:12px;background:#282023ed;padding:7px 11px;color:#ffdfc7;border:1px solid var(--line);border-radius:4px;max-width:85%;text-align:center}
   #pause{position:absolute;inset:0;background:#201b20a0;display:grid;place-items:center;z-index:2;padding:15px} #pause .panel{width:min(510px,100%);max-height:calc(100vh - 30px);overflow:auto;background:#251f20f7;padding:24px} #pause h1{font:38px var(--serif);margin:4px 0 16px} #pause [role=tablist]{margin-bottom:15px} #pause section{min-height:173px} #pause section p{margin:0 0 7px;color:var(--muted)} #pause section .row{margin-bottom:13px} #pause label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0;color:var(--muted)} input{accent-color:#c89279} #resume{background:#704d41;border-color:#b98973;color:#fff4e8} #fatal{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:20px;z-index:4}
-  @media(max-width:980px){#vitals{bottom:auto;top:123px;left:24px} #hpTrack{width:112px}}
-  @media(max-width:590px){#identity{top:11px;left:10px} #identity strong{font-size:23px} #telemetry{top:10px;right:10px} #meters button{padding:5px 6px} #meters span{padding:0 4px} #meters{max-width:185px;justify-content:end} #vitals{left:10px;top:110px} #toolbar{bottom:10px;padding:6px} #toolbar button{padding:5px 6px} .split{display:none} .hint,.caption{font-size:10px}}
+  @media(max-width:1440px){
+    #bottomHud{bottom:14px;grid-template-columns:minmax(0,1fr)}
+    #vitals{padding:7px 10px}
+    #toolbar{justify-self:center;display:flex;justify-content:center;flex-wrap:wrap;gap:6px 12px;padding:7px 9px;max-width:min(100%,1000px)}
+    #toolbar > .row:last-child{flex-basis:100%}
+    #toolbar button{padding:5px 8px}
+  }
+  @media(max-width:980px){#vitals{position:fixed;top:123px;left:24px} #hpTrack{width:112px}}
+  @media(max-width:590px){#identity{top:11px;left:10px} #identity strong{font-size:23px} #telemetry{top:10px;right:10px} #meters button{padding:5px 6px} #meters span{padding:0 4px} #meters{max-width:185px;justify-content:end} #vitals{left:10px;top:110px} #bottomHud{inset:auto 10px 10px} #toolbar{padding:6px} #toolbar button{padding:5px 6px} .split{display:none} .hint,.caption{font-size:10px}}
 </style>
 <canvas id="world" tabindex="0" aria-label="Arena tiga dimensi Medan Arwah"></canvas>
 <div id="hud">
   <div id="hit"></div>
   <div id="identity">
-    <span class="eyebrow">Eksperimen Horde · Tahap 1.3</span><strong>Medan Arwah</strong>
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.3.1</span><strong>Medan Arwah</strong>
     <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button></div>
   </div>
   <div id="telemetry">
@@ -54,16 +62,19 @@
       <button id="measure">Ukur 10 dtk</button><output id="measureStatus"></output>
     </section>
   </div>
-  <div id="cross"></div><div id="notice" role="status" hidden></div>
-  <div id="vitals" class="panel"><strong id="health">100 HP</strong> <span id="hits">· 0 serangan</span><div id="hpTrack"><div id="hpFill"></div></div></div>
-  <div id="toolbar" class="panel">
-    <div class="row hint"><span><kbd>Kiri</kbd> Soul Bolt</span><span><kbd>E / Kanan</kbd> Arise</span><span><kbd>P</kbd> +1 Portal</span><button id="graveButton" data-action="grave">Grave Blast · Q</button><button data-action="audio" aria-pressed="true">Audio ON</button></div>
-    <div class="row">
-      <label class="mode-group"><span class="caption">Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
-      <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
-      <label class="mode-group"><span class="caption">Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
+  <div id="cross"></div>
+  <div id="bottomHud">
+    <div id="notice" role="status" hidden></div>
+    <div id="vitals" class="panel"><strong id="health">100 HP</strong> <span id="hits">· 0 serangan</span><div id="hpTrack"><div id="hpFill"></div></div></div>
+    <div id="toolbar" class="panel">
+      <div class="row hint"><span><kbd>Kiri</kbd> Soul Bolt</span><span><kbd>E / Kanan</kbd> Arise</span><span><kbd>P</kbd> +1 Portal</span><button id="graveButton" data-action="grave">Grave Blast · Q</button><button data-action="audio" aria-pressed="true">Audio ON</button></div>
+      <div class="row">
+        <label class="mode-group"><span class="caption">Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
+        <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
+        <label class="mode-group"><span class="caption">Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
+      </div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="crowd">+40 Musuh</button></div>
     </div>
-    <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="crowd">+40 Musuh</button></div>
   </div>
 </div>
 <div id="pause" role="dialog" aria-modal="true" aria-labelledby="pauseTitle" hidden>
@@ -270,6 +281,17 @@ const animTimer = new Float32Array(CAPACITY), targetId = new Float32Array(CAPACI
 const kind = new Uint8Array(CAPACITY), species = new Uint8Array(CAPACITY);
 const team = new Uint8Array(CAPACITY), state = new Uint8Array(CAPACITY);
 const strike = new Uint8Array(CAPACITY), retarget = new Float32Array(CAPACITY), formation = new Float32Array(CAPACITY);
+const rangedOffset = new Float32Array(CAPACITY), strafePhase = new Float32Array(CAPACITY), strafeRate = new Float32Array(CAPACITY);
+function slotNoise(seed) {
+  let bits=Math.imul(seed^(seed>>>16),0x45d9f3b);
+  bits=Math.imul(bits^(bits>>>16),0x45d9f3b);
+  return ((bits^(bits>>>16))>>>0)/4294967296;
+}
+for (let id=0; id<CAPACITY; id++) {
+  rangedOffset[id]=2*slotNoise(id+1)-1;
+  strafePhase[id]=TAU*slotNoise(id+1+CAPACITY);
+  strafeRate[id]=Math.PI/(2.5+2.5*slotNoise(id+1+2*CAPACITY));
+}
 const freeSlots = new Uint16Array(CAPACITY), active = new Uint16Array(CAPACITY), activeIndex = new Uint16Array(CAPACITY);
 const counts = new Uint16Array(5);
 const bySpecies = Array.from({length:MAGE+1},()=>new Uint16Array(5));
@@ -456,7 +478,8 @@ function allocateAgent(type, px, pz, heading, creature = WOLF) {
   x[id] = px;
   z[id] = pz;
   yaw[id] = heading;
-  vx[id] = vz[id] = timer[id] = animTimer[id] = 0;
+  vx[id] = vz[id] = animTimer[id] = 0;
+  timer[id] = species[id]>=ARCHER ? .18+strafePhase[id]*.12 : 0;
   hp[id] = (type===RISEN ? RISEN_HP : WILD_HP)[species[id]];
   barHp[id]=1;
   skill[id]=patterns[id]=0;
@@ -879,7 +902,9 @@ function advanceSkill(id, target, tx, tz, dt) {
   }
   if (age>=SKILL_DURATION[action]) {
     state[id]=IDLE;
-    timer[id]=SKILL_COOLDOWN[action]+id%11*.043;
+    timer[id]=action>=SHOOT
+      ? SKILL_COOLDOWN[action]*(.8+.4*slotNoise(id+1+(3+patterns[id]++)*CAPACITY))
+      : SKILL_COOLDOWN[action]+id%11*.043;
   }
 }
 
@@ -932,6 +957,8 @@ function stepAgents(dt) {
     }
     let dx = tx-px, dz = tz-pz;
     const dist=Math.hypot(dx,dz);
+    const rangedCombat=ranged && fighting, archer=creature===ARCHER;
+    const rangeError=rangedCombat ? dist-((archer ? 17.5 : 15.5)+rangedOffset[id]*(archer ? 3.5 : 2.8)) : 0;
     const reach=ogre ? 4.65 : creature===GOLEM ? 6 : goblin ? 1.13 : type===MINION ? 1.55 : 1.48;
     if (dist>.025 && !((boss || ranged) && state[id]===ATTACK)) {
       yaw[id]+=wrapAngle(Math.atan2(dx,dz)-yaw[id])*Math.min(1,dt*(boss ? 7 : 12));
@@ -945,8 +972,8 @@ function stepAgents(dt) {
         if (dist<=reach) action=SMASH;
         else if (dist>=10 && dist<=26) action=THROW;
       } else if (ranged) {
-        const min=creature===ARCHER ? 13 : 11, max=creature===ARCHER ? 22 : 20;
-        if (dist>=min && dist<=max) action=creature===ARCHER ? SHOOT : CAST;
+        const min=archer ? 13 : 11, max=archer ? 22 : 20;
+        if (dist>=min && dist<=max && Math.abs(rangeError)<=2.25) action=archer ? SHOOT : CAST;
       } else if (dist<=reach) {
         state[id]=ATTACK;
         animTimer[id]=strike[id]=0;
@@ -959,10 +986,12 @@ function stepAgents(dt) {
     }
     let speed = ogre ? (enemy ? 1.95 : 2.25) : boss ? 1.67 : ranged ? 4.3 :
       goblin ? (enemy ? 5.85 : 6.1) : type === MINION ? 3.25 : enemy ? 4.65 : 5.15;
+    let strafe=0;
     if (!fighting) speed*=clamp((dist-.3)*.66,0,1);
-    else if (ranged) {
-      const near=creature===ARCHER ? 14 : 12, far=creature===ARCHER ? 21 : 19;
-      speed*=dist<near ? -clamp((near-dist)*.65,0,.78) : clamp((dist-far)*.65,0,1);
+    else if (rangedCombat) {
+      speed*=clamp(rangeError*.52,-.78,1);
+      const error=Math.abs(rangeError);
+      if (error<3.5) strafe=1.65*(1-smoothstep(1.4,3.5,error))*Math.sin(simTime*strafeRate[id]+strafePhase[id]);
     } else if (dist<reach*.82) speed=0;
     if (state[id]===ATTACK) {
       animTimer[id]+=dt;
@@ -991,23 +1020,30 @@ function stepAgents(dt) {
         state[id]=RUN;
         timer[id]=goblin ? (enemy ? .44 : .31) : enemy ? .65 : .42;
       }
-    } else state[id]=Math.abs(speed)>.18 ? RUN : IDLE;
+    } else state[id]=Math.abs(speed)+Math.abs(strafe)>.18 ? RUN : IDLE;
     if (tumble[id]) continue;
-    const inv = speed / Math.max(.1,dist);
-    dx *= inv;
-    dz *= inv;
+    const length=Math.max(.1,dist), tangentX=rangedCombat ? dz/length : 0, tangentZ=rangedCombat ? -dx/length : 0;
+    const inv=speed/length;
+    dx=dx*inv+tangentX*strafe;
+    dz=dz*inv+tangentZ*strafe;
     const cx = cellX[id], cz = cellZ[id];
     let sx = 0, sz = 0;
     for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
       for (let other=hashHeads[hash(gx,gz)]; other!==-1; other=hashNext[other]) {
         if (other===id || !team[other] || cellX[other]!==gx || cellZ[other]!==gz || Math.abs(y[other]-y[id])>1.65) continue;
         const ax = px-x[other], az = pz-z[other], d = ax*ax+az*az;
-        const radius=boss || isBoss(species[other]) ? 2.05 : team[other]===team[id] ? 1.23 : .81;
+        const sameTeam=team[other]===team[id], rangedPair=ranged && sameTeam && species[other]>=ARCHER;
+        const radius=boss || isBoss(species[other]) ? 2.05 : rangedPair ? 1.68 : sameTeam ? 1.23 : .81;
         if (d >= radius*radius) continue;
         if (d < .00001) { sx += id > other ? 1.8 : -1.8; continue; }
         const push = (radius/Math.sqrt(d)-1)*5.2;
         sx += ax*push;
         sz += az*push;
+        if (rangedPair && rangedCombat) {
+          const lateral=(ax*tangentX+az*tangentZ)*push*.45;
+          sx+=tangentX*lateral;
+          sz+=tangentZ*lateral;
+        }
       }
     }
     if (playerDist < 1.21 && playerDist > .00001) {
@@ -1644,7 +1680,8 @@ function raiseCorpse(id) {
   skill[id]=patterns[id]=strike[id]=0;
   clearBodyMotion(id);
   y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
-  timer[id] = animTimer[id] = retarget[id] = 0;
+  animTimer[id] = retarget[id] = 0;
+  timer[id] = species[id]>=ARCHER ? .18+strafePhase[id]*.12 : 0;
   targetId[id] = -1;
 }
 function arise() {
@@ -3329,20 +3366,22 @@ function render() {
 const GPU_QUERY_COUNT = 8;
 const CPU_WINDOW = 400, CPU_SAMPLES = 512;
 const cpuTimes = new Float64Array(CPU_SAMPLES), cpuCosts = new Float64Array(CPU_SAMPLES);
-let gpuMs = null, cpuMs = 0, fps = 0;
+let gpuMs = null, cpuMs = null, fps = 0;
 let previousFrame = 0, lastHud = 0, hudFrames = 0, hudTime = 0;
-let cpuHead = 0, cpuCount = 0, cpuTotal = 0;
+let cpuHead = 0, cpuCount = 0, cpuTotal = 0, cpuTime = 0;
 let benchmark = null;
 const benchLog = [];
 
-function sampleCpu(now, cost) {
-  while (cpuCount && (cpuTimes[cpuHead] < now-CPU_WINDOW || cpuCount === CPU_SAMPLES)) {
+function sampleCpu(elapsed, cost) {
+  // Advance the sampling window only on live frames, including frames between physics steps.
+  cpuTime+=elapsed;
+  while (cpuCount && (cpuTimes[cpuHead] < cpuTime-CPU_WINDOW || cpuCount === CPU_SAMPLES)) {
     cpuTotal -= cpuCosts[cpuHead];
     cpuHead = (cpuHead+1)%CPU_SAMPLES;
     cpuCount--;
   }
   const tail = (cpuHead+cpuCount)%CPU_SAMPLES;
-  cpuTimes[tail] = now;
+  cpuTimes[tail] = cpuTime;
   cpuCosts[tail] = cost;
   cpuTotal += cost;
   cpuMs = cpuTotal/++cpuCount;
@@ -3514,7 +3553,7 @@ function cancelBenchmark() {
 }
 async function copyLog() {
   const log=[
-    'Medan Arwah | Tahap 1.3',
+    'Medan Arwah | Tahap 1.3.1',
     `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
     `${scenario()} · ${populationLog()}`,
     `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · ${drawCalls} draw calls`,
@@ -3717,19 +3756,19 @@ function frame(now) {
   if (!ready) return;
   const elapsed=previousFrame ? now-previousFrame : 0;
   previousFrame=now;
+  const before=paused ? 0 : performance.now();
   resizeGraphics();
-  const before=performance.now();
   if (!paused) {
     applyLook();
     accumulator+=clamp(elapsed*.001,0,.05);
     while (accumulator>=STEP) { simulate(STEP); accumulator-=STEP; }
   }
-  const cpu=paused ? 0 : performance.now()-before;
   refreshTerrainGraphics();
   updateViewProjection();
   prepareInstances();
   for (const batch of dynamicBatches) uploadBatch(batch);
-  sampleCpu(now,cpu);
+  const cpu=paused ? 0 : performance.now()-before;
+  if (!paused) sampleCpu(elapsed,cpu);
   render();
   if (elapsed>0) { hudFrames++; hudTime+=elapsed; }
   sampleBenchmark(now,elapsed,cpu);
