@@ -51,6 +51,7 @@
   .toolset button { min-height: 30px; padding: 3px 4px; font-size: 11px; }
   .toolset [aria-pressed=true] { color: #24160e; background: #f7b67e; border-color: #f7b67e; font-weight: 700; }
   .slider { display: grid; grid-template-columns: 80px minmax(45px, 1fr) 43px; align-items: center; gap: 5px; font-size: 12px; }
+  .slider.camera-sensitivity { grid-template-columns: auto minmax(45px, 1fr) 43px; }
   .slider input { width: 100%; margin: 2px 0; }
   .slider output { text-align: right; color: var(--gold); font: 11px ui-monospace, monospace; }
   .metrics { position: fixed; top: 18px; right: 18px; width: min(283px, calc(100vw - 36px)); max-height: calc(100dvh - 58px); overflow: auto; padding: 13px; }
@@ -176,6 +177,8 @@
     <legend>Tampilan</legend>
     <label class="setting" for="quality">Kualitas <select id="quality"><option>Medium</option><option>High</option></select></label>
     <label class="setting" for="cameraMode">Kamera (V) <select id="cameraMode"><option value="third">Orang Ketiga</option><option value="first">Orang Pertama</option><option value="free" selected>Bebas / Benchmark</option></select></label>
+    <label class="slider camera-sensitivity" for="cameraSensitivity">Sensitivitas Kamera <input id="cameraSensitivity" type="range" min="0.2" max="2.5" step="0.1" value="1"><output id="cameraSensitivityValue" for="cameraSensitivity">1,0×</output></label>
+    <label class="toggle"><input id="invertCameraY" type="checkbox">Invert Y</label>
     <label class="toggle"><input id="orbit" type="checkbox">Orbit Otomatis</label>
     <label class="toggle"><input id="lockDpr" type="checkbox" checked>Kunci DPR 1.0 <span id="dprMode">· Aktif</span></label>
   </fieldset>
@@ -364,6 +367,7 @@
   const gpuDecimal = new Intl.NumberFormat('id-ID', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const integer = new Intl.NumberFormat('id-ID');
   const cameraModes = ['third', 'first', 'free'];
+  const cameraRadiansPerPixel = 0.0021, cameraPitchLimit = 1.48;
   const characterTools = ['dig', 'pour', 'level'];
   const characterToolLabels = {dig: '1 · Sedot / Kumpulkan', pour: '2 · Tuang / Tumpuk', level: '3 · Ratakan'};
   const freeToolLabels = {dig: 'Gali', pile: 'Tumpuk', pour: 'Tuang Pasir', level: 'Ratakan'};
@@ -1815,6 +1819,8 @@
   let cameraMode = 'free', characterStarted = false, patchRead, footPatch, toolPatch;
   let gameState = 'empty', played = false, menuHidden = false, metricsOpen = true, pauseStarted = 0;
   let freeTool = 'pile', characterTool = 'dig', rightDrag = null, previousLocked = false;
+  let lockRequestPending = false, lockWarmupEvents = 0, pendingDx = 0, pendingDy = 0;
+  let cameraSensitivity = 1, invertCameraY = false;
   let flowUntil = 0, flowRunning = false, bubbleEnabled = true, bubbleFraction = 0.27;
   const pointers = new Map();
   let pointer = null, stroke = null, orbitGesture = null, hover = null, view;
@@ -3616,8 +3622,10 @@
     const y = character ? player.ground - swim + player.jump + (first ? 1.48 : 0.87) : freeCamera.targetY;
     const offset = first ? -0.11 : character ? -0.36 : 0;
     const shake = blastShake ? shakeEnergy : 0;
+    // Keep an orbiting camera above its pivot even when looking up.
+    const eyeY = y + Math.max(0, sp) * length;
     return {forward, right, up, eye: [x - forward[0] * length + right[0] * offset + shake * Math.sin(sceneTime * 69),
-      y - forward[1] * length + shake * 0.75 * Math.cos(sceneTime * 81),
+      eyeY + shake * 0.75 * Math.cos(sceneTime * 81),
       z - forward[2] * length + right[2] * offset + shake * Math.cos(sceneTime * 57)], projection: [character ? (first ? 1.48 : 1.83) : focal,
       canvas.width / canvas.height, !character && canvas.clientWidth > 820 ? 0.19 : 0, character ? 0 : -0.13]};
   }
@@ -5021,12 +5029,30 @@
     return null;
   }
 
-  function orbit(dx, dy, zoom = 1) {
+  function normalizeYaw(yaw) {
+    return ((yaw + Math.PI) % tau + tau) % tau - Math.PI;
+  }
+
+  function queueCameraLook(dx, dy) {
+    // Discard the whole sample if either axis has a cursor warp.
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.abs(dx) > 250 || Math.abs(dy) > 250) return;
+    pendingDx += clamp(dx, -120, 120);
+    pendingDy += clamp(dy, -120, 120);
+  }
+
+  function applyCameraLook() {
+    if (!pendingDx && !pendingDy) return false;
+    const camera = inCharacter() ? followCamera : freeCamera;
+    const radians = cameraRadiansPerPixel * cameraSensitivity;
+    camera.yaw = normalizeYaw(camera.yaw - pendingDx * radians);
+    camera.pitch = clamp(camera.pitch + pendingDy * (invertCameraY ? -radians : radians), -cameraPitchLimit, cameraPitchLimit);
+    pendingDx = pendingDy = 0;
+    return true;
+  }
+
+  function zoomCamera(zoom) {
     const character = inCharacter();
     const camera = character ? followCamera : freeCamera;
-    camera.yaw -= dx * (character ? 0.0032 : 0.007);
-    camera.pitch = clamp(camera.pitch + dy * (character ? 0.0030 : 0.006),
-      character && cameraMode === 'first' ? -1.15 : character ? 0.30 : 0.18, 1.25);
     if (!character || cameraMode === 'third') {
       camera.distance = clamp(camera.distance * zoom, character ? 2.85 : 10, character ? 10 : 48);
     }
@@ -5043,14 +5069,22 @@
       level: hit ? cpuHeight(...hit) : null, applied: false};
   }
 
+  function endRightDrag() {
+    if (!rightDrag) return;
+    const {id} = rightDrag;
+    rightDrag = null;
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    canvas.classList.remove('orbiting');
+  }
+
   function endGestures() {
     for (const id of pointers.keys()) {
       if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
     }
     pointers.clear();
     pointer = stroke = orbitGesture = hover = tap = null;
-    if (rightDrag && canvas.hasPointerCapture(rightDrag.id)) canvas.releasePointerCapture(rightDrag.id);
-    rightDrag = null;
+    endRightDrag();
+    pendingDx = pendingDy = lockWarmupEvents = 0;
     player.firing = player.pulse = player.jumpQueued = false;
     player.level = null;
     keys.clear();
@@ -5059,9 +5093,21 @@
     canvas.classList.remove('orbiting');
   }
 
-  function lockMouse() {
-    if (!inCharacter() || gameState !== 'playing' || document.pointerLockElement === canvas) return;
-    try { canvas.requestPointerLock?.()?.catch(() => {}); } catch { /* Right drag remains available. */ }
+  function canLockMouse() {
+    return ready && !document.hidden && inCharacter() && gameState === 'playing' && !rightDrag && document.pointerLockElement !== canvas;
+  }
+
+  async function lockMouse() {
+    if (!canLockMouse() || lockRequestPending || !canvas.requestPointerLock) return;
+    lockRequestPending = true;
+    const fallback = () => { if (canLockMouse()) return canvas.requestPointerLock(); };
+    try {
+      let request;
+      try { request = canvas.requestPointerLock({unadjustedMovement: true}); }
+      catch { await fallback(); return; }
+      await request?.catch(fallback);
+    } catch { /* Right drag remains available. */ }
+    finally { lockRequestPending = false; }
   }
 
   function pauseGame(showMetrics = false) {
@@ -5094,19 +5140,19 @@
   canvas.addEventListener('pointerdown', event => {
     if (!ready || gameState !== 'playing' || (event.button > 2)) return;
     event.preventDefault();
-    const pos = pointerPosition(event);
     if (inCharacter()) {
       if (event.button === 2 && document.pointerLockElement !== canvas) {
-        rightDrag = pos;
-        canvas.setPointerCapture(pos.id);
+        rightDrag = pointerPosition(event);
+        canvas.setPointerCapture(rightDrag.id);
         canvas.classList.add('orbiting');
       } else if (event.button === 0) {
-        if (!pos.touch && !rightDrag) lockMouse();
+        if (event.pointerType !== 'touch') lockMouse();
         player.firing = player.pulse = true;
         player.level = null;
       }
       return;
     }
+    const pos = pointerPosition(event);
     pointers.set(pos.id, pos);
     pointer = pos;
     canvas.setPointerCapture(pos.id);
@@ -5121,11 +5167,11 @@
   });
 
   canvas.addEventListener('pointermove', event => {
-    if (!ready || gameState !== 'playing') return;
+    if (!ready || gameState !== 'playing' || document.pointerLockElement === canvas) return;
     const pos = pointerPosition(event);
     if (inCharacter()) {
-      if (rightDrag?.id === pos.id && document.pointerLockElement !== canvas) {
-        orbit(pos.x - rightDrag.x, pos.y - rightDrag.y);
+      if (rightDrag?.id === pos.id) {
+        queueCameraLook(pos.x - rightDrag.x, pos.y - rightDrag.y);
         rightDrag = pos;
       }
       return;
@@ -5135,7 +5181,8 @@
       const current = orbitGesture.touch ? twoTouches() : orbitGesture.id === pos.id ? pos : null;
       if (current) {
         const zoom = current.gap ? orbitGesture.gap / Math.max(1, current.gap) : 1;
-        orbit(current.x - orbitGesture.x, current.y - orbitGesture.y, zoom);
+        queueCameraLook(current.x - orbitGesture.x, current.y - orbitGesture.y);
+        if (zoom !== 1) zoomCamera(zoom);
         orbitGesture = {...orbitGesture, ...current};
       }
       return;
@@ -5149,10 +5196,7 @@
         player.firing = false;
         if (event.type === 'pointercancel') player.pulse = false;
       }
-      if (rightDrag?.id === event.pointerId) {
-        rightDrag = null;
-        canvas.classList.remove('orbiting');
-      }
+      if (rightDrag?.id === event.pointerId) endRightDrag();
       return;
     }
     if (!pointers.has(event.pointerId)) return;
@@ -5176,17 +5220,26 @@
   canvas.addEventListener('pointerleave', () => { if (!pointers.size) pointer = hover = null; });
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
-    if (gameState === 'playing' && !stroke) orbit(0, 0, Math.exp(clamp(event.deltaY, -120, 120) * 0.002));
+    if (gameState === 'playing' && !stroke) zoomCamera(Math.exp(clamp(event.deltaY, -120, 120) * 0.002));
   }, {passive: false});
 
   document.addEventListener('mousemove', event => {
-    if (gameState === 'playing' && inCharacter() && document.pointerLockElement === canvas) orbit(event.movementX, event.movementY);
+    if (!ready || gameState !== 'playing' || !inCharacter() || !previousLocked || document.pointerLockElement !== canvas) return;
+    if (lockWarmupEvents > 0) {
+      lockWarmupEvents--;
+      return;
+    }
+    queueCameraLook(event.movementX, event.movementY);
   });
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === canvas;
-    if (locked && (gameState !== 'playing' || !inCharacter())) document.exitPointerLock();
-    if (previousLocked && !locked && inCharacter()) pauseGame();
+    const wasLocked = previousLocked;
     previousLocked = locked;
+    pendingDx = pendingDy = 0;
+    lockWarmupEvents = locked ? 2 : 0;
+    endRightDrag();
+    if (locked && (gameState !== 'playing' || !inCharacter())) document.exitPointerLock();
+    if (wasLocked && !locked && inCharacter()) pauseGame();
   });
   window.addEventListener('mouseup', event => { if (event.button === 0) player.firing = false; });
   window.addEventListener('blur', () => { if (gameState === 'playing') pauseGame(); });
@@ -5935,7 +5988,7 @@
       ? (isPotato ? `m³ (∞ · ≈ ${integer.format(approxCount)} buah)` : 'm³ (∞)')
       : (isPotato ? `/ ${tankCapacity} m³ (≈ ${integer.format(approxCount)} buah)` : `/ ${tankCapacity} m³`);
     for (const button of toolButtons) button.disabled = blocked || !map;
-    for (const id of ['quality', 'lockDpr']) $(id).disabled = blocked;
+    for (const id of ['quality', 'lockDpr', 'cameraSensitivity', 'invertCameraY']) $(id).disabled = blocked;
     for (const id of ['grainMode', 'fboMode', 'persistence']) $(id).disabled = blocked;
     $('farChunks').disabled = blocked || !persistenceEnabled;
     $('cameraMode').disabled = blocked || !map;
@@ -6063,8 +6116,9 @@
     if (running) sceneTime += dt;
     pollGpuTimer();
     resize();
+    const rotated = gameState === 'playing' && applyCameraLook();
     if (running && !inCharacter()) {
-      if ($('orbit').checked && !stroke && !orbitGesture && !tap) freeCamera.yaw += dt * 0.22;
+      if ($('orbit').checked && !rotated && !stroke && !orbitGesture && !tap) freeCamera.yaw = normalizeYaw(freeCamera.yaw + dt * 0.22);
       if (!benchmark) moveFreeCamera(dt);
     }
     drawCalls = 0;
@@ -6185,6 +6239,7 @@
   function changeCamera(mode) {
     if (mode === cameraMode || benchmark) return;
     if (mode !== 'free' && !characterStarted) { startCharacter(mode); return; }
+    pendingDx = pendingDy = 0;
     if (mode === 'free' || cameraMode === 'free') {
       if (mode === 'free') {
         previousLocked = false;
@@ -6198,7 +6253,6 @@
       if (mode !== 'free') grains = characterGrains;
     }
     cameraMode = mode;
-    if (mode === 'third') followCamera.pitch = Math.max(0.30, followCamera.pitch);
     tool = mode === 'free' ? freeTool : characterTool;
     notice = '';
     markStage(mode === 'free' ? 'Kamera bebas' : 'Mode karakter');
@@ -6451,6 +6505,11 @@
   });
 
   $('cameraMode').addEventListener('change', () => changeCamera($('cameraMode').value));
+  $('cameraSensitivity').addEventListener('input', event => {
+    cameraSensitivity = event.target.valueAsNumber;
+    $('cameraSensitivityValue').value = `${decimal.format(cameraSensitivity)}×`;
+  });
+  $('invertCameraY').addEventListener('change', event => { invertCameraY = event.target.checked; });
   $('bubble').addEventListener('change', () => {
     bubbleEnabled = $('bubble').checked;
     flowUntil = performance.now() + settleTime;
