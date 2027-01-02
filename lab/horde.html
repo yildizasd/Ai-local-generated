@@ -17,7 +17,7 @@
   .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap} .status{padding:7px 9px;color:var(--muted)}
   #telemetry{position:absolute;right:24px;top:24px;display:grid;justify-items:end;gap:8px;max-width:calc(100vw - 32px)}
   #meters{padding:4px;gap:4px;background:#262121ed} #meters span{padding:0 9px;color:var(--muted);font-size:12px} #meters b{color:var(--ink);font-variant-numeric:tabular-nums}
-  #metrics{width:min(360px,100%);max-height:calc(100vh - 255px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding:15px} #metrics h2{font:22px var(--serif);margin:0 0 9px} dl{margin:0 0 12px} dl div{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #9d807338} dt{color:var(--muted)} dd{margin:0;font-variant-numeric:tabular-nums} #measureStatus{display:block;margin-top:8px;min-height:18px;color:var(--cool);font-size:12px}
+  #metrics{width:min(392px,calc(100vw - 32px));max-height:calc(100vh - 255px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding:15px} #metrics h2{font:22px var(--serif);margin:0 0 9px} dl{margin:0 0 12px;font-size:13px} dl div{display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:4px 0;border-bottom:1px solid #9d807338} dt{color:var(--muted);white-space:nowrap} dd{margin:0;font-variant-numeric:tabular-nums;white-space:nowrap} #measureStatus{display:block;margin-top:8px;min-height:18px;color:var(--cool);font-size:12px}
   #bottomHud{position:absolute;inset:auto 24px 25px;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end}
   #toolbar{min-width:0;padding:9px 12px;display:grid;gap:8px;justify-items:center}
   #toolbar .row{justify-content:center} .mode-group{display:inline-flex;align-items:center;gap:5px} .mode-group select{padding:4px 8px;font-size:12px} .hint{font-size:12px;color:var(--muted)} kbd{font:inherit;background:#57423a;color:#fff0e3;border:1px solid #876a5a;border-radius:3px;padding:1px 5px;margin-right:3px} .caption{font-size:11px;color:var(--muted);margin-right:3px} .split{width:1px;height:22px;background:var(--line);margin:0 3px}
@@ -26,11 +26,11 @@
   #hit{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse,transparent 52%,#912941a1 100%)} #notice{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);font-size:12px;background:#282023ed;padding:7px 11px;color:#ffdfc7;border:1px solid var(--line);border-radius:4px;max-width:85%;text-align:center}
   #pause{position:absolute;inset:0;background:#201b20a0;display:grid;place-items:center;z-index:2;padding:15px} #pause .panel{width:min(510px,100%);max-height:calc(100vh - 30px);overflow:auto;background:#251f20f7;padding:24px} #pause h1{font:38px var(--serif);margin:4px 0 16px} #pause [role=tablist]{margin-bottom:15px} #pause section{min-height:173px} #pause section p{margin:0 0 7px;color:var(--muted)} #pause section .row{margin-bottom:13px} #pause label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0;color:var(--muted)} input{accent-color:#c89279} #resume{background:#704d41;border-color:#b98973;color:#fff4e8} #fatal{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:20px;z-index:4}
   @media(max-width:1440px){
-    #bottomHud{bottom:14px;grid-template-columns:minmax(0,1fr)}
-    #vitals{padding:7px 10px}
-    #toolbar{justify-self:center;display:flex;justify-content:center;flex-wrap:wrap;gap:6px 12px;padding:7px 9px;max-width:min(100%,1000px)}
+    #bottomHud{bottom:10px;gap:6px;grid-template-columns:minmax(0,1fr)}
+    #vitals{padding:6px 10px}
+    #toolbar{justify-self:center;display:flex;justify-content:center;flex-wrap:wrap;gap:5px 8px;padding:6px 8px;max-width:min(100%,1220px)}
     #toolbar > .row:last-child{flex-basis:100%}
-    #toolbar button{padding:5px 8px}
+    #toolbar button{padding:4px 7px;font-size:12px}
   }
   @media(max-width:980px){#vitals{position:fixed;top:123px;left:24px} #hpTrack{width:112px}}
   @media(max-width:590px){#identity{top:11px;left:10px} #identity strong{font-size:23px} #telemetry{top:10px;right:10px} #meters button{padding:5px 6px} #meters span{padding:0 4px} #meters{max-width:185px;justify-content:end} #vitals{left:10px;top:110px} #bottomHud{inset:auto 10px 10px} #toolbar{padding:6px} #toolbar button{padding:5px 6px} .split{display:none} .hint,.caption{font-size:10px}}
@@ -39,7 +39,7 @@
 <div id="hud">
   <div id="hit"></div>
   <div id="identity">
-    <span class="eyebrow">Eksperimen Horde · Tahap 1.6.1</span><strong>Medan Arwah</strong>
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.7</span><strong>Medan Arwah</strong>
     <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button></div>
   </div>
   <div id="telemetry">
@@ -52,13 +52,15 @@
         <div><dt>Jasad (Serigala / Goblin)</dt><dd id="corpses">0 / 0</dd></div><div><dt>Bangkit (Serigala / Goblin)</dt><dd id="risen">0 / 0</dd></div>
         <div><dt>Raksasa Liar</dt><dd id="wildOgre">0</dd></div><div><dt>Jasad Raksasa</dt><dd id="corpseOgre">0</dd></div><div><dt>Raksasa Bangkit</dt><dd id="risenOgre">0</dd></div>
         <div><dt>Golem (Liar / Jasad / Bangkit)</dt><dd id="golemCounts">0 / 0 / 0</dd></div>
+        <div><dt>Orc (Liar / Jasad / Bangkit)</dt><dd id="orcCounts">0 / 0 / 0</dd></div>
+        <div><dt>Ogre (Liar / Jasad / Bangkit)</dt><dd id="bruteCounts">0 / 0 / 0</dd></div>
         <div><dt>Pemanah (Liar / Jasad / Bangkit)</dt><dd id="archerCounts">0 / 0 / 0</dd></div>
         <div><dt>Penyihir (Liar / Jasad / Bangkit)</dt><dd id="mageCounts">0 / 0 / 0</dd></div>
-        <div><dt>Proyektil (Panah / Sihir / Batu / Mantra)</dt><dd id="projectiles">0 / 0 / 0 / 0</dd></div>
+        <div><dt>Proyektil (Panah/Sihir/Batu/Mantra)</dt><dd id="projectiles">0 / 0 / 0 / 0</dd></div>
         <div><dt>Intensitas Kerumunan</dt><dd id="intensity">Rusuh</dd></div>
         <div><dt>Kawah / Chunk aktif</dt><dd id="craters">0 / 0</dd></div><div><dt>Objek hancur (phn/jmb/batu)</dt><dd id="destroyedProps">0 / 0 / 0</dd></div>
         <div><dt>Puing aktif / tidur</dt><dd id="debris">0 / 0</dd></div><div><dt>Air aktif / CPU air ms</dt><dd id="waterStats">0 / 0,00</dd></div>
-        <div><dt>Airborne / Tumbling</dt><dd id="kinetic">0</dd></div><div><dt>Jarak origin / rebase</dt><dd id="originStats">0 m / 0</dd></div>
+        <div><dt>Airborne / Tumbling</dt><dd id="kinetic">0</dd></div><div><dt>Knockup aktif</dt><dd id="knockupStats">0</dd></div><div><dt>Jarak origin / rebase</dt><dd id="originStats">0 m / 0</dd></div>
         <div><dt>Culled instances</dt><dd id="culledStats">0</dd></div>
         <div><dt>Portal aktif/10</dt><dd id="portals">0/10</dd></div><div><dt>Total unit aktif</dt><dd id="total">0</dd></div><div><dt>Pohon / Reruntuhan</dt><dd id="envProps">0 / 0</dd></div><div><dt>GPU Particles aktif</dt><dd id="gpuParticles">0</dd></div><div><dt>DPR</dt><dd id="renderDpr">—</dd></div>
       </dl>
@@ -73,10 +75,10 @@
       <div class="row hint"><span><kbd>Kiri</kbd> Soul Bolt</span><span><kbd>E / Kanan</kbd> Arise</span><span><kbd>P</kbd> +1 Portal</span><button id="graveButton" data-action="grave">Grave Blast · Q</button><button data-action="audio" aria-pressed="true">Audio ON</button></div>
       <div class="row">
         <label class="mode-group"><span class="caption">Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
-        <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
+        <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
         <label class="mode-group"><span class="caption">Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
       </div>
-      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="crowd">+40 Musuh</button></div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="crowd">+40 Musuh</button></div>
     </div>
   </div>
 </div>
@@ -89,9 +91,9 @@
       <p>Jika Pointer Lock gagal, tahan tombol tengah mouse untuk menoleh.</p>
       <div class="row"><button data-action="one">Buka 1 Portal</button><button data-action="ring">Munculkan 10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear">Hapus Semua Portal</button></div>
       <div class="row"><button data-action="returnCenter">Kembali ke Tengah</button><button data-action="movePortals">Pindahkan Portal</button></div>
-      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="crowd">+40 Musuh</button><button data-action="craters">Reset Kawah</button><button data-action="reset">Reset Arena</button></div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="crowd">+40 Musuh</button><button data-action="craters">Reset Kawah</button><button data-action="reset">Reset Arena</button></div>
       <label><span>Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
-      <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
+      <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
       <label><span>Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
       <label><span>Kebal (Sandbox)</span><input id="sandbox" type="checkbox" checked></label>
     </section>
@@ -115,19 +117,21 @@ const gl = canvas.getContext('webgl2', {alpha:false, antialias:false, depth:true
 const TAU = 2 * Math.PI, PITCH_LIMIT = 1.48, STEP = 1 / 60;
 const CAPACITY = 2048, CORPSE_CAP = 250, PORTAL_CAP = 10;
 const EMPTY = 0, WILD = 1, CORPSE = 2, RISEN = 3, MINION = 4;
-const WOLF = 0, GOBLIN = 1, OGRE = 2, SKELETON = 3, GOLEM = 4, ARCHER = 5, MAGE = 6;
-const isBoss = creature => creature===OGRE || creature===GOLEM;
-const WILD_HP = new Float32Array([36,24,310,76,620,30,38]);
-const RISEN_HP = new Float32Array([60,43,435,76,760,55,64]);
-const BOSS_HEIGHT = new Float32Array([0,0,5.57,0,5.28,0,0]);
-const MOB_MIX = new Uint8Array([WOLF,ARCHER,GOBLIN,MAGE]);
-const BODY_MASS = new Float32Array([65,35,450,48,600,46,50]);
-const BODY_BOUNCE = new Float32Array([.26,.43,.12,.32,.09,.31,.29]);
-const BODY_FRICTION = new Float32Array([.72,.64,.91,.68,.95,.69,.71]);
-const BODY_RADIUS = new Float32Array([.61,.52,1.19,.55,1.43,.49,.53]);
-const BODY_CENTER = new Float32Array([.79,.80,2.48,.99,2.52,.93,1.01]);
-const BODY_WIDTH = new Float32Array([.37,.43,1.53,.49,1.83,.41,.51]);
-const BODY_DEPTH = new Float32Array([.99,.46,1.03,.65,1.12,.43,.48]);
+const WOLF = 0, GOBLIN = 1, OGRE = 2, SKELETON = 3, GOLEM = 4, ARCHER = 5, MAGE = 6, ORC = 7, BRUTE = 8;
+const isBoss = creature => creature===OGRE || creature===GOLEM || creature===BRUTE;
+const isRanged = creature => creature===ARCHER || creature===MAGE;
+const WILD_HP = new Float32Array([36,24,310,76,620,30,38,105,430]);
+const RISEN_HP = new Float32Array([60,43,435,76,760,55,64,145,590]);
+const BOSS_HEIGHT = new Float32Array([0,0,5.57,0,5.28,0,0,0,5.08]);
+const MOB_MIX = new Uint8Array([WOLF,ORC,ARCHER,GOBLIN,ORC,MAGE]);
+const BOSS_MIX = new Uint8Array([OGRE,GOLEM,BRUTE]);
+const BODY_MASS = new Float32Array([65,35,450,48,600,46,50,115,720]);
+const BODY_BOUNCE = new Float32Array([.26,.43,.12,.32,.09,.31,.29,.24,.08]);
+const BODY_FRICTION = new Float32Array([.72,.64,.91,.68,.95,.69,.71,.78,.96]);
+const BODY_RADIUS = new Float32Array([.61,.52,1.19,.55,1.43,.49,.53,.72,1.52]);
+const BODY_CENTER = new Float32Array([.79,.80,2.48,.99,2.52,.93,1.01,1.18,2.38]);
+const BODY_WIDTH = new Float32Array([.37,.43,1.53,.49,1.83,.41,.51,.68,1.92]);
+const BODY_DEPTH = new Float32Array([.99,.46,1.03,.65,1.12,.43,.48,.62,1.38]);
 const GRAVITY = 18, GROUND_SKIN = .000002, FAST_SPEED = 6.4, SLAM_WINDUP = .70;
 const OGRE_CLUB_X = -.96, OGRE_CLUB_Z = 2.65;
 const IDLE = 0, RUN = 1, ATTACK = 2, DEAD = 3, RISING = 4;
@@ -138,7 +142,7 @@ const CROWD = {
   chaos:{label:'Rusuh', period:3.75, low:2, cap:660},
   flood:{label:'Banjir', period:3, low:4, cap:880}
 };
-const PORTAL_LABEL = {wolf:'Serigala',goblin:'Goblin',mixed:'Campur',boss:'Campur + Boss',ranged:'Jarak Jauh'};
+const PORTAL_LABEL = {wolf:'Serigala',goblin:'Goblin',orc:'Orc',mixed:'Campur',boss:'Campur + Boss',ranged:'Jarak Jauh'};
 const BALANCE = {
   aggro: {
     allyBias: 0.72,       // Effective distance multiplier favoring frontline allies (1.6: 0.48)
@@ -177,6 +181,49 @@ const BALANCE = {
     bossDamage: 60,       // Impact/splash damage on wild bosses (before: 54)
     pierceDamage: 30,     // Direct damage when piercing a light/medium wild enemy (1.6: 42)
     maxPierce: 1          // Up to 1 light/medium wild enemy pierced before detonation (1.6: 2)
+  },
+  knockup: {
+    playerImmunity: 1.6,
+    playerSmallUpVel: 4.2,
+    playerBossUpVel: 6.4,
+    playerSmallRadVel: 1.8,
+    playerBossRadVel: 2.8,
+    firstPersonScale: 0.85
+  },
+  orc: {
+    wildHp: 105,
+    risenHp: 145,
+    meleeDamageWild: 19,
+    meleeDamageRisen: 27,
+    meleeCleaveRadius: 1.95,
+    stompCooldownMin: 5.0,
+    stompCooldownMax: 6.5,
+    stompTriggerRange: 3.6,
+    stompWindup: 0.45,
+    stompRadius: 3.4,
+    stompDamageWild: 22,
+    stompDamageRisen: 30,
+    stompUpVel: 6.2,
+    stompRadialVel: 2.1
+  },
+  ogreBoss: {
+    wildHp: 430,
+    risenHp: 590,
+    clubDamageWild: 38,
+    clubDamageRisen: 52,
+    clubRadius: 3.1,
+    clubForce: 410,
+    upheavalCooldownMin: 6.5,
+    upheavalCooldownMax: 8.5,
+    upheavalWindup: 0.85,
+    upheavalRadius: 5.4,
+    upheavalCraterRadius: 3.6,
+    upheavalCraterDepth: 0.92,
+    upheavalDamageWild: 52,
+    upheavalDamageRisen: 68,
+    upheavalUpVel: 14.5,
+    upheavalRadialVel: 3.2,
+    upheavalPropDamage: 140
   }
 };
 const CORPSE_LIFE = 25, RISE_TIME = .6, ARISE_RADIUS = BALANCE.arise.radius;
@@ -1003,13 +1050,17 @@ const slideTimer = new Float32Array(CAPACITY), sleepFlag = new Float32Array(CAPA
 const tumbleAge = new Float32Array(CAPACITY);
 const tumble = new Uint8Array(CAPACITY), fastBody = new Uint8Array(CAPACITY);
 const bedX = new Float32Array(CAPACITY), bedZ = new Float32Array(CAPACITY), support = new Float32Array(CAPACITY);
-const SLAM=1, SWEEP=2, LEAP=3, SMASH=4, THROW=5, SHOOT=6, CAST=7;
+const SLAM=1, SWEEP=2, LEAP=3, SMASH=4, THROW=5, SHOOT=6, CAST=7, STOMP=8, UPHEAVAL=9, CLOBBER=10;
 const LEAP_WINDUP=.56, LEAP_FLIGHT=.83;
-const SKILL_CONTACT=[0,SLAM_WINDUP,.73,LEAP_WINDUP+LEAP_FLIGHT,.96,.81,.52,.56];
-const SKILL_DURATION=[0,1.26,1.23,1.85,1.62,1.37,.85,.91];
-const SKILL_COOLDOWN=[0,1.23,1.15,1.72,1.54,1.84,1.14,1.35];
+const SKILL_CONTACT=[0,SLAM_WINDUP,.73,LEAP_WINDUP+LEAP_FLIGHT,.96,.81,.52,.56,.45,.85,.62];
+const SKILL_DURATION=[0,1.26,1.23,1.85,1.62,1.37,.85,.91,.88,1.58,1.18];
+const SKILL_COOLDOWN=[0,1.23,1.15,1.72,1.54,1.84,1.14,1.35,.72,1.40,1.25];
 const skill = new Uint8Array(CAPACITY), patterns = new Uint8Array(CAPACITY);
 const leapCooldown = new Float32Array(CAPACITY);
+const specialCooldown = new Float32Array(CAPACITY);
+const knockupFlag = new Uint8Array(CAPACITY);
+const knockupTargets = new Uint16Array(CAPACITY);
+let knockupActiveCount = 0, playerKnockupImmunity = 0;
 const aimX = new Float32Array(CAPACITY), aimZ = new Float32Array(CAPACITY), aimY = new Float32Array(CAPACITY);
 const launchX = new Float32Array(CAPACITY), launchY = new Float32Array(CAPACITY), launchZ = new Float32Array(CAPACITY);
 const barHp = new Float32Array(CAPACITY);
@@ -1036,8 +1087,8 @@ for (let id=0; id<CAPACITY; id++) {
 }
 const freeSlots = new Uint16Array(CAPACITY), active = new Uint16Array(CAPACITY), activeIndex = new Uint16Array(CAPACITY);
 const counts = new Uint16Array(5);
-const bySpecies = Array.from({length:MAGE+1},()=>new Uint16Array(5));
-const goblinCounts=bySpecies[GOBLIN], ogreCounts=bySpecies[OGRE];
+const bySpecies = Array.from({length:BRUTE+1},()=>new Uint16Array(5));
+const goblinCounts=bySpecies[GOBLIN], ogreCounts=bySpecies[OGRE], orcCounts=bySpecies[ORC], bruteCounts=bySpecies[BRUTE];
 let freeCount = 0, activeCount = 0, spawnSerial = 0, simTime = 0, accumulator = 0;
 
 const HASH_SIZE = 4096, hashHeads = new Int16Array(HASH_SIZE), hashStamp = new Uint32Array(HASH_SIZE), hashNext = new Int16Array(CAPACITY);
@@ -1079,6 +1130,7 @@ const SFX_BOLT=0, SFX_MAGIC=1, SFX_DAGGER=2, SFX_BITE=3, SFX_BONE=4;
 const SFX_STEP=5, SFX_SLAM=6, SFX_GRAVE=7, SFX_ARISE=8, VOICE_CAP=12;
 const SFX_ARROW=9, SFX_CAST=10, SFX_ROCK_THROW=11, SFX_ROCK_BREAK=12, SFX_SWEEP=13, SFX_LEAP=14;
 const SFX_WOOD_CRACK=15, SFX_STONE_BREAK=16, SFX_WATER_SPLASH=17;
+const SFX_ORC_STOMP=18, SFX_OGRE_UPHEAVAL=19;
 // Duration, initial and final pitch, filter cutoff, oscillator/noise balance, cooldown.
 const sfxProfiles=[
   [.15,470,135,1550,.14,.11], [.23,189,73,1030,.39,.095],
@@ -1090,7 +1142,8 @@ const sfxProfiles=[
   [.35,129,42,715,.67,.15], [.66,94,32,1040,.84,.16],
   [.31,233,63,1470,.86,.19], [.80,65,24,465,.74,.27],
   [.44,165,48,1420,.88,.11], [.58,82,28,960,.91,.10],
-  [.49,210,72,2100,.93,.12]
+  [.49,210,72,2100,.93,.12],
+  [.36,98,38,420,.66,.20], [.82,62,22,340,.72,.28]
 ];
 const sfxNext = new Float64Array(sfxProfiles.length);
 let audioOn=true, audioVolume=.56, audioContext, sfxBus, sfxNoise, audioPending=false;
@@ -1137,10 +1190,11 @@ function playSfx(type, px, pz) {
   if (!audioOn || audioContext?.state!=='running' || activeVoices>=VOICE_CAP) return;
   const start=audioContext.currentTime, distance=Math.hypot(camera.x-px,camera.z-pz);
   if (start<sfxNext[type] || distance>58) return;
+  if (activeVoices>=VOICE_CAP-2 && distance>26) return;
   const [duration,initial,final,cutoff,noise,cooldown]=sfxProfiles[type];
   sfxNext[type]=start+cooldown;
   const end=start+duration, variation=.91+Math.random()*.18;
-  const volume=(type===SFX_SLAM || type===SFX_GRAVE ? .72 : .46)/(1+distance*.078);
+  const volume=(type===SFX_SLAM || type===SFX_GRAVE || type===SFX_OGRE_UPHEAVAL ? .72 : .46)/(1+distance*.078);
   const envelope=audioContext.createGain();
   envelope.gain.setValueAtTime(.001,start);
   envelope.gain.exponentialRampToValueAtTime(volume,start+(type===SFX_ARISE ? .19 : .019));
@@ -1160,7 +1214,7 @@ function playSfx(type, px, pz) {
   filter.frequency.exponentialRampToValueAtTime(cutoff*(type===SFX_ARISE ? 1.65 : .29),end);
   filter.Q.value=type===SFX_DAGGER ? 1.3 : .52;
   grit.gain.setValueAtTime(noise,start);
-  if (type===SFX_GRAVE || type===SFX_SLAM || type===SFX_ROCK_BREAK || type===SFX_LEAP || type===SFX_STONE_BREAK || type===SFX_WOOD_CRACK) {
+  if (type===SFX_GRAVE || type===SFX_SLAM || type===SFX_ROCK_BREAK || type===SFX_LEAP || type===SFX_STONE_BREAK || type===SFX_WOOD_CRACK || type===SFX_OGRE_UPHEAVAL) {
     grit.gain.exponentialRampToValueAtTime(noise*.18,start+.19);
     for (let i=0; i<4; i++) {
       const tick=start+.21+i*.081+Math.random()*.027;
@@ -1205,6 +1259,10 @@ function resetArena() {
   freeCount = CAPACITY;
   activeCount = portalCount = spawnSerial = 0;
   kineticActiveCount = 0;
+  knockupActiveCount = 0;
+  playerKnockupImmunity = 0;
+  specialCooldown.fill(0);
+  knockupFlag.fill(0);
   portalsPaused = false;
   effectType.fill(0);
   boltAge.fill(0);
@@ -1247,12 +1305,13 @@ function allocateAgent(type, px, pz, heading, creature = WOLF) {
   z[id] = pz;
   yaw[id] = heading;
   vx[id] = vz[id] = animTimer[id] = 0;
-  timer[id] = species[id]>=ARCHER ? .18+strafePhase[id]*.12 : 0;
+  timer[id] = isRanged(species[id]) ? .18+strafePhase[id]*.12 : 0;
   hp[id] = (type===RISEN ? RISEN_HP : WILD_HP)[species[id]];
   barHp[id]=1;
   invulnTimer[id]=0;
   skill[id]=patterns[id]=0;
   leapCooldown[id]=0;
+  specialCooldown[id] = species[id]===ORC ? 1.0+slotNoise(id+11)*1.4 : species[id]===BRUTE ? 1.5+slotNoise(id+17)*1.8 : 0;
   // A new occupant can be hit independently of a previous occupant of this slot.
   for (let i=0; i<MAX_SHOCKS; i++) blastHit[i*(CAPACITY+1)+id]=0;
   state[id] = IDLE;
@@ -1326,7 +1385,7 @@ function addPortal(px, pz, face) {
   portalY[index] = sampleTerrainHeightAndNormal(portalX[index],portalZ[index]);
   portalYaw[index] = face;
   portalSpecies[index] = index % MOB_MIX.length;
-  portalBoss[index] = (index/2)|0;
+  portalBoss[index] = index % 3;
   portalClock[index] = portalFlash[index] = portalWave[index] = 0;
 }
 function openPortal() {
@@ -1363,10 +1422,12 @@ function stepPortals(dt) {
     let spawned=0;
     for (let j=0; j<amount && counts[WILD]<crowd.cap && freeCount; j++) {
       let creature=portalMode==='wolf' ? WOLF : portalMode==='goblin' ? GOBLIN :
-        portalMode==='ranged' ? ((portalSpecies[i]++&1) ? MAGE : ARCHER) : MOB_MIX[portalSpecies[i]%4];
+        portalMode==='orc' ? ORC :
+        portalMode==='ranged' ? ((portalSpecies[i]++&1) ? MAGE : ARCHER) : MOB_MIX[portalSpecies[i]%MOB_MIX.length];
       if (bossWave && j===0) {
-        const boss=portalBoss[i]++&1 ? GOLEM : OGRE;
-        if (bySpecies[boss][WILD]<8) creature=boss;
+        const boss=BOSS_MIX[portalBoss[i]++%BOSS_MIX.length];
+        const totalWildBoss=bySpecies[OGRE][WILD]+bySpecies[GOLEM][WILD]+bySpecies[BRUTE][WILD];
+        if (bySpecies[boss][WILD]<6 && totalWildBoss<14) creature=boss;
       }
       if (!isBoss(creature) && (portalMode==='mixed' || portalMode==='boss')) portalSpecies[i]++;
       const spread=(j-(amount-1)*.5)*.87;
@@ -1381,12 +1442,23 @@ function stepPortals(dt) {
 
 function spawnBoss(creature) {
   if (counts[WILD]>=crowd.cap || !freeCount) { announce('Kapasitas unit liar penuh'); return; }
-  const distance=camera.mode===2 ? aimDistance(23) : creature===GOLEM ? 17 : 11;
+  const distance=camera.mode===2 ? aimDistance(23) : creature===GOLEM ? 17 : creature===BRUTE ? 14 : 11;
   const px=camera.mode===2 ? camera.x+camera.fx*distance : player.x+Math.sin(camera.yaw)*distance;
   const pz=camera.mode===2 ? camera.z+camera.fz*distance : player.z-Math.cos(camera.yaw)*distance;
   ensureSafeSpot(px, pz, 2.2, safePos);
   const id=allocateAgent(WILD, safePos[0], safePos[1], -camera.yaw, creature);
-  announce(creature===GOLEM ? 'Golem memasuki arena' : 'Raksasa Tulang memasuki arena');
+  announce(creature===GOLEM ? 'Golem memasuki arena' : creature===BRUTE ? 'Ogre memasuki arena' : 'Raksasa Tulang memasuki arena');
+  return id;
+}
+
+function spawnOrc() {
+  if (counts[WILD]>=crowd.cap || !freeCount) { announce('Kapasitas unit liar penuh'); return; }
+  const distance=camera.mode===2 ? aimDistance(20) : 9;
+  const px=camera.mode===2 ? camera.x+camera.fx*distance : player.x+Math.sin(camera.yaw)*distance;
+  const pz=camera.mode===2 ? camera.z+camera.fz*distance : player.z-Math.cos(camera.yaw)*distance;
+  ensureSafeSpot(px, pz, 1.3, safePos);
+  const id=allocateAgent(WILD, safePos[0], safePos[1], -camera.yaw, ORC);
+  announce('Orc memasuki arena');
   return id;
 }
 
@@ -1395,7 +1467,7 @@ function spawnCrowd() {
   for (; made<40 && counts[WILD]<crowd.cap && freeCount; made++) {
     const angle=made*TAU/40+simTime*.28, radius=19+made%5*3.1;
     ensureSafeSpot(player.x+Math.sin(angle)*radius, player.z+Math.cos(angle)*radius, 1.0, safePos);
-    allocateAgent(WILD, safePos[0], safePos[1], angle+Math.PI, MOB_MIX[made%4]);
+    allocateAgent(WILD, safePos[0], safePos[1], angle+Math.PI, MOB_MIX[made%MOB_MIX.length]);
   }
   announce(made ? made+' musuh memasuki arena' : 'Kapasitas unit liar penuh');
 }
@@ -1458,6 +1530,7 @@ function clearBodyMotion(id) {
   slideTimer[id]=sleepFlag[id]=support[id]=bedX[id]=bedZ[id]=0;
   tumble[id]=0;
   tumbleAge[id]=0;
+  knockupFlag[id]=0;
 }
 
 function wakeBody(id, preserveSlope = false) {
@@ -1612,8 +1685,78 @@ function stepBody(id, dt) {
   updateSupport(id);
 }
 
+function applyKnockup(id, ox, oz, radius, dmg, upVel, radialVel, isBossSource, side) {
+  if (!kind[id] || (state[id]===RISING && invulnTimer[id]>0)) return;
+  const dx=x[id]-ox, dz=z[id]-oz, d=Math.hypot(dx,dz);
+  if (d>radius) return;
+  const nx=d>.02 ? dx/d : Math.cos(id*2.4), nz=d>.02 ? dz/d : Math.sin(id*2.4);
+  const fade=1-smoothstep(radius*.25,radius,d)*.45;
+  const t=species[id];
+  const massScale=isBoss(t) ? (isBossSource ? .42 : .16) : clamp(Math.sqrt(55/BODY_MASS[t]),.62,1.12);
+  const allyHit=side===HOSTILE && team[id]===FRIEND;
+  const impMult=fade*massScale*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
+  wakeBody(id);
+  tumbleAge[id]=0;
+  knockupFlag[id]=1;
+  vx[id]+=nx*radialVel*impMult;
+  vz[id]+=nz*radialVel*impMult;
+  vy[id]=Math.min(18.5,Math.max(vy[id]*.35,0)+upVel*impMult);
+  const spinScale=impMult*(isBossSource ? 2.5 : 1.6);
+  angVelX[id]+=((id&1) ? 1 : -1)*spinScale;
+  angVelY[id]+=(slotNoise(id+7)-.5)*spinScale;
+  angVelZ[id]+=(id%3===0 ? 1 : -1)*spinScale*.8;
+  if (team[id] && team[id]!==side) {
+    damageAgent(id,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
+  }
+}
+
+function knockupAt(px, pz, radius, dmg, upVel, radialVel, side, caster, isBossSource) {
+  const r2=radius*radius;
+  let count=0;
+  for (let cz=Math.floor((pz-radius)/CELL), endZ=Math.floor((pz+radius)/CELL); cz<=endZ; cz++) {
+    for (let cx=Math.floor((px-radius)/CELL), endX=Math.floor((px+radius)/CELL); cx<=endX; cx++) {
+      for (let other=hashHeadAt(cx,cz); other!==-1; other=hashNext[other]) {
+        if (other===caster || cellX[other]!==cx || cellZ[other]!==cz || !team[other] || team[other]===side) continue;
+        if (distance2(x[other]-px,z[other]-pz)>r2) continue;
+        knockupTargets[count++]=other;
+      }
+    }
+  }
+  for (let i=0; i<count; i++) {
+    applyKnockup(knockupTargets[i],px,pz,radius,dmg,upVel,radialVel,isBossSource,side);
+  }
+  const py=sampleTerrainHeightAndNormal(px,pz);
+  if (side===HOSTILE && camera.mode!==2) {
+    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
+    if (d<=radius && Math.abs(player.y-py)<3.2) {
+      hitPlayer(Math.ceil(dmg*(isBossSource ? .62 : .55)*(1-.45*clamp(d/radius,0,1))));
+      if (playerKnockupImmunity<=0) {
+        const fpScale=camera.mode===1 ? BALANCE.knockup.firstPersonScale : 1;
+        const pUp=(isBossSource ? BALANCE.knockup.playerBossUpVel : BALANCE.knockup.playerSmallUpVel)*fpScale;
+        const pRad=(isBossSource ? BALANCE.knockup.playerBossRadVel : BALANCE.knockup.playerSmallRadVel)*fpScale;
+        const nx=d>.02 ? dx/d : Math.sin(camera.yaw), nz=d>.02 ? dz/d : -Math.cos(camera.yaw);
+        playerVX+=nx*pRad;
+        playerVZ+=nz*pRad;
+        player.vy=Math.max(player.vy,pUp);
+        playerGrounded=false;
+        playerKnockupImmunity=BALANCE.knockup.playerImmunity;
+      }
+    }
+  }
+  addEffect(isBossSource ? (side===FRIEND ? 11 : 9) : (side===FRIEND ? 10 : 8),px,py+.06,pz);
+  if (waterDepthAt(px,pz)>.05) {
+    emitGpuBurst(px,RIVER_WATER_Y+.08,pz,isBossSource ? 16 : 8,3);
+    playSfx(SFX_WATER_SPLASH,px,pz);
+  } else {
+    emitGpuBurst(px,py+.22,pz,isBossSource ? 16 : 8,4);
+  }
+  shakeAt(px,pz,isBossSource ? .25 : .085,isBossSource ? 9 : 6);
+  playSfx(isBossSource ? SFX_OGRE_UPHEAVAL : SFX_ORC_STOMP,px,pz);
+}
+
 function stepBodies(dt) {
   kineticCount=0;
+  knockupActiveCount=0;
   for (let i=kineticActiveCount-1; i>=0; i--) {
     const id=kineticList[i];
     if (!kind[id] || !tumble[id] || sleepFlag[id]) {
@@ -1621,8 +1764,10 @@ function stepBodies(dt) {
       continue;
     }
     stepBody(id,dt);
-    if (tumble[id] && !sleepFlag[id]) kineticCount++;
-    else kineticList[i]=kineticList[--kineticActiveCount];
+    if (tumble[id] && !sleepFlag[id]) {
+      kineticCount++;
+      if (knockupFlag[id]) knockupActiveCount++;
+    } else kineticList[i]=kineticList[--kineticActiveCount];
   }
 }
 
@@ -1708,6 +1853,17 @@ function startSkill(id, action, tx, tz, ty) {
     const reach=action===SMASH ? 1.08 : 1.5;
     aimX[id]=x[id]+Math.sin(face)*reach;
     aimZ[id]=z[id]+Math.cos(face)*reach;
+  } else if (action===STOMP) {
+    aimX[id]=x[id];
+    aimZ[id]=z[id];
+    specialCooldown[id]=mix(BALANCE.orc.stompCooldownMin,BALANCE.orc.stompCooldownMax,slotNoise(id+1+(5+patterns[id]++)*CAPACITY));
+  } else if (action===UPHEAVAL) {
+    aimX[id]=x[id]+Math.sin(face)*1.95;
+    aimZ[id]=z[id]+Math.cos(face)*1.95;
+    specialCooldown[id]=mix(BALANCE.ogreBoss.upheavalCooldownMin,BALANCE.ogreBoss.upheavalCooldownMax,slotNoise(id+1+(7+patterns[id]++)*CAPACITY));
+  } else if (action===CLOBBER) {
+    aimX[id]=x[id]+Math.sin(face)*2.45;
+    aimZ[id]=z[id]+Math.cos(face)*2.45;
   } else {
     aimX[id]=tx;
     aimZ[id]=tz;
@@ -1732,7 +1888,7 @@ function advanceSkill(id, target, tx, tz, dt) {
     const arc=mix(launchY[id],floor,t)+13.6*t*(1-t);
     y[id]=Math.max(sampleTerrainHeightAndNormal(px,pz)+GROUND_SKIN,arc);
   }
-  if (action>=THROW && !strike[id]) {
+  if ((action===THROW || action===SHOOT || action===CAST) && !strike[id]) {
     const targetY=target<0 ? player.y+1.05 : bodyCenterY(target);
     const tracking=dt*8;
     aimX[id]=mix(aimX[id],tx,tracking);
@@ -1746,7 +1902,7 @@ function advanceSkill(id, target, tx, tz, dt) {
   }
   if (age>=SKILL_DURATION[action]) {
     state[id]=IDLE;
-    timer[id]=action>=SHOOT
+    timer[id]=(action===SHOOT || action===CAST)
       ? SKILL_COOLDOWN[action]*(.8+.4*slotNoise(id+1+(3+patterns[id]++)*CAPACITY))
       : SKILL_COOLDOWN[action]+id%11*.043;
   }
@@ -1766,6 +1922,7 @@ function stepAgents(dt) {
       barHp[id]=mix(barHp[id],clamp(hp[id]/(type===WILD ? WILD_HP[creature] : RISEN_HP[creature]),0,1),dt*10);
       leapCooldown[id]=Math.max(0,leapCooldown[id]-dt);
     }
+    if (specialCooldown[id] > 0) specialCooldown[id] = Math.max(0, specialCooldown[id] - dt);
     if (invulnTimer[id] > 0) invulnTimer[id] = Math.max(0, invulnTimer[id] - dt);
     if (state[id] === RISING) {
       animTimer[id] += dt;
@@ -1776,12 +1933,12 @@ function stepAgents(dt) {
     if (tumble[id]) continue;
     retarget[id] -= dt;
     const px=x[id], pz=z[id], enemy=type===WILD;
-    const goblin=creature===GOBLIN, ogre=creature===OGRE, ranged=creature>=ARCHER;
-    const targetRange=creature===GOLEM ? 30 : ranged ? 27 : ogre ? 21 : 15;
+    const goblin=creature===GOBLIN, ogre=creature===OGRE, orc=creature===ORC, brute=creature===BRUTE, ranged=isRanged(creature);
+    const targetRange=creature===GOLEM ? 30 : ranged ? 27 : (ogre || brute) ? 21 : orc ? 17 : 15;
     const playerDist = distance2(px-player.x,pz-player.z);
     const playerDistance = Math.sqrt(playerDist);
     const maxAggro = targetRange + BALANCE.aggro.allyBonusRange;
-    const allyEngRange = creature===GOLEM ? 56 : ranged ? 52 : ogre ? 50 : 46;
+    const allyEngRange = creature===GOLEM ? 56 : brute ? 54 : ranged ? 52 : ogre ? 50 : 46;
     const allyLeash = 72;
     const aggroRange = enemy
       ? (playerDistance < BALANCE.aggro.playerThreatMin
@@ -1817,7 +1974,7 @@ function stepAgents(dt) {
     const dist=Math.hypot(dx,dz);
     const rangedCombat=ranged && fighting, archer=creature===ARCHER;
     const rangeError=rangedCombat ? dist-((archer ? 17.5 : 15.5)+rangedOffset[id]*(archer ? 3.5 : 2.8)) : 0;
-    const reach=ogre ? 4.65 : creature===GOLEM ? 6 : goblin ? 1.13 : type===MINION ? 1.55 : 1.48;
+    const reach=ogre ? 4.65 : brute ? 5.0 : creature===GOLEM ? 6 : orc ? BALANCE.orc.meleeCleaveRadius : goblin ? 1.13 : type===MINION ? 1.55 : 1.48;
     if (dist>.025 && !((boss || ranged) && state[id]===ATTACK)) {
       yaw[id]+=wrapAngle(Math.atan2(dx,dz)-yaw[id])*Math.min(1,dt*(boss ? 7 : 12));
     }
@@ -1826,24 +1983,33 @@ function stepAgents(dt) {
       if (ogre) {
         if (dist<=reach) action=patterns[id]++%2 ? SWEEP : SLAM;
         else if (enemy && dist>=7 && dist<=16 && !leapCooldown[id]) action=LEAP;
+      } else if (brute) {
+        if (dist<=5.6 && specialCooldown[id]<=0) action=UPHEAVAL;
+        else if (dist<=reach) action=CLOBBER;
       } else if (creature===GOLEM) {
         if (dist<=reach) action=SMASH;
         else if (dist>=10 && dist<=26) action=THROW;
+      } else if (orc) {
+        if (dist<=BALANCE.orc.stompTriggerRange && specialCooldown[id]<=0) action=STOMP;
+        else if (dist<=reach) {
+          state[id]=ATTACK; skill[id]=0;
+          animTimer[id]=strike[id]=0;
+        }
       } else if (ranged) {
         const min = archer ? 3.5 : 3.2, max = archer ? 28.0 : 25.5;
         if (dist >= min && dist <= max) action = archer ? SHOOT : CAST;
       } else if (dist<=reach) {
-        state[id]=ATTACK;
+        state[id]=ATTACK; skill[id]=0;
         animTimer[id]=strike[id]=0;
       }
       if (action) startSkill(id,action,tx,tz,target<0 ? player.y+1.05 : bodyCenterY(target));
     }
-    if ((boss || ranged) && state[id]===ATTACK) {
+    if ((boss || ranged || (orc && skill[id]===STOMP)) && state[id]===ATTACK) {
       advanceSkill(id,target,tx,tz,dt);
       continue;
     }
-    let speed = ogre ? (enemy ? 1.95 : 2.25) : boss ? 1.67 : ranged ? 4.3 :
-      goblin ? (enemy ? 5.85 : 6.1) : type === MINION ? 3.25 : enemy ? 4.65 : 5.15;
+    let speed = brute ? (enemy ? 1.56 : 1.78) : ogre ? (enemy ? 1.95 : 2.25) : boss ? 1.67 : ranged ? 4.3 :
+      orc ? (enemy ? 4.35 : 4.65) : goblin ? (enemy ? 5.85 : 6.1) : type === MINION ? 3.25 : enemy ? 4.65 : 5.15;
     sampleWaterAt(px, pz, waterSample);
     const wDepth = waterSample[0], wFlowX = waterSample[2], wFlowZ = waterSample[3];
     if (wDepth > 0.45) speed *= boss ? 0.94 : 0.88;
@@ -1858,20 +2024,38 @@ function stepAgents(dt) {
     } else if (dist<reach*.82) speed=0;
     if (state[id]===ATTACK) {
       animTimer[id]+=dt;
-      const contact=goblin ? .14 : .22;
-      speed=type===MINION ? .34 : animTimer[id]<contact ? (goblin ? 3.55 : 3.05) : .42;
+      const contact=orc ? .24 : goblin ? .14 : .22;
+      speed=type===MINION ? .34 : animTimer[id]<contact ? (goblin ? 3.55 : orc ? 2.45 : 3.05) : .42;
       if (!strike[id] && animTimer[id]>=contact) {
         strike[id]=1;
         if (dist<=reach+.32 && (target>=0 ? Math.abs(y[target]-y[id])<2.1 : enemy && playerGrounded)) {
           const cx=mix(px,tx,.67), cz=mix(pz,tz,.67);
           addEffect(3,cx,sampleTerrainHeightAndNormal(cx,cz)+.65,cz);
-          playSfx(goblin ? SFX_DAGGER : type===MINION ? SFX_BONE : SFX_BITE,cx,cz);
+          playSfx(goblin || orc ? SFX_DAGGER : type===MINION ? SFX_BONE : SFX_BITE,cx,cz);
           if (creature===WOLF && target>=0) {
             const nx=Math.sin(yaw[id]), nz=Math.cos(yaw[id]);
             impulseBody(target,nx*99,37,nz*99,nx,nz);
           }
+          const primaryDmg = orc ? (enemy ? BALANCE.orc.meleeDamageWild : BALANCE.orc.meleeDamageRisen) :
+            goblin ? (enemy ? 9 : 17) : type===MINION ? 24 : enemy ? 12 : 21;
           hitTarget[hitCount]=target;
-          hitDamage[hitCount++]=goblin ? (enemy ? 9 : 17) : type===MINION ? 24 : enemy ? 12 : 21;
+          hitDamage[hitCount++]=primaryDmg;
+          if (orc) {
+            const fx=Math.sin(yaw[id]), fz=Math.cos(yaw[id]), cleaveR=BALANCE.orc.meleeCleaveRadius;
+            let extra=0;
+            for (let gz=cellZ[id]-1; gz<=cellZ[id]+1 && extra<2; gz++) {
+              for (let gx=cellX[id]-1; gx<=cellX[id]+1 && extra<2; gx++) {
+                for (let other=hashHeadAt(gx,gz); other!==-1 && extra<2; other=hashNext[other]) {
+                  if (other===target || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===team[id]) continue;
+                  const odx=x[other]-px, odz=z[other]-pz, od=Math.hypot(odx,odz);
+                  if (od>cleaveR+.25 || odx*fx+odz*fz<od*.25 || Math.abs(y[other]-y[id])>2.1) continue;
+                  hitTarget[hitCount]=other;
+                  hitDamage[hitCount++]=Math.round(primaryDmg*.7);
+                  extra++;
+                }
+              }
+            }
+          }
         }
       }
       if (creature===WOLF && animTimer[id]>=contact) {
@@ -1879,9 +2063,9 @@ function stepAgents(dt) {
         vx[id]=Math.sin(yaw[id])*7.5; vy[id]=1.3; vz[id]=Math.cos(yaw[id])*7.5;
         timer[id]=.55;
       }
-      if (animTimer[id]>=(goblin ? .32 : .48)) {
+      if (animTimer[id]>=(orc ? .56 : goblin ? .32 : .48)) {
         state[id]=RUN;
-        timer[id]=goblin ? (enemy ? .44 : .31) : enemy ? .65 : .42;
+        timer[id]=orc ? (enemy ? .68 : .50) : goblin ? (enemy ? .44 : .31) : enemy ? .65 : .42;
       }
     } else state[id]=Math.abs(speed)+Math.abs(strafe)>.18 ? RUN : IDLE;
     if (tumble[id]) continue;
@@ -1896,7 +2080,7 @@ function stepAgents(dt) {
         for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
           if (other===id || !team[other] || cellX[other]!==gx || cellZ[other]!==gz || Math.abs(y[other]-y[id])>1.65) continue;
           const ax = px-x[other], az = pz-z[other], d = ax*ax+az*az;
-          const sameTeam=team[other]===team[id], rangedPair=ranged && sameTeam && species[other]>=ARCHER;
+          const sameTeam=team[other]===team[id], rangedPair=ranged && sameTeam && isRanged(species[other]);
           const radius=boss || isBoss(species[other]) ? 2.05 : rangedPair ? 1.68 : sameTeam ? 1.23 : .81;
           if (d >= radius*radius) continue;
           if (d < .00001) { sx += id > other ? 1.8 : -1.8; continue; }
@@ -1973,6 +2157,44 @@ function stepAgents(dt) {
   }
 }
 
+function clobberAt(caster) {
+  const side=team[caster], cx=aimX[caster], cz=aimZ[caster], py=y[caster];
+  const r=BALANCE.ogreBoss.clubRadius, r2=r*r;
+  const baseDmg=side===HOSTILE ? BALANCE.ogreBoss.clubDamageWild : BALANCE.ogreBoss.clubDamageRisen;
+  let count=0;
+  for (let gz=Math.floor((cz-r)/CELL); gz<=Math.floor((cz+r)/CELL); gz++) {
+    for (let gx=Math.floor((cx-r)/CELL); gx<=Math.floor((cx+r)/CELL); gx++) {
+      for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
+        if (other===caster || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===side) continue;
+        if (distance2(x[other]-cx,z[other]-cz)>r2 || Math.abs(y[other]-py)>2.6) continue;
+        knockupTargets[count++]=other;
+      }
+    }
+  }
+  const fx=Math.sin(yaw[caster]), fz=Math.cos(yaw[caster]);
+  for (let i=0; i<count; i++) {
+    const other=knockupTargets[i];
+    const dx=x[other]-cx, dz=z[other]-cz, d=Math.hypot(dx,dz);
+    const nx=d>.02 ? dx/d : fx, nz=d>.02 ? dz/d : fz;
+    const allyHit=side===HOSTILE && team[other]===FRIEND;
+    const fade=1-smoothstep(r*.25,r,d)*.55;
+    const force=BALANCE.ogreBoss.clubForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
+    impulseBody(other,nx*force+fx*force*.28,force*.36,nz*force+fz*force*.28,nx,nz);
+    damageAgent(other,baseDmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
+  }
+  if (side===HOSTILE && camera.mode!==2) {
+    const dx=player.x-cx, dz=player.z-cz, d=Math.hypot(dx,dz);
+    if (d<=r && Math.abs(player.y-py)<2.6) {
+      pushPlayer(d>.02 ? dx/d : fx,d>.02 ? dz/d : fz,6.5*(1-d/r*.55),2.2,Math.round(baseDmg*.55));
+    }
+  }
+  damagePropsInRadius(cx,cz,3.0,65,360);
+  damageBridgeInRadius(cx,cz,3.0,65);
+  emitGpuBurst(cx,sampleTerrainHeightAndNormal(cx,cz)+.35,cz,8,4);
+  playSfx(SFX_SWEEP,cx,cz);
+  shakeAt(cx,cz,.12,7);
+}
+
 function resolveSkills() {
   for (let i=0; i<skillCount; i++) {
     const id=skillQueue[i], action=skill[id], side=team[id];
@@ -1981,6 +2203,21 @@ function resolveSkills() {
     else if (action===SLAM) blastAt(aimX[id],aimZ[id],3.15,.65,535,side,id,SLAM);
     else if (action===LEAP) blastAt(x[id],z[id],3.65,.58,610,side,id,LEAP);
     else if (action===SMASH) blastAt(aimX[id],aimZ[id],4.85,1.63,890,side,id,SMASH);
+    else if (action===STOMP) {
+      knockupAt(x[id],z[id],BALANCE.orc.stompRadius,
+        side===HOSTILE ? BALANCE.orc.stompDamageWild : BALANCE.orc.stompDamageRisen,
+        BALANCE.orc.stompUpVel,BALANCE.orc.stompRadialVel,side,id,false);
+    } else if (action===UPHEAVAL) {
+      const ox=aimX[id], oz=aimZ[id];
+      knockupAt(ox,oz,BALANCE.ogreBoss.upheavalRadius,
+        side===HOSTILE ? BALANCE.ogreBoss.upheavalDamageWild : BALANCE.ogreBoss.upheavalDamageRisen,
+        BALANCE.ogreBoss.upheavalUpVel,BALANCE.ogreBoss.upheavalRadialVel,side,id,true);
+      cutCrater(ox,oz,BALANCE.ogreBoss.upheavalCraterRadius,BALANCE.ogreBoss.upheavalCraterDepth);
+      settleCrater(ox,oz,BALANCE.ogreBoss.upheavalCraterRadius);
+      emitDebris(ox,oz,3.8,28,7.2);
+      damagePropsInRadius(ox,oz,5.6,BALANCE.ogreBoss.upheavalPropDamage,620);
+      damageBridgeInRadius(ox,oz,5.4,BALANCE.ogreBoss.upheavalPropDamage);
+    } else if (action===CLOBBER) clobberAt(id);
     else launchMobShot(id,action);
   }
 }
@@ -2431,7 +2668,7 @@ function launchMobShot(id, action) {
 }
 
 function shotTarget(px,py,pz,radius,side) {
-  const scan=radius+BODY_RADIUS[GOLEM];
+  const scan=radius+Math.max(BODY_RADIUS[GOLEM],BODY_RADIUS[BRUTE]);
   for (let cz=Math.floor((pz-scan)/CELL); cz<=Math.floor((pz+scan)/CELL); cz++) {
     for (let cx=Math.floor((px-scan)/CELL); cx<=Math.floor((px+scan)/CELL); cx++) {
       for (let id=hashHeadAt(cx,cz); id!==-1; id=hashNext[id]) {
@@ -2602,6 +2839,7 @@ function updateCamera() {
   camera.y = Math.max(eye-camera.fy*safe,sampleTerrainHeightAndNormal(camera.x,camera.z)+.29);
 }
 function stepPlayer(dt) {
+  if (playerKnockupImmunity > 0) playerKnockupImmunity = Math.max(0, playerKnockupImmunity - dt);
   const forward = Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
   const side = Number(keys.has('KeyD'))-Number(keys.has('KeyA'));
   const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight');
@@ -2794,7 +3032,9 @@ function stepBolts(dt) {
   }
   for (let i=0; i<EFFECT_CAP; i++) if (effectType[i]) {
     effectAge[i] += dt;
-    if (effectAge[i]>(effectType[i]===1 ? .92 : effectType[i]===3 ? .24 : effectType[i]>=6 ? .38 : .55)) effectType[i]=0;
+    const et = effectType[i];
+    const life = et===1 ? .92 : et===3 ? .24 : (et===6 || et===7) ? .38 : (et===8 || et===10) ? .42 : (et===9 || et===11) ? .65 : .55;
+    if (effectAge[i]>life) effectType[i]=0;
   }
 }
 function resolveAriseOrigin() {
@@ -2865,10 +3105,11 @@ function raiseCorpse(id) {
   barHp[id]=1;
   invulnTimer[id]=BALANCE.arise.riseInvuln;
   skill[id]=patterns[id]=strike[id]=0;
+  specialCooldown[id]=species[id]===ORC ? 1.0+slotNoise(id+11)*1.4 : species[id]===BRUTE ? 1.5+slotNoise(id+17)*1.8 : 0;
   clearBodyMotion(id);
   y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
   animTimer[id] = retarget[id] = 0;
-  timer[id] = species[id]>=ARCHER ? .18+strafePhase[id]*.12 : 0;
+  timer[id] = isRanged(species[id]) ? .18+strafePhase[id]*.12 : 0;
   targetId[id] = -1;
   emitGpuBurst(x[id],y[id]+0.35,z[id],isBoss(species[id]) ? 10 : 4,5);
 }
@@ -3754,6 +3995,14 @@ vec3 bossLean(bool golem, float skill, float age, float walk, bool risen) {
     float wind=smoothstep(0.,.54,age), hit=smoothstep(.54,.70,age), rest=1.-smoothstep(.78,1.24,age);
     return vec3(-.30*wind*(1.-hit),mix(-.13*wind,.34,hit)*rest,.20*hit*rest);
   }
+  if (skill==9.) {
+    float wind=smoothstep(0.,.70,age), hit=smoothstep(.72,.88,age), rest=1.-smoothstep(.95,1.56,age);
+    return vec3(0.,mix(-.36*wind,.58,hit)*rest,mix(-.06*wind,.62,hit)*rest);
+  }
+  if (skill==10.) {
+    float wind=smoothstep(0.,.46,age), hit=smoothstep(.48,.64,age), rest=1.-smoothstep(.72,1.16,age);
+    return vec3(mix(-.55*wind,.68,hit)*rest,mix(-.12*wind,.32,hit)*rest,.22*hit*rest);
+  }
   return vec3(walk*.15,0.,-abs(walk)*(golem ? .074 : .11));
 }
 void leanBoss(inout vec3 p, inout vec3 n, vec3 lean, float upper) {
@@ -3813,17 +4062,59 @@ void main() {
   float skill=action==2. ? iBody.w : 0.;
   bool golem=type>=15. && type<=17., ogre=type>=9. && type<=11.;
   bool archer=type>=18. && type<=20., mage=type>=21. && type<=23.;
-  if (type>=24. || (type>=12. && type<=14.)) {
+  bool orc=type>=28. && type<=30., brute=type>=31. && type<=33.;
+  if (type>=24. && type<=27. || (type>=12. && type<=14.)) {
     p*=iAnim.y;
     p.yz=rot(iAnim.x)*p.yz; n.yz=rot(iAnim.x)*n.yz;
     p.xy=rot(iAnim.z)*p.xy; n.xy=rot(iAnim.z)*n.xy;
-  } else if (golem || ogre) {
-    bool risen=type==11. || type==17.;
+  } else if (golem || ogre || brute) {
+    bool risen=type==11. || type==17. || type==33.;
     float walk=action==2. ? 0. : sin(wave)*gait;
-    vec3 lean=bossLean(golem,skill,age,walk,risen);
+    vec3 lean=bossLean(golem || brute,skill,age,walk,risen);
     if (part==1. || part==2. || lowLeg(part)) {
       float tuck=skill==3. ? smoothstep(.55,.79,age)*(1.-smoothstep(1.10,1.38,age)) : 0.;
-      bendLeg(p,n,part,golem ? 1.92 : 1.73,golem ? 1.01 : .91,walk+tuck*.46,max(0.,lean.z)+tuck*.65);
+      float hipY=golem ? 1.92 : brute ? 1.58 : 1.73;
+      float kneeY=golem ? 1.01 : brute ? .82 : .91;
+      bendLeg(p,n,part,hipY,kneeY,walk+tuck*.46,max(0.,lean.z)+tuck*.65);
+    } else if (brute && (part==3. || part==12.)) {
+      float up=skill==9. ? smoothstep(0.,.68,age) : 0.;
+      float down=skill==9. ? smoothstep(.72,.88,age) : 0.;
+      float rest=skill==9. ? smoothstep(.96,1.56,age) : 0.;
+      float shoulder=mix(mix(-walk*.34-.18,-2.85,up),-.65,down);
+      shoulder=mix(shoulder,-.18,rest);
+      float elbow=mix(mix(shoulder-.26-abs(walk)*.16,-2.72,up),-.52,down);
+      elbow=mix(elbow,shoulder-.26,rest);
+      if (part==12.) {
+        mat2 bend=rot(elbow-shoulder);
+        p.yz=vec2(2.42,0.)+bend*(p.yz-vec2(2.42,0.)); n.yz=bend*n.yz;
+      }
+      mat2 arm=rot(shoulder);
+      p.yz=vec2(3.38,0.)+arm*(p.yz-vec2(3.38,0.)); n.yz=arm*n.yz;
+      mat2 sYaw=rot(lean.x*.22+walk*.11);
+      p.xz=vec2(1.26,0.)+sYaw*(p.xz-vec2(1.26,0.)); n.xz=sYaw*n.xz;
+    } else if (brute && part>=6.) {
+      float wind=0., hit=0., rest=0.;
+      if (skill==9.) {
+        wind=smoothstep(0.,.68,age); hit=smoothstep(.72,.88,age); rest=smoothstep(.96,1.56,age);
+      } else if (skill==10.) {
+        wind=smoothstep(0.,.46,age); hit=smoothstep(.48,.64,age); rest=smoothstep(.72,1.16,age);
+      }
+      float clob=skill==10. ? 1. : 0.;
+      float upper=mix(mix(-.20-walk*.28,mix(-2.92,-1.35,clob),wind),mix(-.58,-1.18,clob),hit);
+      float fore=mix(mix(-.62-walk*.15,mix(-2.78,-1.55,clob),wind),mix(-1.12,-1.48,clob),hit);
+      upper=mix(upper,-.20,rest); fore=mix(fore,-.62,rest);
+      vec2 shoulder=vec2(3.38,0.), elbow=shoulder+rot(upper)*vec2(-.96,0.);
+      vec2 grip=elbow+rot(fore)*vec2(-.88,0.);
+      float maulAngle=mix(mix(-1.05-walk*.12,mix(-3.55,-1.45,clob),wind),mix(-1.55,-1.32,clob),hit);
+      maulAngle=mix(maulAngle,-1.05,rest);
+      float limb=part==6. ? upper : part==7. || part==8. ? fore : maulAngle;
+      vec2 joint=part==6. ? shoulder : part==7. ? elbow : grip;
+      p.x+=-1.26;
+      p.yz=joint+rot(limb)*p.yz; n.yz=rot(limb)*n.yz;
+      if (skill==10.) {
+        float swing=mix(mix(0.,-.58,wind),.62,hit)*(1.-rest);
+        p.xz=vec2(-1.26,0.)+rot(swing)*(p.xz-vec2(-1.26,0.)); n.xz=rot(swing)*n.xz;
+      }
     } else if (golem && part>=6.) {
       bool throwing=skill==5.;
       float up=skill==4. ? smoothstep(0.,.72,age) : throwing ? smoothstep(0.,.67,age) : 0.;
@@ -3891,6 +4182,27 @@ void main() {
     float upper=smoothstep(1.65,2.57,p.y);
     if (part>=3. && !lowLeg(part)) upper=1.;
     leanBoss(p,n,lean,upper);
+  } else if (orc) {
+    float stompLift=skill==8. ? smoothstep(0.,.34,age)*(1.-smoothstep(.36,.48,age)) : 0.;
+    float stompDrop=skill==8. ? smoothstep(.36,.48,age)*(1.-smoothstep(.54,.84,age)) : 0.;
+    float chop=(action==2. && skill==0.) ? smoothstep(0.,.22,age)*(1.-smoothstep(.26,.54,age)) : 0.;
+    float chopBack=(action==2. && skill==0.) ? sin(clamp(age/.24,0.,1.)*3.14159) : 0.;
+    if (part==1. || part==2.) {
+      float side=part==1. ? 1. : -1.;
+      float bend=sin(wave)*gait*side*.58;
+      if (part==2. && skill==8.) bend-=stompLift*1.15-stompDrop*.35;
+      mat2 leg=rot(bend);
+      p.yz=vec2(.92,0.)+leg*(p.yz-vec2(.92,0.)); n.yz=leg*n.yz;
+    } else if (part==3. || part==4.) {
+      float side=part==3. ? -1. : 1.;
+      float bend=sin(wave)*gait*side*.42;
+      if (part==4.) bend+=.92*chopBack-1.55*chop;
+      if (skill==8.) bend-=.45*stompLift;
+      mat2 arm=rot(bend);
+      p.yz=vec2(1.55,0.)+arm*(p.yz-vec2(1.55,0.)); n.yz=arm*n.yz;
+    }
+    p.y+=abs(sin(wave))*gait*.055-stompDrop*.24;
+    p.z+=chop*.16;
   } else if (archer || mage) {
     float aim=skill>0. ? smoothstep(.02,.39,age)*(1.-smoothstep(mage ? .58 : .54,.86,age)) : 0.;
     float gaitWave=sin(wave)*gait;
@@ -3976,8 +4288,8 @@ void main() {
     }
     p.y+=abs(sin(wave))*gait*.052;
   }
-  float pivot=golem ? ${BODY_CENTER[GOLEM]} : ogre ? ${BODY_CENTER[OGRE]} :
-    archer ? ${BODY_CENTER[ARCHER]} : mage ? ${BODY_CENTER[MAGE]} :
+  float pivot=golem ? ${BODY_CENTER[GOLEM]} : brute ? ${BODY_CENTER[BRUTE]} : ogre ? ${BODY_CENTER[OGRE]} :
+    orc ? ${BODY_CENTER[ORC]} : archer ? ${BODY_CENTER[ARCHER]} : mage ? ${BODY_CENTER[MAGE]} :
     type>=6. ? ${BODY_CENTER[GOBLIN]} : type==4. ? ${BODY_CENTER[SKELETON]} : ${BODY_CENTER[WOLF]};
   placeActor(p,n,pivot,iPose,iStyle,iBody);
   vPos=p; vNormal=n;
@@ -3997,13 +4309,41 @@ void main() {
   float rim=pow(1.-max(0.,dot(n,eye)),2.6);
   float specSheen=pow(max(0.,dot(n,normalize(sunDir+eye))),24.)*0.09;
   vec3 color;
-  if(type>=24.) {
+  if(type>=24. && type<=27.) {
     bool risen=type==25. || type==27.;
     vec3 energy=risen ? vec3(.30,.78,1.) : vec3(1.,.55,.23);
     color=type>=26. ? mix(vec3(.25,.197,.167),vec3(.49,.36,.27),m*.72)*key :
       (m<1. ? vec3(.34,.19,.11)*key : energy*.95);
     if (risen) color=mix(color,vec3(.076,.067,.13),.68)+energy*(.18+rim*.59);
-  } else if(type>=15.) {
+  } else if(type>=28. && type<=30.) {
+    bool risen=type==30., dead=type==29.;
+    vec3 edge=mix(vec3(.47,.29,.96),vec3(.18,.72,.85),smoothstep(-.60,.65,n.x+.4*n.z));
+    vec3 base=m<.5 ? vec3(.24,.34,.18) : m<1.5 ? vec3(.32,.40,.22) :
+      m<2.5 ? vec3(.28,.19,.13) : m<3.5 ? vec3(.19,.17,.16) :
+      m<4.5 ? vec3(.95,.54,.19) : m<5.5 ? vec3(.58,.62,.64) : vec3(.34,.22,.13);
+    if (risen) {
+      color=mix(vec3(.082,.074,.118),base,.22)*key+edge*(.04+rim*(.55+.24*vStyle.z));
+      if (m>=4. && m<4.5) color=vec3(.34,.85,1.)+edge*.20;
+      if (m>=5. && m<5.5) color=vec3(.30,.40,.48)*key+edge*(.18+.42*rim);
+    } else {
+      color=base*key*(dead ? .69 : 1.)+vec3(.05,.04,.025)*rim;
+      if (m>=4. && m<4.5 && dead) color=vec3(.26,.20,.16)*key;
+    }
+  } else if(type>=31. && type<=33.) {
+    bool risen=type==33., dead=type==32.;
+    vec3 edge=mix(vec3(.48,.26,1.),vec3(.15,.72,.86),smoothstep(-.60,.68,n.x+.35*n.z));
+    vec3 base=m<.5 ? vec3(.38,.24,.20) : m<1.5 ? vec3(.49,.34,.26) :
+      m<2.5 ? vec3(.24,.15,.11) : m<3.5 ? vec3(.18,.16,.15) :
+      m<4.5 ? vec3(1.,.44,.16) : m<5.5 ? vec3(.36,.33,.30) : vec3(.31,.21,.13);
+    if (risen) {
+      color=mix(vec3(.076,.068,.112),base,.19)*key+edge*(.035+rim*(.60+.25*vStyle.z));
+      if (m>=4. && m<4.5) color=vec3(.34,.86,1.)+edge*.22;
+      if (m>=6.) color=vec3(.18,.38,.58)+edge*.34;
+    } else {
+      color=base*key*(dead ? .66 : 1.)+vec3(.09,.042,.026)*rim;
+      if (m>=4. && m<4.5 && dead) color=vec3(.26,.19,.16)*key;
+    }
+  } else if(type>=15. && type<=23.) {
     bool golem=type<=17., archer=type>=18. && type<=20.;
     bool risen=type==17. || type==20. || type==23., dead=type==16. || type==19. || type==22.;
     vec3 edge=mix(vec3(.47,.28,.96),vec3(.16,.71,.84),smoothstep(-.60,.65,n.x+.4*n.z));
@@ -4067,7 +4407,7 @@ void main() {
     color=m<.5 ? vec3(.168,.107,.145) : m<1.5 ? vec3(.265,.162,.213) : m<2.5 ? vec3(.57,.39,.26) : m<3.5 ? vec3(.102,.075,.114) : m<4.5 ? vec3(.55,.48,.94) : vec3(.59,.42,.37);
     color=color*key+vec3(.33,.23,.39)*rim*.28;
   }
-  float rough = (type>=15. && type<=17.) ? 0.62 : (type==4. || (type>=9. && type<=11.)) ? 0.68 : 0.78;
+  float rough = (type>=15. && type<=17.) ? 0.62 : (type==4. || (type>=9. && type<=11.) || (type>=31. && type<=33.)) ? 0.68 : 0.78;
   vec3 pbr = pbrLight(clamp(color,0.,1.), n, eye, rough, (type==4. && m>=1.5 && m<2.5) ? 0.35 : 0.0, 0.92);
   color = mix(color, pbr, 0.36) + sunColor * specSheen;
   outColor=vec4(fogged(color,vPos),1);
@@ -4159,6 +4499,14 @@ void main() {
     float halo=1.-smoothstep(.07,.34,edgeWorld);
     color=mix(vec3(.38,.22,.82),vec3(.48,.96,.98),line);
     a=(line*.90*pulse+halo*.16)*vFx.x;
+  } else if(t==12. || t==13.) {
+    float ripple=sin(angular*14.+d*9.-uTime*6.)*.03;
+    float edge=abs(d-.78-ripple);
+    float core=1.-smoothstep(.012,.06,edge);
+    float haze=1.-smoothstep(.04,.20,edge);
+    color=t==12. ? mix(vec3(.49,.36,.24),vec3(.96,.72,.38),core) :
+      mix(vec3(.32,.20,.68),vec3(.44,.94,1.),core);
+    a=(core*.78+haze*.36)*vFx.x*(1.-smoothstep(.65,1.,age));
   }
   if(a<.005) discard;
   outColor=vec4(color,a*(1.-fogAmount(vPos)*.89));
@@ -4281,14 +4629,15 @@ out vec2 vUV;
 flat out vec2 vVitals;
 ${rigGLSL}
 void main() {
-  bool golem=iStyle.x>=15.;
-  bool risen=iStyle.x==11. || iStyle.x==17.;
+  bool golem=iStyle.x>=15. && iStyle.x<=17.;
+  bool brute=iStyle.x>=31. && iStyle.x<=33.;
+  bool risen=iStyle.x==11. || iStyle.x==17. || iStyle.x==33.;
   float skill=iAnim.z==2. ? floor(iBody.w) : 0.;
   float walk=iAnim.z==2. ? 0. : sin(iAnim.x)*iAnim.y;
-  vec3 p=golem ? vec3(-.07,${BOSS_HEIGHT[GOLEM]},.19) : vec3(0.,${BOSS_HEIGHT[OGRE]},-.12);
+  vec3 p=golem ? vec3(-.07,${BOSS_HEIGHT[GOLEM]},.19) : brute ? vec3(0.,${BOSS_HEIGHT[BRUTE]},.08) : vec3(0.,${BOSS_HEIGHT[OGRE]},-.12);
   vec3 n=vec3(0.,1.,0.);
-  leanBoss(p,n,bossLean(golem,skill,iAnim.w,walk,risen),1.);
-  placeActor(p,n,golem ? ${BODY_CENTER[GOLEM]} : ${BODY_CENTER[OGRE]},iPose,iStyle,iBody);
+  leanBoss(p,n,bossLean(golem || brute,skill,iAnim.w,walk,risen),1.);
+  placeActor(p,n,golem ? ${BODY_CENTER[GOLEM]} : brute ? ${BODY_CENTER[BRUTE]} : ${BODY_CENTER[OGRE]},iPose,iStyle,iBody);
   p.y+=.52;
   vec4 clip=uVP*vec4(p,1.);
   float scale=clamp(clip.w*.038,1.,1.54);
@@ -4641,6 +4990,97 @@ function makeArcher() {
   // The three string joints let the vertex shader draw the nock while keeping the tips fixed.
   prism(m,bx,low,center,.355,.012,.012,.014,.014,6,2,0,0,4);
   prism(m,bx,center,high,.355,.014,.014,.012,.012,6,2,0,0,4);
+  return m;
+}
+
+function makeOrc() {
+  const m=[];
+  // Broad muscular torso, leather chest strap, armored belt & fierce head with tusks.
+  prism(m,0,.84,1.22,0,.36,.24,.44,.29,0,2,0,0,6);
+  prism(m,0,1.18,1.72,-.02,.42,.27,.58,.36,0,0,0,.04,6);
+  box(m,0,.92,.02,.80,.16,.56,0,3);
+  box(m,0,.92,.29,.22,.19,.08,0,5);
+  quad(m,[-.34,1.12,.27],[-.22,1.10,.28],[.40,1.62,.31],[.28,1.64,.31],0,2);
+  // Head & lower jaw
+  prism(m,0,1.68,2.08,.07,.24,.23,.27,.24,0,0,0,-.02,6);
+  box(m,0,1.76,.26,.34,.15,.18,0,1);
+  box(m,0,1.80,.35,.22,.035,.02,0,3);
+  box(m,0,1.64,.30,.28,.08,.12,0,1);
+  prism(m,0,1.98,2.17,.04,.27,.24,.18,.17,0,3,0,-.05,6);
+  // Shoulder pauldrons (iron-rimmed leather) + eyes + tusks + ears
+  for (const s of [-1,1]) {
+    const leg=s<0 ? 1 : 2, arm=s<0 ? 3 : 4;
+    box(m,s*.11,1.92,.28,.12,.06,.06,0,3);
+    box(m,s*.11,1.92,.32,.075,.028,.02,0,4);
+    prism(m,s*.13,1.71,1.86,.35,.038,.034,.009,.009,0,1,s*.03,-.01);
+    prism(m,s*.28,1.84,1.96,.04,.07,.05,.012,.015,0,0,s*.13,-.05);
+    prism(m,s*.61,1.44,1.78,-.01,.24,.26,.19,.21,0,3,s*.08,0,6);
+    jewel(m,s*.72,1.66,.02,.08,.11,.08,0,5);
+    // Thick legs + armored boots
+    prism(m,s*.22,.34,.92,0,.15,.16,.19,.18,leg,0,0,0,6);
+    prism(m,s*.22,.09,.40,.01,.14,.16,.16,.16,leg,2,0,0,6);
+    box(m,s*.22,.09,.09,.28,.18,.40,leg,3);
+    // Muscular arms
+    prism(m,s*.58,1.08,1.56,.02,.15,.15,.20,.19,arm,0,s*.03,.02,6);
+    prism(m,s*.62,.82,1.16,.10,.12,.12,.15,.15,arm,2,0,.04,6);
+    box(m,s*.62,.79,.19,.22,.22,.22,arm,1);
+  }
+  // Heavy war axe in right hand (part 4)
+  prism(m,.62,.42,1.68,.24,.045,.045,.052,.052,4,6,0,.02,5);
+  box(m,.62,1.48,.28,.09,.36,.18,4,3);
+  prism(m,.62,1.24,1.72,.44,.042,.20,.026,.28,4,5,0,.08,4);
+  prism(m,.62,1.28,1.68,.12,.038,.12,.018,.14,4,5,0,-.04,4);
+  return m;
+}
+
+function makeBrute() {
+  const m=[];
+  // Heavy wide pot-bellied Ogre silhouette (distinct from tall lean Raksasa Tulang).
+  prism(m,0,1.22,1.98,0,.86,.72,1.08,.86,0,2,0,.04,7);
+  // Massive protruding belly
+  prism(m,0,1.72,3.16,.18,1.06,.92,1.22,.96,0,1,0,-.06,7);
+  prism(m,0,2.78,3.88,-.06,1.24,.94,1.16,.76,0,0,0,-.10,7);
+  // Iron belly belt + loin buckle
+  prism(m,0,1.58,1.98,.16,1.12,.96,1.14,.98,0,3,0,0,7);
+  box(m,0,1.78,1.14,.46,.38,.14,0,3);
+  // Drooping thick shoulders & bull neck
+  prism(m,0,3.62,4.16,-.06,.78,.60,.62,.48,0,0,0,.06,6);
+  // Wide heavy head + tusks
+  prism(m,0,3.96,4.76,.14,.48,.44,.52,.44,0,0,0,-.02,6);
+  box(m,0,4.10,.52,.66,.26,.32,0,1);
+  box(m,0,4.18,.68,.44,.065,.04,0,3);
+  prism(m,0,4.58,4.90,.10,.50,.42,.34,.30,0,2,0,-.06,6);
+  for (const s of [-1,1]) {
+    const leg=s<0 ? 1 : 2, shin=s<0 ? 13 : 14;
+    // Pillar-thick stubby legs
+    prism(m,s*.64,.76,1.64,-.02,.42,.44,.50,.50,leg,0,0,0,6);
+    prism(m,s*.66,.12,.88,.02,.38,.42,.46,.46,shin,2,0,.04,6);
+    box(m,s*.66,.14,.20,.72,.28,.96,shin,3);
+    // Broad drooping shoulders
+    prism(m,s*1.22,3.18,3.92,-.04,.54,.54,.44,.48,0,0,s*.14,-.04,6);
+    prism(m,s*1.26,3.46,3.98,-.08,.56,.52,.36,.40,0,2,s*.10,-.08,6);
+    // Glowing amber-red / cyan eyes, brows & lower tusks
+    box(m,s*.21,4.42,.54,.24,.12,.10,0,3);
+    box(m,s*.21,4.42,.60,.15,.055,.04,0,4);
+    prism(m,s*.24,4.02,4.34,.68,.075,.068,.018,.018,0,1,s*.05,-.02);
+  }
+  // Thick left arm (single side)
+  prism(m,1.26,2.42,3.42,0,.38,.40,.46,.46,3,0,0,-.02,6);
+  prism(m,1.30,1.56,2.52,.04,.34,.36,.42,.42,12,0,0,.04,6);
+  box(m,1.32,1.52,.10,.64,.62,.66,12,1);
+  // Right arm (part 6 upper, 7 forearm, 8 hand) at local x=-1.26 offset
+  prism(m,0,-.96,.08,0,.36,.38,.46,.44,6,0,0,-.02,6);
+  prism(m,0,-.90,.06,0,.34,.36,.40,.40,7,0,0,.03,6);
+  box(m,0,0,.06,.64,.60,.66,8,1);
+  // Giant stone-bound wood maul (part 9, local origin at grip)
+  prism(m,0,-2.05,.52,0,.18,.18,.15,.15,9,6,0,0,6);
+  prism(m,0,-2.65,-1.68,0,.58,.52,.66,.58,9,5,0,0,7);
+  prism(m,0,-2.72,-2.48,0,.64,.56,.58,.52,9,3,0,0,7);
+  prism(m,0,-1.86,-1.64,0,.66,.58,.62,.54,9,3,0,0,7);
+  for (const s of [-1,1]) {
+    jewel(m,s*.58,-2.16,.14,.18,.22,.18,9,5);
+    jewel(m,s*.52,-2.24,-.28,.16,.18,.16,9,6);
+  }
   return m;
 }
 
@@ -6104,6 +6544,8 @@ function initGraphics() {
     skeleton:makeBatch(makeSkeleton(),8,[3,3,2],CAPACITY),
     ogre:makeBatch(makeOgre(),8,[3,3,2],CAPACITY),
     golem:makeBatch(makeGolem(),8,[3,3,2],CAPACITY),
+    orc:makeBatch(makeOrc(),8,[3,3,2],CAPACITY),
+    brute:makeBatch(makeBrute(),8,[3,3,2],CAPACITY),
     archer:makeBatch(makeArcher(),8,[3,3,2],CAPACITY),
     mage:makeBatch(makeMage(),8,[3,3,2],CAPACITY),
     arrow:makeBatch(makeArrow(),8,[3,3,2],SHOT_CAP),
@@ -6224,7 +6666,7 @@ function pushSprites() {
         pushInstance(sprite,effectX[i]+Math.cos(angle)*span,effectY[i]+age*(.22+j*.13),effectZ[i]+Math.sin(angle)*span,
           0,span*.9,span*.79,1-age,angle+age*3,6);
       }
-    } else if (effectType[i]>=6) {
+    } else if (effectType[i]===6 || effectType[i]===7) {
       const age=effectAge[i]/.38, radius=mix(4.17,6.05,age), wild=effectType[i]===6;
       const face=effectYaw[i], direction=wild ? -1 : 1;
       const px=effectX[i], pz=effectZ[i];
@@ -6235,6 +6677,20 @@ function pushSprites() {
         const dx=px+Math.sin(a)*(radius*.83-j*.14), dz=pz+Math.cos(a)*(radius*.83-j*.14);
         pushInstance(sprite,dx,sampleTerrainHeightAndNormal(dx,dz)+.63+age*.9,dz,
           0,.60+age*.85,.34+age*.49,(1-age)*(.56-j*.057),a,wild ? 6 : 10);
+      }
+    } else if (effectType[i]>=8 && effectType[i]<=11) {
+      const et=effectType[i], big=et===9 || et===11, risen=et>=10;
+      const dur=big ? .65 : .42, age=clamp(effectAge[i]/dur,0,1);
+      const maxR=big ? BALANCE.ogreBoss.upheavalRadius/.78 : BALANCE.orc.stompRadius/.78;
+      const px=effectX[i], pz=effectZ[i], py=effectY[i];
+      if (!visible(px,py,pz,maxR+2)) continue;
+      const r=mix(big ? 1.4 : .9,maxR,age*(1.35-.35*age));
+      pushInstance(batches.ring,px,.075,pz,0,r,r,1-age,age,risen ? 13 : 12);
+      const puffs=big ? 7 : 4;
+      for (let j=0; j<puffs; j++) {
+        const a=j*2.399963+i, span=r*.55;
+        pushInstance(sprite,px+Math.cos(a)*span,py+.35+age*(big ? 2.4 : 1.05),pz+Math.sin(a)*span,
+          0,(big ? .72 : .42)+age*.55,(big ? .92 : .46)+age*(big ? 1.8 : .6),(1-age)*(big ? .62 : .46),a,risen ? 10 : 6);
       }
     } else if (effectType[i]>=4) {
       const age=effectAge[i]/.55, scale=.45+age*1.65;
@@ -6277,7 +6733,7 @@ function pushMobShots() {
 }
 
 function prepareInstances() {
-  const {player:hero,wolf,goblin,skeleton,ogre,golem,archer,mage,ground,portal,sprite,ring,health}=batches;
+  const {player:hero,wolf,goblin,skeleton,ogre,golem,orc,brute,archer,mage,ground,portal,sprite,ring,health}=batches;
   for (const batch of dynamicBatches) batch.count=0;
   for (const eb of envBatches) eb.count=0;
   debrisBatch.count=0;
@@ -6324,9 +6780,10 @@ function prepareInstances() {
   for (let i=0; i<activeCount; i++) {
     const id=active[i], type=kind[id], px=x[id], pz=z[id], py=y[id], creature=species[id], heading=yaw[id];
     const ogreUnit=creature===OGRE, goblinUnit=creature===GOBLIN, skeletonUnit=creature===SKELETON;
+    const orcUnit=creature===ORC, bruteUnit=creature===BRUTE, rangedUnit=isRanged(creature);
     const boss=isBoss(creature), golemUnit=creature===GOLEM;
     const thrown=state[id]===ATTACK && skill[id]===LEAP && animTimer[id]>=LEAP_WINDUP && !strike[id];
-    const inView=visible(px,py+(boss ? 2.45 : 1.0),pz,boss ? 6.7 : 2.5);
+    const inView=visible(px,py+(boss ? 2.45 : orcUnit ? 1.2 : 1.0),pz,boss ? 6.7 : orcUnit ? 3.1 : 2.5);
     if (!inView && !(boss && state[id]===ATTACK)) continue;
     const stateValue=state[id], rising=stateValue===RISING, risen=type===RISEN;
     const physical=Boolean(tumble[id] || type===CORPSE || rising);
@@ -6337,25 +6794,29 @@ function prepareInstances() {
       bodyRoll=(id%2 ? 1 : -1)*Math.PI*.5*(1-smoothstep(0,RISE_TIME,animation));
       bodyLift=Math.cos(bodyRoll)*BODY_CENTER[creature]+Math.abs(Math.sin(bodyRoll))*BODY_WIDTH[creature];
     }
-    if (boss && stateValue===ATTACK) {
+    if ((boss || (orcUnit && skill[id]===STOMP)) && stateValue===ATTACK) {
       const action=skill[id], contact=action===LEAP ? LEAP_WINDUP : SKILL_CONTACT[action];
       gait=action===SLAM ? sampleTerrainHeightAndNormal(aimX[id],aimZ[id])-py : 0;
-      if (action<THROW && animation<(action===LEAP ? SKILL_CONTACT[LEAP] : contact)) {
+      if (action!==THROW && action!==SHOOT && action!==CAST && animation<(action===LEAP ? SKILL_CONTACT[LEAP] : contact)) {
         const tx=aimX[id], tz=aimZ[id];
         const charge=clamp(animation/contact,0,1);
-        const max=action===SMASH ? 5.99 : action===SWEEP ? 6.3 : action===LEAP ? 4.48 : 3.80;
+        const max=action===SMASH ? 5.99 : action===SWEEP ? 6.3 : action===LEAP ? 4.48 :
+          action===UPHEAVAL ? BALANCE.ogreBoss.upheavalRadius/.86 : action===STOMP ? BALANCE.orc.stompRadius/.86 :
+          action===CLOBBER ? BALANCE.ogreBoss.clubRadius/.86 : 3.80;
         if (visible(tx,sampleTerrainHeightAndNormal(tx,tz),tz,max+1)) {
           const radius=mix(max*.51,max,charge);
-          pushInstance(ring,action===SWEEP ? px : tx,.083,action===SWEEP ? pz : tz,heading,
+          pushInstance(ring,action===SWEEP || action===STOMP ? px : tx,.083,action===SWEEP || action===STOMP ? pz : tz,heading,
             radius,radius,mix(.48,.98,charge),action===SWEEP ? charge*.47 : charge,
-            action===SWEEP ? (risen ? 9 : 8) : risen ? 10 : 7);
+            action===SWEEP ? (risen ? 9 : 8) : (action===STOMP || action===UPHEAVAL) ? (risen ? 13 : 12) : risen ? 10 : 7);
         }
       }
     }
     if (!inView) continue;
-    const batch=golemUnit ? golem : ogreUnit ? ogre : creature===ARCHER ? archer : creature===MAGE ? mage :
+    const batch=golemUnit ? golem : bruteUnit ? brute : ogreUnit ? ogre : orcUnit ? orc :
+      creature===ARCHER ? archer : creature===MAGE ? mage :
       skeletonUnit ? skeleton : goblinUnit ? goblin : wolf;
-    const style=type+(golemUnit ? 14 : creature===ARCHER ? 17 : creature===MAGE ? 20 : ogreUnit ? 8 : goblinUnit ? 5 : 0);
+    const style=type+(golemUnit ? 14 : bruteUnit ? 30 : orcUnit ? 27 :
+      creature===ARCHER ? 17 : creature===MAGE ? 20 : ogreUnit ? 8 : goblinUnit ? 5 : 0);
     const drawState=physical && !rising ? (type===CORPSE ? DEAD : IDLE) : stateValue;
     pushInstance(batch,px,py,pz,heading,phase[id],gait,drawState,animation,style,
       pitch[id],bodyRoll,bodyLift,bedX[id],bedZ[id],Number(physical),skill[id]);
@@ -6363,10 +6824,10 @@ function prepareInstances() {
       pushInstance(health,px,py,pz,heading,phase[id],gait,drawState,animation,style,
         pitch[id],bodyRoll,bodyLift,bedX[id],bedZ[id],Number(physical),skill[id]+barHp[id]*.5);
     }
-    const shadowWidth=boss ? (golemUnit ? 2.58 : risen ? 2.47 : 1.86) :
-      skeletonUnit ? .61 : goblinUnit || creature>=ARCHER ? (risen ? 1.20 : .65) : risen ? 1.53 : .75;
-    const shadowDepth=boss ? (risen ? 2.59 : 1.65) : skeletonUnit ? .56 :
-      goblinUnit || creature>=ARCHER ? (risen ? 1.33 : .69) : risen ? 1.72 : 1.16;
+    const shadowWidth=boss ? (bruteUnit ? 2.72 : golemUnit ? 2.58 : risen ? 2.47 : 1.86) :
+      orcUnit ? (risen ? 1.38 : .92) : skeletonUnit ? .61 : goblinUnit || rangedUnit ? (risen ? 1.20 : .65) : risen ? 1.53 : .75;
+    const shadowDepth=boss ? (bruteUnit ? 2.68 : risen ? 2.59 : 1.65) : orcUnit ? (risen ? 1.38 : .92) : skeletonUnit ? .56 :
+      goblinUnit || rangedUnit ? (risen ? 1.33 : .69) : risen ? 1.72 : 1.16;
     const air=physical || thrown ? Math.max(0,py-sampleTerrainHeightAndNormal(px,pz)) : 0;
     pushInstance(ground,px,risen ? .043 : .034,pz,heading,shadowWidth,shadowDepth,(risen ? .56 : .38)/(1+air*.64),0,risen ? 1 : 0);
     if (type===CORPSE && timer[id]>.20) {
@@ -6533,6 +6994,8 @@ function render() {
   drawBatch(batches.player);
   drawBatch(batches.ogre);
   drawBatch(batches.golem);
+  drawBatch(batches.orc);
+  drawBatch(batches.brute);
   drawBatch(batches.archer);
   drawBatch(batches.mage);
   drawBatch(batches.arrow);
@@ -6730,6 +7193,8 @@ function updateHud(now) {
   $('corpseOgre').textContent=ogreCounts[CORPSE];
   $('risenOgre').textContent=ogreCounts[RISEN];
   $('golemCounts').textContent=speciesBreakdown(GOLEM);
+  $('orcCounts').textContent=speciesBreakdown(ORC);
+  $('bruteCounts').textContent=speciesBreakdown(BRUTE);
   $('archerCounts').textContent=speciesBreakdown(ARCHER);
   $('mageCounts').textContent=speciesBreakdown(MAGE);
   $('projectiles').textContent=projectileBreakdown();
@@ -6739,6 +7204,7 @@ function updateHud(now) {
   $('debris').textContent=`${debrisActiveCount} / ${debrisSleepCount}`;
   $('waterStats').textContent=`${waterActiveCells} / ${msText(waterCpuMs)}`;
   $('kinetic').textContent=kineticCount;
+  $('knockupStats').textContent=knockupActiveCount;
   const distOrigin = Math.round(Math.hypot(player.x + originX, player.z + originZ));
   $('originStats').textContent=`${distOrigin} m / ${rebaseCount}`;
   $('culledStats').textContent=culledCount;
@@ -6774,7 +7240,8 @@ function projectileBreakdown() {
 }
 function populationLog() {
   return 'Intensitas '+crowd.label+' · Liar / Jasad / Bangkit · Serigala '+speciesBreakdown(WOLF)+
-    ' · Goblin '+speciesBreakdown(GOBLIN)+' · Raksasa '+speciesBreakdown(OGRE)+' · Golem '+speciesBreakdown(GOLEM)+
+    ' · Goblin '+speciesBreakdown(GOBLIN)+' · Orc '+speciesBreakdown(ORC)+
+    ' · Raksasa '+speciesBreakdown(OGRE)+' · Golem '+speciesBreakdown(GOLEM)+' · Ogre '+speciesBreakdown(BRUTE)+
     ' · Pemanah '+speciesBreakdown(ARCHER)+' · Penyihir '+speciesBreakdown(MAGE)+
     ' · Proyektil (panah / sihir / batu / mantra) '+projectileBreakdown()+
     ' · Total unit aktif '+activeCount+' · Pohon / Reruntuhan '+treeCount+' / '+ruinCount+
@@ -6786,14 +7253,17 @@ function populationLog() {
     ' · Jarak origin / rebase '+Math.round(Math.hypot(player.x+originX,player.z+originZ))+' m / '+rebaseCount+
     ' · Culled '+culledCount+
     ' · Frame p95 / max ms '+msText(frameP95Ms)+' / '+msText(frameMaxMs)+
-    ' · Airborne / Tumbling '+kineticCount+' · Transfer momentum '+chainHits;
+    ' · Airborne / Tumbling '+kineticCount+' · Knockup aktif '+knockupActiveCount+' · Transfer momentum '+chainHits;
 }
 function scenario() {
   const ogres=ogreCounts[WILD]+ogreCounts[RISEN];
   const golems=bySpecies[GOLEM][WILD]+bySpecies[GOLEM][RISEN];
+  const brutes=bruteCounts[WILD]+bruteCounts[RISEN];
+  const orcs=orcCounts[WILD]+orcCounts[RISEN];
   if (!portalCount && !activeCount) return 'Dunia Kosong';
   return counts[MINION]+' minion + '+portalCount+' portal '+crowd.label+' '+PORTAL_LABEL[portalMode]+
-    (ogres ? ' + '+ogres+' Raksasa' : '')+(golems ? ' + '+golems+' Golem' : '');
+    (orcs ? ' + '+orcs+' Orc' : '')+(ogres ? ' + '+ogres+' Raksasa' : '')+
+    (golems ? ' + '+golems+' Golem' : '')+(brutes ? ' + '+brutes+' Ogre' : '');
 }
 function startBenchmark() {
   if (benchmark) return;
@@ -6834,7 +7304,7 @@ function cancelBenchmark() {
 }
 async function copyLog() {
   const log=[
-    'Medan Arwah | Tahap 1.6.1',
+    'Medan Arwah | Tahap 1.7',
     `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
     `${scenario()} · ${populationLog()}`,
     `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · p95 ${msText(frameP95Ms)} / max ${msText(frameMaxMs)} ms · ${drawCalls} draw calls`,
@@ -6969,8 +7439,8 @@ function installControls() {
   },
   reset:()=>{
     resetArena(); announce('Arena dikosongkan');
-  },craters:resetCraters,ogre:()=>{ applyLook(); spawnBoss(OGRE); },
-  golem:()=>{ applyLook(); spawnBoss(GOLEM); },crowd:spawnCrowd,grave:()=>{
+  },craters:resetCraters,orc:()=>{ applyLook(); spawnOrc(); },ogre:()=>{ applyLook(); spawnBoss(OGRE); },
+  golem:()=>{ applyLook(); spawnBoss(GOLEM); },brute:()=>{ applyLook(); spawnBoss(BRUTE); },crowd:spawnCrowd,grave:()=>{
     if (!paused) graveRequested=true;
   },audio:()=>{
     audioOn=!audioOn;
@@ -7104,9 +7574,16 @@ try {
   window.__hordeDebug = {
     getState: () => ({
       originX, originZ, rebaseCount, simTime, simTick, paused,
-      player: { x: player.x, y: player.y, z: player.z, wx: player.x + originX, wz: player.z + originZ, vy: player.vy, grounded: playerGrounded },
+      player: { x: player.x, y: player.y, z: player.z, wx: player.x + originX, wz: player.z + originZ, vy: player.vy, grounded: playerGrounded, hp: player.hp, hits: player.hits, knockupImmunity: playerKnockupImmunity },
       camera: { mode: camera.mode, x: camera.x, y: camera.y, z: camera.z, yaw: camera.yaw, pitch: camera.pitch },
       counts: { minions: counts[MINION], wild: counts[WILD], corpses: counts[CORPSE], risen: counts[RISEN], total: activeCount, portals: portalCount },
+      bySpecies: {
+        wolf: Array.from(bySpecies[WOLF]), goblin: Array.from(bySpecies[GOBLIN]), ogre: Array.from(bySpecies[OGRE]),
+        skeleton: Array.from(bySpecies[SKELETON]), golem: Array.from(bySpecies[GOLEM]),
+        archer: Array.from(bySpecies[ARCHER]), mage: Array.from(bySpecies[MAGE]),
+        orc: Array.from(bySpecies[ORC]), brute: Array.from(bySpecies[BRUTE])
+      },
+      knockupActiveCount, kineticCount,
       craterCount, chunkCount,
       destroyed: { tree: destroyedTreeCount, bridge: destroyedBridgeCount, stone: destroyedStoneCount },
       debris: { active: debrisActiveCount, sleeping: debrisSleepCount, total: debrisActive },
@@ -7149,7 +7626,46 @@ try {
       const id = allocateAgent(type, wx - originX, wz - originZ, 0, speciesType);
       return id;
     },
-    getAgent: id => id < 0 ? null : ({ kind: kind[id], x: x[id], y: y[id], z: z[id], wx: x[id]+originX, wz: z[id]+originZ, vy: vy[id], tumble: tumble[id] }),
+    getAgent: id => id < 0 ? null : ({ kind: kind[id], species: species[id], hp: hp[id], state: state[id], skill: skill[id], x: x[id], y: y[id], z: z[id], wx: x[id]+originX, wz: z[id]+originZ, vx: vx[id], vy: vy[id], vz: vz[id], tumble: tumble[id], tumbleAge: tumbleAge[id], knockup: knockupFlag[id], specialCooldown: specialCooldown[id] }),
+    triggerSkill: (id, action, wx, wz) => {
+      if (id < 0 || !kind[id]) return false;
+      const lx = wx !== undefined ? wx - originX : x[id] + Math.sin(yaw[id]) * 2.0;
+      const lz = wz !== undefined ? wz - originZ : z[id] + Math.cos(yaw[id]) * 2.0;
+      startSkill(id, action, lx, lz, sampleTerrainHeightAndNormal(lx, lz) + 1.0);
+      return true;
+    },
+    ariseAt: (wx, wz, mode = 'mass') => {
+      const prevMode = ariseMode;
+      ariseMode = mode;
+      const lx = wx - originX, lz = wz - originZ;
+      buildHash();
+      let raised = 0;
+      if (mode === 'single') {
+        const id = selectCorpse(lx, lz);
+        if (id >= 0) { raiseCorpse(id); raised = 1; }
+      } else {
+        for (let i = 0; i < activeCount; i++) {
+          const id = active[i];
+          if (corpseInRange(id, lx, lz)) { raiseCorpse(id); raised++; }
+        }
+      }
+      ariseMode = prevMode;
+      return raised;
+    },
+    getRendererInfo: () => {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      return {
+        renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+        vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+        version: gl.getParameter(gl.VERSION)
+      };
+    },
+    getCountsBySpecies: () => ({
+      wolf: Array.from(bySpecies[WOLF]), goblin: Array.from(bySpecies[GOBLIN]), ogre: Array.from(bySpecies[OGRE]),
+      skeleton: Array.from(bySpecies[SKELETON]), golem: Array.from(bySpecies[GOLEM]),
+      archer: Array.from(bySpecies[ARCHER]), mage: Array.from(bySpecies[MAGE]),
+      orc: Array.from(bySpecies[ORC]), brute: Array.from(bySpecies[BRUTE])
+    }),
     spawnWoodAtWorld: (wx, wz, wy) => {
       spawnDebrisPiece(wx - originX, wy !== undefined ? wy : RIVER_WATER_Y + 0.1, wz - originZ, 0, 0, 0, DEBRIS_WOOD_LOG, 0.45, 30);
       return debrisActiveList[debrisActiveCount - 1];
@@ -7164,7 +7680,7 @@ try {
       return { maxDepth: maxD, nanCount: bad, activeCells: waterActiveCells, sleeping: waterSleeping, cpuMs: waterCpuMs };
     },
     stepN: (n) => { for (let i = 0; i < n; i++) simulate(STEP); },
-    constants: { RIVER_WATER_Y, BRIDGE_X, BRIDGE_Z, BRIDGE_UX, BRIDGE_UZ, BRIDGE_TX, BRIDGE_TZ, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y, BRIDGE_SEG_LEN, FORD_Z, PROP_PINE, PROP_OAK, PROP_PILLAR, PROP_WALL, PROP_MONOLITH, PROP_BUSH }
+    constants: { RIVER_WATER_Y, BRIDGE_X, BRIDGE_Z, BRIDGE_UX, BRIDGE_UZ, BRIDGE_TX, BRIDGE_TZ, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y, BRIDGE_SEG_LEN, FORD_Z, PROP_PINE, PROP_OAK, PROP_PILLAR, PROP_WALL, PROP_MONOLITH, PROP_BUSH, WOLF, GOBLIN, OGRE, SKELETON, GOLEM, ARCHER, MAGE, ORC, BRUTE, WILD, CORPSE, RISEN, MINION, SLAM, SWEEP, LEAP, SMASH, THROW, SHOOT, CAST, STOMP, UPHEAVAL, CLOBBER }
   };
   requestAnimationFrame(frame);
 } catch (error) {
