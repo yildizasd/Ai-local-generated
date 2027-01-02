@@ -29,6 +29,7 @@ bridgeMask.fill(1);
 
 let bridgeLintelIntact = 1;
 
+/** @type {[number, number][]} */
 const PIER_POSITIONS = [];
 for (const su of [-4.2, 4.2]) {
   for (const sv of [-2.4, 2.4]) {

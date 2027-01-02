@@ -20,8 +20,6 @@ const deltaChunkMap = new Map();
 const tileKey = (wtx, wtz) => (wtx + 32768) * 65536 + (wtz + 32768);
 const deltaBytes = new Uint8Array(DELTA_SIDE * DELTA_SIDE * 4);
 for (let i = 0; i < deltaBytes.length; i += 4) deltaBytes[i] = 128;
-/** @type {WebGLTexture | null} */
-let farDeltaTex = null;
 let dirtyMinX = DELTA_SIDE, dirtyMinZ = DELTA_SIDE, dirtyMaxX = -1, dirtyMaxZ = -1;
 let deltaWorldMinX = 1e9, deltaWorldMinZ = 1e9, deltaWorldMaxX = -1e9, deltaWorldMaxZ = -1;
 
@@ -59,7 +57,7 @@ function writeDeltaWorld(wix, wiz, value) {
     chunk.fill(0);
     deltaChunkMap.set(key, chunk);
     deltaState.chunkCount++;
-    deltaState.fineTilesDirty = true;
+    deltaState.meshRevision++;
   }
   chunk[(wiz & 15) * CHUNK_CELLS + (wix & 15)] = units / DELTA_SCALE;
   const wx = wix * DELTA_CELL, wz = wiz * DELTA_CELL;
@@ -124,7 +122,7 @@ function rebuildDeltaWindowBytes() {
   }
   dirtyMinX = dirtyMinZ = 0;
   dirtyMaxX = dirtyMaxZ = DELTA_SIDE - 1;
-  deltaState.fineTilesDirty = true;
+  deltaState.meshRevision++;
 }
 
 /**
@@ -150,7 +148,7 @@ function resetCraterTerrain() {
   deltaWorldMinX = deltaWorldMinZ = 1e9;
   deltaWorldMaxX = deltaWorldMaxZ = -1e9;
   deltaState.deltaWinTX = -16; deltaState.deltaWinTZ = -16;
-  deltaState.fineTilesDirty = true;
+  deltaState.meshRevision++;
   deltaBytes.fill(0);
   for (let i = 0; i < deltaBytes.length; i += 4) deltaBytes[i] = 128;
   dirtyMinX = dirtyMinZ = 0;
@@ -159,39 +157,19 @@ function resetCraterTerrain() {
   deltaState.deltaMaxX = deltaState.deltaMaxZ = -1;
 }
 
-/**
- * @param {WebGL2RenderingContext} gl
- */
-function initDeltaTexture(gl) {
-  farDeltaTex = gl.createTexture();
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, farDeltaTex);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, DELTA_SIDE, DELTA_SIDE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-}
+/** Packed RGBA8 crater data and its pending upload rectangle. */
+const deltaTexture = Object.freeze({
+  bytes: /** @type {Readonly<typeof deltaBytes>} */ (deltaBytes),
+  get dirty() { return dirtyMaxX >= 0; },
+  get minX() { return dirtyMinX; },
+  get minZ() { return dirtyMinZ; },
+  get maxX() { return dirtyMaxX; },
+  get maxZ() { return dirtyMaxZ; },
+});
 
-/**
- * @param {WebGL2RenderingContext} gl
- */
-function uploadDirtyDeltaTexture(gl) {
-  // Dirty sub-rect upload for farDeltaTex.
-  if (dirtyMaxX >= 0) {
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, farDeltaTex);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, DELTA_SIDE);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, dirtyMinX);
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, dirtyMinZ);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, dirtyMinX, dirtyMinZ, dirtyMaxX - dirtyMinX + 1, dirtyMaxZ - dirtyMinZ + 1,
-      gl.RGBA, gl.UNSIGNED_BYTE, deltaBytes);
-    gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
-    gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
-    dirtyMinX = dirtyMinZ = DELTA_SIDE;
-    dirtyMaxX = dirtyMaxZ = -1;
-  }
+function markDeltaTextureUploaded() {
+  dirtyMinX = dirtyMinZ = DELTA_SIDE;
+  dirtyMaxX = dirtyMaxZ = -1;
 }
 
 /**
@@ -204,5 +182,5 @@ function hasDeltaChunk(wtx, wtz) {
 
 export {
   deltaAtWorldCell, hasDeltaChunk, writeDeltaWorld, recenterDeltaWindow, resetCraterTerrain,
-  initDeltaTexture, uploadDirtyDeltaTexture, hasDeltaAtWorld,
+  deltaTexture, markDeltaTextureUploaded, hasDeltaAtWorld,
 };

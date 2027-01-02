@@ -13,7 +13,7 @@ export const deltaState = {
   deltaWinTZ: -16,
   chunkCount: 0,
   craterCount: 0,
-  fineTilesDirty: true,
+  meshRevision: 0,
   deltaMinX: DELTA_SIDE,
   deltaMinZ: DELTA_SIDE,
   deltaMaxX: -1,
