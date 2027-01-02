@@ -1,7 +1,5 @@
 import {
-  TAU, GPU_PART_CAP, GPU_PART_FLOATS, GPU_PART_STATIC, GPU_PART_BURST, VOICE_CAP, SFX_SLAM,
-  SFX_GRAVE, SFX_OGRE_UPHEAVAL, SFX_WYV_SLAM, SFX_WYV_FIRE, SFX_ARISE, SFX_WYV_WING, SFX_DAGGER,
-  SFX_ROCK_BREAK, SFX_LEAP, SFX_STONE_BREAK, SFX_WOOD_CRACK, MINION, WILD, WYVERN, GOLEM, BRUTE,
+  TAU, GPU_PART_CAP, GPU_PART_FLOATS, GPU_PART_STATIC, GPU_PART_BURST, VOICE_CAP, MINION, WILD, WYVERN, GOLEM, BRUTE,
   ORC, MOB_MIX, REBASE_THRESHOLD, REBASE_STEP, BODY_CENTER, THROW, SLAM_WINDUP, LEAP, OGRE_CLUB_Z,
   OGRE_CLUB_X, SHOULDER_Y, SHOULDER_Z, SHOULDER_X, OGRE, ARCHER, MAGE, GOBLIN, SKELETON, WOLF,
   BOSS_HEIGHT, UPPER_ARM, FOREARM, STAFF_TIP, TILE_SIZE, TERRAIN_CELL, CHUNK_CELLS, CLIP_SNAP,
@@ -69,11 +67,21 @@ import {
   propId, propHp, hitStaticRuin,
 } from './world/props.js';
 import {
-  riverCenterX, riverSlopeX, riverHalfWidth, FORD_Z, FORD_WIDTH, sampleBedHeightAndNormal,
-  RIVER_WATER_Y, isOnBridge, sampleTerrainHeightAndNormal, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y,
+  riverCenterX, riverSlopeX, riverHalfWidth, FORD_Z, sampleBedHeightAndNormal,
+  RIVER_WATER_Y, sampleTerrainHeightAndNormal, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y,
   BRIDGE_ARCH_DROP, BRIDGE_X, BRIDGE_UX, BRIDGE_TX, BRIDGE_Z, BRIDGE_UZ, BRIDGE_TZ,
   BRIDGE_HALF_WIDTH, bridgeDeckHeight, BRIDGE_SEG_LEN,
 } from './world/terrain.js';
+import {
+  WATER_N, WATER_SPAN, getWaterStats, initWaterSolver, markWaterTextureUploaded,
+  recenterWaterWindow, sampleWaterAt, stepWater, syncWaterTerrain, waterDepthAt,
+  waterState, waterTexture,
+} from './world/water.js';
+import {
+  installAudioInput, isAudioEnabled, setAudioEnabled, setAudioPaused, setAudioVolume,
+} from './audio/engine.js';
+import { getSfxStats, initSfx, playSfx, playThunder } from './audio/sfx.js';
+import { getRainStats, initAmbience, refreshRainBed, setRainIntensity } from './audio/ambience.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('world');
@@ -527,346 +535,6 @@ function emitGpuBurst(px, py, pz, count, type, dirX = 0, dirY = 0, dirZ = 0, spe
 }
 
 
-// =========================================================================
-// Dynamic Virtual-Pipe Shallow-Water Solver (96x96 @ 1.875 m = 180x180 m)
-// Zero float-texture extension needed: packs RGBA8 with manual bilinear decode.
-// =========================================================================
-const WATER_N = 96, WATER_CELLS = WATER_N * WATER_N, WATER_CELL = 1.875;
-const WATER_SPAN = WATER_N * WATER_CELL; // 180.0 m
-const WATER_SNAP = WATER_CELL * 8; // 15.0 m (divides REBASE_STEP = 480 exactly)
-const WATER_STEP_DT = 1 / 20;
-const wTerrain = new Float32Array(WATER_CELLS);
-const wDepth = new Float32Array(WATER_CELLS);
-const wDepthNext = new Float32Array(WATER_CELLS);
-const wFluxL = new Float32Array(WATER_CELLS);
-const wFluxR = new Float32Array(WATER_CELLS);
-const wFluxT = new Float32Array(WATER_CELLS);
-const wFluxB = new Float32Array(WATER_CELLS);
-const wVx = new Float32Array(WATER_CELLS);
-const wVz = new Float32Array(WATER_CELLS);
-const wFoam = new Float32Array(WATER_CELLS);
-const wChanMask = new Float32Array(WATER_CELLS);
-const wBaseVx = new Float32Array(WATER_CELLS);
-const wBaseVz = new Float32Array(WATER_CELLS);
-const wInChannel = new Uint8Array(WATER_CELLS); // 0=dry outer, 1=channel edge, 2=main channel center
-const wTexBytes = new Uint8Array(WATER_CELLS * 4);
-const wTmpTerrain = new Float32Array(WATER_CELLS);
-const wTmpDepth = new Float32Array(WATER_CELLS);
-const wTmpVx = new Float32Array(WATER_CELLS);
-const wTmpVz = new Float32Array(WATER_CELLS);
-const wTmpFoam = new Float32Array(WATER_CELLS);
-let wWinX = -60, wWinZ = -90; // world-space min corner of solver grid
-let wDirtyMinX = WATER_N, wDirtyMinZ = WATER_N, wDirtyMaxX = -1, wDirtyMaxZ = -1;
-let wDirtyFull = true, waterFlowTex = null;
-let waterSleeping = true, waterWakeTimer = 0, waterActiveCells = 0, waterCpuMs = 0;
-let waterStepAccum = 0, waterSplashTick = 0;
-
-
-function riverBaseFlow(wx, wz, out) {
-  const cx = riverCenterX(wz), sl = riverSlopeX(wz);
-  const len = Math.hypot(sl, 1);
-  const rDist = Math.abs(wx - cx) / len;
-  const hw = riverHalfWidth(wz);
-  if (rDist > hw + 2.8) { out[0] = 0; out[1] = 0; return 0; }
-  const ford = Math.exp(-(((wz - FORD_Z) / FORD_WIDTH) ** 2));
-  const mask = 1 - smoothstep(hw * 0.65, hw + 2.4, rDist);
-  const spd = mix(1.38, 1.92, ford) * mask;
-  out[0] = (sl / len) * spd;
-  out[1] = (1 / len) * spd;
-  return mask;
-}
-function precomputeWaterChannelCell(idx, wx, wz) {
-  const rcx = riverCenterX(wz), sl = riverSlopeX(wz);
-  const rLen = Math.hypot(sl, 1), hw = riverHalfWidth(wz);
-  const rDist = Math.abs(wx - rcx) / rLen;
-  if (rDist < hw + 2.6) {
-    const chMask = 1 - smoothstep(hw * 0.58, hw + 1.8, rDist);
-    const ford = Math.exp(-(((wz - FORD_Z) / FORD_WIDTH) ** 2));
-    const baseSpd = mix(1.38, 1.92, ford) * chMask;
-    wChanMask[idx] = chMask;
-    wBaseVx[idx] = (sl / rLen) * baseSpd;
-    wBaseVz[idx] = (1 / rLen) * baseSpd;
-    wInChannel[idx] = rDist < hw * 0.72 ? 2 : 1;
-  } else {
-    wChanMask[idx] = 0;
-    wBaseVx[idx] = 0;
-    wBaseVz[idx] = 0;
-    wInChannel[idx] = 0;
-  }
-}
-const _bf = new Float32Array(2);
-function packWaterCell(idx, ix, iz) {
-  const d = wDepth[idx], vx = wVx[idx], vz = wVz[idx], f = wFoam[idx];
-  const r = clamp(Math.round((d * 0.25) * 255), 0, 255);
-  const g = clamp(Math.round((vx * 0.0833333 + 0.5) * 255), 0, 255);
-  const b = clamp(Math.round((vz * 0.0833333 + 0.5) * 255), 0, 255);
-  const a = clamp(Math.round(f * 255), 0, 255);
-  const o = idx * 4;
-  if (wTexBytes[o] !== r || wTexBytes[o+1] !== g || wTexBytes[o+2] !== b || wTexBytes[o+3] !== a) {
-    wTexBytes[o] = r; wTexBytes[o+1] = g; wTexBytes[o+2] = b; wTexBytes[o+3] = a;
-    if (ix < wDirtyMinX) wDirtyMinX = ix; if (ix > wDirtyMaxX) wDirtyMaxX = ix;
-    if (iz < wDirtyMinZ) wDirtyMinZ = iz; if (iz > wDirtyMaxZ) wDirtyMaxZ = iz;
-  }
-}
-function initWaterCellSteady(ix, iz) {
-  const idx = iz * WATER_N + ix;
-  const wx = wWinX + (ix + 0.5) * WATER_CELL;
-  const wz = wWinZ + (iz + 0.5) * WATER_CELL;
-  const bed = sampleBedHeightAndNormal(wx - worldOrigin.originX, wz - worldOrigin.originZ);
-  wTerrain[idx] = bed;
-  precomputeWaterChannelCell(idx, wx, wz);
-  const d = wInChannel[idx] > 0 ? Math.max(0, RIVER_WATER_Y - bed) : 0;
-  wDepth[idx] = d;
-  wFluxL[idx] = wFluxR[idx] = wFluxT[idx] = wFluxB[idx] = 0;
-  if (d > 0.01) {
-    wVx[idx] = wBaseVx[idx]; wVz[idx] = wBaseVz[idx];
-  } else {
-    wVx[idx] = 0; wVz[idx] = 0;
-  }
-  wFoam[idx] = 0;
-  packWaterCell(idx, ix, iz);
-}
-function initWaterSolver() {
-  wWinX = -60; wWinZ = -90;
-  wTexBytes.fill(0);
-  for (let i = 0; i < WATER_CELLS; i++) { wTexBytes[i*4+1] = 128; wTexBytes[i*4+2] = 128; }
-  for (let iz = 0; iz < WATER_N; iz++) for (let ix = 0; ix < WATER_N; ix++) {
-    initWaterCellSteady(ix, iz);
-  }
-  wDirtyFull = true;
-  wDirtyMinX = 0; wDirtyMinZ = 0; wDirtyMaxX = WATER_N - 1; wDirtyMaxZ = WATER_N - 1;
-  waterSleeping = true;
-  waterWakeTimer = 0;
-  waterActiveCells = 0;
-  waterCpuMs = 0;
-  waterStepAccum = 0;
-}
-function recenterWaterWindow(focusWX, focusWZ) {
-  const cX = wWinX + WATER_SPAN * 0.5, cZ = wWinZ + WATER_SPAN * 0.5;
-  if (Math.abs(focusWX - cX) <= 44 && Math.abs(focusWZ - cZ) <= 44) return;
-  const newX = Math.floor((focusWX - WATER_SPAN * 0.5) / WATER_SNAP) * WATER_SNAP;
-  const newZ = Math.floor((focusWZ - WATER_SPAN * 0.5) / WATER_SNAP) * WATER_SNAP;
-  const shiftX = Math.round((newX - wWinX) / WATER_CELL);
-  const shiftZ = Math.round((newZ - wWinZ) / WATER_CELL);
-  if (!shiftX && !shiftZ) return;
-  wTmpTerrain.set(wTerrain); wTmpDepth.set(wDepth);
-  wTmpVx.set(wVx); wTmpVz.set(wVz); wTmpFoam.set(wFoam);
-  wWinX = newX; wWinZ = newZ;
-  for (let iz = 0; iz < WATER_N; iz++) for (let ix = 0; ix < WATER_N; ix++) {
-    const ox = ix + shiftX, oz = iz + shiftZ;
-    const dst = iz * WATER_N + ix;
-    if (ox >= 0 && ox < WATER_N && oz >= 0 && oz < WATER_N) {
-      const src = oz * WATER_N + ox;
-      wTerrain[dst] = wTmpTerrain[src];
-      wDepth[dst] = wTmpDepth[src];
-      wVx[dst] = wTmpVx[src];
-      wVz[dst] = wTmpVz[src];
-      wFoam[dst] = wTmpFoam[src];
-      wFluxL[dst] = wFluxR[dst] = wFluxT[dst] = wFluxB[dst] = 0;
-      precomputeWaterChannelCell(dst, wWinX + (ix + 0.5) * WATER_CELL, wWinZ + (iz + 0.5) * WATER_CELL);
-      packWaterCell(dst, ix, iz);
-    } else {
-      initWaterCellSteady(ix, iz);
-    }
-  }
-  wDirtyFull = true;
-  wDirtyMinX = 0; wDirtyMinZ = 0; wDirtyMaxX = WATER_N - 1; wDirtyMaxZ = WATER_N - 1;
-  waterWakeTimer = Math.max(waterWakeTimer, 1.5);
-  waterSleeping = false;
-}
-function syncWaterTerrain(lx, lz, radius) {
-  const wx = lx + worldOrigin.originX, wz = lz + worldOrigin.originZ;
-  const reach = radius + 3.5;
-  const x0 = clamp(Math.floor((wx - reach - wWinX) / WATER_CELL), 0, WATER_N - 1);
-  const x1 = clamp(Math.ceil((wx + reach - wWinX) / WATER_CELL), 0, WATER_N - 1);
-  const z0 = clamp(Math.floor((wz - reach - wWinZ) / WATER_CELL), 0, WATER_N - 1);
-  const z1 = clamp(Math.ceil((wz + reach - wWinZ) / WATER_CELL), 0, WATER_N - 1);
-  if (x1 < x0 || z1 < z0) return;
-  for (let iz = z0; iz <= z1; iz++) for (let ix = x0; ix <= x1; ix++) {
-    const idx = iz * WATER_N + ix;
-    const cwx = wWinX + (ix + 0.5) * WATER_CELL;
-    const cwz = wWinZ + (iz + 0.5) * WATER_CELL;
-    wTerrain[idx] = sampleBedHeightAndNormal(cwx - worldOrigin.originX, cwz - worldOrigin.originZ);
-    if (!Number.isFinite(wDepth[idx]) || wDepth[idx] < 0) wDepth[idx] = 0;
-  }
-  waterSleeping = false;
-  waterWakeTimer = 8.0;
-}
-function stepWaterPipe(wDt) {
-  const t0 = performance.now();
-  const N = WATER_N;
-  const accelDt = 18.5 * wDt;
-  const damp = 0.945;
-  const MAX_FLUX = 3.6;
-  const invDtCap = 1.0 / wDt;
-  // Pass 1: virtual pipe outflow fluxes with strict CFL clamp & dry-cell fast skip.
-  for (let iz = 1; iz < N - 1; iz++) {
-    const row = iz * N;
-    for (let ix = 1; ix < N - 1; ix++) {
-      const i = row + ix;
-      const d = wDepth[i];
-      if (d <= 0.0002) {
-        if (wFluxL[i] || wFluxR[i] || wFluxT[i] || wFluxB[i]) {
-          wFluxL[i] = wFluxR[i] = wFluxT[i] = wFluxB[i] = 0;
-        }
-        continue;
-      }
-      const h = wTerrain[i] + d;
-      let fL = wFluxL[i] * damp + accelDt * (h - (wTerrain[i - 1] + wDepth[i - 1]));
-      let fR = wFluxR[i] * damp + accelDt * (h - (wTerrain[i + 1] + wDepth[i + 1]));
-      let fT = wFluxT[i] * damp + accelDt * (h - (wTerrain[i - N] + wDepth[i - N]));
-      let fB = wFluxB[i] * damp + accelDt * (h - (wTerrain[i + N] + wDepth[i + N]));
-      if (fL < 0) fL = 0; else if (fL > MAX_FLUX) fL = MAX_FLUX;
-      if (fR < 0) fR = 0; else if (fR > MAX_FLUX) fR = MAX_FLUX;
-      if (fT < 0) fT = 0; else if (fT > MAX_FLUX) fT = MAX_FLUX;
-      if (fB < 0) fB = 0; else if (fB > MAX_FLUX) fB = MAX_FLUX;
-      const sum = fL + fR + fT + fB;
-      if (sum > d * invDtCap) {
-        const k = d * invDtCap / (sum + 1e-6);
-        fL *= k; fR *= k; fT *= k; fB *= k;
-      }
-      wFluxL[i] = fL; wFluxR[i] = fR; wFluxT[i] = fT; wFluxB[i] = fB;
-    }
-  }
-  // Pass 2: depth update, precomputed channel flow & inline dirty byte packing.
-  let maxChange = 0, maxPipeSpd = 0, activeCells = 0, splashBudget = 4;
-  const replenishK = Math.min(1, 0.28 * wDt);
-  waterSplashTick++;
-  for (let iz = 1; iz < N - 1; iz++) {
-    const row = iz * N;
-    for (let ix = 1; ix < N - 1; ix++) {
-      const i = row + ix;
-      const oldD = wDepth[i];
-      const inflow = wFluxR[i - 1] + wFluxL[i + 1] + wFluxB[i - N] + wFluxT[i + N];
-      if (oldD <= 0.0001 && inflow <= 0.0001) {
-        wDepthNext[i] = 0;
-        continue;
-      }
-      const outflow = wFluxL[i] + wFluxR[i] + wFluxT[i] + wFluxB[i];
-      let dNew = oldD + wDt * (inflow - outflow);
-      if (dNew < 0 || dNew !== dNew) dNew = 0;
-      else if (dNew > 5.5) dNew = 5.5;
-      if (wInChannel[i] === 2) {
-        const target = RIVER_WATER_Y - wTerrain[i];
-        if (target > dNew) dNew += (target - dNew) * replenishK;
-      }
-      wDepthNext[i] = dNew;
-      const chg = dNew > oldD ? dNew - oldD : oldD - dNew;
-      if (chg > maxChange) maxChange = chg;
-      const dSum = oldD + dNew;
-      const invDAvg = dSum > 0.40 ? 2.0 / dSum : 5.0;
-      const pipeVx = 1.1 * ((wFluxR[i - 1] - wFluxL[i]) + (wFluxR[i] - wFluxL[i + 1])) * invDAvg;
-      const pipeVz = 1.1 * ((wFluxB[i - N] - wFluxT[i]) + (wFluxB[i] - wFluxT[i + N])) * invDAvg;
-      const pipeSpd2 = pipeVx * pipeVx + pipeVz * pipeVz;
-      const pipeSpd = pipeSpd2 > 0.0001 ? Math.sqrt(pipeSpd2) : 0;
-      if (dNew > 0.025) {
-        if (pipeSpd > maxPipeSpd) maxPipeSpd = pipeSpd;
-        if (chg > 0.0005 || pipeSpd > 0.08) activeCells++;
-      }
-      let vx = 0, vz = 0, targetFoam = 0;
-      if (dNew >= 0.02) {
-        vx = pipeVx + wBaseVx[i];
-        vz = pipeVz + wBaseVz[i];
-        const s2 = vx * vx + vz * vz;
-        if (s2 > 33.64) { const inv = 5.8 / Math.sqrt(s2); vx *= inv; vz *= inv; }
-        targetFoam = pipeSpd * 0.52 + chg * 22.0;
-        if (targetFoam > 1) targetFoam = 1;
-      }
-      const nvx = wVx[i] + (vx - wVx[i]) * 0.48;
-      const nvz = wVz[i] + (vz - wVz[i]) * 0.48;
-      const nf = wFoam[i] + (targetFoam - wFoam[i]) * 0.30;
-      wVx[i] = nvx; wVz[i] = nvz; wFoam[i] = nf;
-      const r = (dNew * 63.75) | 0;
-      const g = ((nvx * 0.0833333 + 0.5) * 255) | 0;
-      const b = ((nvz * 0.0833333 + 0.5) * 255) | 0;
-      const a = (nf * 255) | 0;
-      const rb = r > 255 ? 255 : r < 0 ? 0 : r;
-      const gb = g > 255 ? 255 : g < 0 ? 0 : g;
-      const bb = b > 255 ? 255 : b < 0 ? 0 : b;
-      const ab = a > 255 ? 255 : a < 0 ? 0 : a;
-      const o = i * 4;
-      if (wTexBytes[o] !== rb || wTexBytes[o+1] !== gb || wTexBytes[o+2] !== bb || wTexBytes[o+3] !== ab) {
-        wTexBytes[o] = rb; wTexBytes[o+1] = gb; wTexBytes[o+2] = bb; wTexBytes[o+3] = ab;
-        if (ix < wDirtyMinX) wDirtyMinX = ix; if (ix > wDirtyMaxX) wDirtyMaxX = ix;
-        if (iz < wDirtyMinZ) wDirtyMinZ = iz; if (iz > wDirtyMaxZ) wDirtyMaxZ = iz;
-      }
-      if (splashBudget > 0 && dNew > 0.03 && pipeSpd > 1.25 && ((waterSplashTick + i) % 13 === 0)) {
-        const wx = wWinX + (ix + 0.5) * WATER_CELL;
-        const wz = wWinZ + (iz + 0.5) * WATER_CELL;
-        emitGpuBurst(wx - worldOrigin.originX, wTerrain[i] + dNew + 0.06, wz - worldOrigin.originZ, 2, 3);
-        splashBudget--;
-      }
-    }
-  }
-  wDepth.set(wDepthNext);
-  // Boundary rows: supply steady upstream river level & allow soft downstream outflow.
-  for (let ix = 0; ix < N; ix++) {
-    const top = ix, bot = (N - 1) * N + ix;
-    wDepth[top] = wInChannel[top] > 0 ? Math.max(0, RIVER_WATER_Y - wTerrain[top]) : 0;
-    wDepth[bot] = wInChannel[bot] > 0 ? Math.max(0, RIVER_WATER_Y - wTerrain[bot]) : 0;
-    wDepth[N + ix] = wDepth[top];
-    wDepth[(N - 2) * N + ix] = mix(wDepth[(N - 2) * N + ix], wDepth[bot], 0.35);
-    packWaterCell(top, ix, 0); packWaterCell(bot, ix, N - 1);
-  }
-  waterActiveCells = activeCells;
-  waterWakeTimer = Math.max(0, waterWakeTimer - wDt);
-  if (waterWakeTimer <= 0 && maxChange < 0.00035 && maxPipeSpd < 0.06) {
-    waterSleeping = true;
-    waterActiveCells = 0;
-  }
-  const dtMs = performance.now() - t0;
-  waterCpuMs = waterCpuMs ? mix(waterCpuMs, dtMs, 0.2) : dtMs;
-}
-function stepWater(dt) {
-  if (waterSleeping) {
-    waterCpuMs *= 0.85;
-    return;
-  }
-  waterStepAccum += dt;
-  if (waterStepAccum < WATER_STEP_DT) return;
-  waterStepAccum -= WATER_STEP_DT;
-  if (waterStepAccum > WATER_STEP_DT) waterStepAccum = 0;
-  stepWaterPipe(WATER_STEP_DT);
-}
-function sampleWaterAt(px, pz, out = waterSample) {
-  if (isOnBridge(px, pz)) {
-    out[0] = 0; out[1] = -1e9; out[2] = 0; out[3] = 0;
-    return out;
-  }
-  const wx = px + worldOrigin.originX, wz = pz + worldOrigin.originZ;
-  const fx = (wx - wWinX) / WATER_CELL - 0.5;
-  const fz = (wz - wWinZ) / WATER_CELL - 0.5;
-  if (fx >= 0 && fz >= 0 && fx < WATER_N - 1 && fz < WATER_N - 1) {
-    const ix = Math.floor(fx), iz = Math.floor(fz);
-    const tx = fx - ix, tz = fz - iz;
-    const i00 = iz * WATER_N + ix, i10 = i00 + 1, i01 = i00 + WATER_N, i11 = i01 + 1;
-    const d = mix(mix(wDepth[i00], wDepth[i10], tx), mix(wDepth[i01], wDepth[i11], tx), tz);
-    if (d <= 0.02) { out[0] = 0; out[1] = -1e9; out[2] = 0; out[3] = 0; return out; }
-    const bed = mix(mix(wTerrain[i00], wTerrain[i10], tx), mix(wTerrain[i01], wTerrain[i11], tx), tz);
-    const vx = mix(mix(wVx[i00], wVx[i10], tx), mix(wVx[i01], wVx[i11], tx), tz);
-    const vz = mix(mix(wVz[i00], wVz[i10], tx), mix(wVz[i01], wVz[i11], tx), tz);
-    out[0] = d; out[1] = bed + d; out[2] = vx; out[3] = vz;
-    return out;
-  }
-  // Analytical river fallback outside solver window.
-  const cx = riverCenterX(wz), sl = riverSlopeX(wz);
-  const rDist = Math.abs(wx - cx) / Math.hypot(sl, 1);
-  if (rDist > riverHalfWidth(wz) + 3.0) {
-    out[0] = 0; out[1] = -1e9; out[2] = 0; out[3] = 0;
-    return out;
-  }
-  const bed = sampleBedHeightAndNormal(px, pz);
-  const d = Math.max(0, RIVER_WATER_Y - bed);
-  if (d <= 0.02) { out[0] = 0; out[1] = -1e9; out[2] = 0; out[3] = 0; return out; }
-  riverBaseFlow(wx, wz, _bf);
-  out[0] = d; out[1] = RIVER_WATER_Y; out[2] = _bf[0]; out[3] = _bf[1];
-  return out;
-}
-function waterDepthAt(px, pz) {
-  return sampleWaterAt(px, pz, waterSample)[0];
-}
-
-
 let accumulator = 0;
 
 let renderEyeX=0, renderEyeY=0, renderEyeZ=0;
@@ -876,179 +544,16 @@ let paused = false, ready = false, locked = false, lockPending = false, lockWarm
 let pendingDx = 0, pendingDy = 0, dragging = false, noticeUntil = 0;
 let viewWidth = 0, viewHeight = 0, dpr = 1;
 
-// Short synthesized effects share a limiter and a bounded number of envelopes.
-
-// Duration, initial and final pitch, filter cutoff, oscillator/noise balance, cooldown.
-const sfxProfiles=[
-  [.15,470,135,1550,.14,.11], [.23,189,73,1030,.39,.095],
-  [.12,910,310,3600,.78,.095], [.16,117,68,690,.77,.11],
-  [.13,244,96,1820,.53,.085], [.29,71,34,280,.36,.22],
-  [.72,73,28,395,.59,.26], [.86,94,30,555,.64,.24],
-  [.78,76,275,670,.19,.26],
-  [.18,1120,290,4100,.69,.075], [.35,430,101,2200,.39,.10],
-  [.35,129,42,715,.67,.15], [.66,94,32,1040,.84,.16],
-  [.31,233,63,1470,.86,.19], [.80,65,24,465,.74,.27],
-  [.44,165,48,1420,.88,.11], [.58,82,28,960,.91,.10],
-  [.49,210,72,2100,.93,.12],
-  [.36,98,38,420,.66,.20], [.82,62,22,340,.72,.28],
-  [.48,220,68,2400,.86,.16], [.38,115,42,620,.84,.18],
-  [.86,138,28,760,.74,.28]
-];
-const sfxNext = new Float64Array(sfxProfiles.length);
-let audioOn=true, audioVolume=.56, audioContext, sfxBus, sfxNoise, sfxCompressor, audioPending=false;
-let rainGain=null, rainLowpass=null, rainSource=null, activeThunderVoices=0;
-let activeVoices=0, peakVoices=0;
-
 function updateAmbientRainAudio() {
-  if (!rainGain || !audioContext) return;
-  const audible = audioOn && !paused && !document.hidden;
-  const ri = weather.active.rainIntensity;
-  const targetGain = audible ? audioVolume * ri * 0.26 : 0;
-  const tNow = audioContext.currentTime;
-  rainGain.gain.setTargetAtTime(targetGain, tNow, 0.025);
-  if (rainLowpass) {
-    rainLowpass.frequency.setTargetAtTime(1600 + ri * 1800, tNow, 0.05);
-  }
-}
-function playThunder(distFactor = 0.5) {
-  if (!audioOn || paused || document.hidden || audioContext?.state !== 'running' || !sfxNoise || !sfxCompressor || activeThunderVoices >= 2) return;
-  try {
-    const start = audioContext.currentTime;
-    const dur = 2.3 + distFactor * 1.25;
-    const end = start + dur;
-    const src = audioContext.createBufferSource();
-    src.buffer = sfxNoise;
-    src.loop = true;
-    const lp = audioContext.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(155 - distFactor * 45, start);
-    lp.frequency.exponentialRampToValueAtTime(55, end);
-    lp.Q.value = 0.85;
-    const gain = audioContext.createGain();
-    const peak = audioVolume * (0.48 - distFactor * 0.16);
-    gain.gain.setValueAtTime(0.001, start);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.01, peak), start + 0.09);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.01, peak * 0.42), start + 0.55);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.01, peak * 0.68), start + 0.88);
-    gain.gain.exponentialRampToValueAtTime(0.001, end);
-    src.connect(lp).connect(gain).connect(sfxCompressor);
-    activeThunderVoices++;
-    src.onended = () => {
-      src.disconnect();
-      lp.disconnect();
-      gain.disconnect();
-      activeThunderVoices = Math.max(0, activeThunderVoices - 1);
-    };
-    src.start(start, Math.random() * 0.7);
-    src.stop(end);
-  } catch { /* Ignore optional audio playback errors */ }
-}
-
-function unlockAudio() {
-  if (!audioOn || audioPending) return;
-  try {
-    if (!audioContext) {
-      const Context=window.AudioContext || window.webkitAudioContext;
-      if (!Context) return;
-      audioContext=new Context();
-      sfxBus=audioContext.createGain();
-      sfxBus.gain.value=audioVolume*.51;
-      const compressor=sfxCompressor=audioContext.createDynamicsCompressor();
-      compressor.threshold.value=-16;
-      compressor.knee.value=10;
-      compressor.ratio.value=8;
-      compressor.attack.value=.004;
-      compressor.release.value=.16;
-      sfxBus.connect(compressor).connect(audioContext.destination);
-      sfxNoise=audioContext.createBuffer(1,audioContext.sampleRate,audioContext.sampleRate);
-      const samples=sfxNoise.getChannelData(0);
-      for (let i=0; i<samples.length; i++) samples[i]=Math.random()*2-1;
-      // Continuous ambient rain bed isolated from combat sfxBus & VOICE_CAP = 12.
-      rainSource = audioContext.createBufferSource();
-      rainSource.buffer = sfxNoise;
-      rainSource.loop = true;
-      const rainHP = audioContext.createBiquadFilter();
-      rainHP.type = 'highpass';
-      rainHP.frequency.value = 450;
-      rainLowpass = audioContext.createBiquadFilter();
-      rainLowpass.type = 'lowpass';
-      rainLowpass.frequency.value = 2400;
-      rainGain = audioContext.createGain();
-      rainGain.gain.value = 0;
-      rainSource.connect(rainHP).connect(rainLowpass).connect(rainGain).connect(compressor);
-      rainSource.start();
-    }
-    if (audioContext.state==='suspended' || audioContext.state==='interrupted') {
-      audioPending=true;
-      audioContext.resume().then(()=>updateAmbientRainAudio()).catch(()=>{}).finally(()=>{ audioPending=false; });
-    } else {
-      updateAmbientRainAudio();
-    }
-  } catch {
-    audioPending=false;
-  }
+  setRainIntensity(weather.active.rainIntensity);
 }
 
 function updateAudioControls() {
+  const enabled = isAudioEnabled();
   for (const button of document.querySelectorAll('[data-action="audio"]')) {
-    button.textContent=audioOn ? 'Audio ON' : 'Audio OFF';
-    button.setAttribute('aria-pressed',String(audioOn));
+    button.textContent=enabled ? 'Audio ON' : 'Audio OFF';
+    button.setAttribute('aria-pressed',String(enabled));
   }
-  if (sfxBus) sfxBus.gain.setTargetAtTime(audioOn ? audioVolume*.51 : 0,audioContext.currentTime,.022);
-  updateAmbientRainAudio();
-}
-
-function playSfx(type, px, pz) {
-  if (!audioOn || audioContext?.state!=='running' || activeVoices>=VOICE_CAP) return;
-  const start=audioContext.currentTime, distance=Math.hypot(camera.x-px,camera.z-pz);
-  if (start<sfxNext[type] || distance>58) return;
-  if (activeVoices>=VOICE_CAP-2 && distance>26) return;
-  const [duration,initial,final,cutoff,noise,cooldown]=sfxProfiles[type];
-  sfxNext[type]=start+cooldown;
-  const end=start+duration, variation=.91+Math.random()*.18;
-  const volume=(type===SFX_SLAM || type===SFX_GRAVE || type===SFX_OGRE_UPHEAVAL || type===SFX_WYV_SLAM ? .72 : type===SFX_WYV_FIRE ? .56 : .46)/(1+distance*.078);
-  const envelope=audioContext.createGain();
-  envelope.gain.setValueAtTime(.001,start);
-  envelope.gain.exponentialRampToValueAtTime(volume,start+(type===SFX_ARISE ? .19 : type===SFX_WYV_WING ? .06 : .019));
-  envelope.gain.exponentialRampToValueAtTime(.001,end);
-  envelope.connect(sfxBus);
-  const tone=audioContext.createOscillator(), oscillatorGain=audioContext.createGain();
-  tone.type=type===SFX_DAGGER || type===SFX_ARISE ? 'triangle' : type===SFX_WYV_SLAM ? 'sawtooth' : 'sine';
-  tone.frequency.setValueAtTime(initial*variation,start);
-  tone.frequency.exponentialRampToValueAtTime(final*variation,end);
-  oscillatorGain.gain.value=1-noise*.73;
-  tone.connect(oscillatorGain).connect(envelope);
-  const source=audioContext.createBufferSource(), filter=audioContext.createBiquadFilter(), grit=audioContext.createGain();
-  source.buffer=sfxNoise;
-  source.loop=true;
-  filter.type=type===SFX_DAGGER || type===SFX_WYV_FIRE ? 'bandpass' : 'lowpass';
-  filter.frequency.setValueAtTime(cutoff*(.89+Math.random()*.24),start);
-  filter.frequency.exponentialRampToValueAtTime(cutoff*(type===SFX_ARISE ? 1.65 : type===SFX_WYV_FIRE ? .38 : .29),end);
-  filter.Q.value=type===SFX_DAGGER ? 1.3 : type===SFX_WYV_FIRE ? .92 : .52;
-  grit.gain.setValueAtTime(noise,start);
-  if (type===SFX_GRAVE || type===SFX_SLAM || type===SFX_ROCK_BREAK || type===SFX_LEAP || type===SFX_STONE_BREAK || type===SFX_WOOD_CRACK || type===SFX_OGRE_UPHEAVAL || type===SFX_WYV_SLAM || type===SFX_WYV_FIRE) {
-    grit.gain.exponentialRampToValueAtTime(noise*.22,start+(type===SFX_WYV_FIRE ? .11 : .19));
-    for (let i=0; i<(type===SFX_WYV_FIRE ? 5 : 4); i++) {
-      const tick=start+(type===SFX_WYV_FIRE ? .08 : .21)+i*(type===SFX_WYV_FIRE ? .062 : .081)+Math.random()*.027;
-      grit.gain.setValueAtTime(noise*(.32+Math.random()*.31),tick);
-      grit.gain.exponentialRampToValueAtTime(noise*.12,tick+.048);
-    }
-  }
-  grit.gain.linearRampToValueAtTime(noise*.29,end);
-  source.connect(filter).connect(grit).connect(envelope);
-  activeVoices++;
-  peakVoices=Math.max(peakVoices,activeVoices);
-  source.onended=()=>{
-    source.disconnect();
-    tone.disconnect();
-    filter.disconnect();
-    oscillatorGain.disconnect();
-    grit.disconnect();
-    envelope.disconnect();
-    activeVoices--;
-  };
-  tone.start(start); source.start(start,Math.random()*.72);
-  tone.stop(end); source.stop(end);
 }
 
 
@@ -3516,24 +3021,23 @@ function refreshTerrainGraphics() {
   uploadDirtyDeltaTexture(gl);
 
   // Dirty sub-rect upload for waterFlowTex (TEXTURE10).
-  if (waterFlowTex && (wDirtyFull || wDirtyMaxX >= 0)) {
+  if (waterFlowTex && waterTexture.dirty) {
     gl.activeTexture(gl.TEXTURE10);
     gl.bindTexture(gl.TEXTURE_2D, waterFlowTex);
-    if (wDirtyFull) {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WATER_N, WATER_N, gl.RGBA, gl.UNSIGNED_BYTE, wTexBytes);
-      wDirtyFull = false;
+    const { bytes, full, minX, minZ, maxX, maxZ } = waterTexture;
+    if (full) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, WATER_N, WATER_N, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
     } else {
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, WATER_N);
-      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, wDirtyMinX);
-      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, wDirtyMinZ);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, wDirtyMinX, wDirtyMinZ, wDirtyMaxX - wDirtyMinX + 1, wDirtyMaxZ - wDirtyMinZ + 1,
-        gl.RGBA, gl.UNSIGNED_BYTE, wTexBytes);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, minX);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, minZ);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, minX, minZ, maxX - minX + 1, maxZ - minZ + 1,
+        gl.RGBA, gl.UNSIGNED_BYTE, bytes);
       gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
       gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
       gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
     }
-    wDirtyMinX = wDirtyMinZ = WATER_N;
-    wDirtyMaxX = wDirtyMaxZ = -1;
+    markWaterTextureUploaded();
     gl.activeTexture(gl.TEXTURE0);
   }
 
@@ -3639,6 +3143,7 @@ const verticalSpread = Math.tan(58*Math.PI/360);
 let horizontalSpread = verticalSpread;
 let programs, geometry, batches, dynamicBatches, drawCalls = 0, shadowDrawCalls = 0, gpuTimer = null;
 let pbrTex = {}, envMeshes = [], bridgeMesh = null, riverMesh = null, gpuPartVao = null;
+let waterFlowTex = null;
 // IBL & Shadow Map resources (WebGL2 texture units 11=iblA, 12=iblB, 13=shadow, 14=bake scratch).
 const IBL_W = 256, IBL_H = 128, IBL_MIPS = 5;
 const SHADOW_EXTENT = 42.0, SHADOW_DEPTH = 140.0;
@@ -4923,7 +4428,7 @@ function useProgram(entry) {
   if (u.uEye) gl.uniform3f(u.uEye,renderEyeX,renderEyeY,renderEyeZ);
   if (u.uOrigin) gl.uniform2f(u.uOrigin,worldOrigin.originX,worldOrigin.originZ);
   if (u.uClipCenter) gl.uniform2f(u.uClipCenter,clipCenterX,clipCenterZ);
-  if (u.uWaterOrigin) gl.uniform2f(u.uWaterOrigin,wWinX-worldOrigin.originX,wWinZ-worldOrigin.originZ);
+  if (u.uWaterOrigin) gl.uniform2f(u.uWaterOrigin,waterState.winX-worldOrigin.originX,waterState.winZ-worldOrigin.originZ);
   if (u.uBridgeMask) gl.uniform1fv(u.uBridgeMask,bridgeMask);
   if (u.uBridgeJiggle) gl.uniform1fv(u.uBridgeJiggle,bridgeSegJiggle);
   if (u.uFarDelta) {
@@ -5320,7 +4825,7 @@ function updateHud(now) {
   $('craters').textContent=`${deltaState.craterCount} / ${deltaState.chunkCount}`;
   $('destroyedProps').textContent=`${propStats.destroyedTrees} / ${propStats.destroyedBridgeSegments} / ${propStats.destroyedStone}`;
   $('debris').textContent=`${debrisStats.active} / ${debrisStats.sleeping}`;
-  $('waterStats').textContent=`${waterActiveCells} / ${msText(waterCpuMs)}`;
+  $('waterStats').textContent=`${waterState.activeCells} / ${msText(waterState.cpuMs)}`;
   $('kinetic').textContent=combatStats.kineticCount;
   $('knockupStats').textContent=combatStats.knockupActiveCount;
   const distOrigin = Math.round(Math.hypot(player.x + worldOrigin.originX, player.z + worldOrigin.originZ));
@@ -5380,7 +4885,7 @@ function populationLog() {
     ' · Kawah / Chunk aktif '+deltaState.craterCount+' / '+deltaState.chunkCount+
     ' · Objek hancur (phn/jmb/batu) '+propStats.destroyedTrees+' / '+propStats.destroyedBridgeSegments+' / '+propStats.destroyedStone+
     ' · Puing aktif / tidur '+debrisStats.active+' / '+debrisStats.sleeping+
-    ' · Air aktif / CPU air ms '+waterActiveCells+' / '+msText(waterCpuMs)+
+    ' · Air aktif / CPU air ms '+waterState.activeCells+' / '+msText(waterState.cpuMs)+
     ' · Jarak origin / rebase '+Math.round(Math.hypot(player.x+worldOrigin.originX,player.z+worldOrigin.originZ))+' m / '+worldOrigin.rebaseCount+
     ' · Culled '+culledCount+
     ' · Cuaca '+(weather.autoMode ? 'Otomatis · ' : '')+WEATHER_PRESETS[weather.targetId].label+' · Shadow '+(shadowActive ? shadowSize+'² ('+shadowDrawCalls+' calls)' : 'skip')+' · IBL '+iblFormat+
@@ -5510,7 +5015,7 @@ function setPause(value) {
     if (document.pointerLockElement===canvas) document.exitPointerLock();
     $('resume').focus({preventScroll:true});
   } else canvas.focus({preventScroll:true});
-  updateAmbientRainAudio();
+  setAudioPaused(value);
   syncControls();
 }
 function selectTab(settings) {
@@ -5550,12 +5055,12 @@ function installControls() {
   $('gammaReset').onclick=()=>{ setDisplayGamma(1.0,true); announce('Gamma · 1,00'); };
   $('metricsToggle').onclick=toggleMetrics;
   $('measure').onclick=startBenchmark;
-  $('sfxVolume').oninput=()=>{
-    audioVolume=Number($('sfxVolume').value)*.01;
-    updateAudioControls();
-  };
-  window.addEventListener('pointerdown',unlockAudio,{passive:true});
-  window.addEventListener('keydown',unlockAudio);
+  $('sfxVolume').oninput=()=>setAudioVolume(Number($('sfxVolume').value)*.01);
+  setRainIntensity(weather.active.rainIntensity);
+  installAudioInput(graph => {
+    initSfx(graph);
+    initAmbience(graph);
+  }, refreshRainBed);
   const actions={one:()=>openPortal(aimDistance),ring:openPortalRing,portalPause:togglePortals,clear:clearPortals,
   returnCenter:()=>{
     if (worldOrigin.originX || worldOrigin.originZ) rebaseOrigin(-worldOrigin.originX, -worldOrigin.originZ);
@@ -5571,8 +5076,7 @@ function installControls() {
   golem:()=>{ applyLook(); spawnBoss(GOLEM); },brute:()=>{ applyLook(); spawnBoss(BRUTE); },wyvern:()=>{ applyLook(); spawnBoss(WYVERN); },crowd:spawnCrowd,grave:()=>{
     if (!paused) spellState.graveRequested=true;
   },audio:()=>{
-    audioOn=!audioOn;
-    if (audioOn) unlockAudio();
+    setAudioEnabled(!isAudioEnabled());
     updateAudioControls();
   },copy:copyLog};
   for (const button of document.querySelectorAll('[data-action]')) button.onclick=()=>{
@@ -5623,8 +5127,8 @@ function installControls() {
     if (locked && paused) document.exitPointerLock();
     if (wasLocked && !locked) setPause(true);
   });
-  window.addEventListener('blur',()=>{ setPause(true); updateAmbientRainAudio(); });
-  document.addEventListener('visibilitychange',()=>{ if (document.hidden) setPause(true); updateAmbientRainAudio(); });
+  window.addEventListener('blur',()=>setPause(true));
+  document.addEventListener('visibilitychange',()=>{ if (document.hidden) setPause(true); });
   window.addEventListener('keydown',event=>{
     if (!ready || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.code==='Escape') {
@@ -5725,7 +5229,7 @@ try {
       craterCount: deltaState.craterCount, chunkCount: deltaState.chunkCount,
       destroyed: { tree: propStats.destroyedTrees, bridge: propStats.destroyedBridgeSegments, stone: propStats.destroyedStone },
       debris: { active: debrisStats.active, sleeping: debrisStats.sleeping, total: debrisStats.total },
-      water: { sleeping: waterSleeping, activeCells: waterActiveCells, cpuMs: waterCpuMs, winX: wWinX, winZ: wWinZ },
+      water: { ...waterState },
       culledCount, drawCalls, shadowDrawCalls, cpuMs, gpuMs, fps, frameP95Ms, frameMaxMs,
       bridgeSegIntact: Array.from(bridgeSegIntact),
       balance: BALANCE, crowdCalm: CROWD.calm, voiceCap: VOICE_CAP,
@@ -5755,11 +5259,7 @@ try {
         format: iblFormat, useRgbM: iblUseRgbM, maxTextureUnits,
         bakes: weather.iblBakes, blend: weather.iblBlend, ready: iblReady
       },
-      audio: {
-        on: audioOn, activeVoices, peakVoices, voiceCap: VOICE_CAP,
-        hasRainNode: !!rainGain, rainGainValue: rainGain ? rainGain.gain.value : 0,
-        activeThunderVoices
-      }
+      audio: { on: isAudioEnabled(), ...getSfxStats(), ...getRainStats() }
     }),
     setWeather: (id, instant = false) => setWeather(id, instant),
     setGamma: (v, persist = true) => setDisplayGamma(v, persist),
@@ -5885,14 +5385,7 @@ try {
       return debrisActiveList[debrisStats.active - 1];
     },
     getDebrisPos: i => ({ wx: debrisX[i] + worldOrigin.originX, wy: debrisY[i], wz: debrisZ[i] + worldOrigin.originZ, vx: debrisVX[i], vz: debrisVZ[i], mat: debrisMaterial[i], sleep: debrisSleep[i], inWater: debrisInWater[i], life: debrisLife[i] }),
-    getWaterStats: () => {
-      let maxD = 0, bad = 0;
-      for (let i = 0; i < WATER_CELLS; i++) {
-        if (!Number.isFinite(wDepth[i])) bad++;
-        else if (wDepth[i] > maxD) maxD = wDepth[i];
-      }
-      return { maxDepth: maxD, nanCount: bad, activeCells: waterActiveCells, sleeping: waterSleeping, cpuMs: waterCpuMs };
-    },
+    getWaterStats,
     stepN: (n) => { for (let i = 0; i < n; i++) simulate(STEP); },
     constants: { RIVER_WATER_Y, BRIDGE_X, BRIDGE_Z, BRIDGE_UX, BRIDGE_UZ, BRIDGE_TX, BRIDGE_TZ, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y, BRIDGE_SEG_LEN, FORD_Z, PROP_PINE, PROP_OAK, PROP_PILLAR, PROP_WALL, PROP_MONOLITH, PROP_BUSH, WOLF, GOBLIN, OGRE, SKELETON, GOLEM, ARCHER, MAGE, ORC, BRUTE, WYVERN, WILD, CORPSE, RISEN, MINION, SLAM, SWEEP, LEAP, SMASH, THROW, SHOOT, CAST, STOMP, UPHEAVAL, CLOBBER, WING_BUFFET, TAIL_SWIPE, WYV_AIR, WYV_DIVE_TELEGRAPH, WYV_DIVING, WYV_GROUND, WYV_TAKEOFF, FIREBALL }
   };

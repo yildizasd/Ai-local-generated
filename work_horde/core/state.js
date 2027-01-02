@@ -32,6 +32,18 @@ export const playerMotion = { vx: 0, vz: 0, grounded: true, cameraShake: 0, knoc
 export const waterSample = new Float32Array(4); // [depth, surfaceY, flowVx, flowVz]
 
 /**
+ * Shared, read-only handles to the graph owned by the audio engine.
+ * @typedef {Readonly<{
+ *   context: AudioContext,
+ *   sfxBus: GainNode,
+ *   compressor: DynamicsCompressorNode,
+ *   noise: AudioBuffer,
+ *   audible: boolean,
+ *   volume: number
+ * }>} AudioGraph
+ */
+
+/**
  * Services bound by main before the first arena update. Water samples write to a reused buffer.
  * @typedef {object} SimulationHooks
  * @property {(x: number, y: number, z: number, count: number, type: number, dx?: number, dy?: number, dz?: number, speed?: number) => void} emitGpuBurst
