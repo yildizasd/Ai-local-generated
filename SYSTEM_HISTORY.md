@@ -1608,3 +1608,31 @@ Angka pengujian historis berasal dari laporan yang disertakan dalam permintaan s
 - **Commit** `4e0bc0e`. Bake atlas PBR seamless dari `324` mesh kentang `LOD0` dengan mipmap dan anisotropi opsional; menambahkan *triplanar mapping* dinding kawah dan *parallax* jarak dekat. Mode `Hibrida Optimal` / `Bake Murni` / `Penuh / Stress (LOD)` tersedia; hasil eksperimen yang dilaporkan menunjukkan biaya GPU kawah turun dari `~19,2–19,9 ms` (`43–47 FPS`) menjadi `~4,3–4,8 ms` (`~60 FPS`) pada mode optimal/bake.
 
 - **Verifikasi saat sinkronisasi** — Urutan dan identitas commit diperiksa dari Git. Angka benchmark berasal dari laporan eksperimen yang disertakan dalam permintaan; benchmark browser tidak dijalankan ulang.
+
+## Riwayat Eksperimen Horde `lab/horde.html` — Medan Arwah
+
+Eksperimen satu file standalone Vanilla WebGL2 tanpa dependensi eksternal dan tanpa `readPixels` sinkron. Urutan commit dan konstanta diperiksa dari repository; angka uji di bawah berasal dari laporan yang disertakan dalam permintaan dan **tidak dijalankan ulang** saat sinkronisasi ini.
+
+### Tahap 1.1–1.5 — Combat, Medan & Simulasi (2027-01-02)
+
+- **Commit** `bac26fc`, `60f0b13`, `75776ce`, `7c8ba3f`, `493164a`. Goblin, Arise satu jasad, fisika `60 Hz`, kawah persisten, Raksasa Tulang, audio prosedural, Golem, Pemanah dan Penyihir berkembang bersama perbaikan HUD serta AI jarak jauh. Dunia memakai pool SoA `Float32Array`, *spatial hash*, *instanced rendering*, `Sparse Delta Chunks` (`DELTA_POOL_CAP = 1024` dan *sliding GPU mirror*), serta `Floating-Origin Rebase`; penghancuran pohon, jembatan modular dan reruntuhan serta solver sungai 2D *virtual-pipe shallow-water* (`waterFlowTex`) melengkapi eksperimen.
+
+### Tahap 1.6.1–1.7 — Stabilitas Combat, Orc & Ogre (2027-01-02)
+
+- **Commit** `18fe53e` dan `0345b56`. Perbaikan `tumbleAge` pada unit hidup di lereng kawah/air dan jendela tembak *ranged*, lalu `ORC`, `BRUTE` (Ogre) dan *knockup* vertikal aman yang terhubung ke `tumbleAge`; imunitas pemain `1,6 s`. `BALANCE` titik tengah menetapkan `allyBias = 0,72` dan `arise.radius = 16 m`; `CROWD.calm` tetap `{label:'Tenang', period:5, low:1, cap:400}`.
+
+### Tahap 1.8 — Wyvern & GPU Particles (2027-01-02)
+
+- **Commit** `9c9db3d`. `WYVERN` bersiklus udara ↔ darat; bola api tidak membuat kawah, dengan *telegraph* tanah, *Wing Buffet*, *Tail Swipe*, daya apung jasad sungai, dan anti-air *screen-space* dengan jarak 3D. Sembilan spesies musuh/bangkitan adalah Serigala, Goblin, `OGRE` (Raksasa Tulang), `GOLEM`, Pemanah, Penyihir, `ORC`, `BRUTE` (Ogre), dan `WYVERN`; `SKELETON` adalah arketipe minion tambahan. `GPU_PART_CAP = 2000`; `VOICE_CAP = 12`, dengan *ambient rain bed* terpisah.
+- **Uji manual Intel Iris Xe D3D11 yang dilaporkan** — High150 (`1920×948 · DPR 1,50 · 753 unit · 26 bos`): `60,03 FPS`, GPU `7,88 ms`, CPU AI/physics `1,81 ms`, CPU air `0,14 ms`, p95/max `16,90 / 17,20 ms`, `31 draw calls`.
+
+### Tahap 1.9–1.9.1 — Cuaca, IBL & Gamma (2027-01-02)
+
+- **Commit** `9b9ee15` dan `d2760c1`. Lima preset cuaca: Cerah, Fajar, Senja (default), Hujan Ringan/Overcast dan Hujan Badai/Stormy; mode Otomatis `60–90 dtk`, transisi `~2,1 s`. Procedural HDRI/IBL *offscreen* memakai `RGBA16F` atau fallback `RGBA8 RGBM`, dengan `MAX_TEXTURE_IMAGE_UNITS = 16`; ACES Filmic, Gamma `0,80–1,60` persisten di `localStorage`, serta pencerahan tipis badai. *Texel-snapped directional shadow map* `2048²` High/High150 dan `1024²` Medium dilewati penuh pada badai. Hujan GPU satu *draw call*, `uWetness`, genangan, riak sungai, petir HDR dan guntur.
+- **Benchmark otomatis Intel Iris Xe D3D11 yang dilaporkan, Tahap 1.9** — High (`DPR 1,25 · 2400×1350`): Cerah `60,00 FPS`, GPU `10,02 ms`, CPU `1,28 ms`; Hujan Badai `60,00 FPS`, GPU `9,30 ms`, CPU `1,30 ms`, shadow `0`. High150 (`DPR 1,50 · 2880×1620`): Cerah `58,40 FPS`, GPU `15,06 ms`, CPU `1,79 ms`, p95 `16,90 ms`; Hujan Badai `60,00 FPS`, GPU `13,17 ms`, CPU `1,66 ms`, shadow `0`.
+- **Uji manual Intel Iris Xe D3D11 yang dilaporkan, Tahap 1.9** — Hujan Badai High150 (`1920×948 · DPR 1,50 · 591 unit · 1.665 GPU particles`): `60,09 FPS`, GPU `7,77 ms`, CPU AI/physics `1,88 ms`, CPU air `0,19 ms`, p95/max `16,80 / 33,40 ms`, `33 draw calls` (shadow `0`).
+
+### Audit Pasca-1.9.1 — Windup Target Invalid & Migrasi `/work` (2027-01-02)
+
+- **Commit** `4f8b759`. Ketika target mati atau keluar *leash*, `target === -1` selama *windup* dapat mengarahkan proyektil sekutu ke formasi di sekitar pemain. Perbaikan membatalkan *windup* sekutu dan memvalidasi peluncur proyektil. **Uji campuran yang dilaporkan** turun dari `114/271` tembakan bertarget `-1` menjadi `0`, dan lintasan dalam `2,5 m` dari kamera dari `6` menjadi `0`; uji ini tidak dijalankan ulang.
+- **Utang teknis yang diusulkan untuk produksi `/work`** — Modularisasi `lab/horde.html` (aktual `10.026` baris); pool puing `512` dilaporkan mencapai `496–508/512` pada uji Banjir panjang, sehingga pertimbangkan `768–1.024` atau *fade-out* lebih cepat. Arise bos tanpa biaya/batas populasi berpotensi *snowball* `20+` bos sekutu; perlu balancing. Pertahankan High (`DPR 1,25`) sebagai default dan pertimbangkan *Dynamic Resolution Scaling* saat GPU mendekati `14–15 ms`; tambahkan *LRU pruning* chunk kawah jauh untuk eksplorasi panjang dan penjaga `max(c, vec3(1e-5))` untuk `pow()` GLSL produksi. Ini adalah rekomendasi, bukan fitur yang telah diterapkan.

@@ -19,6 +19,19 @@
 
 ---
 
+### Laboratorium Horde `lab/horde.html`
+
+**Medan Arwah** adalah eksperimen standalone satu file Vanilla WebGL2 tanpa dependensi eksternal dan tanpa `readPixels` sinkron, hingga **Tahap 1.9.1 + perbaikan windup target invalid**. Belum merupakan integrasi produksi `/work`.
+
+- **Simulasi & dunia** — Pool unit SoA berbasis `Float32Array`, *spatial hash*, *instanced rendering*, `Sparse Delta Chunks` (`DELTA_POOL_CAP = 1024`, *sliding GPU mirror*), dan `Floating-Origin Rebase`. Pohon, jembatan modular, serta reruntuhan dapat hancur secara fisika; sungai memakai solver *virtual-pipe shallow-water* 2D dan `waterFlowTex`.
+- **Unit & combat** — Sembilan spesies musuh/bangkitan: Serigala, Goblin, `OGRE` (Raksasa Tulang), `GOLEM`, Pemanah, Penyihir, `ORC`, `BRUTE` (Ogre), dan `WYVERN`; `SKELETON` adalah arketipe minion tambahan. Wyvern bersiklus udara ↔ darat, dengan bola api tanpa kawah, *telegraph* tanah, *Wing Buffet*, *Tail Swipe*, jasad mengapung di sungai, dan anti-air *screen-space* memakai jarak 3D. *Knockup* vertikal terhubung `tumbleAge`, dengan imunitas pemain `1,6 s`; `BALANCE` titik tengah memakai `allyBias = 0,72`, `arise.radius = 16 m`, dan `CROWD.calm = {label:'Tenang', period:5, low:1, cap:400}`. `GPU_PART_CAP = 2000`, `VOICE_CAP = 12`, dengan *ambient rain bed* terpisah.
+- **Cuaca & render** — Lima preset: `Cerah`, `Fajar`, `Senja` (default), `Hujan Ringan`/Overcast, dan `Hujan Badai`/Stormy; `Otomatis` berganti setiap `60–90 dtk` dengan transisi `~2,1 s`. Procedural HDRI/IBL *offscreen* memakai `RGBA16F` atau fallback `RGBA8 RGBM` dalam batas `MAX_TEXTURE_IMAGE_UNITS = 16`; ACES Filmic, Gamma `0,80–1,60` tersimpan di `localStorage`, dan pencerahan tipis badai. *Texel-snapped directional shadow map* `2048²` pada High/High150, `1024²` pada Medium, dilewati penuh saat badai. Hujan GPU satu *draw call*, `uWetness`, genangan, riak sungai, petir HDR, dan guntur melengkapi cuaca.
+- **Audit & migrasi** — Perbaikan Tahap 1.6.1 menangani `tumbleAge` unit hidup di lereng kawah/air dan jendela tembak unit jarak jauh. Perbaikan terbaru membatalkan *windup* sekutu saat target mati/keluar *leash* dan memvalidasi peluncur proyektil. Untuk `/work`, modularisasi monolit (`10.026` baris aktual), evaluasi pool puing `512` (target `768–1.024` atau *fade-out* lebih cepat), biaya/batas populasi Arise bos, default High `DPR 1,25` dan opsi *Dynamic Resolution Scaling* saat GPU mendekati `14–15 ms`, *LRU pruning* chunk kawah jauh, serta penjaga `max(c, vec3(1e-5))` untuk `pow()` GLSL produksi masih merupakan pekerjaan yang diusulkan.
+
+Angka performa dan audit yang dilaporkan, termasuk perbedaan benchmark otomatis dan uji manual Intel Iris Xe D3D11, dicatat di [`SYSTEM_HISTORY.md`](SYSTEM_HISTORY.md); tidak dijalankan ulang saat sinkronisasi dokumen.
+
+---
+
 ### Laboratorium Medan `lab/desert.html`
 
 Prototipe standalone **Vanilla WebGL2 murni**, tanpa dependensi eksternal/CDN dan tanpa `readPixels` sinkron, telah *feature-complete* untuk eksperimen medan, simulasi, fisika ringan, dan benchmark Intel Iris Xe (Tahap 1–6.2). Angka berikut adalah hasil eksperimen yang dilaporkan, bukan pengujian ulang pada sinkronisasi dokumen ini.
