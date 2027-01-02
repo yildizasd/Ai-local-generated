@@ -2100,6 +2100,10 @@ function buildHash() {
     hashStamp[bucket] = currentHashStamp;
   }
 }
+function isLiveWildTarget(target) {
+  return target>=0 && kind[target]===WILD && hp[target]>0;
+}
+
 function nearestEnemy(id, range, maxPlayerDist = 0, canHitAir = true) {
   const px = x[id], pz = z[id], friend = team[id];
   if (friend===FRIEND ? !counts[WILD] : !(counts[MINION]+counts[RISEN])) return -1;
@@ -2543,6 +2547,11 @@ function advanceSkill(id, target, tx, tz, dt) {
     y[id]=Math.max(sampleTerrainHeightAndNormal(px,pz)+GROUND_SKIN,arc);
   }
   if ((action===THROW || action===SHOOT || action===CAST) && !strike[id]) {
+    if (team[id]===FRIEND && !isLiveWildTarget(target)) {
+      state[id]=IDLE;
+      skill[id]=0;
+      return;
+    }
     const targetY=target<0 ? player.y+1.05 : bodyCenterY(target);
     const tracking=dt*8;
     aimX[id]=mix(aimX[id],tx,tracking);
@@ -3600,14 +3609,14 @@ const SHOT_GRAVITY=[14,4.5,18,9.5];
 let shotCount=0;
 
 function launchMobShot(id, action) {
-  if (shotCount===SHOT_CAP) return;
+  const tgt=targetId[id];
+  if (shotCount===SHOT_CAP || (team[id]===FRIEND && !isLiveWildTarget(tgt))) return;
   const type=action===THROW ? ROCK : action===SHOOT ? ARROW : ORB;
   const i=shotSlots[shotCount++], s=Math.sin(yaw[id]), c=Math.cos(yaw[id]);
   const localX=type===ARROW ? .36 : type===ORB ? -.48 : -.02;
   const front=type===ROCK ? 2.21 : type===ARROW ? .65 : .47;
   const px=shotX[i]=x[id]+s*front+c*localX, pz=shotZ[i]=z[id]+c*front-s*localX;
   const py=shotY[i]=y[id]+(type===ROCK ? 4.84 : type===ARROW ? 1.73 : 2.44);
-  const tgt=targetId[id];
   let tx=aimX[id], ty=aimY[id], tz=aimZ[id];
   let dist3=Math.hypot(tx-px,ty-py,tz-pz);
   let flight=type===ROCK ? clamp(.73+dist3*.033,.98,1.60) : type===ARROW ? Math.max(.18,dist3/25) : Math.max(.18,dist3/16);
@@ -3653,8 +3662,9 @@ function launchMobShot(id, action) {
 }
 
 function launchWyvernFireball(id, target, tx, tz) {
-  if (shotCount===SHOT_CAP) return;
-  const i=shotSlots[shotCount++], side=team[id], risen=side===FRIEND;
+  const side=team[id], risen=side===FRIEND;
+  if (shotCount===SHOT_CAP || (risen && !isLiveWildTarget(target))) return;
+  const i=shotSlots[shotCount++];
   const s=Math.sin(yaw[id]), c=Math.cos(yaw[id]);
   const px=shotX[i]=x[id]+s*2.55, py=shotY[i]=y[id]+1.95, pz=shotZ[i]=z[id]+c*2.55;
   let lx=tx, lz=tz;
