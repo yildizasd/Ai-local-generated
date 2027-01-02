@@ -39,7 +39,7 @@
 <div id="hud">
   <div id="hit"></div>
   <div id="identity">
-    <span class="eyebrow">Eksperimen Horde · Tahap 1.7</span><strong>Medan Arwah</strong>
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.8</span><strong>Medan Arwah</strong>
     <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button></div>
   </div>
   <div id="telemetry">
@@ -54,9 +54,10 @@
         <div><dt>Golem (Liar / Jasad / Bangkit)</dt><dd id="golemCounts">0 / 0 / 0</dd></div>
         <div><dt>Orc (Liar / Jasad / Bangkit)</dt><dd id="orcCounts">0 / 0 / 0</dd></div>
         <div><dt>Ogre (Liar / Jasad / Bangkit)</dt><dd id="bruteCounts">0 / 0 / 0</dd></div>
+        <div><dt>Wyvern (Liar / Jasad / Bangkit)</dt><dd id="wyvernCounts">0 / 0 / 0</dd></div>
         <div><dt>Pemanah (Liar / Jasad / Bangkit)</dt><dd id="archerCounts">0 / 0 / 0</dd></div>
         <div><dt>Penyihir (Liar / Jasad / Bangkit)</dt><dd id="mageCounts">0 / 0 / 0</dd></div>
-        <div><dt>Proyektil (Panah/Sihir/Batu/Mantra)</dt><dd id="projectiles">0 / 0 / 0 / 0</dd></div>
+        <div><dt>Proyektil (Pnh/Shr/Btu/Api/Mtr)</dt><dd id="projectiles">0 / 0 / 0 / 0 / 0</dd></div>
         <div><dt>Intensitas Kerumunan</dt><dd id="intensity">Rusuh</dd></div>
         <div><dt>Kawah / Chunk aktif</dt><dd id="craters">0 / 0</dd></div><div><dt>Objek hancur (phn/jmb/batu)</dt><dd id="destroyedProps">0 / 0 / 0</dd></div>
         <div><dt>Puing aktif / tidur</dt><dd id="debris">0 / 0</dd></div><div><dt>Air aktif / CPU air ms</dt><dd id="waterStats">0 / 0,00</dd></div>
@@ -78,7 +79,7 @@
         <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
         <label class="mode-group"><span class="caption">Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
       </div>
-      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="crowd">+40 Musuh</button></div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="wyvern">+1 Wyvern</button><button data-action="crowd">+40 Musuh</button></div>
     </div>
   </div>
 </div>
@@ -91,7 +92,7 @@
       <p>Jika Pointer Lock gagal, tahan tombol tengah mouse untuk menoleh.</p>
       <div class="row"><button data-action="one">Buka 1 Portal</button><button data-action="ring">Munculkan 10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear">Hapus Semua Portal</button></div>
       <div class="row"><button data-action="returnCenter">Kembali ke Tengah</button><button data-action="movePortals">Pindahkan Portal</button></div>
-      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="crowd">+40 Musuh</button><button data-action="craters">Reset Kawah</button><button data-action="reset">Reset Arena</button></div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="wyvern">+1 Wyvern</button><button data-action="crowd">+40 Musuh</button><button data-action="craters">Reset Kawah</button><button data-action="reset">Reset Arena</button></div>
       <label><span>Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
       <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
       <label><span>Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
@@ -117,21 +118,22 @@ const gl = canvas.getContext('webgl2', {alpha:false, antialias:false, depth:true
 const TAU = 2 * Math.PI, PITCH_LIMIT = 1.48, STEP = 1 / 60;
 const CAPACITY = 2048, CORPSE_CAP = 250, PORTAL_CAP = 10;
 const EMPTY = 0, WILD = 1, CORPSE = 2, RISEN = 3, MINION = 4;
-const WOLF = 0, GOBLIN = 1, OGRE = 2, SKELETON = 3, GOLEM = 4, ARCHER = 5, MAGE = 6, ORC = 7, BRUTE = 8;
-const isBoss = creature => creature===OGRE || creature===GOLEM || creature===BRUTE;
+const WOLF = 0, GOBLIN = 1, OGRE = 2, SKELETON = 3, GOLEM = 4, ARCHER = 5, MAGE = 6, ORC = 7, BRUTE = 8, WYVERN = 9;
+const isBoss = creature => creature===OGRE || creature===GOLEM || creature===BRUTE || creature===WYVERN;
 const isRanged = creature => creature===ARCHER || creature===MAGE;
-const WILD_HP = new Float32Array([36,24,310,76,620,30,38,105,430]);
-const RISEN_HP = new Float32Array([60,43,435,76,760,55,64,145,590]);
-const BOSS_HEIGHT = new Float32Array([0,0,5.57,0,5.28,0,0,0,5.08]);
+const WILD_HP = new Float32Array([36,24,310,76,620,30,38,105,430,520]);
+const RISEN_HP = new Float32Array([60,43,435,76,760,55,64,145,590,690]);
+const BOSS_HEIGHT = new Float32Array([0,0,5.57,0,5.28,0,0,0,5.08,3.85]);
 const MOB_MIX = new Uint8Array([WOLF,ORC,ARCHER,GOBLIN,ORC,MAGE]);
-const BOSS_MIX = new Uint8Array([OGRE,GOLEM,BRUTE]);
-const BODY_MASS = new Float32Array([65,35,450,48,600,46,50,115,720]);
-const BODY_BOUNCE = new Float32Array([.26,.43,.12,.32,.09,.31,.29,.24,.08]);
-const BODY_FRICTION = new Float32Array([.72,.64,.91,.68,.95,.69,.71,.78,.96]);
-const BODY_RADIUS = new Float32Array([.61,.52,1.19,.55,1.43,.49,.53,.72,1.52]);
-const BODY_CENTER = new Float32Array([.79,.80,2.48,.99,2.52,.93,1.01,1.18,2.38]);
-const BODY_WIDTH = new Float32Array([.37,.43,1.53,.49,1.83,.41,.51,.68,1.92]);
-const BODY_DEPTH = new Float32Array([.99,.46,1.03,.65,1.12,.43,.48,.62,1.38]);
+const BOSS_MIX = new Uint8Array([OGRE,GOLEM,BRUTE,WYVERN]);
+const GROUND_BOSSES = new Uint8Array([OGRE,GOLEM,BRUTE]);
+const BODY_MASS = new Float32Array([65,35,450,48,600,46,50,115,720,540]);
+const BODY_BOUNCE = new Float32Array([.26,.43,.12,.32,.09,.31,.29,.24,.08,.14]);
+const BODY_FRICTION = new Float32Array([.72,.64,.91,.68,.95,.69,.71,.78,.96,.88]);
+const BODY_RADIUS = new Float32Array([.61,.52,1.19,.55,1.43,.49,.53,.72,1.52,1.78]);
+const BODY_CENTER = new Float32Array([.79,.80,2.48,.99,2.52,.93,1.01,1.18,2.38,1.82]);
+const BODY_WIDTH = new Float32Array([.37,.43,1.53,.49,1.83,.41,.51,.68,1.92,1.95]);
+const BODY_DEPTH = new Float32Array([.99,.46,1.03,.65,1.12,.43,.48,.62,1.38,2.55]);
 const GRAVITY = 18, GROUND_SKIN = .000002, FAST_SPEED = 6.4, SLAM_WINDUP = .70;
 const OGRE_CLUB_X = -.96, OGRE_CLUB_Z = 2.65;
 const IDLE = 0, RUN = 1, ATTACK = 2, DEAD = 3, RISING = 4;
@@ -224,6 +226,57 @@ const BALANCE = {
     upheavalUpVel: 14.5,
     upheavalRadialVel: 3.2,
     upheavalPropDamage: 140
+  },
+  wyvern: {
+    wildHp: 520,
+    risenHp: 690,
+    maxWild: 3,
+    maxWildCalm: 1,
+    maxWildChaos: 2,
+    maxWildFlood: 3,
+    calmMinWave: 5,
+    airDurationMin: 5.0,
+    airDurationMax: 7.0,
+    airAltMin: 8.5,
+    airAltMax: 13.5,
+    airSpeed: 10.8,
+    orbitRadius: 15.5,
+    fireballCooldownMin: 1.8,
+    fireballCooldownMax: 2.6,
+    fireballRadius: 3.5,
+    fireballDamageWild: 34,
+    fireballDamageRisen: 46,
+    fireballForce: 290,
+    fireballPropDamage: 72,
+    fireballSpeed: 21.5,
+    fireballSpreadBase: 0.020,
+    fireballSpreadMove: 0.012,
+    fireballSpreadMax: 0.20,
+    diveTelegraphTime: 0.95,
+    diveSpeed: 28.0,
+    diveRadius: 5.8,
+    diveCraterRadius: 3.1,
+    diveCraterDepth: 0.78,
+    diveDamageWild: 50,
+    diveDamageRisen: 66,
+    diveUpVel: 8.8,
+    diveRadialVel: 3.4,
+    divePropDamage: 145,
+    groundDurationMin: 4.5,
+    groundDurationMax: 6.0,
+    groundSpeed: 3.2,
+    wingBuffetArcCos: 0.34,
+    wingBuffetRadius: 6.0,
+    wingBuffetDamageWild: 28,
+    wingBuffetDamageRisen: 38,
+    wingBuffetForce: 490,
+    tailSwipeArcCos: 0.22,
+    tailSwipeRadius: 5.5,
+    tailSwipeDamageWild: 32,
+    tailSwipeDamageRisen: 44,
+    tailSwipeForce: 340,
+    groundAttackCooldown: 1.35,
+    takeoffDuration: 1.0
   }
 };
 const CORPSE_LIFE = 25, RISE_TIME = .6, ARISE_RADIUS = BALANCE.arise.radius;
@@ -495,24 +548,62 @@ function ensureSafeSpot(px, pz, clearance = 2.6, out = safePos) {
 }
 
 // GPU instanced particle ring buffer (no CPU per-particle update loop).
-const GPU_PART_STATIC = 1000, GPU_PART_BURST = 200, GPU_PART_CAP = GPU_PART_STATIC + GPU_PART_BURST;
+const GPU_PART_STATIC = 1000, GPU_PART_BURST = 1000, GPU_PART_CAP = GPU_PART_STATIC + GPU_PART_BURST;
 const GPU_PART_FLOATS = 12;
 const gpuPartData = new Float32Array(GPU_PART_CAP * GPU_PART_FLOATS);
 let gpuPartBuf = null, gpuBurstCursor = 0, gpuBurstDirtyLo = GPU_PART_CAP, gpuBurstDirtyHi = -1;
 let gpuParticleCount = GPU_PART_STATIC;
-function emitGpuBurst(px, py, pz, count, type) {
+function emitGpuBurst(px, py, pz, count, type, dirX = 0, dirY = 0, dirZ = 0, speedScale = 1) {
   const tNow = simTime || 0.01;
+  const hasDir = (dirX * dirX + dirY * dirY + dirZ * dirZ) > 0.0001;
   for (let i = 0; i < count; i++) {
     const slot = GPU_PART_STATIC + (gpuBurstCursor++ % GPU_PART_BURST);
     const o = slot * GPU_PART_FLOATS;
     const ang = (slot * 2.399963 + tNow * 13.7 + i * 1.91) % TAU;
-    const spd = type === 3 ? (1.3 + ((slot * 71) % 100) * 0.018) : (1.1 + ((slot * 53) % 100) * 0.022);
-    const vy = type === 3 ? (2.2 + ((slot * 37) % 100) * 0.020) : (1.4 + ((slot * 41) % 100) * 0.022);
-    const life = type === 3 ? 0.55 : type === 4 ? 0.65 : 1.05;
+    const seed = (slot * 0.6180339) % 1;
+    let vxB, vyB, vzB, life, size;
+    if (type === 7 || type === 8) {
+      const spd = (1.6 + ((slot * 67) % 100) * 0.042) * speedScale;
+      vxB = Math.cos(ang) * spd + (hasDir ? dirX * speedScale : 0);
+      vyB = (1.8 + ((slot * 43) % 100) * 0.036) * speedScale + (hasDir ? dirY * speedScale : 0);
+      vzB = Math.sin(ang) * spd + (hasDir ? dirZ * speedScale : 0);
+      life = 0.55 + seed * 0.30;
+      size = 0.24 + seed * 0.18;
+    } else if (type === 9) {
+      const spd = (0.7 + ((slot * 59) % 100) * 0.018) * speedScale;
+      vxB = Math.cos(ang) * spd;
+      vyB = (1.1 + ((slot * 31) % 100) * 0.018) * speedScale;
+      vzB = Math.sin(ang) * spd;
+      life = 0.95 + seed * 0.35;
+      size = 0.34 + seed * 0.24;
+    } else if (type === 10) {
+      const spread = (seed - 0.5) * 1.35;
+      const spd = (2.6 + ((slot * 47) % 100) * 0.032) * speedScale;
+      if (hasDir) {
+        const len = Math.hypot(dirX, dirZ) || 1;
+        const tx = -dirZ / len, tz = dirX / len;
+        vxB = dirX * spd + tx * spread * 2.8;
+        vyB = 0.65 + seed * 1.2 + dirY * spd;
+        vzB = dirZ * spd + tz * spread * 2.8;
+      } else {
+        vxB = Math.cos(ang) * spd;
+        vyB = 0.8 + seed * 1.3;
+        vzB = Math.sin(ang) * spd;
+      }
+      life = 0.45 + seed * 0.25;
+      size = 0.32 + seed * 0.18;
+    } else {
+      const spd = (type === 3 ? (1.3 + ((slot * 71) % 100) * 0.018) : (1.1 + ((slot * 53) % 100) * 0.022)) * speedScale;
+      vxB = Math.cos(ang) * spd;
+      vyB = (type === 3 ? (2.2 + ((slot * 37) % 100) * 0.020) : (1.4 + ((slot * 41) % 100) * 0.022)) * speedScale;
+      vzB = Math.sin(ang) * spd;
+      life = type === 3 ? 0.55 : type === 4 ? 0.65 : 1.05;
+      size = type === 3 ? 0.14 : type === 4 ? 0.28 : 0.22;
+    }
     gpuPartData[o] = px; gpuPartData[o + 1] = py; gpuPartData[o + 2] = pz; gpuPartData[o + 3] = tNow;
-    gpuPartData[o + 4] = Math.cos(ang) * spd; gpuPartData[o + 5] = vy; gpuPartData[o + 6] = Math.sin(ang) * spd; gpuPartData[o + 7] = life;
-    gpuPartData[o + 8] = type; gpuPartData[o + 9] = (slot * 0.6180339) % 1;
-    gpuPartData[o + 10] = type === 3 ? 0.14 : type === 4 ? 0.28 : 0.22;
+    gpuPartData[o + 4] = vxB; gpuPartData[o + 5] = vyB; gpuPartData[o + 6] = vzB; gpuPartData[o + 7] = life;
+    gpuPartData[o + 8] = type; gpuPartData[o + 9] = seed;
+    gpuPartData[o + 10] = size;
     gpuPartData[o + 11] = 1.0;
     if (slot < gpuBurstDirtyLo) gpuBurstDirtyLo = slot;
     if (slot > gpuBurstDirtyHi) gpuBurstDirtyHi = slot;
@@ -1050,11 +1141,27 @@ const slideTimer = new Float32Array(CAPACITY), sleepFlag = new Float32Array(CAPA
 const tumbleAge = new Float32Array(CAPACITY);
 const tumble = new Uint8Array(CAPACITY), fastBody = new Uint8Array(CAPACITY);
 const bedX = new Float32Array(CAPACITY), bedZ = new Float32Array(CAPACITY), support = new Float32Array(CAPACITY);
-const SLAM=1, SWEEP=2, LEAP=3, SMASH=4, THROW=5, SHOOT=6, CAST=7, STOMP=8, UPHEAVAL=9, CLOBBER=10;
+const SLAM=1, SWEEP=2, LEAP=3, SMASH=4, THROW=5, SHOOT=6, CAST=7, STOMP=8, UPHEAVAL=9, CLOBBER=10, WING_BUFFET=11, TAIL_SWIPE=12;
 const LEAP_WINDUP=.56, LEAP_FLIGHT=.83;
-const SKILL_CONTACT=[0,SLAM_WINDUP,.73,LEAP_WINDUP+LEAP_FLIGHT,.96,.81,.52,.56,.45,.85,.62];
-const SKILL_DURATION=[0,1.26,1.23,1.85,1.62,1.37,.85,.91,.88,1.58,1.18];
-const SKILL_COOLDOWN=[0,1.23,1.15,1.72,1.54,1.84,1.14,1.35,.72,1.40,1.25];
+const SKILL_CONTACT=[0,SLAM_WINDUP,.73,LEAP_WINDUP+LEAP_FLIGHT,.96,.81,.52,.56,.45,.85,.62,.50,.48];
+const SKILL_DURATION=[0,1.26,1.23,1.85,1.62,1.37,.85,.91,.88,1.58,1.18,1.05,1.02];
+const SKILL_COOLDOWN=[0,1.23,1.15,1.72,1.54,1.84,1.14,1.35,.72,1.40,1.25,1.35,1.35];
+const WYV_AIR=0, WYV_DIVE_TELEGRAPH=1, WYV_DIVING=2, WYV_GROUND=3, WYV_TAKEOFF=4;
+const wyvPhase = new Uint8Array(CAPACITY);
+const wyvTimer = new Float32Array(CAPACITY);
+const wyvFireCd = new Float32Array(CAPACITY);
+const wyvAlt = new Float32Array(CAPACITY);
+const wyvOrbitSign = new Int8Array(CAPACITY);
+const wyvWingPhase = new Float32Array(CAPACITY);
+const wyvBank = new Float32Array(CAPACITY);
+const wyvPitch = new Float32Array(CAPACITY);
+const wyvDiveStartX = new Float32Array(CAPACITY);
+const wyvDiveStartY = new Float32Array(CAPACITY);
+const wyvDiveStartZ = new Float32Array(CAPACITY);
+const wyvDiveDur = new Float32Array(CAPACITY);
+const wyvBreathFlash = new Float32Array(CAPACITY);
+const isFlyingWyvern = id => species[id]===WYVERN && kind[id]!==CORPSE && kind[id]!==EMPTY && wyvPhase[id]!==WYV_GROUND;
+const wyvernWildCap = () => crowdMode==='flood' ? BALANCE.wyvern.maxWildFlood : crowdMode==='chaos' ? BALANCE.wyvern.maxWildChaos : BALANCE.wyvern.maxWildCalm;
 const skill = new Uint8Array(CAPACITY), patterns = new Uint8Array(CAPACITY);
 const leapCooldown = new Float32Array(CAPACITY);
 const specialCooldown = new Float32Array(CAPACITY);
@@ -1087,8 +1194,8 @@ for (let id=0; id<CAPACITY; id++) {
 }
 const freeSlots = new Uint16Array(CAPACITY), active = new Uint16Array(CAPACITY), activeIndex = new Uint16Array(CAPACITY);
 const counts = new Uint16Array(5);
-const bySpecies = Array.from({length:BRUTE+1},()=>new Uint16Array(5));
-const goblinCounts=bySpecies[GOBLIN], ogreCounts=bySpecies[OGRE], orcCounts=bySpecies[ORC], bruteCounts=bySpecies[BRUTE];
+const bySpecies = Array.from({length:WYVERN+1},()=>new Uint16Array(5));
+const goblinCounts=bySpecies[GOBLIN], ogreCounts=bySpecies[OGRE], orcCounts=bySpecies[ORC], bruteCounts=bySpecies[BRUTE], wyvernCounts=bySpecies[WYVERN];
 let freeCount = 0, activeCount = 0, spawnSerial = 0, simTime = 0, accumulator = 0;
 
 const HASH_SIZE = 4096, hashHeads = new Int16Array(HASH_SIZE), hashStamp = new Uint32Array(HASH_SIZE), hashNext = new Int16Array(CAPACITY);
@@ -1131,6 +1238,7 @@ const SFX_STEP=5, SFX_SLAM=6, SFX_GRAVE=7, SFX_ARISE=8, VOICE_CAP=12;
 const SFX_ARROW=9, SFX_CAST=10, SFX_ROCK_THROW=11, SFX_ROCK_BREAK=12, SFX_SWEEP=13, SFX_LEAP=14;
 const SFX_WOOD_CRACK=15, SFX_STONE_BREAK=16, SFX_WATER_SPLASH=17;
 const SFX_ORC_STOMP=18, SFX_OGRE_UPHEAVAL=19;
+const SFX_WYV_FIRE=20, SFX_WYV_WING=21, SFX_WYV_SLAM=22;
 // Duration, initial and final pitch, filter cutoff, oscillator/noise balance, cooldown.
 const sfxProfiles=[
   [.15,470,135,1550,.14,.11], [.23,189,73,1030,.39,.095],
@@ -1143,7 +1251,9 @@ const sfxProfiles=[
   [.31,233,63,1470,.86,.19], [.80,65,24,465,.74,.27],
   [.44,165,48,1420,.88,.11], [.58,82,28,960,.91,.10],
   [.49,210,72,2100,.93,.12],
-  [.36,98,38,420,.66,.20], [.82,62,22,340,.72,.28]
+  [.36,98,38,420,.66,.20], [.82,62,22,340,.72,.28],
+  [.48,220,68,2400,.86,.16], [.38,115,42,620,.84,.18],
+  [.86,138,28,760,.74,.28]
 ];
 const sfxNext = new Float64Array(sfxProfiles.length);
 let audioOn=true, audioVolume=.56, audioContext, sfxBus, sfxNoise, audioPending=false;
@@ -1194,14 +1304,14 @@ function playSfx(type, px, pz) {
   const [duration,initial,final,cutoff,noise,cooldown]=sfxProfiles[type];
   sfxNext[type]=start+cooldown;
   const end=start+duration, variation=.91+Math.random()*.18;
-  const volume=(type===SFX_SLAM || type===SFX_GRAVE || type===SFX_OGRE_UPHEAVAL ? .72 : .46)/(1+distance*.078);
+  const volume=(type===SFX_SLAM || type===SFX_GRAVE || type===SFX_OGRE_UPHEAVAL || type===SFX_WYV_SLAM ? .72 : type===SFX_WYV_FIRE ? .56 : .46)/(1+distance*.078);
   const envelope=audioContext.createGain();
   envelope.gain.setValueAtTime(.001,start);
-  envelope.gain.exponentialRampToValueAtTime(volume,start+(type===SFX_ARISE ? .19 : .019));
+  envelope.gain.exponentialRampToValueAtTime(volume,start+(type===SFX_ARISE ? .19 : type===SFX_WYV_WING ? .06 : .019));
   envelope.gain.exponentialRampToValueAtTime(.001,end);
   envelope.connect(sfxBus);
   const tone=audioContext.createOscillator(), oscillatorGain=audioContext.createGain();
-  tone.type=type===SFX_DAGGER || type===SFX_ARISE ? 'triangle' : 'sine';
+  tone.type=type===SFX_DAGGER || type===SFX_ARISE ? 'triangle' : type===SFX_WYV_SLAM ? 'sawtooth' : 'sine';
   tone.frequency.setValueAtTime(initial*variation,start);
   tone.frequency.exponentialRampToValueAtTime(final*variation,end);
   oscillatorGain.gain.value=1-noise*.73;
@@ -1209,17 +1319,17 @@ function playSfx(type, px, pz) {
   const source=audioContext.createBufferSource(), filter=audioContext.createBiquadFilter(), grit=audioContext.createGain();
   source.buffer=sfxNoise;
   source.loop=true;
-  filter.type=type===SFX_DAGGER ? 'bandpass' : 'lowpass';
+  filter.type=type===SFX_DAGGER || type===SFX_WYV_FIRE ? 'bandpass' : 'lowpass';
   filter.frequency.setValueAtTime(cutoff*(.89+Math.random()*.24),start);
-  filter.frequency.exponentialRampToValueAtTime(cutoff*(type===SFX_ARISE ? 1.65 : .29),end);
-  filter.Q.value=type===SFX_DAGGER ? 1.3 : .52;
+  filter.frequency.exponentialRampToValueAtTime(cutoff*(type===SFX_ARISE ? 1.65 : type===SFX_WYV_FIRE ? .38 : .29),end);
+  filter.Q.value=type===SFX_DAGGER ? 1.3 : type===SFX_WYV_FIRE ? .92 : .52;
   grit.gain.setValueAtTime(noise,start);
-  if (type===SFX_GRAVE || type===SFX_SLAM || type===SFX_ROCK_BREAK || type===SFX_LEAP || type===SFX_STONE_BREAK || type===SFX_WOOD_CRACK || type===SFX_OGRE_UPHEAVAL) {
-    grit.gain.exponentialRampToValueAtTime(noise*.18,start+.19);
-    for (let i=0; i<4; i++) {
-      const tick=start+.21+i*.081+Math.random()*.027;
+  if (type===SFX_GRAVE || type===SFX_SLAM || type===SFX_ROCK_BREAK || type===SFX_LEAP || type===SFX_STONE_BREAK || type===SFX_WOOD_CRACK || type===SFX_OGRE_UPHEAVAL || type===SFX_WYV_SLAM || type===SFX_WYV_FIRE) {
+    grit.gain.exponentialRampToValueAtTime(noise*.22,start+(type===SFX_WYV_FIRE ? .11 : .19));
+    for (let i=0; i<(type===SFX_WYV_FIRE ? 5 : 4); i++) {
+      const tick=start+(type===SFX_WYV_FIRE ? .08 : .21)+i*(type===SFX_WYV_FIRE ? .062 : .081)+Math.random()*.027;
       grit.gain.setValueAtTime(noise*(.32+Math.random()*.31),tick);
-      grit.gain.exponentialRampToValueAtTime(noise*.12,tick+.053);
+      grit.gain.exponentialRampToValueAtTime(noise*.12,tick+.048);
     }
   }
   grit.gain.linearRampToValueAtTime(noise*.29,end);
@@ -1263,6 +1373,19 @@ function resetArena() {
   playerKnockupImmunity = 0;
   specialCooldown.fill(0);
   knockupFlag.fill(0);
+  wyvPhase.fill(0);
+  wyvTimer.fill(0);
+  wyvFireCd.fill(0);
+  wyvAlt.fill(0);
+  wyvOrbitSign.fill(1);
+  wyvWingPhase.fill(0);
+  wyvBank.fill(0);
+  wyvPitch.fill(0);
+  wyvDiveStartX.fill(0);
+  wyvDiveStartY.fill(0);
+  wyvDiveStartZ.fill(0);
+  wyvDiveDur.fill(0);
+  wyvBreathFlash.fill(0);
   portalsPaused = false;
   effectType.fill(0);
   boltAge.fill(0);
@@ -1298,7 +1421,8 @@ function allocateAgent(type, px, pz, heading, creature = WOLF) {
   active[activeCount++] = id;
   species[id] = type===MINION ? SKELETON : creature;
   clearBodyMotion(id);
-  y[id]=sampleTerrainHeightAndNormal(px,pz)+GROUND_SKIN;
+  const wyvernUnit = species[id] === WYVERN;
+  y[id] = wyvernUnit ? Math.max(sampleTerrainHeightAndNormal(px,pz), RIVER_WATER_Y) + mix(BALANCE.wyvern.airAltMin, BALANCE.wyvern.airAltMax, slotNoise(id + 23)) : sampleTerrainHeightAndNormal(px,pz)+GROUND_SKIN;
   setKind(id,type);
   team[id] = type === WILD ? HOSTILE : FRIEND;
   x[id] = px;
@@ -1312,6 +1436,18 @@ function allocateAgent(type, px, pz, heading, creature = WOLF) {
   skill[id]=patterns[id]=0;
   leapCooldown[id]=0;
   specialCooldown[id] = species[id]===ORC ? 1.0+slotNoise(id+11)*1.4 : species[id]===BRUTE ? 1.5+slotNoise(id+17)*1.8 : 0;
+  if (wyvernUnit) {
+    wyvPhase[id] = WYV_AIR;
+    wyvAlt[id] = mix(BALANCE.wyvern.airAltMin, BALANCE.wyvern.airAltMax, slotNoise(id + 23));
+    wyvTimer[id] = mix(BALANCE.wyvern.airDurationMin, BALANCE.wyvern.airDurationMax, slotNoise(id + 29));
+    wyvFireCd[id] = 1.0 + slotNoise(id + 31) * 0.9;
+    wyvOrbitSign[id] = (id & 1) ? 1 : -1;
+    wyvWingPhase[id] = (spawnSerial * 2.39996323) % TAU;
+    wyvBank[id] = wyvPitch[id] = wyvBreathFlash[id] = 0;
+    wyvDiveStartX[id] = px; wyvDiveStartY[id] = y[id]; wyvDiveStartZ[id] = pz; wyvDiveDur[id] = 0.5;
+  } else {
+    wyvPhase[id] = WYV_GROUND; wyvAlt[id] = 0; wyvTimer[id] = 0; wyvFireCd[id] = 0; wyvBreathFlash[id] = 0;
+  }
   // A new occupant can be hit independently of a previous occupant of this slot.
   for (let i=0; i<MAX_SHOCKS; i++) blastHit[i*(CAPACITY+1)+id]=0;
   state[id] = IDLE;
@@ -1340,6 +1476,14 @@ function killWild(id) {
     }
     releaseAgent(oldest);
   }
+  const wasAirWyvern = species[id]===WYVERN && wyvPhase[id]!==WYV_GROUND;
+  if (species[id]===WYVERN) {
+    wyvPhase[id]=WYV_GROUND;
+    wyvTimer[id]=0;
+    wyvBank[id]=0;
+    wyvPitch[id]=0;
+    wyvBreathFlash[id]=0;
+  }
   setKind(id,CORPSE);
   state[id] = DEAD;
   team[id] = 0;
@@ -1349,7 +1493,12 @@ function killWild(id) {
   slideTimer[id]=0;
   if (!tumble[id]) {
     tumble[id]=1;
+    tumbleAge[id]=0;
     kineticList[kineticActiveCount++]=id;
+  }
+  if (wasAirWyvern) {
+    vy[id]=Math.min(vy[id],1.2);
+    angVelX[id]+=1.35;
   }
   angVelZ[id]+=(id%2 ? 1 : -1)*(isBoss(species[id]) ? 2.8 : 4.6);
   if (isBoss(species[id])) {
@@ -1425,9 +1574,13 @@ function stepPortals(dt) {
         portalMode==='orc' ? ORC :
         portalMode==='ranged' ? ((portalSpecies[i]++&1) ? MAGE : ARCHER) : MOB_MIX[portalSpecies[i]%MOB_MIX.length];
       if (bossWave && j===0) {
-        const boss=BOSS_MIX[portalBoss[i]++%BOSS_MIX.length];
-        const totalWildBoss=bySpecies[OGRE][WILD]+bySpecies[GOLEM][WILD]+bySpecies[BRUTE][WILD];
-        if (bySpecies[boss][WILD]<6 && totalWildBoss<14) creature=boss;
+        let boss=BOSS_MIX[portalBoss[i]++%BOSS_MIX.length];
+        if (boss===WYVERN && (bySpecies[WYVERN][WILD]>=wyvernWildCap() || (crowdMode==='calm' && wave<BALANCE.wyvern.calmMinWave))) {
+          boss=GROUND_BOSSES[(portalBoss[i]+i)%GROUND_BOSSES.length];
+        }
+        const totalWildBoss=bySpecies[OGRE][WILD]+bySpecies[GOLEM][WILD]+bySpecies[BRUTE][WILD]+bySpecies[WYVERN][WILD];
+        const bossRoom=boss===WYVERN ? bySpecies[WYVERN][WILD]<wyvernWildCap() : bySpecies[boss][WILD]<6;
+        if (bossRoom && totalWildBoss<16) creature=boss;
       }
       if (!isBoss(creature) && (portalMode==='mixed' || portalMode==='boss')) portalSpecies[i]++;
       const spread=(j-(amount-1)*.5)*.87;
@@ -1442,12 +1595,12 @@ function stepPortals(dt) {
 
 function spawnBoss(creature) {
   if (counts[WILD]>=crowd.cap || !freeCount) { announce('Kapasitas unit liar penuh'); return; }
-  const distance=camera.mode===2 ? aimDistance(23) : creature===GOLEM ? 17 : creature===BRUTE ? 14 : 11;
+  const distance=camera.mode===2 ? aimDistance(creature===WYVERN ? 26 : 23) : creature===WYVERN ? 18 : creature===GOLEM ? 17 : creature===BRUTE ? 14 : 11;
   const px=camera.mode===2 ? camera.x+camera.fx*distance : player.x+Math.sin(camera.yaw)*distance;
   const pz=camera.mode===2 ? camera.z+camera.fz*distance : player.z-Math.cos(camera.yaw)*distance;
   ensureSafeSpot(px, pz, 2.2, safePos);
   const id=allocateAgent(WILD, safePos[0], safePos[1], -camera.yaw, creature);
-  announce(creature===GOLEM ? 'Golem memasuki arena' : creature===BRUTE ? 'Ogre memasuki arena' : 'Raksasa Tulang memasuki arena');
+  announce(creature===WYVERN ? 'Wyvern memasuki arena' : creature===GOLEM ? 'Golem memasuki arena' : creature===BRUTE ? 'Ogre memasuki arena' : 'Raksasa Tulang memasuki arena');
   return id;
 }
 
@@ -1485,10 +1638,12 @@ function buildHash() {
     hashStamp[bucket] = currentHashStamp;
   }
 }
-function nearestEnemy(id, range, maxPlayerDist = 0) {
+function nearestEnemy(id, range, maxPlayerDist = 0, canHitAir = true) {
   const px = x[id], pz = z[id], friend = team[id];
   if (friend===FRIEND ? !counts[WILD] : !(counts[MINION]+counts[RISEN])) return -1;
   const maxPD2 = maxPlayerDist > 0 ? maxPlayerDist * maxPlayerDist : 0;
+  const use3D = canHitAir && (wyvernCounts[WILD] + wyvernCounts[RISEN]) > 0;
+  const myY = use3D ? bodyCenterY(id) : 0;
   const hashCap = Math.min(range, 27);
   const firstPass = hashCap > 12 ? 0 : 1;
   for (let pass = firstPass; pass < 2; pass++) {
@@ -1500,8 +1655,13 @@ function nearestEnemy(id, range, maxPlayerDist = 0) {
       for (let cx=Math.floor((px-width)/CELL), endX=Math.floor((px+width)/CELL); cx<=endX; cx++) {
         for (let other=hashHeadAt(cx,cz); other!==-1; other=hashNext[other]) {
           if (cellX[other] !== cx || cellZ[other] !== cz || !team[other] || team[other] === friend) continue;
+          if (!canHitAir && isFlyingWyvern(other)) continue;
           if (maxPD2 && distance2(x[other]-player.x, z[other]-player.z) > maxPD2) continue;
-          const d = distance2(x[other]-px,z[other]-pz);
+          let d = distance2(x[other]-px,z[other]-pz);
+          if (use3D) {
+            const dy = bodyCenterY(other) - myY;
+            d += dy * dy;
+          }
           if (d < best) { best = d; result = other; }
         }
       }
@@ -1513,8 +1673,13 @@ function nearestEnemy(id, range, maxPlayerDist = 0) {
     for (let i = 0; i < activeCount; i++) {
       const other = active[i];
       if (!team[other] || team[other] === friend) continue;
+      if (!canHitAir && isFlyingWyvern(other)) continue;
       if (maxPD2 && distance2(x[other]-player.x, z[other]-player.z) > maxPD2) continue;
-      const d = distance2(x[other]-px, z[other]-pz);
+      let d = distance2(x[other]-px, z[other]-pz);
+      if (use3D) {
+        const dy = bodyCenterY(other) - myY;
+        d += dy * dy;
+      }
       if (d < best) { best = d; result = other; }
     }
     return result;
@@ -1549,6 +1714,10 @@ function impulseBody(id, ix, iy, iz, nx, nz) {
   if (state[id] === RISING && invulnTimer[id] > 0) return;
   const t=species[id], inverse=1/BODY_MASS[t], size=BODY_RADIUS[t];
   const dx=ix*inverse, dy=iy*inverse, dz=iz*inverse;
+  if (isFlyingWyvern(id)) {
+    vx[id]+=dx*.22; vy[id]+=dy*.14; vz[id]+=dz*.22;
+    return;
+  }
   wakeBody(id);
   tumbleAge[id]=0;
   vx[id]+=dx; vy[id]+=dy; vz[id]+=dz;
@@ -1612,12 +1781,17 @@ function stepBody(id, dt) {
   sampleWaterAt(x[id], z[id], waterSample);
   const wD = waterSample[0], wSurf = waterSample[1], wFx = waterSample[2], wFz = waterSample[3];
   const inFlow = wD > 0.14 && y[id] < wSurf + 0.15;
+  const wyvernFloat = corpse && type === WYVERN && wD > 0.30;
   if (inFlow) {
-    const flowK = corpse ? (isBoss(type) ? 0.25 : 0.62) : 0.18;
+    const flowK = corpse ? (type === WYVERN ? 0.32 : isBoss(type) ? 0.25 : 0.62) : 0.18;
     dx += (wFx * flowK - dx) * Math.min(1, 2.2 * dt);
     dz += (wFz * flowK - dz) * Math.min(1, 2.2 * dt);
     if (corpse && !isBoss(type) && wD > 0.35 && y[id] < wSurf - 0.18) {
       dy += (wSurf - 0.18 - y[id]) * 9.5 * dt;
+    } else if (wyvernFloat) {
+      const floatY = wSurf - 0.24;
+      const targetDy = clamp((floatY - y[id]) * 5.2, -2.5, 4.5);
+      dy += (targetDy - dy) * Math.min(1, 8.0 * dt);
     }
   }
   const contact=y[id]<=floor+.001;
@@ -1659,6 +1833,21 @@ function stepBody(id, dt) {
       y[id]=Math.max(y[id],floor+GROUND_SKIN);
       clearBodyMotion(id);
       return;
+    }
+    updateSupport(id);
+    return;
+  }
+  if (wyvernFloat && Math.abs(y[id] - (wSurf - 0.24)) < 0.38 && speed < 1.9) {
+    const lie=(id%2 ? 1 : -1)*Math.PI*.5;
+    pitch[id]+=wrapAngle(-pitch[id])*dt*6;
+    roll[id]+=wrapAngle(lie-roll[id])*dt*6;
+    y[id]=mix(y[id], wSurf - 0.24, Math.min(1, dt * 6));
+    vy[id]*=0.82;
+    angVelX[id]*=0.82; angVelY[id]*=0.82; angVelZ[id]*=0.82;
+    slideTimer[id]=speed<0.95 && spin<1.1 ? slideTimer[id]+dt : 0;
+    if (slideTimer[id]>.42) {
+      bedX[id]=0; bedZ[id]=0;
+      support[id]=BODY_WIDTH[type];
     }
     updateSupport(id);
     return;
@@ -1712,12 +1901,13 @@ function applyKnockup(id, ox, oz, radius, dmg, upVel, radialVel, isBossSource, s
 
 function knockupAt(px, pz, radius, dmg, upVel, radialVel, side, caster, isBossSource) {
   const r2=radius*radius;
+  const py=sampleTerrainHeightAndNormal(px,pz);
   let count=0;
   for (let cz=Math.floor((pz-radius)/CELL), endZ=Math.floor((pz+radius)/CELL); cz<=endZ; cz++) {
     for (let cx=Math.floor((px-radius)/CELL), endX=Math.floor((px+radius)/CELL); cx<=endX; cx++) {
       for (let other=hashHeadAt(cx,cz); other!==-1; other=hashNext[other]) {
         if (other===caster || cellX[other]!==cx || cellZ[other]!==cz || !team[other] || team[other]===side) continue;
-        if (distance2(x[other]-px,z[other]-pz)>r2) continue;
+        if (distance2(x[other]-px,z[other]-pz)>r2 || Math.abs(y[other]-py)>3.2) continue;
         knockupTargets[count++]=other;
       }
     }
@@ -1725,7 +1915,6 @@ function knockupAt(px, pz, radius, dmg, upVel, radialVel, side, caster, isBossSo
   for (let i=0; i<count; i++) {
     applyKnockup(knockupTargets[i],px,pz,radius,dmg,upVel,radialVel,isBossSource,side);
   }
-  const py=sampleTerrainHeightAndNormal(px,pz);
   if (side===HOSTILE && camera.mode!==2) {
     const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
     if (d<=radius && Math.abs(player.y-py)<3.2) {
@@ -1864,6 +2053,9 @@ function startSkill(id, action, tx, tz, ty) {
   } else if (action===CLOBBER) {
     aimX[id]=x[id]+Math.sin(face)*2.45;
     aimZ[id]=z[id]+Math.cos(face)*2.45;
+  } else if (action===WING_BUFFET || action===TAIL_SWIPE) {
+    aimX[id]=x[id];
+    aimZ[id]=z[id];
   } else {
     aimX[id]=tx;
     aimZ[id]=tz;
@@ -1908,6 +2100,226 @@ function advanceSkill(id, target, tx, tz, dt) {
   }
 }
 
+function wyvernDiveImpact(id) {
+  const ix=x[id], iz=z[id], side=team[id], risen=side===FRIEND;
+  const dmg=risen ? BALANCE.wyvern.diveDamageRisen : BALANCE.wyvern.diveDamageWild;
+  knockupAt(ix,iz,BALANCE.wyvern.diveRadius,dmg,BALANCE.wyvern.diveUpVel,BALANCE.wyvern.diveRadialVel,side,id,true);
+  cutCrater(ix,iz,BALANCE.wyvern.diveCraterRadius,BALANCE.wyvern.diveCraterDepth);
+  settleCrater(ix,iz,BALANCE.wyvern.diveCraterRadius);
+  damagePropsInRadius(ix,iz,BALANCE.wyvern.diveRadius*1.08,BALANCE.wyvern.divePropDamage,640);
+  damageBridgeInRadius(ix,iz,BALANCE.wyvern.diveRadius,BALANCE.wyvern.divePropDamage);
+  emitDebris(ix,iz,3.6,26,7.5);
+  const fy=Math.max(sampleTerrainHeightAndNormal(ix,iz),RIVER_WATER_Y);
+  emitGpuBurst(ix,fy+.42,iz,24,risen ? 8 : 7,0,0.4,0,1.45);
+  emitGpuBurst(ix,fy+.35,iz,12,9,0,0.3,0,1.2);
+  shakeAt(ix,iz,.28,12);
+  playSfx(SFX_WYV_SLAM,ix,iz);
+}
+
+function stepWyvern(id, dt) {
+  const type=kind[id], enemy=type===WILD, risen=type===RISEN;
+  const px=x[id], pz=z[id], py=y[id];
+  wyvBreathFlash[id]=Math.max(0,wyvBreathFlash[id]-dt);
+  retarget[id]-=dt;
+  const targetRange=36, maxAggro=targetRange+BALANCE.aggro.allyBonusRange;
+  const allyEngRange=58, allyLeash=72;
+  const playerDistance=Math.hypot(px-player.x,pz-player.z);
+  const aggroRange=enemy
+    ? (playerDistance<BALANCE.aggro.playerThreatMin ? playerDistance : Math.min(maxAggro,playerDistance/BALANCE.aggro.allyBias))
+    : (playerDistance<=allyLeash ? allyEngRange : 18);
+  let target=targetId[id];
+  const keepRange=enemy ? aggroRange+6 : allyEngRange+8;
+  const outOfLeash=!enemy && target>=0 && (playerDistance>allyLeash+6 || distance2(x[target]-player.x,z[target]-player.z)>(allyLeash+4)**2);
+  if (target>=0 && (outOfLeash || !team[target] || team[target]===team[id] || distance2(x[target]-px,z[target]-pz)>keepRange*keepRange)) {
+    target=-1;
+  }
+  if (wyvPhase[id]!==WYV_DIVE_TELEGRAPH && wyvPhase[id]!==WYV_DIVING && state[id]!==ATTACK && retarget[id]<=0) {
+    target=nearestEnemy(id,aggroRange,enemy ? 0 : allyLeash,true);
+    retarget[id]=target<0 ? .28+id%13*.018 : .42+id%11*.02;
+  }
+  targetId[id]=target;
+  let tx=player.x, tz=player.z;
+  const fighting=target>=0 || enemy;
+  if (target>=0) {
+    tx=x[target]+vx[target]*.12;
+    tz=z[target]+vz[target]*.12;
+  } else if (!enemy) {
+    const slot=formation[id], orbit=slot*2.39996323+simTime*.25;
+    tx+=Math.sin(orbit)*10.5;
+    tz+=Math.cos(orbit)*10.5;
+  }
+  const dx=tx-px, dz=tz-pz, dist=Math.hypot(dx,dz);
+  const ph=wyvPhase[id];
+  if (ph===WYV_AIR) {
+    wyvWingPhase[id]=(wyvWingPhase[id]+dt*5.2)%TAU;
+    wyvFireCd[id]=Math.max(0,wyvFireCd[id]-dt);
+    wyvTimer[id]-=dt;
+    // Orbit comfortably around target at airAlt above local terrain/water.
+    const orbitR=BALANCE.wyvern.orbitRadius;
+    const radial=Math.max(.1,dist), dirX=dx/radial, dirZ=dz/radial;
+    const sign=wyvOrbitSign[id] || 1;
+    const tangX=-dirZ*sign, tangZ=dirX*sign;
+    const rErr=clamp((radial-orbitR)*.22,-.85,.95);
+    let steerX=(tangX+dirX*rErr)*BALANCE.wyvern.airSpeed;
+    let steerZ=(tangZ+dirZ*rErr)*BALANCE.wyvern.airSpeed;
+    const floor=Math.max(sampleTerrainHeightAndNormal(px,pz),RIVER_WATER_Y);
+    let desiredY=floor+wyvAlt[id]+Math.sin(simTime*1.35+id)*.45;
+    // 3D separation between flying Wyverns so ~10.8 m wingspans never clip through each other.
+    if ((wyvernCounts[WILD]+wyvernCounts[RISEN])>1) {
+      let sepX=0, sepY=0, sepZ=0;
+      for (let k=0; k<activeCount; k++) {
+        const o=active[k];
+        if (o===id || species[o]!==WYVERN || !isFlyingWyvern(o)) continue;
+        const sx=px-x[o], sy=py-y[o], sz=pz-z[o];
+        const d3=Math.hypot(sx,sy,sz);
+        if (d3<11.5) {
+          const push=(11.5-d3)*.85/Math.max(.2,d3);
+          sepX+=sx*push; sepY+=sy*push*.55; sepZ+=sz*push;
+        }
+      }
+      steerX+=sepX*2.4; steerZ+=sepZ*2.4; desiredY+=clamp(sepY,-2.5,2.5);
+    }
+    const blend=Math.min(1,dt*3.2);
+    vx[id]+=(steerX-vx[id])*blend;
+    vz[id]+=(steerZ-vz[id])*blend;
+    vy[id]+=(clamp((desiredY-py)*3.2,-6.5,6.5)-vy[id])*Math.min(1,dt*4.5);
+    x[id]+=vx[id]*dt; z[id]+=vz[id]*dt;
+    y[id]=Math.max(sampleTerrainHeightAndNormal(x[id],z[id])+2.5,py+vy[id]*dt);
+    const spd=Math.hypot(vx[id],vz[id]);
+    if (spd>.4) yaw[id]+=wrapAngle(Math.atan2(vx[id],vz[id])-yaw[id])*Math.min(1,dt*4.6);
+    wyvBank[id]=mix(wyvBank[id],clamp(sign*.34,-.5,.5),Math.min(1,dt*3.6));
+    wyvPitch[id]=mix(wyvPitch[id],clamp(-vy[id]*.04,-.25,.25),Math.min(1,dt*4));
+    // Breath fireball during air phase.
+    if (fighting && wyvFireCd[id]<=0 && dist<=34) {
+      launchWyvernFireball(id,target,tx,tz);
+      wyvFireCd[id]=mix(BALANCE.wyvern.fireballCooldownMin,BALANCE.wyvern.fireballCooldownMax,slotNoise(id+1+(11+patterns[id]++)*CAPACITY));
+      wyvBreathFlash[id]=.45;
+    }
+    // Transition to Dive Slam telegraph when air timer expires.
+    if (wyvTimer[id]<=0 && fighting && dist<=36) {
+      const safeDive=resolveStaticCollision(tx,tz,1.8,0,0,0,0,slideOut);
+      aimX[id]=safeDive[0]; aimZ[id]=safeDive[1];
+      aimY[id]=sampleTerrainHeightAndNormal(aimX[id],aimZ[id]);
+      wyvPhase[id]=WYV_DIVE_TELEGRAPH;
+      wyvTimer[id]=BALANCE.wyvern.diveTelegraphTime;
+      state[id]=IDLE; skill[id]=0;
+      vx[id]*=.25; vz[id]*=.25; vy[id]=0;
+      playSfx(SFX_WYV_SLAM,px,pz);
+    }
+    return;
+  }
+  if (ph===WYV_DIVE_TELEGRAPH) {
+    wyvWingPhase[id]=(wyvWingPhase[id]+dt*7.8)%TAU;
+    wyvTimer[id]-=dt;
+    yaw[id]+=wrapAngle(Math.atan2(aimX[id]-px,aimZ[id]-pz)-yaw[id])*Math.min(1,dt*8);
+    wyvBank[id]=mix(wyvBank[id],0,Math.min(1,dt*6));
+    wyvPitch[id]=mix(wyvPitch[id],-.28,Math.min(1,dt*6));
+    vx[id]*=Math.max(0,1-4*dt); vz[id]*=Math.max(0,1-4*dt);
+    x[id]+=vx[id]*dt; z[id]+=vz[id]*dt;
+    if (wyvTimer[id]<=0) {
+      wyvDiveStartX[id]=x[id]; wyvDiveStartY[id]=y[id]; wyvDiveStartZ[id]=z[id];
+      aimY[id]=sampleTerrainHeightAndNormal(aimX[id],aimZ[id]);
+      const diveDist=Math.hypot(aimX[id]-x[id],aimY[id]-y[id],aimZ[id]-z[id]);
+      wyvDiveDur[id]=clamp(diveDist/BALANCE.wyvern.diveSpeed,.32,.85);
+      wyvPhase[id]=WYV_DIVING;
+      wyvTimer[id]=0;
+      playSfx(SFX_WYV_WING,x[id],z[id]);
+    }
+    return;
+  }
+  if (ph===WYV_DIVING) {
+    wyvTimer[id]+=dt;
+    const t=clamp(wyvTimer[id]/Math.max(.05,wyvDiveDur[id]),0,1);
+    const e=Math.pow(t,1.35);
+    // Live elevation refresh so collapsing bridges or carved craters update the landing spot.
+    aimY[id]=sampleTerrainHeightAndNormal(aimX[id],aimZ[id]);
+    const nx=mix(wyvDiveStartX[id],aimX[id],t);
+    const nz=mix(wyvDiveStartZ[id],aimZ[id],t);
+    const ny=mix(wyvDiveStartY[id],aimY[id]+GROUND_SKIN,e);
+    vx[id]=(nx-px)/Math.max(.008,dt); vz[id]=(nz-pz)/Math.max(.008,dt); vy[id]=(ny-py)/Math.max(.008,dt);
+    x[id]=nx; z[id]=nz; y[id]=Math.max(aimY[id]+GROUND_SKIN,ny);
+    yaw[id]=Math.atan2(aimX[id]-wyvDiveStartX[id],aimZ[id]-wyvDiveStartZ[id]);
+    wyvPitch[id]=mix(wyvPitch[id],.62,Math.min(1,dt*10));
+    wyvBank[id]=0;
+    wyvWingPhase[id]=(wyvWingPhase[id]+dt*3.2)%TAU;
+    if ((simTick&1)===0) emitGpuBurst(x[id],y[id]+1.2,z[id],2,risen ? 8 : 7,0,0.2,0,0.7);
+    if (t>=1 || y[id]<=aimY[id]+.12) {
+      const landed=resolveStaticCollision(aimX[id],aimZ[id],BODY_RADIUS[WYVERN]*.85,0,0,0,0,slideOut);
+      x[id]=landed[0]; z[id]=landed[1];
+      y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
+      vx[id]=vy[id]=vz[id]=0;
+      wyvPitch[id]=wyvBank[id]=0;
+      wyvernDiveImpact(id);
+      wyvPhase[id]=WYV_GROUND;
+      wyvTimer[id]=mix(BALANCE.wyvern.groundDurationMin,BALANCE.wyvern.groundDurationMax,slotNoise(id+1+(17+patterns[id]++)*CAPACITY));
+      timer[id]=.55;
+      state[id]=IDLE; skill[id]=0;
+    }
+    return;
+  }
+  if (ph===WYV_GROUND) {
+    wyvTimer[id]-=dt;
+    wyvPitch[id]=mix(wyvPitch[id],0,Math.min(1,dt*8));
+    wyvBank[id]=mix(wyvBank[id],0,Math.min(1,dt*8));
+    if (state[id]===ATTACK) {
+      advanceSkill(id,target,tx,tz,dt);
+      const fl=sampleTerrainHeightAndNormal(x[id],z[id]);
+      y[id]=fl+GROUND_SKIN;
+      return;
+    }
+    if (dist>.05) yaw[id]+=wrapAngle(Math.atan2(dx,dz)-yaw[id])*Math.min(1,dt*6.2);
+    if (fighting && timer[id]<=0 && dist<=6.2) {
+      const action=(patterns[id]++&1)===0 ? WING_BUFFET : TAIL_SWIPE;
+      startSkill(id,action,tx,tz,target<0 ? player.y+1.05 : bodyCenterY(target));
+      return;
+    }
+    if (wyvTimer[id]<=0) {
+      wyvPhase[id]=WYV_TAKEOFF;
+      wyvTimer[id]=0;
+      launchY[id]=y[id];
+      state[id]=IDLE; skill[id]=0;
+      const fx=Math.sin(yaw[id]), fz=Math.cos(yaw[id]);
+      emitGpuBurst(px,py+.6,pz,12,10,fx,.35,fz,1.6);
+      playSfx(SFX_WYV_WING,px,pz);
+      return;
+    }
+    let speed=dist>4.4 ? BALANCE.wyvern.groundSpeed : 0;
+    sampleWaterAt(px,pz,waterSample);
+    if (waterSample[0]>.45) speed*=.88;
+    const len=Math.max(.1,dist);
+    const gx=dx/len*speed, gz=dz/len*speed;
+    vx[id]+=(gx-vx[id])*Math.min(1,dt*6);
+    vz[id]+=(gz-vz[id])*Math.min(1,dt*6);
+    const hit=resolveStaticCollision(px+vx[id]*dt,pz+vz[id]*dt,BODY_RADIUS[WYVERN]*.88,vx[id],vz[id],gx,gz,slideOut);
+    x[id]=hit[0]; z[id]=hit[1]; vx[id]=hit[2]; vz[id]=hit[3];
+    y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
+    const spdNow=Math.hypot(vx[id],vz[id]);
+    state[id]=spdNow>.25 ? RUN : IDLE;
+    phase[id]=(phase[id]+dt*spdNow*1.75)%TAU;
+    wyvWingPhase[id]=(wyvWingPhase[id]+dt*2.4)%TAU;
+    return;
+  }
+  // WYV_TAKEOFF
+  wyvTimer[id]+=dt;
+  const t=clamp(wyvTimer[id]/BALANCE.wyvern.takeoffDuration,0,1);
+  const ease=smoothstep(0,1,t);
+  const targetAlt=Math.max(sampleTerrainHeightAndNormal(px,pz),RIVER_WATER_Y)+wyvAlt[id];
+  const ny=mix(launchY[id],targetAlt,ease);
+  const fx=Math.sin(yaw[id]), fz=Math.cos(yaw[id]);
+  vx[id]=fx*BALANCE.wyvern.airSpeed*.45*ease;
+  vz[id]=fz*BALANCE.wyvern.airSpeed*.45*ease;
+  vy[id]=(ny-py)/Math.max(.008,dt);
+  x[id]+=vx[id]*dt; z[id]+=vz[id]*dt; y[id]=Math.max(sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN,ny);
+  wyvWingPhase[id]=(wyvWingPhase[id]+dt*8.5)%TAU;
+  wyvPitch[id]=-.25*(1-t);
+  wyvBank[id]=0;
+  if (t>=1) {
+    wyvPhase[id]=WYV_AIR;
+    wyvTimer[id]=mix(BALANCE.wyvern.airDurationMin,BALANCE.wyvern.airDurationMax,slotNoise(id+1+(23+patterns[id]++)*CAPACITY));
+    wyvFireCd[id]=1.1+slotNoise(id+1+(31+patterns[id]++)*CAPACITY)*.8;
+  }
+}
+
 function stepAgents(dt) {
   hitCount = skillCount = 0;
   for (let i=0; i<activeCount; i++) {
@@ -1930,10 +2342,16 @@ function stepAgents(dt) {
       state[id] = IDLE;
     }
     timer[id] = Math.max(0,timer[id]-dt);
+    if (creature === WYVERN) {
+      if (tumble[id]) continue;
+      stepWyvern(id, dt);
+      continue;
+    }
     if (tumble[id]) continue;
     retarget[id] -= dt;
     const px=x[id], pz=z[id], enemy=type===WILD;
     const goblin=creature===GOBLIN, ogre=creature===OGRE, orc=creature===ORC, brute=creature===BRUTE, ranged=isRanged(creature);
+    const canHitAir = ranged || creature === GOLEM;
     const targetRange=creature===GOLEM ? 30 : ranged ? 27 : (ogre || brute) ? 21 : orc ? 17 : 15;
     const playerDist = distance2(px-player.x,pz-player.z);
     const playerDistance = Math.sqrt(playerDist);
@@ -1948,14 +2366,14 @@ function stepAgents(dt) {
     let target = targetId[id];
     const keepRange = enemy ? aggroRange + 2 : allyEngRange + 6;
     const outOfLeash = !enemy && target >= 0 && (playerDistance > allyLeash + 6 || distance2(x[target]-player.x, z[target]-player.z) > (allyLeash + 4)*(allyLeash + 4));
-    if (target >= 0 && (outOfLeash || !team[target] || team[target] === team[id] || distance2(x[target]-px,z[target]-pz) > keepRange*keepRange)) {
+    if (target >= 0 && (outOfLeash || !team[target] || team[target] === team[id] || (!canHitAir && isFlyingWyvern(target)) || distance2(x[target]-px,z[target]-pz) > keepRange*keepRange)) {
       target = -1;
     }
     const farUnit = playerDistance > 105;
     const midUnit = playerDistance > 45;
     const doSteer = farUnit ? (((simTick + id) & 3) === 0) : midUnit ? (((simTick + id) & 1) === 0) : true;
     if (state[id] !== ATTACK && retarget[id] <= 0 && (!farUnit || doSteer)) {
-      target = nearestEnemy(id, aggroRange, enemy ? 0 : allyLeash);
+      target = nearestEnemy(id, aggroRange, enemy ? 0 : allyLeash, canHitAir);
       retarget[id] = target < 0 ? .23 + id%17*.015 : .37 + id%13*.019;
     }
     targetId[id] = target;
@@ -2195,6 +2613,87 @@ function clobberAt(caster) {
   shakeAt(cx,cz,.12,7);
 }
 
+function wingBuffetAt(caster) {
+  const side=team[caster], risen=side===FRIEND, px=x[caster], pz=z[caster], py=y[caster];
+  const fx=Math.sin(yaw[caster]), fz=Math.cos(yaw[caster]);
+  const r=BALANCE.wyvern.wingBuffetRadius, r2=r*r;
+  const dmg=risen ? BALANCE.wyvern.wingBuffetDamageRisen : BALANCE.wyvern.wingBuffetDamageWild;
+  let count=0;
+  for (let gz=Math.floor((pz-r)/CELL); gz<=Math.floor((pz+r)/CELL); gz++) {
+    for (let gx=Math.floor((px-r)/CELL); gx<=Math.floor((px+r)/CELL); gx++) {
+      for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
+        if (other===caster || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===side) continue;
+        const dx=x[other]-px, dz=z[other]-pz, d2=dx*dx+dz*dz;
+        if (d2>r2 || Math.abs(y[other]-py)>2.8) continue;
+        const d=Math.sqrt(d2);
+        if (d>.2 && (dx*fx+dz*fz)/d<BALANCE.wyvern.wingBuffetArcCos) continue;
+        knockupTargets[count++]=other;
+      }
+    }
+  }
+  for (let i=0; i<count; i++) {
+    const other=knockupTargets[i];
+    const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
+    const nx=d>.05 ? dx/d : fx, nz=d>.05 ? dz/d : fz;
+    const allyHit=side===HOSTILE && team[other]===FRIEND;
+    const fade=1-smoothstep(r*.25,r,d)*.48;
+    const force=BALANCE.wyvern.wingBuffetForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
+    impulseBody(other,nx*force+fx*force*.35,force*.34,nz*force+fz*force*.35,nx,nz);
+    damageAgent(other,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
+  }
+  if (side===HOSTILE && camera.mode!==2) {
+    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
+    if (d<=r && Math.abs(player.y-py)<2.8 && (d<.3 || (dx*fx+dz*fz)/d>=BALANCE.wyvern.wingBuffetArcCos)) {
+      pushPlayer(d>.05 ? dx/d : fx,d>.05 ? dz/d : fz,8.5*(1-d/r*.45),2.4,Math.round(dmg*.55));
+    }
+  }
+  addEffect(risen ? 7 : 6,px,py+.05,pz,yaw[caster]);
+  emitGpuBurst(px+fx*2.0,py+1.35,pz+fz*2.0,18,10,fx,.25,fz,2.2);
+  shakeAt(px,pz,.14,9);
+  playSfx(SFX_WYV_WING,px,pz);
+}
+
+function tailSwipeAt(caster) {
+  const side=team[caster], risen=side===FRIEND, px=x[caster], pz=z[caster], py=y[caster];
+  const fx=Math.sin(yaw[caster]), fz=Math.cos(yaw[caster]);
+  const r=BALANCE.wyvern.tailSwipeRadius, r2=r*r;
+  const dmg=risen ? BALANCE.wyvern.tailSwipeDamageRisen : BALANCE.wyvern.tailSwipeDamageWild;
+  let count=0;
+  for (let gz=Math.floor((pz-r)/CELL); gz<=Math.floor((pz+r)/CELL); gz++) {
+    for (let gx=Math.floor((px-r)/CELL); gx<=Math.floor((px+r)/CELL); gx++) {
+      for (let other=hashHeadAt(gx,gz); other!==-1; other=hashNext[other]) {
+        if (other===caster || cellX[other]!==gx || cellZ[other]!==gz || !team[other] || team[other]===side) continue;
+        const dx=x[other]-px, dz=z[other]-pz, d2=dx*dx+dz*dz;
+        if (d2>r2 || Math.abs(y[other]-py)>2.6) continue;
+        const d=Math.sqrt(d2);
+        if (d>=2.4 && (dx*fx+dz*fz)/d>BALANCE.wyvern.tailSwipeArcCos) continue;
+        knockupTargets[count++]=other;
+      }
+    }
+  }
+  for (let i=0; i<count; i++) {
+    const other=knockupTargets[i];
+    const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
+    const nx=d>.05 ? dx/d : -fz, nz=d>.05 ? dz/d : fx;
+    const tx=-nz, tz=nx;
+    const allyHit=side===HOSTILE && team[other]===FRIEND;
+    const fade=1-smoothstep(r*.25,r,d)*.45;
+    const force=BALANCE.wyvern.tailSwipeForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
+    impulseBody(other,nx*force*.78+tx*force*.48,force*.30,nz*force*.78+tz*force*.48,nx,nz);
+    damageAgent(other,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
+  }
+  if (side===HOSTILE && camera.mode!==2) {
+    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
+    if (d<=r && Math.abs(player.y-py)<2.6 && (d<2.4 || (dx*fx+dz*fz)/d<=BALANCE.wyvern.tailSwipeArcCos)) {
+      pushPlayer(d>.05 ? dx/d : -fz,d>.05 ? dz/d : fx,6.8*(1-d/r*.45),2.1,Math.round(dmg*.55));
+    }
+  }
+  addEffect(risen ? 10 : 8,px-fx*1.4,py+.08,pz-fz*1.4);
+  emitGpuBurst(px-fx*2.2,py+1.0,pz-fz*2.2,12,4,0,.25,0,1.4);
+  shakeAt(px,pz,.12,8);
+  playSfx(SFX_SWEEP,px,pz);
+}
+
 function resolveSkills() {
   for (let i=0; i<skillCount; i++) {
     const id=skillQueue[i], action=skill[id], side=team[id];
@@ -2218,6 +2717,8 @@ function resolveSkills() {
       damagePropsInRadius(ox,oz,5.6,BALANCE.ogreBoss.upheavalPropDamage,620);
       damageBridgeInRadius(ox,oz,5.4,BALANCE.ogreBoss.upheavalPropDamage);
     } else if (action===CLOBBER) clobberAt(id);
+    else if (action===WING_BUFFET) wingBuffetAt(id);
+    else if (action===TAIL_SWIPE) tailSwipeAt(id);
     else launchMobShot(id,action);
   }
 }
@@ -2250,6 +2751,10 @@ function resetCombatEffects() {
   blastAge.fill(-1);
   shotCount=0;
   shotKinds.fill(0);
+  shotCaster.fill(-1);
+  shotLandX.fill(0);
+  shotLandZ.fill(0);
+  shotFlight.fill(0);
   for (let i=0; i<SHOT_CAP; i++) shotSlots[i]=i;
   for (let i=0; i<EFFECT_CAP; i++) if (effectType[i]>=4) effectType[i]=0;
   debrisLife.fill(0);
@@ -2344,7 +2849,7 @@ function regroundArea(px,pz,radius) {
       wakeBody(id,true);
       if (wasSleeping) updateSupport(id);
       y[id]=Math.max(y[id],floor);
-    } else if (tumble[id] || state[id]===ATTACK && skill[id]===LEAP && !strike[id] && animTimer[id]>=LEAP_WINDUP) {
+    } else if (tumble[id] || isFlyingWyvern(id) || state[id]===ATTACK && skill[id]===LEAP && !strike[id] && animTimer[id]>=LEAP_WINDUP) {
       y[id]=Math.max(y[id],floor);
     } else y[id]=floor;
   }
@@ -2559,6 +3064,7 @@ function stepBlasts(dt) {
       const d=Math.sqrt(d2), nx=d>.02 ? dx/d : Math.cos(id*2.4), nz=d>.02 ? dz/d : Math.sin(id*2.4);
       const fade=1-smoothstep(radius*.25,limit+.45,d);
       const floor=sampleTerrainHeightAndNormal(x[id],z[id]);
+      if (isFlyingWyvern(id) && (y[id]-floor)>3.2) continue;
       const allyHit = side===HOSTILE && team[id]===FRIEND;
       const force=blastPower[i]*fade/(1+Math.max(0,y[id]-floor)*.31)*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
       const lift=clamp(.64+(floor-centerHeight)*.11,.45,.87);
@@ -2619,14 +3125,16 @@ function sweepAt(caster) {
 
 // Packed active indices share a fixed pool. Removal swaps the last shot into the current index.
 const SHOT_CAP=1024;
-const shotSlots=new Uint16Array(SHOT_CAP), shotKinds=new Uint16Array(3);
+const shotSlots=new Uint16Array(SHOT_CAP), shotKinds=new Uint16Array(4);
 const shotX=new Float32Array(SHOT_CAP), shotY=new Float32Array(SHOT_CAP), shotZ=new Float32Array(SHOT_CAP);
 const shotVX=new Float32Array(SHOT_CAP), shotVY=new Float32Array(SHOT_CAP), shotVZ=new Float32Array(SHOT_CAP);
 const shotAge=new Float32Array(SHOT_CAP), shotLife=new Float32Array(SHOT_CAP);
 const shotType=new Uint8Array(SHOT_CAP), shotTeam=new Uint8Array(SHOT_CAP);
-const ARROW=0, ORB=1, ROCK=2, NO_HIT=-2, PLAYER_HIT=-1;
-const SHOT_RADIUS=[.17,.31,.71];
-const SHOT_GRAVITY=[14,4.5,18];
+const shotCaster=new Int16Array(SHOT_CAP);
+const shotLandX=new Float32Array(SHOT_CAP), shotLandZ=new Float32Array(SHOT_CAP), shotFlight=new Float32Array(SHOT_CAP);
+const ARROW=0, ORB=1, ROCK=2, FIREBALL=3, NO_HIT=-2, PLAYER_HIT=-1;
+const SHOT_RADIUS=[.17,.31,.71,.52];
+const SHOT_GRAVITY=[14,4.5,18,9.5];
 let shotCount=0;
 
 function launchMobShot(id, action) {
@@ -2637,11 +3145,21 @@ function launchMobShot(id, action) {
   const front=type===ROCK ? 2.21 : type===ARROW ? .65 : .47;
   const px=shotX[i]=x[id]+s*front+c*localX, pz=shotZ[i]=z[id]+c*front-s*localX;
   const py=shotY[i]=y[id]+(type===ROCK ? 4.84 : type===ARROW ? 1.73 : 2.44);
-  const dx=aimX[id]-px, dz=aimZ[id]-pz, distance=Math.hypot(dx,dz);
-  const flight=type===ROCK ? clamp(.73+distance*.033,.98,1.60) : type===ARROW ? Math.max(.18,distance/25) : Math.max(.18,distance/16);
+  const tgt=targetId[id];
+  let tx=aimX[id], ty=aimY[id], tz=aimZ[id];
+  let dist3=Math.hypot(tx-px,ty-py,tz-pz);
+  let flight=type===ROCK ? clamp(.73+dist3*.033,.98,1.60) : type===ARROW ? Math.max(.18,dist3/25) : Math.max(.18,dist3/16);
+  if (tgt>=0 && isFlyingWyvern(tgt)) {
+    tx+=vx[tgt]*flight*.42;
+    ty+=vy[tgt]*flight*.25;
+    tz+=vz[tgt]*flight*.42;
+    dist3=Math.hypot(tx-px,ty-py,tz-pz);
+    flight=type===ROCK ? clamp(.73+dist3*.033,.98,1.60) : type===ARROW ? Math.max(.18,dist3/25) : Math.max(.18,dist3/16);
+  }
+  const dx=tx-px, dz=tz-pz, distance=Math.hypot(dx,dz);
   let vxShot=dx/flight, vzShot=dz/flight;
-  let vyShot=(aimY[id]-py)/flight+SHOT_GRAVITY[type]*flight*.5;
-  if (team[id]===HOSTILE && targetId[id]<0 && (type===ARROW || type===ORB)) {
+  let vyShot=(ty-py)/flight+SHOT_GRAVITY[type]*flight*.5;
+  if (team[id]===HOSTILE && tgt<0 && (type===ARROW || type===ORB)) {
     const pSpeed=player.moveSpeed;
     const baseS=type===ARROW ? BALANCE.spread.arrowBase : BALANCE.spread.orbBase;
     const moveS=type===ARROW ? BALANCE.spread.arrowMove : BALANCE.spread.orbMove;
@@ -2661,20 +3179,62 @@ function launchMobShot(id, action) {
     const hSpeed=Math.hypot(vxShot,vzShot);
     vyShot+=(Math.random()*2-1)*spread*.35*hSpeed;
   }
+  if (!Number.isFinite(vxShot+vyShot+vzShot) || flight<.05) {
+    vxShot=Math.sin(yaw[id])*12; vyShot=1.5; vzShot=Math.cos(yaw[id])*12; flight=.5;
+  }
   shotVX[i]=vxShot; shotVZ[i]=vzShot; shotVY[i]=vyShot;
   shotLife[i]=Math.min(2.8,flight+(type===ORB ? .45 : .68));
-  shotAge[i]=0; shotType[i]=type; shotTeam[i]=team[id]; shotKinds[type]++;
+  shotAge[i]=0; shotType[i]=type; shotTeam[i]=team[id]; shotCaster[i]=id;
+  shotLandX[i]=tx; shotLandZ[i]=tz; shotFlight[i]=flight;
+  shotKinds[type]++;
   playSfx(type===ROCK ? SFX_ROCK_THROW : type===ARROW ? SFX_ARROW : SFX_CAST,px,pz);
 }
 
-function shotTarget(px,py,pz,radius,side) {
-  const scan=radius+Math.max(BODY_RADIUS[GOLEM],BODY_RADIUS[BRUTE]);
+function launchWyvernFireball(id, target, tx, tz) {
+  if (shotCount===SHOT_CAP) return;
+  const i=shotSlots[shotCount++], side=team[id], risen=side===FRIEND;
+  const s=Math.sin(yaw[id]), c=Math.cos(yaw[id]);
+  const px=shotX[i]=x[id]+s*2.55, py=shotY[i]=y[id]+1.95, pz=shotZ[i]=z[id]+c*2.55;
+  let lx=tx, lz=tz;
+  if (side===HOSTILE && target<0) {
+    const dx=lx-px, dz=lz-pz, dist=Math.hypot(dx,dz);
+    const pSpeed=player.moveSpeed;
+    const spread=pSpeed<=BALANCE.spread.stillSpeed
+      ? BALANCE.wyvern.fireballSpreadBase*.25
+      : Math.min(BALANCE.wyvern.fireballSpreadMax,
+          BALANCE.wyvern.fireballSpreadBase+Math.max(0,pSpeed-BALANCE.spread.stillSpeed)*BALANCE.wyvern.fireballSpreadMove);
+    const ang=(Math.random()*2-1)*spread;
+    const cs=Math.cos(ang), sn=Math.sin(ang);
+    lx=px+(dx*cs-dz*sn);
+    lz=pz+(dx*sn+dz*cs);
+  }
+  const ly=Math.max(sampleTerrainHeightAndNormal(lx,lz),RIVER_WATER_Y);
+  const dist3=Math.hypot(lx-px,ly-py,lz-pz);
+  const flight=clamp(dist3/BALANCE.wyvern.fireballSpeed,.45,1.45);
+  let vxS=(lx-px)/flight, vzS=(lz-pz)/flight;
+  let vyS=(ly-py)/flight+SHOT_GRAVITY[FIREBALL]*flight*.5;
+  if (!Number.isFinite(vxS+vyS+vzS) || flight<.05) {
+    vxS=s*12; vyS=-2; vzS=c*12;
+  }
+  shotVX[i]=vxS; shotVY[i]=vyS; shotVZ[i]=vzS;
+  shotAge[i]=0; shotLife[i]=flight+.35;
+  shotType[i]=FIREBALL; shotTeam[i]=side; shotCaster[i]=id;
+  shotLandX[i]=lx; shotLandZ[i]=lz; shotFlight[i]=flight;
+  shotKinds[FIREBALL]++;
+  emitGpuBurst(px,py,pz,7,risen ? 8 : 7,s,-.2,c,1.1);
+  playSfx(SFX_WYV_FIRE,px,pz);
+}
+
+function shotTarget(px,py,pz,radius,side,caster=-1) {
+  const scan=radius+Math.max(BODY_RADIUS[GOLEM],BODY_RADIUS[BRUTE],BODY_RADIUS[WYVERN]*1.18);
   for (let cz=Math.floor((pz-scan)/CELL); cz<=Math.floor((pz+scan)/CELL); cz++) {
     for (let cx=Math.floor((px-scan)/CELL); cx<=Math.floor((px+scan)/CELL); cx++) {
       for (let id=hashHeadAt(cx,cz); id!==-1; id=hashNext[id]) {
-        if (cellX[id]!==cx || cellZ[id]!==cz || !team[id] || team[id]===side) continue;
-        const body=species[id], r=radius+BODY_RADIUS[body], height=bodyCenterY(id);
-        const span=tumble[id] ? .58+support[id]*.42 : BODY_CENTER[body]*.96;
+        if (id===caster || cellX[id]!==cx || cellZ[id]!==cz || !team[id] || team[id]===side) continue;
+        const body=species[id];
+        const r=radius+(body===WYVERN ? BODY_RADIUS[WYVERN]*1.18 : BODY_RADIUS[body]);
+        const height=bodyCenterY(id);
+        const span=tumble[id] ? .58+support[id]*.42 : BODY_CENTER[body]*(body===WYVERN ? 1.05 : .96);
         const dy=Math.max(0,Math.abs(py-height)-span);
         if (distance2(x[id]-px,z[id]-pz)+dy*dy<=r*r) return id;
       }
@@ -2683,6 +3243,44 @@ function shotTarget(px,py,pz,radius,side) {
   if (side===HOSTILE && py>=player.y-radius && py<=player.y+1.81+radius &&
       distance2(player.x-px,player.z-pz)<(.47+radius)**2) return PLAYER_HIT;
   return NO_HIT;
+}
+
+function detonateFireball(px,py,pz,side) {
+  const risen=side===FRIEND, reach=BALANCE.wyvern.fireballRadius;
+  const dmg=risen ? BALANCE.wyvern.fireballDamageRisen : BALANCE.wyvern.fireballDamageWild;
+  // Intentionally NO cutCrater() call — airborne fireballs must not carve deep craters.
+  for (let cz=Math.floor((pz-reach)/CELL); cz<=Math.floor((pz+reach)/CELL); cz++) {
+    for (let cx=Math.floor((px-reach)/CELL); cx<=Math.floor((px+reach)/CELL); cx++) {
+      for (let id=hashHeadAt(cx,cz); id!==-1; id=hashNext[id]) {
+        if (cellX[id]!==cx || cellZ[id]!==cz || !team[id] || team[id]===side) continue;
+        const dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
+        if (d>reach || Math.abs(bodyCenterY(id)-py)>3.4) continue;
+        const nx=d>.03 ? dx/d : 1, nz=d>.03 ? dz/d : 0;
+        const allyHit=side===HOSTILE && team[id]===FRIEND;
+        const fade=1-smoothstep(reach*.25,reach,d)*.55;
+        const force=BALANCE.wyvern.fireballForce*fade*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
+        impulseBody(id,nx*force,force*.48,nz*force,nx,nz);
+        damageAgent(id,dmg*fade*(allyHit ? BALANCE.allyAoe.damageMult : 1));
+      }
+    }
+  }
+  if (side===HOSTILE && camera.mode!==2) {
+    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
+    if (d<reach && Math.abs(player.y+1-py)<3.4) {
+      pushPlayer(d>.03 ? dx/d : 1,d>.03 ? dz/d : 0,4.2*(1-d/reach*.45),1.5,Math.round(dmg*.52));
+    }
+  }
+  damagePropsInRadius(px,pz,reach*1.04,BALANCE.wyvern.fireballPropDamage,260);
+  sampleWaterAt(px,pz,waterSample);
+  if (waterSample[0]>.04) {
+    emitGpuBurst(px,waterSample[1]+.08,pz,14,3,0,.4,0,1.25);
+    playSfx(SFX_WATER_SPLASH,px,pz);
+  }
+  addEffect(risen ? 5 : 4,px,Math.max(sampleTerrainHeightAndNormal(px,pz)+.12,py),pz);
+  emitGpuBurst(px,py+.22,pz,16,risen ? 8 : 7,0,.35,0,1.3);
+  emitGpuBurst(px,py+.32,pz,8,9,0,.35,0,1.1);
+  shakeAt(px,pz,.11,9);
+  playSfx(SFX_WYV_FIRE,px,pz);
 }
 
 function splashOrb(px,py,pz,side,direct) {
@@ -2724,14 +3322,20 @@ function stepMobShots(dt) {
       if (distance2(px-player.x, pz-player.z)>maxD2) break;
       hitProp=hitStaticProp(px,py,pz,radius);
       if (hitProp>=0) { contact=true; break; }
-      target=shotTarget(px,py,pz,radius,side);
-      contact=target!==NO_HIT || py<=sampleTerrainHeightAndNormal(px,pz)+radius;
+      target=shotTarget(px,py,pz,radius,side,shotCaster[i]);
+      const groundFloor=type===FIREBALL ? Math.max(sampleTerrainHeightAndNormal(px,pz),RIVER_WATER_Y) : sampleTerrainHeightAndNormal(px,pz);
+      contact=target!==NO_HIT || py<=groundFloor+radius;
     }
     shotAge[i]+=dt;
+    if (type===FIREBALL && !contact && ((simTick+i)&1)===0) {
+      emitGpuBurst(shotX[i],shotY[i],shotZ[i],1,side===FRIEND ? 8 : 7,0,.15,0,.65);
+    }
     if (!contact && shotAge[i]<shotLife[i] && distance2(shotX[i]-player.x, shotZ[i]-player.z)<=maxD2) continue;
     const px=shotX[i], py=shotY[i], pz=shotZ[i];
-    if (contact) {
-      if (hitProp>=0) {
+    if (contact || type===FIREBALL) {
+      if (type===FIREBALL) {
+        detonateFireball(px,py,pz,side);
+      } else if (hitProp>=0) {
         if (type===ROCK) blastAt(px,pz,1.72,.49,440,side,-1,THROW);
         else if (type===ORB) {
           if (hitProp<99999) damagePropByIdx(hitProp, 42, px, pz, 180);
@@ -2905,9 +3509,10 @@ function aimDistance(limit, checkEnemies = false) {
     const cx = Math.floor(px/CELL), cz = Math.floor(pz/CELL);
     for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
       for (let id=hashHeadAt(gx,gz); id!==-1; id=hashNext[id]) {
+        const sp=species[id];
         if (kind[id] === WILD && cellX[id] === gx && cellZ[id] === gz
-          && distance2(x[id]-px,z[id]-pz)<(isBoss(species[id]) ? 1.65 : .78)
-          && py>=y[id]-.12 && py<=y[id]+BODY_CENTER[species[id]]*2.1) return t;
+          && distance2(x[id]-px,z[id]-pz)<(sp===WYVERN ? 5.2 : isBoss(sp) ? 2.4 : .78)
+          && py>=y[id]-(sp===WYVERN ? .5 : .12) && py<=y[id]+BODY_CENTER[sp]*(sp===WYVERN ? 2.3 : 2.1)) return t;
       }
     }
   }
@@ -2953,7 +3558,7 @@ function updateStaffPose() {
 }
 
 function launchBolt() {
-  const aim = aimDistance(40,true), i = boltSlot++%BOLT_CAP;
+  const aim = aimDistance(48,true), i = boltSlot++%BOLT_CAP;
   boltX[i] = staff.x;
   boltY[i] = staff.y;
   boltZ[i] = staff.z;
@@ -2977,8 +3582,10 @@ function impact(px, py, pz, skip1 = -1, skip2 = -1) {
   for (let i=0; i<activeCount; i++) {
     const id = active[i];
     if (kind[id] !== WILD || id === skip1 || id === skip2) continue;
-    const dy=py-clamp(py,y[id]+.26,y[id]+BODY_CENTER[species[id]]*1.89);
-    if (distance2(x[id]-px,z[id]-pz)+dy*dy<splashR2) splashTargets[hits++]=id;
+    const sp = species[id];
+    const dy=py-clamp(py,y[id]+(sp===WYVERN ? -.2 : .26),y[id]+BODY_CENTER[sp]*(sp===WYVERN ? 2.2 : 1.89));
+    const rLimit = sp===WYVERN ? (BALANCE.soulBolt.splashRadius + 1.0)**2 : splashR2;
+    if (distance2(x[id]-px,z[id]-pz)+dy*dy<rLimit) splashTargets[hits++]=id;
   }
   for (let i=0; i<hits; i++) {
     const id=splashTargets[i], dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
@@ -3006,7 +3613,14 @@ function stepBolts(dt) {
         for (let id=hashHeadAt(gx,gz); id!==-1; id=hashNext[id]) {
           if (kind[id]!==WILD || cellX[id]!==gx || cellZ[id]!==gz) continue;
           if (id===boltHit1[i] || id===boltHit2[i]) continue;
-          const t=species[id], radius=isBoss(t) ? BODY_RADIUS[t] : .81;
+          const t=species[id];
+          if (t===WYVERN) {
+            const rad=BODY_RADIUS[WYVERN]*1.30;
+            const dy=Math.max(0,Math.abs(py-bodyCenterY(id))-BODY_CENTER[WYVERN]*.95);
+            if (distance2(x[id]-px,z[id]-pz)+dy*dy>rad*rad) continue;
+            hit=true; break;
+          }
+          const radius=isBoss(t) ? BODY_RADIUS[t] : .81;
           if (distance2(x[id]-px,z[id]-pz)>radius*radius) continue;
           if (py<y[id]-.11 || py>y[id]+BODY_CENTER[t]*2.08) continue;
           if (!isBoss(t) && boltPierce[i]>0) {
@@ -3108,6 +3722,15 @@ function raiseCorpse(id) {
   specialCooldown[id]=species[id]===ORC ? 1.0+slotNoise(id+11)*1.4 : species[id]===BRUTE ? 1.5+slotNoise(id+17)*1.8 : 0;
   clearBodyMotion(id);
   y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
+  if (species[id]===WYVERN) {
+    wyvPhase[id]=WYV_TAKEOFF;
+    wyvTimer[id]=0;
+    wyvAlt[id]=mix(BALANCE.wyvern.airAltMin,BALANCE.wyvern.airAltMax,slotNoise(id+23));
+    wyvFireCd[id]=1.0+slotNoise(id+31)*.8;
+    wyvOrbitSign[id]=(id&1) ? 1 : -1;
+    wyvBank[id]=wyvPitch[id]=wyvBreathFlash[id]=0;
+    launchY[id]=y[id];
+  }
   animTimer[id] = retarget[id] = 0;
   timer[id] = isRanged(species[id]) ? .18+strafePhase[id]*.12 : 0;
   targetId[id] = -1;
@@ -3198,6 +3821,7 @@ function rebaseOrigin(sx, sz) {
     x[id] -= sx; z[id] -= sz;
     aimX[id] -= sx; aimZ[id] -= sz;
     launchX[id] -= sx; launchZ[id] -= sz;
+    wyvDiveStartX[id] -= sx; wyvDiveStartZ[id] -= sz;
   }
   for (let i = 0; i < portalCount; i++) {
     portalX[i] -= sx; portalZ[i] -= sz;
@@ -3208,6 +3832,7 @@ function rebaseOrigin(sx, sz) {
   for (let s = 0; s < shotCount; s++) {
     const i = shotSlots[s];
     shotX[i] -= sx; shotZ[i] -= sz;
+    shotLandX[i] -= sx; shotLandZ[i] -= sz;
   }
   if (graveAge) { graveX -= sx; graveZ -= sz; }
   for (let i = 0; i < MAX_SHOCKS; i++) if (blastAge[i] >= 0) {
@@ -3912,14 +4537,21 @@ void main() {
     float life = max(0.05, iVel.w);
     if (age < 0. || age > life) { gl_Position = vec4(2.,2.,2.,1.); return; }
     float f = age / life;
-    float grav = type < 3.5 ? 11.5 : type < 4.5 ? 4.2 : type < 5.5 ? -0.8 : 6.2;
+    float grav = type < 3.5 ? 11.5 : type < 4.5 ? 4.2 : type < 5.5 ? -0.8 : type < 6.5 ? 6.2 :
+      type < 8.5 ? -2.4 : type < 9.5 ? -1.6 : 1.2;
     pos += iVel.xyz * age + vec3(0., -0.5 * grav * age * age, 0.);
-    size = baseSize * (type < 3.5 ? (1. - f * 0.35) : type > 5.5 ? (1. - f * 0.2) : (0.7 + f * 1.45));
-    alpha = (1. - f) * (type < 3.5 ? 0.85 : type < 4.5 ? 0.62 : 0.78);
+    size = baseSize * (type < 3.5 ? (1. - f * 0.35) : type < 6.5 && type > 5.5 ? (1. - f * 0.2) :
+      type < 8.5 ? (1.0 - f * 0.32) : type < 9.5 ? (0.85 + f * 1.45) : (0.75 + f * 1.15));
+    alpha = (1. - f) * (type < 3.5 ? 0.85 : type < 4.5 ? 0.62 : type < 6.5 ? 0.78 :
+      type < 8.5 ? 0.92 : type < 9.5 ? 0.56 : 0.72);
   }
   float d = length(pos - uEye);
-  float distFade = 1. - smoothstep(type < 1.5 ? 70. : 48., type < 1.5 ? 118. : 92., d);
+  float distFade = 1. - smoothstep(type < 1.5 ? 70. : 58., type < 1.5 ? 118. : 104., d);
   if (distFade <= 0.01) { gl_Position = vec4(2.,2.,2.,1.); return; }
+  if (type >= 3.) {
+    size = min(size, max(0.06, d * 0.14));
+    alpha *= smoothstep(0.45, 1.8, d);
+  }
   vec3 world = pos + (uRight * aCorner.x + uUp * aCorner.y) * size;
   vUV = aCorner;
   vPart = vec3(type, alpha * distFade, seed);
@@ -3959,10 +4591,26 @@ void main() {
   } else if (type < 5.5) {
     col = mix(vec3(0.36, 0.22, 0.74), vec3(0.38, 0.85, 0.95), 0.5);
     a = soft * alpha;
-  } else {
+  } else if (type < 6.5) {
     // Leaf / bark burst from destroyed trees & bushes
     col = mix(vec3(0.18, 0.34, 0.14), vec3(0.42, 0.30, 0.16), step(0.62, seed));
     a = (1. - smoothstep(0.4, 0.96, r)) * alpha;
+  } else if (type < 7.5) {
+    // Wild Wyvern fire / ember burst
+    col = mix(vec3(0.92, 0.24, 0.06), vec3(1.0, 0.78, 0.26), smoothstep(0.15, 0.85, soft));
+    a = soft * alpha;
+  } else if (type < 8.5) {
+    // Risen Wyvern soul fire (cyan-violet)
+    col = mix(vec3(0.45, 0.22, 0.95), vec3(0.38, 0.95, 1.0), smoothstep(0.15, 0.85, soft));
+    a = soft * alpha;
+  } else if (type < 9.5) {
+    // Fire smoke plume
+    col = mix(vec3(0.14, 0.12, 0.13), vec3(0.34, 0.29, 0.27), seed);
+    a = soft * soft * alpha;
+  } else {
+    // Wing Buffet wind gust streak
+    col = mix(vec3(0.62, 0.58, 0.52), vec3(0.88, 0.86, 0.82), soft);
+    a = soft * alpha;
   }
   if (a < 0.008) discard;
   outColor = vec4(col, a);
@@ -4063,10 +4711,72 @@ void main() {
   bool golem=type>=15. && type<=17., ogre=type>=9. && type<=11.;
   bool archer=type>=18. && type<=20., mage=type>=21. && type<=23.;
   bool orc=type>=28. && type<=30., brute=type>=31. && type<=33.;
+  bool wyvern=type>=34. && type<=36.;
   if (type>=24. && type<=27. || (type>=12. && type<=14.)) {
     p*=iAnim.y;
     p.yz=rot(iAnim.x)*p.yz; n.yz=rot(iAnim.x)*n.yz;
     p.xy=rot(iAnim.z)*p.xy; n.xy=rot(iAnim.z)*n.xy;
+  } else if (wyvern) {
+    bool wyvDead=type==35.;
+    float wyvSt=floor(iBody.w+0.1);
+    bool wyvGround=action!=2. && wyvSt==3.;
+    bool wyvTele=action!=2. && wyvSt==1.;
+    bool wyvDive=action!=2. && wyvSt==2.;
+    float flapAmp=wyvDead ? 0. : wyvDive ? 0.14 : wyvGround ? 0.11 : wyvTele ? 0.72 : 0.62;
+    float flapBias=wyvDead ? -0.35 : wyvDive ? 0.42 : wyvGround ? -0.68 : 0.12;
+    float wInner=sin(wave)*flapAmp+flapBias;
+    float wOuter=sin(wave-0.72)*flapAmp*0.85;
+    float buffetWind=skill==11. ? smoothstep(0.,.42,age)*(1.-smoothstep(.45,.66,age)) : 0.;
+    float buffetSlam=skill==11. ? smoothstep(.42,.60,age)*(1.-smoothstep(.68,1.04,age)) : 0.;
+    float tailWhip=skill==12. ? sin(clamp(age/1.0,0.,1.)*6.283185)*smoothstep(0.,.18,age)*(1.-smoothstep(.76,1.02,age)) : 0.;
+    if (part==3. || part==4. || part==7. || part==8.) {
+      float side=(part==3. || part==7.) ? -1. : 1.;
+      float innerA=wInner+buffetWind*0.72-buffetSlam*0.95;
+      float outerA=wOuter+buffetWind*0.25-buffetSlam*0.42;
+      if (part==7. || part==8.) {
+        vec2 tipPiv=vec2(side*2.75,2.45);
+        mat2 oRot=rot(side*outerA);
+        p.xy=tipPiv+oRot*(p.xy-tipPiv); n.xy=oRot*n.xy;
+      }
+      vec2 shPiv=vec2(side*0.78,2.30);
+      mat2 iRot=rot(side*innerA);
+      p.xy=shPiv+iRot*(p.xy-shPiv); n.xy=iRot*n.xy;
+      if (buffetSlam>0.01) {
+        mat2 fwd=rot(side*buffetSlam*0.48);
+        p.xz=vec2(side*0.78,0.45)+fwd*(p.xz-vec2(side*0.78,0.45)); n.xz=fwd*n.xz;
+      } else if (wyvDive) {
+        mat2 sweep=rot(-side*0.38);
+        p.xz=vec2(side*0.78,0.45)+sweep*(p.xz-vec2(side*0.78,0.45)); n.xz=sweep*n.xz;
+      }
+    } else if (part==5. || part==9.) {
+      float tWave=sin(wave*0.85)*0.16;
+      if (part==9.) {
+        vec2 tipJ=vec2(0.,-2.65);
+        mat2 tR2=rot(tWave*1.6+tailWhip*0.95);
+        p.xz=tipJ+tR2*(p.xz-tipJ); n.xz=tR2*n.xz;
+      }
+      vec2 baseJ=vec2(0.,-1.15);
+      mat2 tR1=rot(tWave+tailWhip*0.88);
+      p.xz=baseJ+tR1*(p.xz-baseJ); n.xz=tR1*n.xz;
+    } else if (part==1. || part==2.) {
+      float side=part==1. ? -1. : 1.;
+      float legA=(wyvGround && !wyvDead) ? sin(wave*1.1)*gait*side*0.52 : (wyvDead ? 0. : -0.92);
+      mat2 lR=rot(legA);
+      p.yz=vec2(1.42,-0.32)+lR*(p.yz-vec2(1.42,-0.32)); n.yz=lR*n.yz;
+    } else if (part==6.) {
+      float hNod=sin(wave*0.5)*0.08+(wyvTele ? -0.22 : 0.)+(buffetSlam*0.18);
+      mat2 hR=rot(hNod);
+      p.yz=vec2(2.38,1.25)+hR*(p.yz-vec2(2.38,1.25)); n.yz=hR*n.yz;
+    }
+    if (iBody.z<.5 && !wyvGround) {
+      vec3 cp=vec3(0.,${BODY_CENTER[WYVERN]},0.);
+      p-=cp;
+      mat2 fp=rot(iStyle.y), fb=rot(iStyle.z);
+      p.yz=fp*p.yz; n.yz=fp*n.yz;
+      p.xy=fb*p.xy; n.xy=fb*n.xy;
+      p+=cp;
+    }
+    p.y+=wyvGround ? abs(sin(wave))*gait*0.08 : sin(wave)*0.12;
   } else if (golem || ogre || brute) {
     bool risen=type==11. || type==17. || type==33.;
     float walk=action==2. ? 0. : sin(wave)*gait;
@@ -4288,7 +4998,7 @@ void main() {
     }
     p.y+=abs(sin(wave))*gait*.052;
   }
-  float pivot=golem ? ${BODY_CENTER[GOLEM]} : brute ? ${BODY_CENTER[BRUTE]} : ogre ? ${BODY_CENTER[OGRE]} :
+  float pivot=wyvern ? ${BODY_CENTER[WYVERN]} : golem ? ${BODY_CENTER[GOLEM]} : brute ? ${BODY_CENTER[BRUTE]} : ogre ? ${BODY_CENTER[OGRE]} :
     orc ? ${BODY_CENTER[ORC]} : archer ? ${BODY_CENTER[ARCHER]} : mage ? ${BODY_CENTER[MAGE]} :
     type>=6. ? ${BODY_CENTER[GOBLIN]} : type==4. ? ${BODY_CENTER[SKELETON]} : ${BODY_CENTER[WOLF]};
   placeActor(p,n,pivot,iPose,iStyle,iBody);
@@ -4309,7 +5019,22 @@ void main() {
   float rim=pow(1.-max(0.,dot(n,eye)),2.6);
   float specSheen=pow(max(0.,dot(n,normalize(sunDir+eye))),24.)*0.09;
   vec3 color;
-  if(type>=24. && type<=27.) {
+  if(type>=34. && type<=36.) {
+    bool risen=type==36., dead=type==35.;
+    vec3 edge=mix(vec3(.48,.22,1.),vec3(.18,.84,.96),smoothstep(-.60,.65,n.x+.4*n.z));
+    vec3 base=m<.5 ? vec3(.22,.19,.20) : m<1.5 ? vec3(.42,.15,.14) :
+      m<2.5 ? vec3(.34,.25,.20) : m<3.5 ? vec3(.14,.11,.12) :
+      m<4.5 ? vec3(1.,.48,.12) : vec3(.38,.14,.11);
+    if (risen) {
+      color=mix(vec3(.068,.055,.118),base,.22)*key+edge*(.05+rim*(.68+.24*vStyle.z));
+      if (m>=4. && m<4.5) color=vec3(.34,.92,1.)+edge*.28;
+      if (m>=4.5) color=vec3(.14,.11,.24)*key+edge*(.22+.45*rim);
+    } else {
+      color=base*key*(dead ? .64 : 1.)+vec3(.12,.045,.02)*rim;
+      if (m>=4. && m<4.5) color=dead ? vec3(.24,.16,.13)*key : vec3(1.,.56,.16)*1.18;
+      if (m>=4.5 && !dead) color+=vec3(.18,.04,.01)*rim;
+    }
+  } else if(type>=24. && type<=27.) {
     bool risen=type==25. || type==27.;
     vec3 energy=risen ? vec3(.30,.78,1.) : vec3(1.,.55,.23);
     color=type>=26. ? mix(vec3(.25,.197,.167),vec3(.49,.36,.27),m*.72)*key :
@@ -4407,7 +5132,7 @@ void main() {
     color=m<.5 ? vec3(.168,.107,.145) : m<1.5 ? vec3(.265,.162,.213) : m<2.5 ? vec3(.57,.39,.26) : m<3.5 ? vec3(.102,.075,.114) : m<4.5 ? vec3(.55,.48,.94) : vec3(.59,.42,.37);
     color=color*key+vec3(.33,.23,.39)*rim*.28;
   }
-  float rough = (type>=15. && type<=17.) ? 0.62 : (type==4. || (type>=9. && type<=11.) || (type>=31. && type<=33.)) ? 0.68 : 0.78;
+  float rough = (type>=15. && type<=17.) ? 0.62 : (type>=34. && type<=36.) ? (m>=4.5 ? 0.82 : 0.56) : (type==4. || (type>=9. && type<=11.) || (type>=31. && type<=33.)) ? 0.68 : 0.78;
   vec3 pbr = pbrLight(clamp(color,0.,1.), n, eye, rough, (type==4. && m>=1.5 && m<2.5) ? 0.35 : 0.0, 0.92);
   color = mix(color, pbr, 0.36) + sunColor * specSheen;
   outColor=vec4(fogged(color,vPos),1);
@@ -4427,7 +5152,9 @@ void main() {
   float c=cos(iPose.w),s=sin(iPose.w);
   vec2 offset=iAnim.xy*aCorner;
   vec2 p=iPose.xz+mat2(c,-s,s,c)*offset;
-  vPos=vec3(p.x,max(groundAt(p),bridgeDeckAt(p))+iPose.y,p.y);
+  float surfY=max(groundAt(p),bridgeDeckAt(p));
+  if (iStyle.x>=14.) surfY=max(surfY,iStyle.y);
+  vPos=vec3(p.x,surfY+iPose.y,p.y);
   vUV=aCorner; vFx=vec4(iAnim.zw,iStyle.x,iAnim.x);
   gl_Position=uVP*vec4(vPos,1);
 }`;
@@ -4507,6 +5234,18 @@ void main() {
     color=t==12. ? mix(vec3(.49,.36,.24),vec3(.96,.72,.38),core) :
       mix(vec3(.32,.20,.68),vec3(.44,.94,1.),core);
     a=(core*.78+haze*.36)*vFx.x*(1.-smoothstep(.65,1.,age));
+  } else if(t==14. || t==15.) {
+    bool risen=t==15.;
+    float prog=clamp(age,0.,1.);
+    float outer=1.-smoothstep(.018,.065,abs(d-.91));
+    float lockR=mix(.91,.16,prog);
+    float innerRing=1.-smoothstep(.012,.048,abs(d-lockR));
+    float fill=(1.-smoothstep(max(.08,prog*.91)-.04,max(.10,prog*.91),d))*(.16+.24*prog);
+    float pulse=.84+.16*sin(uTime*12.+angular*8.);
+    vec3 rimCol=risen ? vec3(.34,.92,1.) : vec3(1.,.52,.14);
+    vec3 fillCol=risen ? vec3(.38,.18,.82) : vec3(.78,.20,.06);
+    color=mix(fillCol,rimCol,clamp(outer+innerRing,0.,1.));
+    a=(outer*.96+innerRing*.78+fill)*vFx.x*pulse*(1.-smoothstep(.91,1.,d));
   }
   if(a<.005) discard;
   outColor=vec4(color,a*(1.-fogAmount(vPos)*.89));
@@ -4631,13 +5370,14 @@ ${rigGLSL}
 void main() {
   bool golem=iStyle.x>=15. && iStyle.x<=17.;
   bool brute=iStyle.x>=31. && iStyle.x<=33.;
-  bool risen=iStyle.x==11. || iStyle.x==17. || iStyle.x==33.;
+  bool wyvern=iStyle.x>=34. && iStyle.x<=36.;
+  bool risen=iStyle.x==11. || iStyle.x==17. || iStyle.x==33. || iStyle.x==36.;
   float skill=iAnim.z==2. ? floor(iBody.w) : 0.;
   float walk=iAnim.z==2. ? 0. : sin(iAnim.x)*iAnim.y;
-  vec3 p=golem ? vec3(-.07,${BOSS_HEIGHT[GOLEM]},.19) : brute ? vec3(0.,${BOSS_HEIGHT[BRUTE]},.08) : vec3(0.,${BOSS_HEIGHT[OGRE]},-.12);
+  vec3 p=wyvern ? vec3(0.,${BOSS_HEIGHT[WYVERN]},.25) : golem ? vec3(-.07,${BOSS_HEIGHT[GOLEM]},.19) : brute ? vec3(0.,${BOSS_HEIGHT[BRUTE]},.08) : vec3(0.,${BOSS_HEIGHT[OGRE]},-.12);
   vec3 n=vec3(0.,1.,0.);
-  leanBoss(p,n,bossLean(golem || brute,skill,iAnim.w,walk,risen),1.);
-  placeActor(p,n,golem ? ${BODY_CENTER[GOLEM]} : brute ? ${BODY_CENTER[BRUTE]} : ${BODY_CENTER[OGRE]},iPose,iStyle,iBody);
+  if (!wyvern) leanBoss(p,n,bossLean(golem || brute,skill,iAnim.w,walk,risen),1.);
+  placeActor(p,n,wyvern ? ${BODY_CENTER[WYVERN]} : golem ? ${BODY_CENTER[GOLEM]} : brute ? ${BODY_CENTER[BRUTE]} : ${BODY_CENTER[OGRE]},iPose,iStyle,iBody);
   p.y+=.52;
   vec4 clip=uVP*vec4(p,1.);
   float scale=clamp(clip.w*.038,1.,1.54);
@@ -5080,6 +5820,94 @@ function makeBrute() {
   for (const s of [-1,1]) {
     jewel(m,s*.58,-2.16,.14,.18,.22,.18,9,5);
     jewel(m,s*.52,-2.24,-.28,.16,.18,.16,9,6);
+  }
+  return m;
+}
+
+function twoSidedWingTri(m,a,b,c,part,mat) {
+  triangle(m,a,b,c,part,mat);
+  const ux=b[0]-a[0], uy=b[1]-a[1], uz=b[2]-a[2];
+  const vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
+  const nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+  const inv=.04/(Math.hypot(nx,ny,nz)||1);
+  const ox=-nx*inv, oy=-ny*inv, oz=-nz*inv;
+  // Reversed winding gives exact inverted -N normal for underside PBR lighting.
+  triangle(m,[a[0]+ox,a[1]+oy,a[2]+oz],[c[0]+ox,c[1]+oy,c[2]+oz],[b[0]+ox,b[1]+oy,b[2]+oz],part,mat);
+}
+function twoSidedWingQuad(m,a,b,c,d,part,mat) {
+  twoSidedWingTri(m,a,b,c,part,mat);
+  twoSidedWingTri(m,a,c,d,part,mat);
+}
+function makeWyvern() {
+  const m=[];
+  // Sleek muscular dragon torso + belly plates + dorsal ridge spikes + glowing chest core (part 0).
+  prism(m,0,1.48,2.24,-.55,.52,.92,.72,.98,0,0,0,.22,6);
+  prism(m,0,1.70,2.60,.36,.68,.84,.82,.82,0,0,0,.35,6);
+  prism(m,0,1.42,1.88,.16,.44,.82,.56,.88,0,2,0,.25,6);
+  jewel(m,0,1.98,1.22,.34,.34,.26,0,4);
+  for (let i=0; i<4; i++) {
+    const cz=-.95+i*.58, cy=2.24+i*.12;
+    prism(m,0,cy,cy+.54,cz,.11,.18,.02,.04,0,1,0,-.14,4);
+  }
+  // Curved neck + horned angular skull + glowing lower jaw/eyes (part 6).
+  prism(m,0,2.22,2.92,1.10,.40,.44,.30,.34,6,0,0,.58,6);
+  prism(m,0,2.76,3.26,1.74,.30,.38,.27,.34,6,0,0,.54,6);
+  prism(m,0,2.72,3.16,2.40,.32,.44,.24,.40,6,0,0,.46,6);
+  box(m,0,2.66,2.94,.32,.15,.78,6,1);
+  box(m,0,2.77,2.90,.24,.09,.56,6,4);
+  for (const s of [-1,1]) {
+    box(m,s*.22,3.02,2.46,.13,.09,.18,6,3);
+    box(m,s*.23,3.02,2.56,.085,.045,.07,6,4);
+    prism(m,s*.22,3.08,3.66,2.08,.10,.11,.02,.03,6,3,s*.30,-.72,4);
+    prism(m,s*.13,3.06,3.46,1.94,.065,.08,.02,.02,6,3,s*.14,-.44,4);
+  }
+  // Two sleek digitigrade hind legs with clawed talons (parts 1 & 2).
+  for (const s of [-1,1]) {
+    const leg=s<0 ? 1 : 2;
+    prism(m,s*.56,.90,1.68,-.34,.22,.28,.31,.33,leg,0,0,-.20,6);
+    prism(m,s*.58,.26,.96,-.54,.14,.17,.19,.20,leg,0,0,.24,6);
+    box(m,s*.58,.17,-.12,.30,.18,.54,leg,0);
+    for (let c=-1; c<=1; c++) {
+      prism(m,s*.58+c*.11,.08,.18,.20,.045,.05,.012,.02,leg,3,c*.035,.22,4);
+    }
+  }
+  // Wide cambered double-sided dragon wings (inner: 3/4, outer: 7/8, wingspan ~11.0 m, deep chord).
+  for (const s of [-1,1]) {
+    const inner=s<0 ? 3 : 4, outer=s<0 ? 7 : 8;
+    // Inner wing bony leading spar & shoulder spur
+    prism(m,s*.72,2.24,2.52,.48,.20,.22,.16,.18,inner,0,s*2.02,.20,5);
+    jewel(m,s*2.74,2.58,.82,.15,.30,.16,inner,3);
+    // Outer wing bony finger spars (swept back & arched)
+    prism(m,s*2.75,2.46,2.62,.62,.14,.15,.06,.06,outer,0,s*2.75,-.44,4);
+    prism(m,s*2.75,2.46,2.58,.56,.10,.11,.04,.04,outer,1,s*2.08,-2.25,4);
+    prism(m,s*2.75,2.44,2.54,.48,.09,.10,.035,.035,outer,1,s*.52,-2.68,4);
+    // Arched double-sided inner wing membrane (exact -N underside normals)
+    const iA=[s*.68,2.26,.50], iB=[s*2.72,2.52,.60];
+    const iC=[s*2.62,2.04,-2.15], iD=[s*.64,1.88,-1.68];
+    const iMid=[s*1.68,2.42,-.65];
+    twoSidedWingTri(m,iA,iB,iMid,inner,5);
+    twoSidedWingTri(m,iB,iC,iMid,inner,5);
+    twoSidedWingTri(m,iC,iD,iMid,inner,5);
+    twoSidedWingTri(m,iD,iA,iMid,inner,5);
+    // Scalloped double-sided outer wing membrane panels (deep chord for strong silhouette)
+    const oApex=[s*2.72,2.52,.60];
+    const oTip=[s*5.50,2.60,.16];
+    const oMid1=[s*4.82,2.06,-1.68];
+    const oMid2=[s*3.26,1.98,-2.35];
+    const oRoot=[s*2.62,2.04,-2.15];
+    twoSidedWingTri(m,oApex,oTip,oMid1,outer,5);
+    twoSidedWingTri(m,oApex,oMid1,oMid2,outer,5);
+    twoSidedWingTri(m,oApex,oMid2,oRoot,outer,5);
+  }
+  // Ekor panjang berduri dua-ruas (base: 5, barbed tip: 9).
+  prism(m,0,1.52,2.06,-1.45,.38,.44,.30,.34,5,0,0,-.95,6);
+  prism(m,0,1.58,1.90,-2.28,.25,.31,.20,.26,5,1,0,-.52,5);
+  prism(m,0,1.62,1.88,-3.18,.19,.22,.13,.15,9,0,0,-.92,5);
+  prism(m,0,1.64,1.84,-4.08,.12,.15,.06,.08,9,3,0,-.62,4);
+  jewel(m,0,1.76,-4.65,.26,.16,.40,9,4);
+  for (let i=0; i<3; i++) {
+    const tz=-1.45-i*.72;
+    prism(m,0,1.96,2.28,tz,.09,.12,.02,.03,5,3,0,-.10,4);
   }
   return m;
 }
@@ -6546,6 +7374,7 @@ function initGraphics() {
     golem:makeBatch(makeGolem(),8,[3,3,2],CAPACITY),
     orc:makeBatch(makeOrc(),8,[3,3,2],CAPACITY),
     brute:makeBatch(makeBrute(),8,[3,3,2],CAPACITY),
+    wyvern:makeBatch(makeWyvern(),8,[3,3,2],CAPACITY),
     archer:makeBatch(makeArcher(),8,[3,3,2],CAPACITY),
     mage:makeBatch(makeMage(),8,[3,3,2],CAPACITY),
     arrow:makeBatch(makeArrow(),8,[3,3,2],SHOT_CAP),
@@ -6709,11 +7538,27 @@ function pushSprites() {
   }
 }
 function pushMobShots() {
-  const {arrow,rock,sprite}=batches;
+  const {arrow,rock,sprite,ground}=batches;
   for (let index=0; index<shotCount; index++) {
     const i=shotSlots[index], type=shotType[i], px=shotX[i], py=shotY[i], pz=shotZ[i];
-    if (!visible(px,py,pz,3)) continue;
     const dx=shotVX[i], dy=shotVY[i], dz=shotVZ[i], dark=shotTeam[i]===FRIEND;
+    if (type===FIREBALL) {
+      const lx=shotLandX[i], lz=shotLandZ[i];
+      if (visible(lx,sampleTerrainHeightAndNormal(lx,lz),lz,BALANCE.wyvern.fireballRadius+1.5)) {
+        sampleWaterAt(lx,lz,waterSample);
+        const minWaterY=waterSample[0]>.02 ? waterSample[1]+.04 : RIVER_WATER_Y-100;
+        const prog=clamp(shotAge[i]/Math.max(.1,shotFlight[i]),0,1);
+        pushInstance(ground,lx,.085,lz,0,BALANCE.wyvern.fireballRadius,BALANCE.wyvern.fireballRadius,.88,prog,dark ? 15 : 14,minWaterY);
+      }
+      if (visible(px,py,pz,3.5)) {
+        for (let j=0; j<4; j++) {
+          const t=j*.028, size=.74-j*.12;
+          pushInstance(sprite,px-dx*t,py-dy*t,pz-dz*t,0,size,size,.98-j*.20,0,dark ? 10 : 9);
+        }
+      }
+      continue;
+    }
+    if (!visible(px,py,pz,3)) continue;
     const heading=Math.atan2(dx,dz);
     if (type===ROCK) {
       pushInstance(rock,px,py,pz,heading+shotAge[i]*2.1,shotAge[i]*7.6,1,shotAge[i]*2.5,0,dark ? 27 : 26);
@@ -6733,7 +7578,7 @@ function pushMobShots() {
 }
 
 function prepareInstances() {
-  const {player:hero,wolf,goblin,skeleton,ogre,golem,orc,brute,archer,mage,ground,portal,sprite,ring,health}=batches;
+  const {player:hero,wolf,goblin,skeleton,ogre,golem,orc,brute,wyvern,archer,mage,ground,portal,sprite,ring,health}=batches;
   for (const batch of dynamicBatches) batch.count=0;
   for (const eb of envBatches) eb.count=0;
   debrisBatch.count=0;
@@ -6780,11 +7625,11 @@ function prepareInstances() {
   for (let i=0; i<activeCount; i++) {
     const id=active[i], type=kind[id], px=x[id], pz=z[id], py=y[id], creature=species[id], heading=yaw[id];
     const ogreUnit=creature===OGRE, goblinUnit=creature===GOBLIN, skeletonUnit=creature===SKELETON;
-    const orcUnit=creature===ORC, bruteUnit=creature===BRUTE, rangedUnit=isRanged(creature);
+    const orcUnit=creature===ORC, bruteUnit=creature===BRUTE, wyvernUnit=creature===WYVERN, rangedUnit=isRanged(creature);
     const boss=isBoss(creature), golemUnit=creature===GOLEM;
     const thrown=state[id]===ATTACK && skill[id]===LEAP && animTimer[id]>=LEAP_WINDUP && !strike[id];
-    const inView=visible(px,py+(boss ? 2.45 : orcUnit ? 1.2 : 1.0),pz,boss ? 6.7 : orcUnit ? 3.1 : 2.5);
-    if (!inView && !(boss && state[id]===ATTACK)) continue;
+    const inView=visible(px,py+(wyvernUnit ? 2.1 : boss ? 2.45 : orcUnit ? 1.2 : 1.0),pz,wyvernUnit ? 9.5 : boss ? 6.7 : orcUnit ? 3.1 : 2.5);
+    if (!inView && !(boss && (state[id]===ATTACK || (wyvernUnit && (wyvPhase[id]===WYV_DIVE_TELEGRAPH || wyvPhase[id]===WYV_DIVING))))) continue;
     const stateValue=state[id], rising=stateValue===RISING, risen=type===RISEN;
     const physical=Boolean(tumble[id] || type===CORPSE || rising);
     const animation=type===CORPSE ? timer[id] : animTimer[id];
@@ -6794,42 +7639,62 @@ function prepareInstances() {
       bodyRoll=(id%2 ? 1 : -1)*Math.PI*.5*(1-smoothstep(0,RISE_TIME,animation));
       bodyLift=Math.cos(bodyRoll)*BODY_CENTER[creature]+Math.abs(Math.sin(bodyRoll))*BODY_WIDTH[creature];
     }
-    if ((boss || (orcUnit && skill[id]===STOMP)) && stateValue===ATTACK) {
+    if (wyvernUnit && type!==CORPSE && (wyvPhase[id]===WYV_DIVE_TELEGRAPH || wyvPhase[id]===WYV_DIVING)) {
+      const tx=aimX[id], tz=aimZ[id], maxR=BALANCE.wyvern.diveRadius;
+      if (visible(tx,sampleTerrainHeightAndNormal(tx,tz),tz,maxR+2)) {
+        sampleWaterAt(tx,tz,waterSample);
+        const minWaterY=waterSample[0]>.02 ? waterSample[1]+.04 :
+          (Math.abs(tx+originX-riverCenterX(tz+originZ))<riverHalfWidth(tz+originZ)+maxR ? RIVER_WATER_Y+.04 : -1e5);
+        const prog=wyvPhase[id]===WYV_DIVING ? 1 : clamp(1-wyvTimer[id]/BALANCE.wyvern.diveTelegraphTime,0,1);
+        pushInstance(batches.wave,tx,.09,tz,0,maxR,maxR,.92,prog,risen ? 15 : 14,minWaterY);
+        for (let k=1; k<=2; k++) {
+          const f=k/3;
+          pushInstance(sprite,mix(tx,px,f),mix(Math.max(sampleTerrainHeightAndNormal(tx,tz),RIVER_WATER_Y),py+1.2,f),mix(tz,pz,f),0,.55,.55,.32+.25*prog,0,risen ? 10 : 9);
+        }
+      }
+    }
+    if ((boss || (orcUnit && skill[id]===STOMP)) && stateValue===ATTACK && (!wyvernUnit || skill[id]===WING_BUFFET || skill[id]===TAIL_SWIPE)) {
       const action=skill[id], contact=action===LEAP ? LEAP_WINDUP : SKILL_CONTACT[action];
       gait=action===SLAM ? sampleTerrainHeightAndNormal(aimX[id],aimZ[id])-py : 0;
       if (action!==THROW && action!==SHOOT && action!==CAST && animation<(action===LEAP ? SKILL_CONTACT[LEAP] : contact)) {
         const tx=aimX[id], tz=aimZ[id];
         const charge=clamp(animation/contact,0,1);
         const max=action===SMASH ? 5.99 : action===SWEEP ? 6.3 : action===LEAP ? 4.48 :
+          action===WING_BUFFET ? BALANCE.wyvern.wingBuffetRadius/.86 : action===TAIL_SWIPE ? BALANCE.wyvern.tailSwipeRadius/.86 :
           action===UPHEAVAL ? BALANCE.ogreBoss.upheavalRadius/.86 : action===STOMP ? BALANCE.orc.stompRadius/.86 :
           action===CLOBBER ? BALANCE.ogreBoss.clubRadius/.86 : 3.80;
         if (visible(tx,sampleTerrainHeightAndNormal(tx,tz),tz,max+1)) {
           const radius=mix(max*.51,max,charge);
-          pushInstance(ring,action===SWEEP || action===STOMP ? px : tx,.083,action===SWEEP || action===STOMP ? pz : tz,heading,
-            radius,radius,mix(.48,.98,charge),action===SWEEP ? charge*.47 : charge,
-            action===SWEEP ? (risen ? 9 : 8) : (action===STOMP || action===UPHEAVAL) ? (risen ? 13 : 12) : risen ? 10 : 7);
+          pushInstance(ring,action===SWEEP || action===STOMP || action===WING_BUFFET || action===TAIL_SWIPE ? px : tx,.083,
+            action===SWEEP || action===STOMP || action===WING_BUFFET || action===TAIL_SWIPE ? pz : tz,heading,
+            radius,radius,mix(.48,.98,charge),action===SWEEP || action===WING_BUFFET ? charge*.47 : charge,
+            action===SWEEP || action===WING_BUFFET ? (risen ? 9 : 8) : (action===STOMP || action===UPHEAVAL || action===TAIL_SWIPE) ? (risen ? 13 : 12) : risen ? 10 : 7);
         }
       }
     }
     if (!inView) continue;
-    const batch=golemUnit ? golem : bruteUnit ? brute : ogreUnit ? ogre : orcUnit ? orc :
+    const batch=wyvernUnit ? wyvern : golemUnit ? golem : bruteUnit ? brute : ogreUnit ? ogre : orcUnit ? orc :
       creature===ARCHER ? archer : creature===MAGE ? mage :
       skeletonUnit ? skeleton : goblinUnit ? goblin : wolf;
-    const style=type+(golemUnit ? 14 : bruteUnit ? 30 : orcUnit ? 27 :
+    const style=type+(wyvernUnit ? 33 : golemUnit ? 14 : bruteUnit ? 30 : orcUnit ? 27 :
       creature===ARCHER ? 17 : creature===MAGE ? 20 : ogreUnit ? 8 : goblinUnit ? 5 : 0);
     const drawState=physical && !rising ? (type===CORPSE ? DEAD : IDLE) : stateValue;
-    pushInstance(batch,px,py,pz,heading,phase[id],gait,drawState,animation,style,
-      pitch[id],bodyRoll,bodyLift,bedX[id],bedZ[id],Number(physical),skill[id]);
+    const drawAnim0=wyvernUnit ? wyvWingPhase[id] : phase[id];
+    const drawS1=wyvernUnit && !physical ? wyvPitch[id] : pitch[id];
+    const drawS2=wyvernUnit && !physical ? wyvBank[id] : bodyRoll;
+    const drawAction=wyvernUnit ? (stateValue===ATTACK ? skill[id] : wyvPhase[id]) : skill[id];
+    pushInstance(batch,px,py,pz,heading,drawAnim0,gait,drawState,animation,style,
+      drawS1,drawS2,bodyLift,bedX[id],bedZ[id],Number(physical),drawAction);
     if (boss && type!==CORPSE) {
-      pushInstance(health,px,py,pz,heading,phase[id],gait,drawState,animation,style,
-        pitch[id],bodyRoll,bodyLift,bedX[id],bedZ[id],Number(physical),skill[id]+barHp[id]*.5);
+      pushInstance(health,px,py,pz,heading,drawAnim0,gait,drawState,animation,style,
+        drawS1,drawS2,bodyLift,bedX[id],bedZ[id],Number(physical),(wyvernUnit ? 0 : skill[id])+Math.min(.998,barHp[id])*.5);
     }
-    const shadowWidth=boss ? (bruteUnit ? 2.72 : golemUnit ? 2.58 : risen ? 2.47 : 1.86) :
+    const shadowWidth=boss ? (wyvernUnit ? 3.9 : bruteUnit ? 2.72 : golemUnit ? 2.58 : risen ? 2.47 : 1.86) :
       orcUnit ? (risen ? 1.38 : .92) : skeletonUnit ? .61 : goblinUnit || rangedUnit ? (risen ? 1.20 : .65) : risen ? 1.53 : .75;
-    const shadowDepth=boss ? (bruteUnit ? 2.68 : risen ? 2.59 : 1.65) : orcUnit ? (risen ? 1.38 : .92) : skeletonUnit ? .56 :
+    const shadowDepth=boss ? (wyvernUnit ? 3.4 : bruteUnit ? 2.68 : risen ? 2.59 : 1.65) : orcUnit ? (risen ? 1.38 : .92) : skeletonUnit ? .56 :
       goblinUnit || rangedUnit ? (risen ? 1.33 : .69) : risen ? 1.72 : 1.16;
-    const air=physical || thrown ? Math.max(0,py-sampleTerrainHeightAndNormal(px,pz)) : 0;
-    pushInstance(ground,px,risen ? .043 : .034,pz,heading,shadowWidth,shadowDepth,(risen ? .56 : .38)/(1+air*.64),0,risen ? 1 : 0);
+    const air=physical || thrown || (wyvernUnit && wyvPhase[id]!==WYV_GROUND) ? Math.max(0,py-sampleTerrainHeightAndNormal(px,pz)) : 0;
+    pushInstance(ground,px,risen ? .043 : .034,pz,heading,shadowWidth/(1+air*.04),shadowDepth/(1+air*.04),(risen ? .56 : .38)/(1+air*(wyvernUnit ? .10 : .64)),0,risen ? 1 : 0);
     if (type===CORPSE && timer[id]>.20) {
       const pulse=Math.sin(simTime*4.5+id)*.5+.5, size=boss ? 1.5 : 1;
       pushInstance(sprite,px+.12*Math.sin(id),py+bodyLift+.27+pulse*.20,pz+.12*Math.cos(id),
@@ -6996,6 +7861,7 @@ function render() {
   drawBatch(batches.golem);
   drawBatch(batches.orc);
   drawBatch(batches.brute);
+  drawBatch(batches.wyvern);
   drawBatch(batches.archer);
   drawBatch(batches.mage);
   drawBatch(batches.arrow);
@@ -7195,6 +8061,16 @@ function updateHud(now) {
   $('golemCounts').textContent=speciesBreakdown(GOLEM);
   $('orcCounts').textContent=speciesBreakdown(ORC);
   $('bruteCounts').textContent=speciesBreakdown(BRUTE);
+  let wyvAir=0, wyvGnd=0;
+  if (wyvernCounts[WILD]+wyvernCounts[RISEN]>0) {
+    for (let i=0; i<activeCount; i++) {
+      const id=active[i];
+      if (species[id]===WYVERN && kind[id]!==CORPSE) {
+        if (wyvPhase[id]===WYV_GROUND) wyvGnd++; else wyvAir++;
+      }
+    }
+  }
+  $('wyvernCounts').textContent=speciesBreakdown(WYVERN)+((wyvAir+wyvGnd)>0 ? ` (${wyvAir}↑/${wyvGnd}↓)` : '');
   $('archerCounts').textContent=speciesBreakdown(ARCHER);
   $('mageCounts').textContent=speciesBreakdown(MAGE);
   $('projectiles').textContent=projectileBreakdown();
@@ -7236,14 +8112,24 @@ function speciesBreakdown(creature) {
 function projectileBreakdown() {
   let spells=Number(graveAge>0);
   for (let i=0; i<BOLT_CAP; i++) spells+=Number(boltAge[i]>0);
-  return shotKinds[ARROW]+' / '+shotKinds[ORB]+' / '+shotKinds[ROCK]+' / '+spells;
+  return shotKinds[ARROW]+' / '+shotKinds[ORB]+' / '+shotKinds[ROCK]+' / '+shotKinds[FIREBALL]+' / '+spells;
 }
 function populationLog() {
+  let wyvAir=0, wyvGnd=0;
+  if (wyvernCounts[WILD]+wyvernCounts[RISEN]>0) {
+    for (let i=0; i<activeCount; i++) {
+      const id=active[i];
+      if (species[id]===WYVERN && kind[id]!==CORPSE) {
+        if (wyvPhase[id]===WYV_GROUND) wyvGnd++; else wyvAir++;
+      }
+    }
+  }
   return 'Intensitas '+crowd.label+' · Liar / Jasad / Bangkit · Serigala '+speciesBreakdown(WOLF)+
     ' · Goblin '+speciesBreakdown(GOBLIN)+' · Orc '+speciesBreakdown(ORC)+
     ' · Raksasa '+speciesBreakdown(OGRE)+' · Golem '+speciesBreakdown(GOLEM)+' · Ogre '+speciesBreakdown(BRUTE)+
+    ' · Wyvern '+speciesBreakdown(WYVERN)+' ('+wyvAir+'U/'+wyvGnd+'D)'+
     ' · Pemanah '+speciesBreakdown(ARCHER)+' · Penyihir '+speciesBreakdown(MAGE)+
-    ' · Proyektil (panah / sihir / batu / mantra) '+projectileBreakdown()+
+    ' · Proyektil (panah / sihir / batu / api / mantra) '+projectileBreakdown()+
     ' · Total unit aktif '+activeCount+' · Pohon / Reruntuhan '+treeCount+' / '+ruinCount+
     ' · GPU Particles '+gpuParticleCount+
     ' · Kawah / Chunk aktif '+craterCount+' / '+chunkCount+
@@ -7259,11 +8145,13 @@ function scenario() {
   const ogres=ogreCounts[WILD]+ogreCounts[RISEN];
   const golems=bySpecies[GOLEM][WILD]+bySpecies[GOLEM][RISEN];
   const brutes=bruteCounts[WILD]+bruteCounts[RISEN];
+  const wyverns=wyvernCounts[WILD]+wyvernCounts[RISEN];
   const orcs=orcCounts[WILD]+orcCounts[RISEN];
   if (!portalCount && !activeCount) return 'Dunia Kosong';
   return counts[MINION]+' minion + '+portalCount+' portal '+crowd.label+' '+PORTAL_LABEL[portalMode]+
     (orcs ? ' + '+orcs+' Orc' : '')+(ogres ? ' + '+ogres+' Raksasa' : '')+
-    (golems ? ' + '+golems+' Golem' : '')+(brutes ? ' + '+brutes+' Ogre' : '');
+    (golems ? ' + '+golems+' Golem' : '')+(brutes ? ' + '+brutes+' Ogre' : '')+
+    (wyverns ? ' + '+wyverns+' Wyvern' : '');
 }
 function startBenchmark() {
   if (benchmark) return;
@@ -7304,7 +8192,7 @@ function cancelBenchmark() {
 }
 async function copyLog() {
   const log=[
-    'Medan Arwah | Tahap 1.7',
+    'Medan Arwah | Tahap 1.8',
     `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
     `${scenario()} · ${populationLog()}`,
     `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · p95 ${msText(frameP95Ms)} / max ${msText(frameMaxMs)} ms · ${drawCalls} draw calls`,
@@ -7440,7 +8328,7 @@ function installControls() {
   reset:()=>{
     resetArena(); announce('Arena dikosongkan');
   },craters:resetCraters,orc:()=>{ applyLook(); spawnOrc(); },ogre:()=>{ applyLook(); spawnBoss(OGRE); },
-  golem:()=>{ applyLook(); spawnBoss(GOLEM); },brute:()=>{ applyLook(); spawnBoss(BRUTE); },crowd:spawnCrowd,grave:()=>{
+  golem:()=>{ applyLook(); spawnBoss(GOLEM); },brute:()=>{ applyLook(); spawnBoss(BRUTE); },wyvern:()=>{ applyLook(); spawnBoss(WYVERN); },crowd:spawnCrowd,grave:()=>{
     if (!paused) graveRequested=true;
   },audio:()=>{
     audioOn=!audioOn;
@@ -7581,9 +8469,11 @@ try {
         wolf: Array.from(bySpecies[WOLF]), goblin: Array.from(bySpecies[GOBLIN]), ogre: Array.from(bySpecies[OGRE]),
         skeleton: Array.from(bySpecies[SKELETON]), golem: Array.from(bySpecies[GOLEM]),
         archer: Array.from(bySpecies[ARCHER]), mage: Array.from(bySpecies[MAGE]),
-        orc: Array.from(bySpecies[ORC]), brute: Array.from(bySpecies[BRUTE])
+        orc: Array.from(bySpecies[ORC]), brute: Array.from(bySpecies[BRUTE]), wyvern: Array.from(bySpecies[WYVERN])
       },
       knockupActiveCount, kineticCount,
+      shotKinds: Array.from(shotKinds),
+      gpuPartCap: GPU_PART_CAP, gpuPartBurstCap: GPU_PART_BURST, gpuParticleCount,
       craterCount, chunkCount,
       destroyed: { tree: destroyedTreeCount, bridge: destroyedBridgeCount, stone: destroyedStoneCount },
       debris: { active: debrisActiveCount, sleeping: debrisSleepCount, total: debrisActive },
@@ -7626,7 +8516,23 @@ try {
       const id = allocateAgent(type, wx - originX, wz - originZ, 0, speciesType);
       return id;
     },
-    getAgent: id => id < 0 ? null : ({ kind: kind[id], species: species[id], hp: hp[id], state: state[id], skill: skill[id], x: x[id], y: y[id], z: z[id], wx: x[id]+originX, wz: z[id]+originZ, vx: vx[id], vy: vy[id], vz: vz[id], tumble: tumble[id], tumbleAge: tumbleAge[id], knockup: knockupFlag[id], specialCooldown: specialCooldown[id] }),
+    getAgent: id => id < 0 ? null : ({ kind: kind[id], species: species[id], hp: hp[id], state: state[id], skill: skill[id], targetId: targetId[id], x: x[id], y: y[id], z: z[id], wx: x[id]+originX, wz: z[id]+originZ, aimWX: aimX[id]+originX, aimWZ: aimZ[id]+originZ, vx: vx[id], vy: vy[id], vz: vz[id], tumble: tumble[id], tumbleAge: tumbleAge[id], knockup: knockupFlag[id], specialCooldown: specialCooldown[id], wyvPhase: wyvPhase[id], wyvTimer: wyvTimer[id], wyvFireCd: wyvFireCd[id], wyvAlt: wyvAlt[id], wyvBank: wyvBank[id], wyvDiveStartWX: wyvDiveStartX[id]+originX, wyvDiveStartWZ: wyvDiveStartZ[id]+originZ }),
+    getFireballs: () => {
+      const out = [];
+      for (let s = 0; s < shotCount; s++) {
+        const i = shotSlots[s];
+        if (shotType[i] !== FIREBALL) continue;
+        out.push({ slot: i, wx: shotX[i]+originX, wy: shotY[i], wz: shotZ[i]+originZ, landWX: shotLandX[i]+originX, landWZ: shotLandZ[i]+originZ, age: shotAge[i], flight: shotFlight[i], side: shotTeam[i], caster: shotCaster[i] });
+      }
+      return out;
+    },
+    setWyvPhase: (id, ph, t = 0) => {
+      if (id < 0 || species[id] !== WYVERN) return false;
+      wyvPhase[id] = ph; wyvTimer[id] = t;
+      if (ph === WYV_GROUND) { y[id] = sampleTerrainHeightAndNormal(x[id], z[id]) + GROUND_SKIN; wyvPitch[id] = wyvBank[id] = 0; }
+      return true;
+    },
+    emitGpuBurstAtWorld: (wx, wy, wz, count, type) => emitGpuBurst(wx - originX, wy, wz - originZ, count, type),
     triggerSkill: (id, action, wx, wz) => {
       if (id < 0 || !kind[id]) return false;
       const lx = wx !== undefined ? wx - originX : x[id] + Math.sin(yaw[id]) * 2.0;
@@ -7664,7 +8570,7 @@ try {
       wolf: Array.from(bySpecies[WOLF]), goblin: Array.from(bySpecies[GOBLIN]), ogre: Array.from(bySpecies[OGRE]),
       skeleton: Array.from(bySpecies[SKELETON]), golem: Array.from(bySpecies[GOLEM]),
       archer: Array.from(bySpecies[ARCHER]), mage: Array.from(bySpecies[MAGE]),
-      orc: Array.from(bySpecies[ORC]), brute: Array.from(bySpecies[BRUTE])
+      orc: Array.from(bySpecies[ORC]), brute: Array.from(bySpecies[BRUTE]), wyvern: Array.from(bySpecies[WYVERN])
     }),
     spawnWoodAtWorld: (wx, wz, wy) => {
       spawnDebrisPiece(wx - originX, wy !== undefined ? wy : RIVER_WATER_Y + 0.1, wz - originZ, 0, 0, 0, DEBRIS_WOOD_LOG, 0.45, 30);
@@ -7680,7 +8586,7 @@ try {
       return { maxDepth: maxD, nanCount: bad, activeCells: waterActiveCells, sleeping: waterSleeping, cpuMs: waterCpuMs };
     },
     stepN: (n) => { for (let i = 0; i < n; i++) simulate(STEP); },
-    constants: { RIVER_WATER_Y, BRIDGE_X, BRIDGE_Z, BRIDGE_UX, BRIDGE_UZ, BRIDGE_TX, BRIDGE_TZ, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y, BRIDGE_SEG_LEN, FORD_Z, PROP_PINE, PROP_OAK, PROP_PILLAR, PROP_WALL, PROP_MONOLITH, PROP_BUSH, WOLF, GOBLIN, OGRE, SKELETON, GOLEM, ARCHER, MAGE, ORC, BRUTE, WILD, CORPSE, RISEN, MINION, SLAM, SWEEP, LEAP, SMASH, THROW, SHOOT, CAST, STOMP, UPHEAVAL, CLOBBER }
+    constants: { RIVER_WATER_Y, BRIDGE_X, BRIDGE_Z, BRIDGE_UX, BRIDGE_UZ, BRIDGE_TX, BRIDGE_TZ, BRIDGE_HALF_SPAN, BRIDGE_CROWN_Y, BRIDGE_SEG_LEN, FORD_Z, PROP_PINE, PROP_OAK, PROP_PILLAR, PROP_WALL, PROP_MONOLITH, PROP_BUSH, WOLF, GOBLIN, OGRE, SKELETON, GOLEM, ARCHER, MAGE, ORC, BRUTE, WYVERN, WILD, CORPSE, RISEN, MINION, SLAM, SWEEP, LEAP, SMASH, THROW, SHOOT, CAST, STOMP, UPHEAVAL, CLOBBER, WING_BUFFET, TAIL_SWIPE, WYV_AIR, WYV_DIVE_TELEGRAPH, WYV_DIVING, WYV_GROUND, WYV_TAKEOFF, FIREBALL }
   };
   requestAnimationFrame(frame);
 } catch (error) {
