@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medan Arwah · Lab Horde</title>
+<style>
+  :root{color-scheme:dark;--panel:rgba(28,25,25,.91);--line:#93807663;--ink:#f1e7db;--muted:#c3b2a8;--accent:#e8baa2;--cool:#9dc4c5;--serif:Georgia,'Times New Roman',serif}
+  *{box-sizing:border-box} [hidden]{display:none!important} html,body{margin:0;width:100%;height:100%;overflow:hidden}
+  body{font:14px system-ui,sans-serif;color:var(--ink);background:#514b4c} button,input,select{font:inherit} button,select{color:var(--ink)}
+  button,select{border:1px solid var(--line);background:#382e2ce9;border-radius:5px;padding:8px 12px;cursor:pointer;white-space:nowrap}
+  button:hover,button:focus-visible,select:focus-visible{background:#534038;outline:1px solid var(--accent);outline-offset:2px}
+  button:disabled{opacity:.5;cursor:default} button[aria-pressed=true],button[aria-selected=true]{border-color:#b98872;background:#503a34;color:#ffe0ca}
+  #world{display:block;width:100%;height:100%;outline:none;touch-action:none} #hud{position:absolute;inset:0;pointer-events:none}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 22px #211b1b38}
+  button,select,#metrics,#pause,.menu-controls{pointer-events:auto} .eyebrow{color:var(--accent);font-size:10px;font-weight:650;letter-spacing:.20em;text-transform:uppercase;text-shadow:0 1px 6px #181317e0}
+  #identity{position:absolute;left:24px;top:21px} #identity strong{display:block;font:31px/1.1 var(--serif);font-weight:400;margin:3px 0 11px;text-shadow:0 2px 9px #252121}
+  .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap} .status{padding:7px 9px;color:var(--muted)}
+  .weather-pick{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:2px 6px 2px 9px}
+  .weather-pick select{border:none;background:transparent;padding:4px 4px;font-size:13px}
+  .weather-pick select:hover,.weather-pick select:focus-visible{background:#534038;border-radius:3px}
+  #telemetry{position:absolute;right:24px;top:24px;display:grid;justify-items:end;gap:8px;max-width:calc(100vw - 32px)}
+  #meters{padding:4px;gap:4px;background:#262121ed} #meters span{padding:0 9px;color:var(--muted);font-size:12px} #meters b{color:var(--ink);font-variant-numeric:tabular-nums}
+  #metrics{width:min(392px,calc(100vw - 32px));max-height:calc(100vh - 255px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding:15px} #metrics h2{font:22px var(--serif);margin:0 0 9px} dl{margin:0 0 12px;font-size:13px} dl div{display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:4px 0;border-bottom:1px solid #9d807338} dt{color:var(--muted);white-space:nowrap} dd{margin:0;font-variant-numeric:tabular-nums;white-space:nowrap} #measureStatus{display:block;margin-top:8px;min-height:18px;color:var(--cool);font-size:12px}
+  #bottomHud{position:absolute;inset:auto 24px 25px;display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:end}
+  #toolbar{min-width:0;padding:9px 12px;display:grid;gap:8px;justify-items:center}
+  #toolbar .row{justify-content:center} .mode-group{display:inline-flex;align-items:center;gap:5px} .mode-group select{padding:4px 8px;font-size:12px} .hint{font-size:12px;color:var(--muted)} kbd{font:inherit;background:#57423a;color:#fff0e3;border:1px solid #876a5a;border-radius:3px;padding:1px 5px;margin-right:3px} .caption{font-size:11px;color:var(--muted);margin-right:3px} .split{width:1px;height:22px;background:var(--line);margin:0 3px}
+  #vitals{justify-self:start;padding:9px 12px;font-size:12px;color:var(--muted);white-space:nowrap} #vitals strong{color:var(--ink)} #hpTrack{width:142px;background:#543a36;height:4px;margin-top:7px;border-radius:5px;overflow:hidden} #hpFill{height:100%;background:#cc8d7b;transform-origin:left}
+  #cross{position:absolute;left:50%;top:50%;width:13px;height:13px;transform:translate(-50%,-50%) rotate(45deg);border:1px solid #f7e7dcb0;box-shadow:0 0 4px #20151d;border-radius:2px} #cross:after{content:'';position:absolute;inset:4px;border-radius:50%;background:#fff0e0}
+  #hit{position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse,transparent 52%,#912941a1 100%)} #notice{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%);font-size:12px;background:#282023ed;padding:7px 11px;color:#ffdfc7;border:1px solid var(--line);border-radius:4px;max-width:85%;text-align:center}
+  #pause{position:absolute;inset:0;background:#201b20a0;display:grid;place-items:center;z-index:2;padding:15px} #pause .panel{width:min(510px,100%);max-height:calc(100vh - 30px);overflow:auto;background:#251f20f7;padding:24px} #pause h1{font:38px var(--serif);margin:4px 0 16px} #pause [role=tablist]{margin-bottom:15px} #pause section{min-height:173px} #pause section p{margin:0 0 7px;color:var(--muted)} #pause section .row{margin-bottom:13px} #pause label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0;color:var(--muted)} input{accent-color:#c89279} #resume{background:#704d41;border-color:#b98973;color:#fff4e8} #fatal{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);padding:20px;z-index:4}
+  @media(max-width:1440px){
+    #bottomHud{bottom:10px;gap:6px;grid-template-columns:minmax(0,1fr)}
+    #vitals{padding:6px 10px}
+    #toolbar{justify-self:center;display:flex;justify-content:center;flex-wrap:wrap;gap:5px 8px;padding:6px 8px;max-width:min(100%,1220px)}
+    #toolbar > .row:last-child{flex-basis:100%}
+    #toolbar button{padding:4px 7px;font-size:12px}
+  }
+  @media(max-width:980px){#vitals{position:fixed;top:123px;left:24px} #hpTrack{width:112px}}
+  @media(max-width:590px){#identity{top:11px;left:10px} #identity strong{font-size:23px} #telemetry{top:10px;right:10px} #meters button{padding:5px 6px} #meters span{padding:0 4px} #meters{max-width:185px;justify-content:end} #vitals{left:10px;top:110px} #bottomHud{inset:auto 10px 10px} #toolbar{padding:6px} #toolbar button{padding:5px 6px} .split{display:none} .hint,.caption{font-size:10px} .weather-pick{padding:2px 4px} .weather-pick select{padding:2px;font-size:11px}}
+</style>
+<canvas id="world" tabindex="0" aria-label="Arena tiga dimensi Medan Arwah"></canvas>
+<div id="hud">
+  <div id="hit"></div>
+  <div id="identity">
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.9.1</span><strong>Medan Arwah</strong>
+    <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button><label class="mode-group weather-pick"><span class="caption">Cuaca</span><select id="weatherSelect" data-mode="weather" aria-label="Pilih cuaca"><option value="auto">Otomatis</option><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label></div>
+  </div>
+  <div id="telemetry">
+    <div id="meters" class="panel row"><span>FPS <b id="fps">—</b></span><span>GPU ms <b id="gpu">—</b></span><button id="metricsToggle" aria-expanded="false" aria-controls="metrics">Metrik</button><button data-action="copy">Salin Log</button></div>
+    <section id="metrics" class="panel" hidden>
+      <h2>Metrik Arena</h2>
+      <dl>
+        <div><dt>CPU AI/physics ms</dt><dd id="cpu">—</dd></div><div><dt>Frame p95 / max ms</dt><dd id="frameStats">—</dd></div><div><dt>Draw calls</dt><dd id="draws">—</dd></div>
+        <div><dt>Minion</dt><dd id="minions">0</dd></div><div><dt>Serigala Liar</dt><dd id="wild">0</dd></div><div><dt>Goblin Liar</dt><dd id="wildGoblin">0</dd></div>
+        <div><dt>Jasad (Serigala / Goblin)</dt><dd id="corpses">0 / 0</dd></div><div><dt>Bangkit (Serigala / Goblin)</dt><dd id="risen">0 / 0</dd></div>
+        <div><dt>Raksasa Liar</dt><dd id="wildOgre">0</dd></div><div><dt>Jasad Raksasa</dt><dd id="corpseOgre">0</dd></div><div><dt>Raksasa Bangkit</dt><dd id="risenOgre">0</dd></div>
+        <div><dt>Golem (Liar / Jasad / Bangkit)</dt><dd id="golemCounts">0 / 0 / 0</dd></div>
+        <div><dt>Orc (Liar / Jasad / Bangkit)</dt><dd id="orcCounts">0 / 0 / 0</dd></div>
+        <div><dt>Ogre (Liar / Jasad / Bangkit)</dt><dd id="bruteCounts">0 / 0 / 0</dd></div>
+        <div><dt>Wyvern (Liar / Jasad / Bangkit)</dt><dd id="wyvernCounts">0 / 0 / 0</dd></div>
+        <div><dt>Pemanah (Liar / Jasad / Bangkit)</dt><dd id="archerCounts">0 / 0 / 0</dd></div>
+        <div><dt>Penyihir (Liar / Jasad / Bangkit)</dt><dd id="mageCounts">0 / 0 / 0</dd></div>
+        <div><dt>Proyektil (Pnh/Shr/Btu/Api/Mtr)</dt><dd id="projectiles">0 / 0 / 0 / 0 / 0</dd></div>
+        <div><dt>Intensitas Kerumunan</dt><dd id="intensity">Rusuh</dd></div>
+        <div><dt>Kawah / Chunk aktif</dt><dd id="craters">0 / 0</dd></div><div><dt>Objek hancur (phn/jmb/batu)</dt><dd id="destroyedProps">0 / 0 / 0</dd></div>
+        <div><dt>Puing aktif / tidur</dt><dd id="debris">0 / 0</dd></div><div><dt>Air aktif / CPU air ms</dt><dd id="waterStats">0 / 0,00</dd></div>
+        <div><dt>Airborne / Tumbling</dt><dd id="kinetic">0</dd></div><div><dt>Knockup aktif</dt><dd id="knockupStats">0</dd></div><div><dt>Jarak origin / rebase</dt><dd id="originStats">0 m / 0</dd></div>
+        <div><dt>Culled instances</dt><dd id="culledStats">0</dd></div>
+        <div><dt>Portal aktif/10</dt><dd id="portals">0/10</dd></div><div><dt>Total unit aktif</dt><dd id="total">0</dd></div><div><dt>Pohon / Reruntuhan</dt><dd id="envProps">0 / 0</dd></div><div><dt>GPU Particles aktif</dt><dd id="gpuParticles">0</dd></div><div><dt>Cuaca / Shadow / IBL</dt><dd id="weatherStats">—</dd></div><div><dt>DPR</dt><dd id="renderDpr">—</dd></div>
+      </dl>
+      <button id="measure">Ukur 10 dtk</button><output id="measureStatus"></output>
+    </section>
+  </div>
+  <div id="cross"></div>
+  <div id="bottomHud">
+    <div id="notice" role="status" hidden></div>
+    <div id="vitals" class="panel"><strong id="health">100 HP</strong> <span id="hits">· 0 serangan</span><div id="hpTrack"><div id="hpFill"></div></div></div>
+    <div id="toolbar" class="panel">
+      <div class="row hint"><span><kbd>Kiri</kbd> Soul Bolt</span><span><kbd>E / Kanan</kbd> Arise</span><span><kbd>P</kbd> +1 Portal</span><button id="graveButton" data-action="grave">Grave Blast · Q</button><button data-action="audio" aria-pressed="true">Audio ON</button></div>
+      <div class="row">
+        <label class="mode-group"><span class="caption">Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
+        <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
+        <label class="mode-group"><span class="caption">Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
+      </div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="wyvern">+1 Wyvern</button><button data-action="crowd">+40 Musuh</button></div>
+    </div>
+  </div>
+</div>
+<div id="pause" role="dialog" aria-modal="true" aria-labelledby="pauseTitle" hidden>
+  <div class="panel">
+    <span class="eyebrow">Medan Arwah</span><h1 id="pauseTitle">Arena Dijeda</h1>
+    <div class="row" role="tablist" aria-label="Menu jeda"><button id="arenaTab" role="tab" aria-controls="arenaPane" aria-selected="true">Arena</button><button id="settingsTab" role="tab" aria-controls="settingsPane" aria-selected="false" tabindex="-1">Pengaturan</button></div>
+    <section id="arenaPane" role="tabpanel" aria-labelledby="arenaTab">
+      <p>WASD gerak · Shift lari · Space lompat · V kamera. Q Grave Blast · Di kamera bebas, C turun.</p>
+      <p>Jika Pointer Lock gagal, tahan tombol tengah mouse untuk menoleh.</p>
+      <div class="row"><button data-action="one">Buka 1 Portal</button><button data-action="ring">Munculkan 10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear">Hapus Semua Portal</button></div>
+      <div class="row"><button data-action="returnCenter">Kembali ke Tengah</button><button data-action="movePortals">Pindahkan Portal</button></div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><button data-action="orc">+1 Orc</button><button data-action="ogre">+1 Raksasa</button><button data-action="golem">+1 Golem</button><button data-action="brute">+1 Ogre</button><button data-action="wyvern">+1 Wyvern</button><button data-action="crowd">+40 Musuh</button><button data-action="craters">Reset Kawah</button><button data-action="reset">Reset Arena</button></div>
+      <label><span>Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
+      <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
+      <label><span>Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
+      <label><span>Cuaca</span><select data-mode="weather"><option value="auto">Otomatis</option><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label>
+      <label for="gamma"><span>Gamma <output id="gammaValue">1,00</output></span><span class="row" style="margin:0"><input id="gamma" type="range" min="0.80" max="1.60" step="0.05" value="1.00" aria-label="Gamma kecerahan"><button id="gammaReset" type="button" style="padding:3px 7px;font-size:11px" title="Kembalikan Gamma ke 1,00">Reset</button></span></label>
+      <label><span>Kebal (Sandbox)</span><input id="sandbox" type="checkbox" checked></label>
+    </section>
+    <section id="settingsPane" role="tabpanel" aria-labelledby="settingsTab" hidden>
+      <label for="sensitivity"><span>Sensitivitas Kamera <output id="sensitivityValue">1,00×</output></span><input id="sensitivity" type="range" min="0.2" max="2.5" step="0.05" value="1"></label>
+      <label>Invert Y <input id="invert" type="checkbox"></label>
+      <label>Efek suara <button data-action="audio" aria-pressed="true">Audio ON</button></label>
+      <label>Volume SFX <input id="sfxVolume" type="range" min="0" max="100" value="56"></label>
+      <label>Kualitas / DPR <select id="quality"><option value="Medium">Medium (DPR maks 1,00)</option><option value="High" selected>High (DPR maks 1,25)</option><option value="High150">High · Penuh (DPR 1,50)</option></select></label>
+    </section>
+    <div class="row"><button id="resume">Lanjutkan Arena</button><button data-action="copy">Salin Log</button></div>
+  </div>
+</div>
+<div id="fatal" class="panel" role="alert" hidden></div>
+<script type="module" src="./main.js"></script>
+</html>
