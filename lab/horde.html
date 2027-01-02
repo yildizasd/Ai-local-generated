@@ -12,7 +12,7 @@
   button:disabled{opacity:.5;cursor:default} button[aria-pressed=true],button[aria-selected=true]{border-color:#b98872;background:#503a34;color:#ffe0ca}
   #world{display:block;width:100%;height:100%;outline:none;touch-action:none} #hud{position:absolute;inset:0;pointer-events:none}
   .panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 22px #211b1b38}
-  button,select,#metrics,#pause,.menu-controls{pointer-events:auto} .eyebrow{color:var(--accent);font-size:10px;font-weight:650;letter-spacing:.20em;text-transform:uppercase}
+  button,select,#metrics,#pause,.menu-controls{pointer-events:auto} .eyebrow{color:var(--accent);font-size:10px;font-weight:650;letter-spacing:.20em;text-transform:uppercase;text-shadow:0 1px 6px #181317e0}
   #identity{position:absolute;left:24px;top:21px} #identity strong{display:block;font:31px/1.1 var(--serif);font-weight:400;margin:3px 0 11px;text-shadow:0 2px 9px #252121}
   .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap} .status{padding:7px 9px;color:var(--muted)}
   #telemetry{position:absolute;right:24px;top:24px;display:grid;justify-items:end;gap:8px;max-width:calc(100vw - 32px)}
@@ -39,7 +39,7 @@
 <div id="hud">
   <div id="hit"></div>
   <div id="identity">
-    <span class="eyebrow">Eksperimen Horde · Tahap 1.3.1</span><strong>Medan Arwah</strong>
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.5</span><strong>Medan Arwah</strong>
     <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button></div>
   </div>
   <div id="telemetry">
@@ -57,7 +57,7 @@
         <div><dt>Proyektil (Panah / Sihir / Batu / Mantra)</dt><dd id="projectiles">0 / 0 / 0 / 0</dd></div>
         <div><dt>Intensitas Kerumunan</dt><dd id="intensity">Rusuh</dd></div>
         <div><dt>Kawah / Chunk aktif</dt><dd id="craters">0 / 0</dd></div><div><dt>Puing aktif</dt><dd id="debris">0</dd></div><div><dt>Airborne / Tumbling</dt><dd id="kinetic">0</dd></div>
-        <div><dt>Portal aktif/10</dt><dd id="portals">0/10</dd></div><div><dt>Total unit aktif</dt><dd id="total">0</dd></div><div><dt>DPR</dt><dd id="renderDpr">—</dd></div>
+        <div><dt>Portal aktif/10</dt><dd id="portals">0/10</dd></div><div><dt>Total unit aktif</dt><dd id="total">0</dd></div><div><dt>Pohon / Reruntuhan</dt><dd id="envProps">0 / 0</dd></div><div><dt>GPU Particles aktif</dt><dd id="gpuParticles">0</dd></div><div><dt>DPR</dt><dd id="renderDpr">—</dd></div>
       </dl>
       <button id="measure">Ukur 10 dtk</button><output id="measureStatus"></output>
     </section>
@@ -96,7 +96,7 @@
       <label>Invert Y <input id="invert" type="checkbox"></label>
       <label>Efek suara <button data-action="audio" aria-pressed="true">Audio ON</button></label>
       <label>Volume SFX <input id="sfxVolume" type="range" min="0" max="100" value="56"></label>
-      <label>Kualitas / DPR <select id="quality"><option>Medium</option><option>High</option></select></label>
+      <label>Kualitas / DPR <select id="quality"><option value="Medium">Medium (DPR maks 1,00)</option><option value="High" selected>High (DPR maks 1,25)</option><option value="High150">High · Penuh (DPR 1,50)</option></select></label>
     </section>
     <div class="row"><button id="resume">Lanjutkan Arena</button><button data-action="copy">Salin Log</button></div>
   </div>
@@ -135,7 +135,47 @@ const CROWD = {
   flood:{label:'Banjir', period:3, low:4, cap:880}
 };
 const PORTAL_LABEL = {wolf:'Serigala',goblin:'Goblin',mixed:'Campur',boss:'Campur + Boss',ranged:'Jarak Jauh'};
-const CORPSE_LIFE = 25, RISE_TIME = .6, ARISE_RADIUS = 14;
+const BALANCE = {
+  aggro: {
+    allyBias: 0.48,       // Effective distance multiplier favoring frontline allies (before: 1.0)
+    allyBonusRange: 10,   // Extra ally search margin beyond base targetRange (before: 0)
+    playerThreatMin: 3.2  // Close-quarters distance where player regains direct priority (before: 0)
+  },
+  spread: {
+    arrowBase: 0.014,     // Base radians spread for hostile arrows vs moving player (before: 0)
+    arrowMove: 0.019,     // Additional radians per m/s of effective player speed (before: 0)
+    arrowMax: 0.17,       // Max radians cap for arrow spread (before: 0)
+    orbBase: 0.018,       // Base radians spread for hostile mage orbs vs moving player (before: 0)
+    orbMove: 0.022,       // Additional radians per m/s of effective player speed (before: 0)
+    orbMax: 0.21,         // Max radians cap for orb spread (before: 0)
+    stillSpeed: 0.65      // Horizontal speed threshold (m/s) below which player counts as stationary
+  },
+  arise: {
+    radius: 22,           // Expanded Arise radius in meters (before: 14)
+    castRange: 36,        // Max crosshair ground/corpse target distance from player (before: 0)
+    riseInvuln: 0.65,     // Brief invulnerability during rise animation in seconds (before: 0)
+    knockRadius: 5.5,     // Radial knockback radius around each rising corpse (before: 0)
+    knockForce: 290,      // Radial knockback impulse on nearby wild enemies (before: 0)
+    knockLift: 0.42       // Upward impulse ratio for rise knockback (before: 0)
+  },
+  allyAoe: {
+    damageMult: 0.55,     // 45% lighter hostile AOE/splash damage on minions & risen units (before: 1.0)
+    impulseMult: 0.65     // 35% softer hostile AOE knockback impulse on allies (before: 1.0)
+  },
+  graveBlast: {
+    cooldown: 0.60,       // Shortened Grave Blast cooldown in seconds (before: 1.0)
+    radius: 5.35,         // Preserved
+    damage: 63            // Preserved
+  },
+  soulBolt: {
+    splashRadius: 2.35,   // Expanded splash radius in meters (before: 1.80 / sqrt(3.24))
+    splashDamage: 48,     // Splash damage on wild non-bosses (before: 42)
+    bossDamage: 60,       // Impact/splash damage on wild bosses (before: 54)
+    pierceDamage: 42,     // Direct damage when piercing a light/medium wild enemy (before: 0)
+    maxPierce: 2          // Up to 2 light/medium wild enemies pierced before detonation (before: 0)
+  }
+};
+const CORPSE_LIFE = 25, RISE_TIME = .6, ARISE_RADIUS = BALANCE.arise.radius;
 const BOLT_LIFE = 1.18, BOLT_SPEED = 33, BOLT_CAP = 24, EFFECT_CAP = 64;
 const BOLT_RELEASE = .083, BOLT_RECOVER = .34, ARISE_GESTURE = .47;
 const SHOULDER_X = -.365, SHOULDER_Y = 1.43, SHOULDER_Z = -.025;
@@ -149,17 +189,207 @@ function smoothstep(lo, hi, value) {
 const wrapAngle = v => ((v + Math.PI) % TAU + TAU) % TAU - Math.PI;
 const distance2 = (x, z) => x*x + z*z;
 
+// Analytical river, shallow ford, and stone arch bridge (single source of truth shared with GLSL).
+const RIVER_WATER_Y = -0.55;
+const FORD_Z = 22.0, FORD_WIDTH = 8.5;
+const BRIDGE_Z = -18.0;
+function riverCenterX(z) {
+  return 23.5 + 8.5 * Math.sin(z * 0.036 + 0.45) + 3.8 * Math.sin(z * 0.081 - 0.7);
+}
+function riverSlopeX(z) {
+  return 8.5 * 0.036 * Math.cos(z * 0.036 + 0.45) + 3.8 * 0.081 * Math.cos(z * 0.081 - 0.7);
+}
+function riverHalfWidth(z) {
+  return 5.4 + 1.15 * Math.sin(z * 0.055 + 1.1);
+}
+const BRIDGE_X = riverCenterX(BRIDGE_Z);
+const BRIDGE_SLOPE = riverSlopeX(BRIDGE_Z);
+const BRIDGE_LEN = Math.hypot(BRIDGE_SLOPE, 1);
+const BRIDGE_TX = BRIDGE_SLOPE / BRIDGE_LEN, BRIDGE_TZ = 1 / BRIDGE_LEN;
+const BRIDGE_UX = BRIDGE_TZ, BRIDGE_UZ = -BRIDGE_TX;
+const BRIDGE_HALF_SPAN = 9.0, BRIDGE_HALF_WIDTH = 3.4;
+const BRIDGE_CROWN_Y = RIVER_WATER_Y + 0.92, BRIDGE_ARCH_DROP = 0.78;
+const BRIDGE_YAW = Math.atan2(BRIDGE_UX, BRIDGE_UZ);
+const PIER_POSITIONS = [];
+for (const su of [-4.2, 4.2]) {
+  for (const sv of [-2.4, 2.4]) {
+    PIER_POSITIONS.push([
+      BRIDGE_X + BRIDGE_UX * su + BRIDGE_TX * sv,
+      BRIDGE_Z + BRIDGE_UZ * su + BRIDGE_TZ * sv
+    ]);
+  }
+}
+
+function bridgeDeckHeight(px, pz) {
+  const dx = px - BRIDGE_X, dz = pz - BRIDGE_Z;
+  const u = dx * BRIDGE_UX + dz * BRIDGE_UZ;
+  if (Math.abs(u) > BRIDGE_HALF_SPAN) return -1e9;
+  const v = dx * BRIDGE_TX + dz * BRIDGE_TZ;
+  if (Math.abs(v) > BRIDGE_HALF_WIDTH) return -1e9;
+  const t = u / BRIDGE_HALF_SPAN;
+  return BRIDGE_CROWN_Y - BRIDGE_ARCH_DROP * t * t;
+}
+function isOnBridge(px, pz) {
+  return bridgeDeckHeight(px, pz) > RIVER_WATER_Y - 0.05;
+}
+
 // The base facets and the persistent delta lattice are anchored to world coordinates.
 function moorHeight(x, z) {
   const edge = Math.max(0, Math.hypot(x*.9,z)-50);
-  return 1.18*Math.sin(x*.059+z*.038)+.89*Math.sin(z*.101-x*.048)
+  const hBase = 1.18*Math.sin(x*.059+z*.038)+.89*Math.sin(z*.101-x*.048)
     +.44*Math.sin(x*.17+z*.106)+.21*Math.cos(z*.21-x*.18)
     +edge*.039*(1+.62*Math.sin(x*.085-z*.063));
+  const cx = riverCenterX(z), sl = riverSlopeX(z);
+  const rDist = Math.abs(x - cx) / Math.hypot(sl, 1);
+  const hw = riverHalfWidth(z);
+  const shelfWeight = 1 - smoothstep(hw + 2.2, hw + 12.5, rDist);
+  const bankTarget = RIVER_WATER_Y + 0.98 + 0.28 * Math.sin(z * 0.07 + x * 0.05);
+  const withBank = mix(hBase, Math.max(bankTarget, hBase * 0.35 + bankTarget * 0.65), shelfWeight);
+  const keepDry = (1 - smoothstep(hw + 9.0, hw + 16.5, rDist)) * smoothstep(hw * 0.86, hw * 1.12, rDist);
+  const safeBank = mix(withBank, Math.max(withBank, RIVER_WATER_Y + 0.40), keepDry);
+  const channelWeight = 1 - smoothstep(hw * 0.42, hw * 1.12, rDist);
+  const ford = Math.exp(-(((z - FORD_Z) / FORD_WIDTH) ** 2));
+  const bedDepth = mix(1.52, 0.24, ford);
+  const bedY = RIVER_WATER_Y - bedDepth + 0.09 * Math.sin(x * 0.45 + z * 0.32);
+  return mix(safeBank, bedY, channelWeight);
 }
 const TERRAIN_SIDE = TERRAIN_RADIUS*2/TERRAIN_CELL+1;
 const terrainHeights = new Float32Array(TERRAIN_SIDE*TERRAIN_SIDE);
 for (let iz=0; iz<TERRAIN_SIDE; iz++) for (let ix=0; ix<TERRAIN_SIDE; ix++) {
   terrainHeights[iz*TERRAIN_SIDE+ix] = moorHeight(ix*TERRAIN_CELL-TERRAIN_RADIUS,iz*TERRAIN_CELL-TERRAIN_RADIUS);
+}
+
+// Static obstacle spatial hash for forest trunks and solid ruins.
+const OBS_CAP = 768, OBS_TREE = 0, OBS_RUIN = 1;
+const OBS_CELL = 4, OBS_HASH_SIZE = 4096;
+const obsX = new Float32Array(OBS_CAP), obsZ = new Float32Array(OBS_CAP);
+const obsR = new Float32Array(OBS_CAP), obsTopY = new Float32Array(OBS_CAP);
+const obsKind = new Uint8Array(OBS_CAP);
+const obsHeads = new Int16Array(OBS_HASH_SIZE), obsNext = new Int16Array(OBS_CAP);
+obsHeads.fill(-1);
+let obsCount = 0, treeCount = 0, ruinCount = 0, bushCount = 0;
+const obsHash = (cx, cz) => (Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) & (OBS_HASH_SIZE - 1);
+function addObstacle(px, pz, radius, topY, type) {
+  if (obsCount >= OBS_CAP) return -1;
+  const id = obsCount++;
+  obsX[id] = px; obsZ[id] = pz; obsR[id] = radius; obsTopY[id] = topY; obsKind[id] = type;
+  const bucket = obsHash(Math.floor(px / OBS_CELL), Math.floor(pz / OBS_CELL));
+  obsNext[id] = obsHeads[bucket];
+  obsHeads[bucket] = id;
+  return id;
+}
+function resetObstacles() {
+  obsHeads.fill(-1);
+  obsCount = 0;
+}
+const safePos = new Float32Array(2);
+const slideOut = new Float32Array(4);
+function resolveStaticCollision(px, pz, radius, vxVal, vzVal, goalDx = 0, goalDz = 0, out = slideOut) {
+  let xNow = px, zNow = pz, vxn = vxVal, vzn = vzVal;
+  if (obsCount) {
+    const cx0 = Math.floor((xNow - radius - 2.6) / OBS_CELL), cx1 = Math.floor((xNow + radius + 2.6) / OBS_CELL);
+    const cz0 = Math.floor((zNow - radius - 2.6) / OBS_CELL), cz1 = Math.floor((zNow + radius + 2.6) / OBS_CELL);
+    for (let gz = cz0; gz <= cz1; gz++) for (let gx = cx0; gx <= cx1; gx++) {
+      for (let oid = obsHeads[obsHash(gx, gz)]; oid !== -1; oid = obsNext[oid]) {
+        const ox = obsX[oid], oz = obsZ[oid], minR = obsR[oid] + radius;
+        const dx = xNow - ox, dz = zNow - oz, d2 = dx * dx + dz * dz;
+        if (d2 >= minR * minR) continue;
+        const d = Math.sqrt(d2);
+        let nx, nz;
+        if (d > 0.001) { nx = dx / d; nz = dz / d; }
+        else { nx = 1; nz = 0; }
+        const overlap = minR - d;
+        xNow += nx * overlap;
+        zNow += nz * overlap;
+        const vn = vxn * nx + vzn * nz;
+        if (vn < 0) {
+          vxn -= nx * vn;
+          vzn -= nz * vn;
+        }
+        const gLen = Math.hypot(goalDx, goalDz);
+        if (gLen > 0.05) {
+          const tx = -nz, tz = nx;
+          const proj = (goalDx * tx + goalDz * tz) / gLen;
+          const slide = Math.sign(proj || 1) * Math.min(2.2, Math.abs(proj) * 1.4 + 0.35);
+          vxn += tx * slide;
+          vzn += tz * slide;
+        }
+      }
+    }
+  }
+  out[0] = xNow; out[1] = zNow; out[2] = vxn; out[3] = vzn;
+  return out;
+}
+function hitStaticRuin(px, py, pz, radius) {
+  if (!obsCount) return false;
+  const cx0 = Math.floor((px - radius - 2.6) / OBS_CELL), cx1 = Math.floor((px + radius + 2.6) / OBS_CELL);
+  const cz0 = Math.floor((pz - radius - 2.6) / OBS_CELL), cz1 = Math.floor((pz + radius + 2.6) / OBS_CELL);
+  for (let gz = cz0; gz <= cz1; gz++) for (let gx = cx0; gx <= cx1; gx++) {
+    for (let oid = obsHeads[obsHash(gx, gz)]; oid !== -1; oid = obsNext[oid]) {
+      if (obsKind[oid] !== OBS_RUIN) continue;
+      if (py > obsTopY[oid] + radius) continue;
+      const dx = px - obsX[oid], dz = pz - obsZ[oid], r = obsR[oid] + radius;
+      if (dx * dx + dz * dz <= r * r) return true;
+    }
+  }
+  return false;
+}
+function ensureSafeSpot(px, pz, clearance = 2.6, out = safePos) {
+  let sx = clamp(px, -ARENA + 2, ARENA - 2), sz = clamp(pz, -ARENA + 2, ARENA - 2);
+  for (let iter = 0; iter < 5; iter++) {
+    if (waterDepthAt(sx, sz) > 0.35) {
+      const rcx = riverCenterX(sz);
+      const side = sx >= rcx ? 1 : -1;
+      sx = rcx + side * (riverHalfWidth(sz) + clearance + 1.8);
+    }
+    if (obsCount) {
+      const cx0 = Math.floor((sx - clearance - 3) / OBS_CELL), cx1 = Math.floor((sx + clearance + 3) / OBS_CELL);
+      const cz0 = Math.floor((sz - clearance - 3) / OBS_CELL), cz1 = Math.floor((sz + clearance + 3) / OBS_CELL);
+      let pushed = false;
+      for (let gz = cz0; gz <= cz1; gz++) for (let gx = cx0; gx <= cx1; gx++) {
+        for (let oid = obsHeads[obsHash(gx, gz)]; oid !== -1; oid = obsNext[oid]) {
+          const minR = obsR[oid] + clearance;
+          const dx = sx - obsX[oid], dz = sz - obsZ[oid], d2 = dx * dx + dz * dz;
+          if (d2 >= minR * minR) continue;
+          const d = Math.sqrt(d2);
+          const nx = d > 0.001 ? dx / d : 1, nz = d > 0.001 ? dz / d : 0;
+          sx += nx * (minR - d + 0.15);
+          sz += nz * (minR - d + 0.15);
+          pushed = true;
+        }
+      }
+      if (!pushed && waterDepthAt(sx, sz) <= 0.35) break;
+    } else if (waterDepthAt(sx, sz) <= 0.35) break;
+    sx = clamp(sx, -ARENA + 2, ARENA - 2);
+    sz = clamp(sz, -ARENA + 2, ARENA - 2);
+  }
+  out[0] = sx; out[1] = sz;
+  return out;
+}
+
+// GPU instanced particle ring buffer (no CPU per-particle update loop).
+const GPU_PART_STATIC = 1000, GPU_PART_BURST = 200, GPU_PART_CAP = GPU_PART_STATIC + GPU_PART_BURST;
+const GPU_PART_FLOATS = 12;
+const gpuPartData = new Float32Array(GPU_PART_CAP * GPU_PART_FLOATS);
+let gpuPartBuf = null, gpuBurstCursor = 0, gpuBurstDirtyLo = GPU_PART_CAP, gpuBurstDirtyHi = -1;
+let gpuParticleCount = GPU_PART_STATIC;
+function emitGpuBurst(px, py, pz, count, type) {
+  const tNow = simTime || 0.01;
+  for (let i = 0; i < count; i++) {
+    const slot = GPU_PART_STATIC + (gpuBurstCursor++ % GPU_PART_BURST);
+    const o = slot * GPU_PART_FLOATS;
+    const ang = (slot * 2.399963 + tNow * 13.7 + i * 1.91) % TAU;
+    const spd = type === 3 ? (1.3 + ((slot * 71) % 100) * 0.018) : (1.1 + ((slot * 53) % 100) * 0.022);
+    const vy = type === 3 ? (2.2 + ((slot * 37) % 100) * 0.020) : (1.4 + ((slot * 41) % 100) * 0.022);
+    const life = type === 3 ? 0.55 : type === 4 ? 0.65 : 1.05;
+    gpuPartData[o] = px; gpuPartData[o + 1] = py; gpuPartData[o + 2] = pz; gpuPartData[o + 3] = tNow;
+    gpuPartData[o + 4] = Math.cos(ang) * spd; gpuPartData[o + 5] = vy; gpuPartData[o + 6] = Math.sin(ang) * spd; gpuPartData[o + 7] = life;
+    gpuPartData[o + 8] = type; gpuPartData[o + 9] = (slot * 0.6180339) % 1;
+    gpuPartData[o + 10] = type === 3 ? 0.14 : type === 4 ? 0.28 : 0.22;
+    gpuPartData[o + 11] = 1.0;
+    if (slot < gpuBurstDirtyLo) gpuBurstDirtyLo = slot;
+    if (slot > gpuBurstDirtyHi) gpuBurstDirtyHi = slot;
+  }
 }
 
 // Sparse Delta Chunks. The CPU owns quantized heights; RGBA8 is a read-only GPU mirror.
@@ -183,7 +413,7 @@ function deltaAtCell(ix, iz) {
   return chunk ? chunk[(iz&15)*CHUNK_CELLS+(ix&15)] : 0;
 }
 
-function sampleTerrainHeightAndNormal(px, pz, normal = null) {
+function sampleBedHeightAndNormal(px, pz, normal = null) {
   const gx=(px+TERRAIN_RADIUS)/TERRAIN_CELL, gz=(pz+TERRAIN_RADIUS)/TERRAIN_CELL;
   const ix=Math.floor(gx), iz=Math.floor(gz), u=gx-ix, v=gz-iz;
   const bx=ix*TERRAIN_CELL-TERRAIN_RADIUS, bz=iz*TERRAIN_CELL-TERRAIN_RADIUS;
@@ -215,6 +445,26 @@ function sampleTerrainHeightAndNormal(px, pz, normal = null) {
     normal[3]=-dz*scale;
   }
   return height;
+}
+function sampleTerrainHeightAndNormal(px, pz, normal = null) {
+  const bedH = sampleBedHeightAndNormal(px, pz, normal);
+  const deckH = bridgeDeckHeight(px, pz);
+  if (deckH > bedH) {
+    if (normal) {
+      const u = (px - BRIDGE_X) * BRIDGE_UX + (pz - BRIDGE_Z) * BRIDGE_UZ;
+      const dhdu = (-2 * BRIDGE_ARCH_DROP * u) / (BRIDGE_HALF_SPAN * BRIDGE_HALF_SPAN);
+      const dx = dhdu * BRIDGE_UX, dz = dhdu * BRIDGE_UZ;
+      const scale = 1 / Math.hypot(dx, 1, dz);
+      normal[0] = deckH; normal[1] = -dx * scale; normal[2] = scale; normal[3] = -dz * scale;
+    }
+    return deckH;
+  }
+  return bedH;
+}
+function waterDepthAt(px, pz) {
+  if (isOnBridge(px, pz)) return 0;
+  if (Math.abs(px - riverCenterX(pz)) > 14.5) return 0;
+  return Math.max(0, RIVER_WATER_Y - sampleBedHeightAndNormal(px, pz));
 }
 
 function writeDelta(ix, iz, value) {
@@ -276,6 +526,11 @@ const leapCooldown = new Float32Array(CAPACITY);
 const aimX = new Float32Array(CAPACITY), aimZ = new Float32Array(CAPACITY), aimY = new Float32Array(CAPACITY);
 const launchX = new Float32Array(CAPACITY), launchY = new Float32Array(CAPACITY), launchZ = new Float32Array(CAPACITY);
 const barHp = new Float32Array(CAPACITY);
+const invulnTimer = new Float32Array(CAPACITY);
+const ariseOrigin = new Float32Array(4);
+const arisePushed = new Uint32Array(CAPACITY);
+const ariseList = new Uint16Array(CAPACITY);
+let ariseSerial = 0;
 const hp = new Float32Array(CAPACITY), phase = new Float32Array(CAPACITY), timer = new Float32Array(CAPACITY);
 const animTimer = new Float32Array(CAPACITY), targetId = new Float32Array(CAPACITY);
 const kind = new Uint8Array(CAPACITY), species = new Uint8Array(CAPACITY);
@@ -311,12 +566,13 @@ let portalCount = 0, portalsPaused = false, portalMode = 'mixed', ariseMode = 'm
 
 const boltX = new Float32Array(BOLT_CAP), boltY = new Float32Array(BOLT_CAP), boltZ = new Float32Array(BOLT_CAP);
 const boltVX = new Float32Array(BOLT_CAP), boltVY = new Float32Array(BOLT_CAP), boltVZ = new Float32Array(BOLT_CAP), boltAge = new Float32Array(BOLT_CAP);
+const boltPierce = new Uint8Array(BOLT_CAP), boltHit1 = new Int16Array(BOLT_CAP), boltHit2 = new Int16Array(BOLT_CAP);
 const effectX = new Float32Array(EFFECT_CAP), effectY = new Float32Array(EFFECT_CAP), effectZ = new Float32Array(EFFECT_CAP);
 const effectAge = new Float32Array(EFFECT_CAP), effectType = new Uint8Array(EFFECT_CAP), effectYaw=new Float32Array(EFFECT_CAP);
 let boltSlot = 0, effectSlot = 0, boltCooldown = 0, ariseCooldown = 0;
 let boltRequested = false, ariseRequested = false, boltWindup = 0;
 
-const player = {x:0,y:0,z:0,vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false};
+const player = {x:0,y:0,z:0,vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false,moveVX:0,moveVZ:0,moveSpeed:0};
 const staff = {upper:0,fore:0,angle:0,elbowY:0,elbowZ:0,gripY:0,gripZ:0,x:0,y:0,z:0,bob:0,boltTime:0,ariseTime:0};
 const camera = {mode:0,yaw:0,pitch:-.18,x:0,y:0,z:0, fx:0,fy:0,fz:-1, rx:1,rz:0, ux:0,uy:1,uz:0};
 let playerVX=0, playerVZ=0, playerGrounded=true, cameraShake=0;
@@ -438,6 +694,12 @@ function playSfx(type, px, pz) {
 function resetArena() {
   resetCraterTerrain();
   resetCombatEffects();
+  if (gpuPartBuf) {
+    gpuBurstCursor=0;
+    gpuBurstDirtyLo=GPU_PART_STATIC;
+    gpuBurstDirtyHi=GPU_PART_CAP-1;
+    for (let i=GPU_PART_STATIC*GPU_PART_FLOATS; i<gpuPartData.length; i++) gpuPartData[i]=0;
+  }
   accumulator=0;
   playerVX=playerVZ=cameraShake=0;
   playerGrounded=true;
@@ -450,10 +712,17 @@ function resetArena() {
   portalsPaused = false;
   effectType.fill(0);
   boltAge.fill(0);
+  boltPierce.fill(0);
+  boltHit1.fill(-1);
+  boltHit2.fill(-1);
+  invulnTimer.fill(0);
+  arisePushed.fill(0);
+  ariseOrigin.fill(0);
+  ariseSerial = 0;
   boltCooldown = ariseCooldown = boltWindup = staff.boltTime = staff.ariseTime = 0;
   boltRequested = ariseRequested = false;
   hashHeads.fill(-1);
-  Object.assign(player,{x:0,z:0,y:sampleTerrainHeightAndNormal(0,0),vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false});
+  Object.assign(player,{x:0,z:0,y:sampleTerrainHeightAndNormal(0,0),vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false,moveVX:0,moveVZ:0,moveSpeed:0});
   Object.assign(camera,{mode:0,yaw:0,pitch:-.18});
   updateCamera();
   syncControls();
@@ -482,6 +751,7 @@ function allocateAgent(type, px, pz, heading, creature = WOLF) {
   timer[id] = species[id]>=ARCHER ? .18+strafePhase[id]*.12 : 0;
   hp[id] = (type===RISEN ? RISEN_HP : WILD_HP)[species[id]];
   barHp[id]=1;
+  invulnTimer[id]=0;
   skill[id]=patterns[id]=0;
   leapCooldown[id]=0;
   // A new occupant can be hit independently of a previous occupant of this slot.
@@ -528,6 +798,7 @@ function killWild(id) {
   }
 }
 function damageAgent(id, amount) {
+  if (invulnTimer[id] > 0) return;
   hp[id] -= amount;
   if (hp[id] > 0) return;
   if (kind[id] === WILD) killWild(id);
@@ -539,16 +810,17 @@ function summon(amount) {
   for (let i=0; i<amount && freeCount; i++) {
     const angle = (start + i)*2.39996323;
     const radius = 2.7 + 1.11*Math.sqrt(i + Math.min(counts[MINION],70)*.46);
-    allocateAgent(MINION, clamp(player.x+Math.sin(angle)*radius,-ARENA,ARENA),
-      clamp(player.z+Math.cos(angle)*radius,-ARENA,ARENA), Math.PI-angle);
+    ensureSafeSpot(player.x+Math.sin(angle)*radius, player.z+Math.cos(angle)*radius, 0.85, safePos);
+    allocateAgent(MINION, safePos[0], safePos[1], Math.PI-angle);
     made++;
   }
   announce(made === amount ? `${made} prajurit tengkorak dipanggil` : `${made} prajurit dipanggil · kapasitas arena penuh`);
 }
 function addPortal(px, pz, face) {
   const index = portalCount++;
-  portalX[index] = clamp(px,-ARENA+2,ARENA-2);
-  portalZ[index] = clamp(pz,-ARENA+2,ARENA-2);
+  ensureSafeSpot(px, pz, 2.8, safePos);
+  portalX[index] = safePos[0];
+  portalZ[index] = safePos[1];
   portalY[index] = sampleTerrainHeightAndNormal(portalX[index],portalZ[index]);
   portalYaw[index] = face;
   portalSpecies[index] = index % MOB_MIX.length;
@@ -610,7 +882,8 @@ function spawnBoss(creature) {
   const distance=camera.mode===2 ? aimDistance(23) : creature===GOLEM ? 17 : 11;
   const px=camera.mode===2 ? camera.x+camera.fx*distance : player.x+Math.sin(camera.yaw)*distance;
   const pz=camera.mode===2 ? camera.z+camera.fz*distance : player.z-Math.cos(camera.yaw)*distance;
-  const id=allocateAgent(WILD,clamp(px,-ARENA,ARENA),clamp(pz,-ARENA,ARENA),-camera.yaw,creature);
+  ensureSafeSpot(px, pz, 2.2, safePos);
+  const id=allocateAgent(WILD, safePos[0], safePos[1], -camera.yaw, creature);
   announce(creature===GOLEM ? 'Golem memasuki arena' : 'Raksasa Tulang memasuki arena');
   return id;
 }
@@ -619,9 +892,8 @@ function spawnCrowd() {
   let made=0;
   for (; made<40 && counts[WILD]<crowd.cap && freeCount; made++) {
     const angle=made*TAU/40+simTime*.28, radius=19+made%5*3.1;
-    const px=clamp(player.x+Math.sin(angle)*radius,-ARENA,ARENA);
-    const pz=clamp(player.z+Math.cos(angle)*radius,-ARENA,ARENA);
-    allocateAgent(WILD,px,pz,angle+Math.PI,MOB_MIX[made%4]);
+    ensureSafeSpot(player.x+Math.sin(angle)*radius, player.z+Math.cos(angle)*radius, 1.0, safePos);
+    allocateAgent(WILD, safePos[0], safePos[1], angle+Math.PI, MOB_MIX[made%4]);
   }
   announce(made ? made+' musuh memasuki arena' : 'Kapasitas unit liar penuh');
 }
@@ -641,19 +913,24 @@ function buildHash() {
 function nearestEnemy(id, range) {
   const px = x[id], pz = z[id], friend = team[id];
   if (friend===FRIEND ? !counts[WILD] : !(counts[MINION]+counts[RISEN])) return -1;
-  let best = range*range, result = -1;
-  for (let cz=Math.floor((pz-range)/CELL), endZ=Math.floor((pz+range)/CELL); cz<=endZ; cz++) {
-    const dz=Math.max(0,cz*CELL-pz,pz-(cz+1)*CELL);
-    const width=Math.sqrt(Math.max(0,best-dz*dz));
-    for (let cx=Math.floor((px-width)/CELL), endX=Math.floor((px+width)/CELL); cx<=endX; cx++) {
-      for (let other=hashHeads[hash(cx,cz)]; other!==-1; other=hashNext[other]) {
-        if (cellX[other] !== cx || cellZ[other] !== cz || !team[other] || team[other] === friend) continue;
-        const d = distance2(x[other]-px,z[other]-pz);
-        if (d < best) { best = d; result = other; }
+  const firstPass = range > 12 ? 0 : 1;
+  for (let pass = firstPass; pass < 2; pass++) {
+    const limit = pass === 0 ? 12 : range;
+    let best = limit*limit, result = -1;
+    for (let cz=Math.floor((pz-limit)/CELL), endZ=Math.floor((pz+limit)/CELL); cz<=endZ; cz++) {
+      const dz=Math.max(0,cz*CELL-pz,pz-(cz+1)*CELL);
+      const width=Math.sqrt(Math.max(0,best-dz*dz));
+      for (let cx=Math.floor((px-width)/CELL), endX=Math.floor((px+width)/CELL); cx<=endX; cx++) {
+        for (let other=hashHeads[hash(cx,cz)]; other!==-1; other=hashNext[other]) {
+          if (cellX[other] !== cx || cellZ[other] !== cz || !team[other] || team[other] === friend) continue;
+          const d = distance2(x[other]-px,z[other]-pz);
+          if (d < best) { best = d; result = other; }
+        }
       }
     }
+    if (result >= 0) return result;
   }
-  return result;
+  return -1;
 }
 
 const contactVelocity = new Float32Array(3);
@@ -674,6 +951,7 @@ function wakeBody(id, preserveSlope = false) {
 }
 
 function impulseBody(id, ix, iy, iz, nx, nz) {
+  if (state[id] === RISING && invulnTimer[id] > 0) return;
   const t=species[id], inverse=1/BODY_MASS[t], size=BODY_RADIUS[t];
   const dx=ix*inverse, dy=iy*inverse, dz=iz*inverse;
   wakeBody(id);
@@ -730,6 +1008,11 @@ function stepBody(id, dt) {
   if (Math.abs(z[id])>=ARENA) dz*= -.23;
   const floor=sampleTerrainHeightAndNormal(x[id],z[id],groundSample);
   y[id]+=dy*dt;
+  const bodyHit=resolveStaticCollision(x[id],z[id],BODY_RADIUS[type]*.72,dx,dz,0,0,slideOut);
+  if (bodyHit[0]!==x[id] || bodyHit[1]!==z[id]) {
+    x[id]=clamp(bodyHit[0],-ARENA,ARENA); z[id]=clamp(bodyHit[1],-ARENA,ARENA);
+    dx=bodyHit[2]*.65; dz=bodyHit[3]*.65;
+  }
   const contact=y[id]<=floor+.001;
   if (contact) {
     y[id]=floor+GROUND_SKIN;
@@ -922,6 +1205,7 @@ function stepAgents(dt) {
       barHp[id]=mix(barHp[id],clamp(hp[id]/(type===WILD ? WILD_HP[creature] : RISEN_HP[creature]),0,1),dt*10);
       leapCooldown[id]=Math.max(0,leapCooldown[id]-dt);
     }
+    if (invulnTimer[id] > 0) invulnTimer[id] = Math.max(0, invulnTimer[id] - dt);
     if (state[id] === RISING) {
       animTimer[id] += dt;
       if (animTimer[id] < RISE_TIME) continue;
@@ -934,13 +1218,20 @@ function stepAgents(dt) {
     const goblin=creature===GOBLIN, ogre=creature===OGRE, ranged=creature>=ARCHER;
     const targetRange=creature===GOLEM ? 30 : ranged ? 27 : ogre ? 21 : 15;
     const playerDist = distance2(px-player.x,pz-player.z);
-    const range=enemy ? Math.min(targetRange,Math.sqrt(playerDist)) : targetRange;
+    const playerDistance = Math.sqrt(playerDist);
+    const maxAggro = enemy ? targetRange + BALANCE.aggro.allyBonusRange : targetRange;
+    const aggroRange = enemy
+      ? (playerDistance < BALANCE.aggro.playerThreatMin
+          ? playerDistance
+          : Math.min(maxAggro, playerDistance / BALANCE.aggro.allyBias))
+      : targetRange;
     let target = targetId[id];
-    if (target >= 0 && (!team[target] || team[target] === team[id] || distance2(x[target]-px,z[target]-pz) > (enemy ? range : range+3)**2)) {
+    const keepRange = enemy ? aggroRange + 2 : targetRange + 3;
+    if (target >= 0 && (!team[target] || team[target] === team[id] || distance2(x[target]-px,z[target]-pz) > keepRange*keepRange)) {
       target = -1;
     }
     if (state[id] !== ATTACK && retarget[id] <= 0) {
-      target = nearestEnemy(id,range);
+      target = nearestEnemy(id,aggroRange);
       retarget[id] = target < 0 ? .23 + id%17*.015 : .37 + id%13*.019;
     }
     targetId[id] = target;
@@ -986,6 +1277,8 @@ function stepAgents(dt) {
     }
     let speed = ogre ? (enemy ? 1.95 : 2.25) : boss ? 1.67 : ranged ? 4.3 :
       goblin ? (enemy ? 5.85 : 6.1) : type === MINION ? 3.25 : enemy ? 4.65 : 5.15;
+    const wDepth = waterDepthAt(px, pz);
+    if (wDepth > 0.45) speed *= 0.87;
     let strafe=0;
     if (!fighting) speed*=clamp((dist-.3)*.66,0,1);
     else if (rangedCombat) {
@@ -1054,18 +1347,26 @@ function stepAgents(dt) {
     const steer = Math.min(1,dt*10), separationLimit = Math.max(1,Math.hypot(sx,sz)/4.4);
     vx[id] += (dx+sx/separationLimit-vx[id])*steer;
     vz[id] += (dz+sz/separationLimit-vz[id])*steer;
-    x[id] = clamp(px+vx[id]*dt,-ARENA,ARENA);
-    z[id] = clamp(pz+vz[id]*dt,-ARENA,ARENA);
+    let nextX = clamp(px+vx[id]*dt,-ARENA,ARENA);
+    let nextZ = clamp(pz+vz[id]*dt,-ARENA,ARENA);
+    const hit=resolveStaticCollision(nextX,nextZ,boss ? BODY_RADIUS[creature]*.88 : BODY_RADIUS[creature]*.75,vx[id],vz[id],dx,dz,slideOut);
+    x[id]=clamp(hit[0],-ARENA,ARENA);
+    z[id]=clamp(hit[1],-ARENA,ARENA);
+    vx[id]=hit[2];
+    vz[id]=hit[3];
     y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
     const speedNow=Math.hypot(vx[id],vz[id]), oldPhase=phase[id];
     phase[id]=(oldPhase+dt*(boss ? speedNow*2.05 : 2.1+speedNow*2.85))%TAU;
+    if (wDepth > 0.12 && speedNow > 1.25 && Math.floor(simTime*5+id)!==Math.floor((simTime-dt)*5+id)) {
+      emitGpuBurst(x[id], RIVER_WATER_Y + 0.04, z[id], 3, 3);
+    }
     if (boss && speedNow>.75 && (oldPhase<Math.PI)!==(phase[id]<Math.PI)) ogreFootfall(id);
   }
   // Apply all hits before releasing any slots, including simultaneous strikes.
   for (let i=0; i<hitCount; i++) {
     const target = hitTarget[i];
     if (target < 0) hitPlayer(hitDamage[i]);
-    else if (team[target]) hp[target] -= hitDamage[i];
+    else if (team[target] && invulnTimer[target] <= 0) hp[target] -= hitDamage[i];
   }
   for (let i=0; i<hitCount; i++) {
     const id = hitTarget[i];
@@ -1085,7 +1386,7 @@ function resolveSkills() {
   }
 }
 
-const GRAVE_RADIUS=5.35, SHOCK_SPEED=34, SETTLE_TIME=.78, MAX_SHOCKS=20;
+const GRAVE_RADIUS=BALANCE.graveBlast.radius, SHOCK_SPEED=34, SETTLE_TIME=.78, MAX_SHOCKS=20;
 const blastAge=new Float32Array(MAX_SHOCKS), blastX=new Float32Array(MAX_SHOCKS), blastZ=new Float32Array(MAX_SHOCKS);
 const blastRadius=new Float32Array(MAX_SHOCKS), blastPower=new Float32Array(MAX_SHOCKS);
 const blastTeam=new Uint8Array(MAX_SHOCKS), blastPass=new Uint8Array(MAX_SHOCKS);
@@ -1239,6 +1540,8 @@ function blastAt(px,pz,radius,depth,power,side,caster=-1,action=0) {
   blastHit.fill(0,i*(CAPACITY+1),(i+1)*(CAPACITY+1));
   cutCrater(px,pz,radius,depth);
   emitDebris(px,pz,radius,action===SMASH ? 44 : action===THROW ? 19 : action ? 27 : 37,power/84);
+  if (waterDepthAt(px,pz)>0.05) emitGpuBurst(px,RIVER_WATER_Y+0.08,pz,12,3);
+  else emitGpuBurst(px,sampleTerrainHeightAndNormal(px,pz)+0.3,pz,action===SMASH ? 14 : 8,4);
   shakeAt(px,pz,action===THROW ? .11 : .24,radius*1.4);
   playSfx(action===LEAP ? SFX_LEAP : action===SMASH || action===THROW ? SFX_ROCK_BREAK :
     action===SLAM ? SFX_SLAM : SFX_GRAVE,px,pz);
@@ -1266,10 +1569,14 @@ function stepBlasts(dt) {
       const d=Math.sqrt(d2), nx=d>.02 ? dx/d : Math.cos(id*2.4), nz=d>.02 ? dz/d : Math.sin(id*2.4);
       const fade=1-smoothstep(radius*.25,limit+.45,d);
       const floor=sampleTerrainHeightAndNormal(x[id],z[id]);
-      const force=blastPower[i]*fade/(1+Math.max(0,y[id]-floor)*.31);
+      const allyHit = side===HOSTILE && team[id]===FRIEND;
+      const force=blastPower[i]*fade/(1+Math.max(0,y[id]-floor)*.31)*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
       const lift=clamp(.64+(floor-centerHeight)*.11,.45,.87);
       impulseBody(id,nx*force,lift*force,nz*force,nx,nz);
-      if (team[id] && team[id]!==side) damageAgent(id,fade*(action===SMASH ? 65 : action===THROW ? 38 : action ? 42 : 63));
+      if (team[id] && team[id]!==side) {
+        const dmg = fade*(action===SMASH ? 65 : action===THROW ? 38 : action ? 42 : BALANCE.graveBlast.damage);
+        damageAgent(id, allyHit ? dmg * BALANCE.allyAoe.damageMult : dmg);
+      }
     }
     const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
     if (side===HOSTILE && !blastHit[offset+CAPACITY] && d<=front) {
@@ -1307,9 +1614,10 @@ function sweepAt(caster) {
         if (cellX[other]!==cx || cellZ[other]!==cz || !team[other] || team[other]===side) continue;
         const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
         if (d>reach || dx*fx+dz*fz<d*.13 || Math.abs(y[other]-py)>2.1) continue;
-        const force=690*(1-smoothstep(2.3,reach+.4,d)*.68);
+        const allyHit=side===HOSTILE && team[other]===FRIEND;
+        const force=690*(1-smoothstep(2.3,reach+.4,d)*.68)*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
         impulseBody(other,nx*force+fx*force*.18,force*.31,nz*force+fz*force*.18,nx,nz);
-        damageAgent(other,37);
+        damageAgent(other, allyHit ? 37*BALANCE.allyAoe.damageMult : 37);
       }
     }
   }
@@ -1341,8 +1649,29 @@ function launchMobShot(id, action) {
   const py=shotY[i]=y[id]+(type===ROCK ? 4.84 : type===ARROW ? 1.73 : 2.44);
   const dx=aimX[id]-px, dz=aimZ[id]-pz, distance=Math.hypot(dx,dz);
   const flight=type===ROCK ? clamp(.73+distance*.033,.98,1.60) : type===ARROW ? Math.max(.18,distance/25) : Math.max(.18,distance/16);
-  shotVX[i]=dx/flight; shotVZ[i]=dz/flight;
-  shotVY[i]=(aimY[id]-py)/flight+SHOT_GRAVITY[type]*flight*.5;
+  let vxShot=dx/flight, vzShot=dz/flight;
+  let vyShot=(aimY[id]-py)/flight+SHOT_GRAVITY[type]*flight*.5;
+  if (team[id]===HOSTILE && targetId[id]<0 && (type===ARROW || type===ORB)) {
+    const pSpeed=player.moveSpeed;
+    const baseS=type===ARROW ? BALANCE.spread.arrowBase : BALANCE.spread.orbBase;
+    const moveS=type===ARROW ? BALANCE.spread.arrowMove : BALANCE.spread.orbMove;
+    const maxS=type===ARROW ? BALANCE.spread.arrowMax : BALANCE.spread.orbMax;
+    let spread;
+    if (pSpeed<=BALANCE.spread.stillSpeed) {
+      spread=baseS*.25;
+    } else {
+      const lateral=distance>.001 ? Math.abs(player.moveVX*-dz+player.moveVZ*dx)/(pSpeed*distance) : 0;
+      const effectiveSpeed=pSpeed*(.75+.45*lateral);
+      spread=Math.min(maxS,baseS+Math.max(0,effectiveSpeed-BALANCE.spread.stillSpeed)*moveS);
+    }
+    const yawErr=(Math.random()*2-1)*spread;
+    const cs=Math.cos(yawErr), sn=Math.sin(yawErr);
+    const rvx=vxShot*cs-vzShot*sn, rvz=vxShot*sn+vzShot*cs;
+    vxShot=rvx; vzShot=rvz;
+    const hSpeed=Math.hypot(vxShot,vzShot);
+    vyShot+=(Math.random()*2-1)*spread*.35*hSpeed;
+  }
+  shotVX[i]=vxShot; shotVZ[i]=vzShot; shotVY[i]=vyShot;
   shotLife[i]=Math.min(2.4,flight+(type===ORB ? .42 : .64));
   shotAge[i]=0; shotType[i]=type; shotTeam[i]=team[id]; shotKinds[type]++;
   playSfx(type===ROCK ? SFX_ROCK_THROW : type===ARROW ? SFX_ARROW : SFX_CAST,px,pz);
@@ -1377,9 +1706,11 @@ function splashOrb(px,py,pz,side,direct) {
         const dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
         if (id!==direct && (d>=reach || Math.abs(bodyCenterY(id)-py)>2.25)) continue;
         const nx=d>.03 ? dx/d : 1, nz=d>.03 ? dz/d : 0;
-        const force=mix(135,43,clamp(d/reach,0,1));
+        const allyHit=side===HOSTILE && team[id]===FRIEND;
+        const force=mix(135,43,clamp(d/reach,0,1))*(allyHit ? BALANCE.allyAoe.impulseMult : 1);
         impulseBody(id,nx*force,force*.42,nz*force,nx,nz);
-        damageAgent(id,id===direct ? 24 : mix(20,6,d/reach));
+        const dmg=id===direct ? 24 : mix(20,6,d/reach);
+        damageAgent(id, allyHit ? dmg*BALANCE.allyAoe.damageMult : dmg);
       }
     }
   }
@@ -1394,12 +1725,14 @@ function stepMobShots(dt) {
   for (let activeShot=shotCount-1; activeShot>=0; activeShot--) {
     const i=shotSlots[activeShot], type=shotType[i], side=shotTeam[i];
     const radius=SHOT_RADIUS[type], gravity=SHOT_GRAVITY[type];
-    let target=NO_HIT, contact=false;
+    let target=NO_HIT, contact=false, hitRuin=false;
     for (let sub=0; sub<2 && !contact; sub++) {
       const px=shotX[i]+=shotVX[i]*slice, pz=shotZ[i]+=shotVZ[i]*slice;
       const py=shotY[i]+=(shotVY[i]-gravity*slice*.5)*slice;
       shotVY[i]-=gravity*slice;
       if (Math.abs(px)>ARENA+5 || Math.abs(pz)>ARENA+5) break;
+      hitRuin=hitStaticRuin(px,py,pz,radius);
+      if (hitRuin) { contact=true; break; }
       target=shotTarget(px,py,pz,radius,side);
       contact=target!==NO_HIT || py<=sampleTerrainHeightAndNormal(px,pz)+radius;
     }
@@ -1407,8 +1740,12 @@ function stepMobShots(dt) {
     if (!contact && shotAge[i]<shotLife[i] && Math.abs(shotX[i])<=ARENA+5 && Math.abs(shotZ[i])<=ARENA+5) continue;
     const px=shotX[i], py=shotY[i], pz=shotZ[i];
     if (contact) {
-      if (type===ROCK) {
-        if (target>=0) damageAgent(target,27);
+      if (hitRuin) {
+        emitGpuBurst(px,py,pz,type===ROCK ? 12 : 6,4);
+        addEffect(3,px,py,pz);
+        playSfx(type===ROCK ? SFX_ROCK_BREAK : SFX_BONE,px,pz);
+      } else if (type===ROCK) {
+        if (target>=0) damageAgent(target, side===HOSTILE && team[target]===FRIEND ? 27*BALANCE.allyAoe.damageMult : 27);
         blastAt(px,pz,1.72,.49,440,side,-1,THROW);
       } else if (type===ORB) splashOrb(px,py,pz,side,target);
       else {
@@ -1435,7 +1772,7 @@ function launchGrave() {
   graveVX=(tx-graveX)/duration; graveVZ=(tz-graveZ)/duration;
   graveVY=(ground-graveY)/duration+GRAVITY*duration*.5;
   graveAge=.001;
-  graveCooldown=1.0;
+  graveCooldown=BALANCE.graveBlast.cooldown;
 }
 
 function stepGrave(dt) {
@@ -1449,7 +1786,7 @@ function stepGrave(dt) {
     graveX+=graveVX*slice; graveZ+=graveVZ*slice;
     graveY+=(graveVY-GRAVITY*slice*.5)*slice;
     graveVY-=GRAVITY*slice;
-    if (graveY<=sampleTerrainHeightAndNormal(graveX,graveZ)+.12 || graveAge>2.4) {
+    if (graveY<=sampleTerrainHeightAndNormal(graveX,graveZ)+.12 || hitStaticRuin(graveX,graveY,graveZ,.35) || graveAge>2.4) {
       blastAt(graveX,graveZ,GRAVE_RADIUS,2.35,610,FRIEND);
       graveAge=0;
       break;
@@ -1508,10 +1845,25 @@ function stepPlayer(dt) {
     camera.z = clamp(camera.z+dt*speed*(camera.fz*forward+camera.rz*side),-111,111);
     const lift = Number(keys.has('Space'))-Number(keys.has('KeyC'));
     camera.y = clamp(camera.y+dt*speed*(camera.fy*forward+lift),sampleTerrainHeightAndNormal(camera.x,camera.z)+.35,100);
+    player.moveVX = player.moveVZ = player.moveSpeed = 0;
   } else {
+    const prevX = player.x, prevZ = player.z;
+    const pWater = waterDepthAt(player.x, player.z);
+    const wMult = pWater > 0.45 ? 0.88 : 1;
     const px = Math.sin(camera.yaw)*forward+camera.rx*side, pz = -Math.cos(camera.yaw)*forward+camera.rz*side;
-    player.x=clamp(player.x+(px*speed+playerVX)*dt,-ARENA,ARENA);
-    player.z=clamp(player.z+(pz*speed+playerVZ)*dt,-ARENA,ARENA);
+    const pNextX = clamp(player.x+(px*speed*wMult+playerVX)*dt,-ARENA,ARENA);
+    const pNextZ = clamp(player.z+(pz*speed*wMult+playerVZ)*dt,-ARENA,ARENA);
+    const pHit = resolveStaticCollision(pNextX, pNextZ, 0.52, playerVX, playerVZ, px, pz, slideOut);
+    player.x = clamp(pHit[0],-ARENA,ARENA);
+    player.z = clamp(pHit[1],-ARENA,ARENA);
+    playerVX = pHit[2];
+    playerVZ = pHit[3];
+    player.moveVX = (player.x - prevX) / dt;
+    player.moveVZ = (player.z - prevZ) / dt;
+    player.moveSpeed = Math.hypot(player.moveVX, player.moveVZ);
+    if (pWater > 0.12 && player.moveSpeed > 1.5 && Math.floor(simTime*6)!==Math.floor((simTime-dt)*6)) {
+      emitGpuBurst(player.x, RIVER_WATER_Y + 0.04, player.z, 4, 3);
+    }
     const drag=Math.max(0,1-dt*(playerGrounded ? 7 : 1.6));
     playerVX*=drag; playerVZ*=drag;
     const ground = sampleTerrainHeightAndNormal(player.x,player.z);
@@ -1600,24 +1952,28 @@ function launchBolt() {
   boltVY[i] = dy*speed;
   boltVZ[i] = dz*speed;
   boltAge[i] = BOLT_LIFE;
+  boltPierce[i] = BALANCE.soulBolt.maxPierce;
+  boltHit1[i] = -1;
+  boltHit2[i] = -1;
   playSfx(SFX_BOLT,staff.x,staff.z);
 }
 const splashTargets = new Uint16Array(CAPACITY);
-function impact(px, py, pz) {
+function impact(px, py, pz, skip1 = -1, skip2 = -1) {
   addEffect(2,px,Math.max(sampleTerrainHeightAndNormal(px,pz)+.07,py),pz);
   playSfx(SFX_MAGIC,px,pz);
+  const splashR2 = BALANCE.soulBolt.splashRadius * BALANCE.soulBolt.splashRadius;
   let hits = 0;
   for (let i=0; i<activeCount; i++) {
     const id = active[i];
-    if (kind[id] !== WILD) continue;
+    if (kind[id] !== WILD || id === skip1 || id === skip2) continue;
     const dy=py-clamp(py,y[id]+.26,y[id]+BODY_CENTER[species[id]]*1.89);
-    if (distance2(x[id]-px,z[id]-pz)+dy*dy<3.24) splashTargets[hits++]=id;
+    if (distance2(x[id]-px,z[id]-pz)+dy*dy<splashR2) splashTargets[hits++]=id;
   }
   for (let i=0; i<hits; i++) {
     const id=splashTargets[i], dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
     const nx=d>.03 ? dx/d : Math.sin(camera.yaw), nz=d>.03 ? dz/d : -Math.cos(camera.yaw);
     if (!isBoss(species[id])) impulseBody(id,nx*112,52,nz*112,nx,nz);
-    damageAgent(id,isBoss(species[id]) ? 54 : 42);
+    damageAgent(id,isBoss(species[id]) ? BALANCE.soulBolt.bossDamage : BALANCE.soulBolt.splashDamage);
   }
 }
 function stepBolts(dt) {
@@ -1627,20 +1983,37 @@ function stepBolts(dt) {
     // Two samples per fixed tick keep the collision volume continuous at full speed.
     for (let sub=0; sub<2 && !hit; sub++) {
       const px = boltX[i] += boltVX[i]*dt*.5, py = boltY[i] += boltVY[i]*dt*.5, pz = boltZ[i] += boltVZ[i]*dt*.5;
+      if (hitStaticRuin(px,py,pz,.22)) {
+        emitGpuBurst(px,py,pz,8,4);
+        hit=true; break;
+      }
       hit = py < sampleTerrainHeightAndNormal(px,pz)+.10;
       const cx = Math.floor(px/CELL), cz = Math.floor(pz/CELL);
       for (let gz=cz-1; gz<=cz+1 && !hit; gz++) for (let gx=cx-1; gx<=cx+1 && !hit; gx++) {
         for (let id=hashHeads[hash(gx,gz)]; id!==-1; id=hashNext[id]) {
           if (kind[id]!==WILD || cellX[id]!==gx || cellZ[id]!==gz) continue;
+          if (id===boltHit1[i] || id===boltHit2[i]) continue;
           const t=species[id], radius=isBoss(t) ? BODY_RADIUS[t] : .81;
           if (distance2(x[id]-px,z[id]-pz)>radius*radius) continue;
-          if (py>=y[id]-.11 && py<=y[id]+BODY_CENTER[t]*2.08) { hit=true; break; }
+          if (py<y[id]-.11 || py>y[id]+BODY_CENTER[t]*2.08) continue;
+          if (!isBoss(t) && boltPierce[i]>0) {
+            if (boltHit1[i]<0) boltHit1[i]=id;
+            else boltHit2[i]=id;
+            boltPierce[i]--;
+            const hLen=Math.hypot(boltVX[i],boltVZ[i])||1, nx=boltVX[i]/hLen, nz=boltVZ[i]/hLen;
+            impulseBody(id,nx*95,42,nz*95,nx,nz);
+            addEffect(3,px,py,pz);
+            playSfx(SFX_MAGIC,px,pz);
+            damageAgent(id,BALANCE.soulBolt.pierceDamage);
+            continue;
+          }
+          hit=true; break;
         }
       }
     }
     boltAge[i] = Math.max(0,boltAge[i]-dt);
     if (hit || !boltAge[i]) {
-      impact(boltX[i],boltY[i],boltZ[i]);
+      impact(boltX[i],boltY[i],boltZ[i],boltHit1[i],boltHit2[i]);
       boltAge[i] = 0;
     }
   }
@@ -1649,16 +2022,54 @@ function stepBolts(dt) {
     if (effectAge[i]>(effectType[i]===1 ? .92 : effectType[i]===3 ? .24 : effectType[i]>=6 ? .38 : .55)) effectType[i]=0;
   }
 }
-function corpseInRange(id) {
-  return kind[id] === CORPSE && distance2(player.x-x[id],player.z-z[id]) <= ARISE_RADIUS**2;
+function resolveAriseOrigin() {
+  const maxRay = BALANCE.arise.castRange + 8;
+  const maxRange2 = BALANCE.arise.castRange * BALANCE.arise.castRange;
+  let prevT = 0.6, prevClear = camera.y + camera.fy * prevT - (sampleTerrainHeightAndNormal(camera.x + camera.fx * prevT, camera.z + camera.fz * prevT) + .14);
+  for (let t = .6; t <= maxRay; t += .45) {
+    const px = camera.x + camera.fx * t, pz = camera.z + camera.fz * t, py = camera.y + camera.fy * t;
+    if (counts[CORPSE]) {
+      const cx = Math.floor(px / CELL), cz = Math.floor(pz / CELL);
+      for (let gz = cz - 1; gz <= cz + 1; gz++) for (let gx = cx - 1; gx <= cx + 1; gx++) {
+        for (let id = hashHeads[hash(gx, gz)]; id !== -1; id = hashNext[id]) {
+          if (kind[id] !== CORPSE || cellX[id] !== gx || cellZ[id] !== gz) continue;
+          const hitR = isBoss(species[id]) ? 1.85 : .95;
+          if (distance2(x[id] - px, z[id] - pz) > hitR * hitR) continue;
+          if (py < y[id] - .15 || py > y[id] + support[id] * 2.2 + .35) continue;
+          if (distance2(x[id] - player.x, z[id] - player.z) <= maxRange2) {
+            ariseOrigin[0] = x[id]; ariseOrigin[1] = y[id]; ariseOrigin[2] = z[id]; ariseOrigin[3] = 1;
+            return;
+          }
+        }
+      }
+    }
+    const gh = sampleTerrainHeightAndNormal(px, pz);
+    const clear = py - (gh + .14);
+    if (clear <= 0) {
+      const frac = prevClear > 0 && t > prevT ? prevClear / (prevClear - clear) : 1;
+      const hitT = mix(prevT, t, clamp(frac, 0, 1));
+      const hx = clamp(camera.x + camera.fx * hitT, -ARENA, ARENA);
+      const hz = clamp(camera.z + camera.fz * hitT, -ARENA, ARENA);
+      if (distance2(hx - player.x, hz - player.z) <= maxRange2) {
+        ariseOrigin[0] = hx; ariseOrigin[1] = sampleTerrainHeightAndNormal(hx, hz); ariseOrigin[2] = hz; ariseOrigin[3] = 1;
+        return;
+      }
+      break;
+    }
+    prevT = t; prevClear = clear;
+  }
+  ariseOrigin[0] = player.x; ariseOrigin[1] = player.y; ariseOrigin[2] = player.z; ariseOrigin[3] = 0;
 }
-function selectCorpse() {
-  let aimed = -1, nearest = -1, bestRay = 1, bestPlayer = Infinity, bestDepth = Infinity;
+function corpseInRange(id, ox = ariseOrigin[0], oz = ariseOrigin[2]) {
+  return kind[id] === CORPSE && distance2(ox-x[id],oz-z[id]) <= BALANCE.arise.radius**2;
+}
+function selectCorpse(ox = ariseOrigin[0], oz = ariseOrigin[2]) {
+  let aimed = -1, nearest = -1, bestRay = 1, bestOrigin = Infinity, bestDepth = Infinity;
   for (let i=0; i<activeCount; i++) {
     const id = active[i];
-    if (!corpseInRange(id)) continue;
-    const px = x[id], pz = z[id], playerDist = distance2(px-player.x,pz-player.z);
-    if (playerDist < bestPlayer) { bestPlayer = playerDist; nearest = id; }
+    if (!corpseInRange(id, ox, oz)) continue;
+    const px = x[id], pz = z[id], originDist = distance2(px-ox,pz-oz);
+    if (originDist < bestOrigin) { bestOrigin = originDist; nearest = id; }
     if (camera.mode === 2) continue;
     const boss=isBoss(species[id]);
     const dx=px-camera.x, dy=y[id]+support[id]-camera.y, dz=pz-camera.z;
@@ -1677,29 +2088,65 @@ function raiseCorpse(id) {
   state[id] = RISING;
   hp[id]=RISEN_HP[species[id]];
   barHp[id]=1;
+  invulnTimer[id]=BALANCE.arise.riseInvuln;
   skill[id]=patterns[id]=strike[id]=0;
   clearBodyMotion(id);
   y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
   animTimer[id] = retarget[id] = 0;
   timer[id] = species[id]>=ARCHER ? .18+strafePhase[id]*.12 : 0;
   targetId[id] = -1;
+  emitGpuBurst(x[id],y[id]+0.35,z[id],isBoss(species[id]) ? 10 : 4,5);
+}
+function ariseKnockback(px, pz) {
+  const r = BALANCE.arise.knockRadius, r2 = r * r;
+  for (let cz = Math.floor((pz - r) / CELL), endZ = Math.floor((pz + r) / CELL); cz <= endZ; cz++) {
+    for (let cx = Math.floor((px - r) / CELL), endX = Math.floor((px + r) / CELL); cx <= endX; cx++) {
+      for (let other = hashHeads[hash(cx, cz)]; other !== -1; other = hashNext[other]) {
+        if (kind[other] !== WILD || cellX[other] !== cx || cellZ[other] !== cz) continue;
+        if (arisePushed[other] === ariseSerial) continue;
+        const dx = x[other] - px, dz = z[other] - pz, d2 = dx * dx + dz * dz;
+        if (d2 > r2) continue;
+        arisePushed[other] = ariseSerial;
+        const d = Math.sqrt(d2);
+        const nx = d > .02 ? dx / d : Math.cos(other * 2.4), nz = d > .02 ? dz / d : Math.sin(other * 2.4);
+        const force = BALANCE.arise.knockForce * (1 - .55 * (d / r));
+        impulseBody(other, nx * force, force * BALANCE.arise.knockLift, nz * force, nx, nz);
+      }
+    }
+  }
 }
 function arise() {
   ariseCooldown = .70;
   staff.ariseTime = ARISE_GESTURE;
-  addEffect(1,player.x,player.y,player.z);
+  buildHash();
+  resolveAriseOrigin();
+  const ox = ariseOrigin[0], oy = ariseOrigin[1], oz = ariseOrigin[2];
+  addEffect(1, ox, oy, oz);
   let raised = 0;
   if (ariseMode === 'single') {
-    const id = selectCorpse();
-    if (id >= 0) { raiseCorpse(id); raised = 1; }
+    const id = selectCorpse(ox, oz);
+    if (id >= 0) {
+      ariseList[raised++] = id;
+      raiseCorpse(id);
+    }
   } else {
     for (let i=0; i<activeCount; i++) {
       const id = active[i];
-      if (corpseInRange(id)) { raiseCorpse(id); raised++; }
+      if (corpseInRange(id, ox, oz)) {
+        ariseList[raised++] = id;
+        raiseCorpse(id);
+      }
     }
   }
-  if (raised) playSfx(SFX_ARISE,player.x,player.z);
-  announce(raised ? `Arise · ${raised} jasad bangkit` : 'Arise · tidak ada jasad dalam 14 m');
+  if (raised) {
+    ariseSerial++;
+    for (let i = 0; i < raised; i++) {
+      const id = ariseList[i];
+      ariseKnockback(x[id], z[id]);
+    }
+    playSfx(SFX_ARISE, ox, oz);
+  }
+  announce(raised ? `Arise · ${raised} jasad bangkit` : `Arise · tidak ada jasad dalam ${BALANCE.arise.radius} m`);
 }
 
 function stepSpells(dt) {
@@ -1743,12 +2190,58 @@ function simulate(dt) {
 }
 
 const shaderHeader = '#version 300 es\nprecision highp float;\n';
+const glf = v => v.toFixed(6);
 const groundGLSL = `
+const float RIVER_WATER_Y = ${glf(RIVER_WATER_Y)};
+const float FORD_Z = ${glf(FORD_Z)};
+const float FORD_WIDTH = ${glf(FORD_WIDTH)};
+const float BRIDGE_X = ${glf(BRIDGE_X)};
+const float BRIDGE_Z = ${glf(BRIDGE_Z)};
+const float BRIDGE_UX = ${glf(BRIDGE_UX)};
+const float BRIDGE_UZ = ${glf(BRIDGE_UZ)};
+const float BRIDGE_TX = ${glf(BRIDGE_TX)};
+const float BRIDGE_TZ = ${glf(BRIDGE_TZ)};
+const float BRIDGE_HALF_SPAN = ${glf(BRIDGE_HALF_SPAN)};
+const float BRIDGE_HALF_WIDTH = ${glf(BRIDGE_HALF_WIDTH)};
+const float BRIDGE_CROWN_Y = ${glf(BRIDGE_CROWN_Y)};
+const float BRIDGE_ARCH_DROP = ${glf(BRIDGE_ARCH_DROP)};
+float riverCenterX(float z) {
+  return 23.5 + 8.5*sin(z*0.036 + 0.45) + 3.8*sin(z*0.081 - 0.7);
+}
+float riverSlopeX(float z) {
+  return 8.5*0.036*cos(z*0.036 + 0.45) + 3.8*0.081*cos(z*0.081 - 0.7);
+}
+float riverHalfWidth(float z) {
+  return 5.4 + 1.15*sin(z*0.055 + 1.1);
+}
+float bridgeDeckAt(vec2 p) {
+  vec2 d = p - vec2(BRIDGE_X, BRIDGE_Z);
+  float u = dot(d, vec2(BRIDGE_UX, BRIDGE_UZ));
+  float v = dot(d, vec2(BRIDGE_TX, BRIDGE_TZ));
+  if (abs(u) > BRIDGE_HALF_SPAN || abs(v) > BRIDGE_HALF_WIDTH) return -1e5;
+  float t = u / BRIDGE_HALF_SPAN;
+  return BRIDGE_CROWN_Y - BRIDGE_ARCH_DROP * t * t;
+}
 float field(vec2 p) {
   float edge = max(0., length(p*vec2(.9,1.))-50.);
-  return 1.18*sin(dot(p,vec2(.059,.038))) + .89*sin(dot(p,vec2(-.048,.101)))
+  float hBase = 1.18*sin(dot(p,vec2(.059,.038))) + .89*sin(dot(p,vec2(-.048,.101)))
     + .44*sin(dot(p,vec2(.17,.106))) + .21*cos(dot(p,vec2(-.18,.21)))
     + edge*.039*(1.+.62*sin(dot(p,vec2(.085,-.063))));
+  float cx = riverCenterX(p.y);
+  float sl = riverSlopeX(p.y);
+  float rDist = abs(p.x - cx) / length(vec2(sl, 1.));
+  float hw = riverHalfWidth(p.y);
+  float shelfW = 1. - smoothstep(hw + 2.2, hw + 12.5, rDist);
+  float bankT = RIVER_WATER_Y + 0.98 + 0.28*sin(p.y*0.07 + p.x*0.05);
+  float withBank = mix(hBase, max(bankT, hBase*0.35 + bankT*0.65), shelfW);
+  float keepDry = (1. - smoothstep(hw + 9.0, hw + 16.5, rDist)) * smoothstep(hw*0.86, hw*1.12, rDist);
+  float safeBank = mix(withBank, max(withBank, RIVER_WATER_Y + 0.40), keepDry);
+  float chanW = 1. - smoothstep(hw*0.42, hw*1.12, rDist);
+  float fArg = (p.y - FORD_Z) / FORD_WIDTH;
+  float ford = exp(-(fArg*fArg));
+  float bedDepth = mix(1.52, 0.24, ford);
+  float bedY = RIVER_WATER_Y - bedDepth + 0.09*sin(p.x*0.45 + p.y*0.32);
+  return mix(safeBank, bedY, chanW);
 }
 uniform highp sampler2D uFarDelta;
 uniform vec4 uDeltaBounds;
@@ -1774,25 +2267,71 @@ float groundAt(vec2 p) { return baseGround(p)+farDeltaAt(p); }
 `;
 const atmosphereGLSL = `
 uniform vec3 uEye;
-const vec3 sunDir = vec3(-.5815,.3108,-.7519);
-float fogAmount(vec3 p) {
-  vec3 ray=p-uEye;
-  float low=max(0.,min(p.y,uEye.y)-1.);
-  float layer=exp(-low*.075)/(1.+abs(ray.y)*.077);
-  return 1.-exp(-pow(length(ray)*.0135,1.28)*(.17+.94*layer));
-}
-vec3 mistColor(vec3 dir) {
-  float light=pow(max(0.,dot(dir,sunDir)),4.);
-  return mix(vec3(.48,.55,.59),vec3(.69,.60,.56),light*.65);
-}
-vec3 fogged(vec3 color, vec3 pos) {
-  return mix(color,mistColor(normalize(pos-uEye)),fogAmount(pos));
-}
+const vec3 sunDir = normalize(vec3(-.62,.22,-.75));
+const vec3 sunColor = vec3(1.55,1.08,.72);
+const vec3 ambientSky = vec3(.32,.40,.54);
+const vec3 ambientGround = vec3(.18,.16,.15);
 float rand(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float noise(vec2 p) {
   vec2 i=floor(p), f=fract(p);
   f=f*f*(3.-2.*f);
   return mix(mix(rand(i),rand(i+vec2(1,0)),f.x),mix(rand(i+vec2(0,1)),rand(i+1.),f.x),f.y);
+}
+vec3 skyRadiance(vec3 dir) {
+  vec3 d = normalize(dir);
+  float elev = clamp(d.y, -0.15, 1.0);
+  float mu = max(0., dot(d, sunDir));
+  float g = 0.76;
+  float mie = (1. - g*g) / pow(max(0.08, 1. + g*g - 2.*g*mu), 1.5) * 0.10;
+  float rayleigh = 0.75 * (1. + mu*mu);
+  vec3 zenith = vec3(0.16, 0.25, 0.39);
+  vec3 horizon = mix(vec3(0.46, 0.50, 0.56), vec3(0.76, 0.54, 0.37), pow(mu, 2.2)*0.82);
+  float band = exp(-max(0., elev) * 4.2);
+  vec3 col = mix(zenith, horizon, band) * (0.72 + 0.28 * rayleigh);
+  col += vec3(0.86, 0.56, 0.32) * mie * (0.35 + 0.65 * band);
+  if (d.y > 0.01) {
+    vec2 cloud = d.xz / (d.y + 0.24) * 2.4;
+    float w = smoothstep(0.42, 0.78, noise(cloud*vec2(0.55, 2.2))*0.65 + noise(cloud*vec2(1.6, 4.9))*0.35);
+    vec3 cloudCol = mix(vec3(0.36, 0.37, 0.44), vec3(0.84, 0.58, 0.38), pow(mu, 3.0)*0.75 + 0.18);
+    col = mix(col, cloudCol, w * smoothstep(0.02, 0.22, d.y) * (1. - smoothstep(0.55, 0.95, d.y)) * 0.42);
+  }
+  col += sunColor * smoothstep(0.9986, 0.99965, mu) * 0.34;
+  return col;
+}
+vec3 pbrLight(vec3 albedo, vec3 N, vec3 V, float rough, float metallic, float ao) {
+  float r = clamp(rough, 0.08, 0.99);
+  float a = r * r;
+  float a2 = a * a;
+  vec3 H = normalize(sunDir + V);
+  float NdotL = max(0., dot(N, sunDir));
+  float NdotV = max(0.001, dot(N, V));
+  float NdotH = max(0., dot(N, H));
+  float VdotH = max(0., dot(V, H));
+  float denom = NdotH*NdotH*(a2 - 1.) + 1.;
+  float D = a2 / (3.14159265 * denom * denom + 0.0001);
+  float k = (r + 1.)*(r + 1.) * 0.125;
+  float G = (NdotL / (NdotL*(1.-k)+k+0.0001)) * (NdotV / (NdotV*(1.-k)+k+0.0001));
+  vec3 F0 = mix(vec3(0.04), albedo, metallic);
+  vec3 F = F0 + (1. - F0) * pow(1. - VdotH, 5.);
+  vec3 spec = (D * G * F) / (4. * NdotL * NdotV + 0.001);
+  vec3 kD = (1. - F) * (1. - metallic);
+  vec3 hemi = mix(ambientGround, ambientSky, N.y * 0.5 + 0.5) * ao;
+  vec3 fill = albedo * vec3(0.14, 0.18, 0.24) * max(0., dot(N, normalize(vec3(0.65, 0.45, 0.6)))) * ao;
+  return (kD * albedo / 3.14159265 + spec) * sunColor * NdotL * 1.45 + albedo * hemi * 0.92 + fill;
+}
+float fogAmount(vec3 p) {
+  vec3 ray=p-uEye;
+  float low=max(0.,min(p.y,uEye.y)-0.2);
+  float layer=exp(-low*.085)/(1.+abs(ray.y)*.075);
+  return clamp(1.-exp(-pow(length(ray)*.0108,1.22)*(.19+.85*layer)),0.,0.92);
+}
+vec3 mistColor(vec3 dir) {
+  vec3 d = normalize(dir);
+  float mu = max(0., dot(d, sunDir));
+  return mix(vec3(0.41, 0.47, 0.54), vec3(0.72, 0.55, 0.42), pow(mu, 2.5)*0.72);
+}
+vec3 fogged(vec3 color, vec3 pos) {
+  return mix(color, mistColor(normalize(pos-uEye)), fogAmount(pos));
 }`;
 
 const skyVS = `
@@ -1809,14 +2348,7 @@ uniform vec2 uSpread;
 ${atmosphereGLSL}
 void main() {
   vec3 dir=normalize(uForward+vScreen.x*uSpread.x*uRight+vScreen.y*uSpread.y*uUp);
-  float horizon=clamp(dir.y,0.,1.);
-  vec3 color=mix(mistColor(dir),vec3(.235,.284,.349),smoothstep(0.,.68,horizon));
-  float s=max(0.,dot(dir,sunDir));
-  vec2 cloud=dir.xz/(max(dir.y,0.)+.23)*2.8;
-  float wisps=smoothstep(.41,.76,noise(cloud*vec2(.55,2.6))*.67+noise(cloud*vec2(1.7,5.3))*.33);
-  color+=vec3(.11,.082,.091)*wisps*smoothstep(.045,.25,horizon)*(1.-horizon);
-  color+=vec3(.31,.19,.12)*pow(s,21.) + vec3(.26,.20,.14)*smoothstep(.99945,.9998,s);
-  outColor=vec4(color,1);
+  outColor=vec4(skyRadiance(dir),1.);
 }`;
 
 const terrainVS = `
@@ -1848,28 +2380,303 @@ const terrainFS = `
 in vec3 vPos,vNormal,vColor;
 in float vDelta;
 flat in float vFine;
+uniform sampler2D uGroundGrass, uGroundRock, uGroundNormal;
 out vec4 outColor;
 ${atmosphereGLSL}
 void main() {
   vec3 face=normalize(cross(dFdx(vPos),dFdy(vPos)));
   vec3 n=vFine>0. ? face*sign(face.y) : normalize(vNormal);
   vec2 p=vPos.xz;
-  vec3 color=vColor;
-  if (color.r<0.) {
-    float broad=noise(p*.122)*.72+noise(p*.38)*.28;
-    float fleck=clamp(noise(p*2.6)*.75+noise(p*7.)*.25,0.,1.);
-    float moss=smoothstep(.23,.64,broad+.1*n.y);
-    color=mix(vec3(.424,.363,.346),vec3(.368,.380,.294),moss);
-    color+=(fleck-.43)*.12+(broad-.47)*.14;
-    float stone=smoothstep(.59,.81,noise(p*.53+p.y))*smoothstep(.28,.78,fleck);
-    color=mix(color,vec3(.5,.469,.445),stone*.45);
-    float soil=smoothstep(.04,.49,abs(vDelta));
-    vec3 earth=mix(vec3(.185,.126,.106),vec3(.324,.227,.159),fleck);
-    earth+=vec3(.085,.053,.032)*smoothstep(.025,.16,vDelta);
-    color=mix(color,earth,soil*.88);
+  vec3 V=normalize(uEye-vPos);
+  if (vColor.r>=0.) {
+    vec3 col=pbrLight(vColor, n, V, 0.84, 0.0, 0.92);
+    outColor=vec4(fogged(col, vPos), 1.);
+    return;
   }
-  float light=.78+.34*max(0.,dot(n,normalize(vec3(-.48,.77,-.42))));
-  outColor=vec4(fogged(color*light+vec3(.021,.019,.025),vPos),1.);
+  vec2 uv1 = p * 0.14;
+  vec2 uv2 = p * 0.27;
+  vec4 grassS = texture(uGroundGrass, uv1);
+  vec4 grassD = texture(uGroundGrass, uv2 * 1.37 + vec2(0.31, 0.57));
+  vec4 rockS = texture(uGroundRock, uv1 * 1.18);
+  vec4 normS = texture(uGroundNormal, uv2);
+  vec3 grassAlb = mix(grassS.rgb, grassD.rgb, 0.35);
+  float grassAO = mix(grassS.a, grassD.a, 0.4);
+  vec3 tN = normS.rgb * 2. - 1.;
+  vec3 N = normalize(vec3(n.x + tN.x*0.32, n.y, n.z + tN.y*0.32));
+  float broad = noise(p*0.095)*0.7 + noise(p*0.31)*0.3;
+  float riverH = vPos.y - ${glf(RIVER_WATER_Y)};
+  float shoreWet = 1. - smoothstep(-0.08, 0.72, riverH);
+  float gravelMask = (1. - smoothstep(0.18, 1.35, riverH)) * smoothstep(0.28, 0.78, broad + 0.25);
+  float cliffMask = smoothstep(0.91, 0.72, n.y);
+  vec3 albedo = mix(grassAlb, mix(vec3(0.24, 0.20, 0.16), vec3(0.34, 0.36, 0.24), smoothstep(0.25, 0.7, broad)), 0.25);
+  albedo = mix(albedo, rockS.rgb * vec3(0.95, 0.91, 0.86), max(cliffMask, gravelMask*0.85));
+  float soil = smoothstep(0.04, 0.48, abs(vDelta));
+  vec3 earth = mix(vec3(0.14, 0.095, 0.075), vec3(0.26, 0.175, 0.12), noise(p*1.9));
+  earth += vec3(0.075, 0.048, 0.03) * smoothstep(0.025, 0.16, vDelta);
+  albedo = mix(albedo, earth, soil * 0.88);
+  albedo *= mix(1., 0.66, shoreWet * 0.85);
+  float rough = mix(mix(0.88, rockS.a, max(cliffMask, gravelMask)), 0.92, soil);
+  rough = mix(rough, 0.48, shoreWet * 0.78);
+  float ao = mix(grassAO, 0.86, max(cliffMask, gravelMask));
+  vec3 col = pbrLight(albedo, N, V, rough, 0.0, ao);
+  outColor = vec4(fogged(col, vPos), 1.);
+}`;
+
+const envVS = `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec2 aUV;
+layout(location=3) in float aPart;
+layout(location=4) in vec4 iPosScale;
+layout(location=5) in vec4 iRotVar;
+uniform mat4 uVP;
+uniform float uTime;
+uniform vec3 uEye;
+out vec3 vPos, vNormal;
+out vec2 vUV;
+flat out vec3 vMeta;
+void main() {
+  vec3 p = aPos;
+  vec3 n = aNormal;
+  float dist = length(iPosScale.xz - uEye.xz);
+  float lod = 1.;
+  if (aPart < 2.5) {
+    lod = 1. - smoothstep(106., 136., dist);
+    if (lod <= 0.01) { gl_Position = vec4(2.,2.,2.,1.); return; }
+  }
+  p.xz *= iPosScale.w * lod;
+  p.y *= iRotVar.y * lod;
+  if (aPart >= 0.85 && aPart < 2.5) {
+    float sway = max(0., aPos.y - 0.5) * 0.032;
+    float ph = uTime * 1.35 + iRotVar.z * 6.283185;
+    p.x += (sin(ph) + 0.38*sin(ph*2.17 + p.z)) * sway;
+    p.z += cos(ph*0.87 + p.x*0.5) * sway * 0.72;
+  }
+  float c = cos(iRotVar.x), s = sin(iRotVar.x);
+  p.xz = vec2(c*p.x + s*p.z, -s*p.x + c*p.z);
+  n.xz = vec2(c*n.x + s*n.z, -s*n.x + c*n.z);
+  p += iPosScale.xyz;
+  vPos = p;
+  vNormal = normalize(n);
+  vUV = aUV;
+  vMeta = vec3(aPart, iRotVar.z, iRotVar.w);
+  gl_Position = uVP * vec4(p, 1.);
+}`;
+
+const envFS = `
+in vec3 vPos, vNormal;
+in vec2 vUV;
+flat in vec3 vMeta;
+uniform sampler2D uStoneAlbedo, uStoneNormal, uBarkAlbedo, uBarkNormal, uLeafAlbedo;
+out vec4 outColor;
+${atmosphereGLSL}
+void main() {
+  float part = vMeta.x;
+  float seed = vMeta.y;
+  vec3 n = normalize(vNormal);
+  vec3 V = normalize(uEye - vPos);
+  vec3 albedo;
+  float rough = 0.84;
+  float ao = 0.92;
+  if (part >= 2.5) {
+    vec4 sA = texture(uStoneAlbedo, vUV);
+    vec4 sN = texture(uStoneNormal, vUV);
+    albedo = sA.rgb * mix(0.84, 1.08, seed);
+    ao = sA.a;
+    rough = mix(0.76, 0.94, sN.b);
+    vec3 tN = sN.rgb * 2. - 1.;
+    n = normalize(n + vec3(tN.x, 0., tN.y) * 0.28);
+    float topMoss = smoothstep(0.45, 0.88, n.y) * smoothstep(0.32, 0.75, noise(vPos.xz*0.72 + vPos.y*0.4));
+    albedo = mix(albedo, vec3(0.20, 0.27, 0.14), topMoss * 0.65);
+    rough = mix(rough, 0.91, topMoss * 0.5);
+  } else if (part >= 1.5) {
+    vec4 lA = texture(uLeafAlbedo, vUV);
+    if (lA.a < 0.45) discard;
+    vec3 tint = mix(vec3(0.80, 0.96, 0.78), vec3(1.12, 0.92, 0.68), seed);
+    albedo = lA.rgb * tint;
+    rough = 0.72;
+    ao = 0.68 + 0.32 * clamp(vUV.y, 0., 1.);
+  } else if (part >= 0.5) {
+    vec4 lA = texture(uLeafAlbedo, vUV * 1.4);
+    vec3 basePine = mix(vec3(0.10, 0.19, 0.12), vec3(0.19, 0.28, 0.15), seed);
+    vec3 baseOak = mix(vec3(0.18, 0.29, 0.13), vec3(0.31, 0.32, 0.14), seed);
+    vec3 baseF = vMeta.z > 0.5 ? baseOak : basePine;
+    albedo = mix(baseF, lA.rgb * mix(0.72, 1.05, seed), 0.45);
+    rough = 0.78;
+    ao = 0.62 + 0.38 * clamp(n.y * 0.5 + 0.5, 0., 1.);
+  } else {
+    vec4 bA = texture(uBarkAlbedo, vUV);
+    vec4 bN = texture(uBarkNormal, vUV);
+    albedo = bA.rgb * mix(0.78, 1.06, seed);
+    ao = bA.a;
+    rough = mix(0.86, 0.96, bN.b);
+    vec3 tN = bN.rgb * 2. - 1.;
+    n = normalize(n + vec3(tN.x, 0., tN.y) * 0.35);
+  }
+  vec3 col = pbrLight(albedo, n, V, rough, 0.0, ao);
+  outColor = vec4(fogged(col, vPos), 1.);
+}`;
+
+const waterVS = `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aFlow;
+uniform mat4 uVP;
+uniform float uTime;
+out vec3 vPos;
+out vec2 vFlowDir;
+out float vFlowS;
+${groundGLSL}
+void main() {
+  vec3 p = aPos;
+  float depth = ${glf(RIVER_WATER_Y)} - groundAt(p.xz);
+  float waveAmp = clamp(depth * 0.25, 0., 0.055);
+  p.y += (sin(aFlow.y*1.65 - uTime*2.3 + aFlow.x*2.4)*0.6 + cos(aFlow.y*3.1 - uTime*3.2 - aFlow.x*4.1)*0.4) * waveAmp;
+  vPos = p;
+  vFlowS = aFlow.y;
+  vFlowDir = normalize(aFlow.zw);
+  gl_Position = uVP * vec4(p, 1.);
+}`;
+
+const waterFS = `
+in vec3 vPos;
+in vec2 vFlowDir;
+in float vFlowS;
+uniform float uTime;
+uniform sampler2D uWaterNormal;
+uniform vec2 uPiers[4];
+out vec4 outColor;
+${groundGLSL}
+${atmosphereGLSL}
+void main() {
+  float bedY = groundAt(vPos.xz);
+  float depth = ${glf(RIVER_WATER_Y)} - bedY;
+  if (depth <= 0.0) discard;
+  vec2 flow = normalize(vFlowDir);
+  vec2 uvA = vPos.xz * 0.16 - flow * (uTime * 0.28);
+  vec2 uvB = vPos.xz * 0.31 - vec2(flow.x*0.82 - flow.y*0.57, flow.x*0.57 + flow.y*0.82) * (uTime * 0.21);
+  vec4 wA = texture(uWaterNormal, uvA);
+  vec4 wB = texture(uWaterNormal, uvB);
+  vec2 rip = (wA.rg * 2. - 1.) * 0.58 + (wB.rg * 2. - 1.) * 0.42;
+  vec3 N = normalize(vec3(rip.x * 0.26, 1., rip.y * 0.26));
+  vec3 V = normalize(uEye - vPos);
+  float NdotV = max(0.001, dot(N, V));
+  float F = 0.035 + (1. - 0.035) * pow(1. - NdotV, 4.5);
+  vec3 R = reflect(-V, N);
+  R.y = max(0.03, R.y);
+  vec3 refl = skyRadiance(R) * 0.88;
+  vec3 H = normalize(sunDir + V);
+  float spec = pow(max(0., dot(N, H)), 140.) * 1.9 + pow(max(0., dot(N, H)), 28.) * 0.16;
+  vec3 shallowCol = vec3(0.24, 0.31, 0.29);
+  vec3 deepCol = vec3(0.04, 0.15, 0.18);
+  vec3 waterBody = mix(shallowCol, deepCol, smoothstep(0.08, 1.35, depth));
+  vec3 col = mix(waterBody, refl, clamp(F * 1.15, 0., 0.86)) + sunColor * spec;
+  float pierDist = 99.;
+  for (int i = 0; i < 4; i++) pierDist = min(pierDist, length(vPos.xz - uPiers[i]));
+  float pierFoam = (1. - smoothstep(0.55, 1.45, pierDist)) * smoothstep(0.32, 0.72, wA.b * 0.55 + wB.a * 0.45);
+  float shoreBand = 1. - smoothstep(0.02, 0.34, depth);
+  float foamNoise = wA.a * 0.55 + wB.a * 0.45;
+  float shoreFoam = shoreBand * smoothstep(0.24, 0.68, foamNoise + shoreBand * 0.38);
+  float foam = clamp(max(shoreFoam * 0.85, pierFoam * 0.92), 0., 0.9);
+  col = mix(col, vec3(0.84, 0.89, 0.91), foam);
+  float edgeFeather = smoothstep(0.0, 0.11, depth);
+  float alpha = clamp(mix(0.46, 0.92, smoothstep(0.04, 1.15, depth)) + foam * 0.32, 0., 0.96) * edgeFeather;
+  outColor = vec4(fogged(col, vPos), alpha);
+}`;
+
+const gpuPartVS = `
+layout(location=0) in vec2 aCorner;
+layout(location=1) in vec4 iOrigin;
+layout(location=2) in vec4 iVel;
+layout(location=3) in vec4 iParam;
+uniform mat4 uVP;
+uniform float uTime;
+uniform vec3 uRight, uUp, uEye;
+out vec2 vUV;
+flat out vec3 vPart;
+void main() {
+  float type = iParam.x, seed = iParam.y, baseSize = iParam.z, isLive = iParam.w;
+  if (isLive < 0.5) { gl_Position = vec4(2.,2.,2.,1.); return; }
+  vec3 pos = iOrigin.xyz;
+  float alpha = 1.;
+  float size = baseSize;
+  if (type < 0.5) {
+    float t = mod(uTime * (0.28 + seed * 0.22) + seed * 17.3, 12.);
+    pos += iVel.xyz * t;
+    pos.x += sin(uTime * 0.9 + seed * 41.) * 1.65;
+    pos.y += sin(uTime * 1.3 + seed * 29.) * 0.65;
+    pos.z += cos(uTime * 0.75 + seed * 37.) * 1.45;
+    pos.xz = mod(pos.xz + 72., 144.) - 72.;
+    pos.y = max(0.35, mod(pos.y, 14.));
+    alpha = sin(clamp(t / 12., 0., 1.) * 3.14159) * 0.62;
+  } else if (type < 1.5) {
+    float life = 7. + seed * 4.;
+    float t = mod(uTime + seed * 31., life);
+    float age = t / life;
+    pos += vec3(iVel.x * t + sin(uTime * 0.7 + seed * 19.) * 0.9, sin(uTime * 0.45 + seed * 13.) * 0.14 + age * 0.55, iVel.z * t);
+    size = baseSize * (0.75 + age * 0.95);
+    alpha = sin(age * 3.14159) * 0.21;
+  } else if (type < 2.5) {
+    float life = 4.5 + seed * 3.;
+    float t = mod(uTime + seed * 23., life);
+    float age = t / life;
+    pos += vec3(sin(uTime * 1.6 + seed * 27.) * 0.65, age * 4.2, cos(uTime * 1.4 + seed * 19.) * 0.65);
+    size = baseSize * (1. - age * 0.45);
+    alpha = sin(age * 3.14159) * 0.68;
+  } else {
+    float age = uTime - iOrigin.w;
+    float life = max(0.05, iVel.w);
+    if (age < 0. || age > life) { gl_Position = vec4(2.,2.,2.,1.); return; }
+    float f = age / life;
+    float grav = type < 3.5 ? 11.5 : type < 4.5 ? 4.2 : -0.8;
+    pos += iVel.xyz * age + vec3(0., -0.5 * grav * age * age, 0.);
+    size = baseSize * (type < 3.5 ? (1. - f * 0.35) : (0.7 + f * 1.45));
+    alpha = (1. - f) * (type < 3.5 ? 0.85 : type < 4.5 ? 0.62 : 0.72);
+  }
+  float d = length(pos - uEye);
+  float distFade = 1. - smoothstep(type < 1.5 ? 70. : 48., type < 1.5 ? 118. : 92., d);
+  if (distFade <= 0.01) { gl_Position = vec4(2.,2.,2.,1.); return; }
+  vec3 world = pos + (uRight * aCorner.x + uUp * aCorner.y) * size;
+  vUV = aCorner;
+  vPart = vec3(type, alpha * distFade, seed);
+  gl_Position = uVP * vec4(world, 1.);
+}`;
+
+const gpuPartFS = `
+in vec2 vUV;
+flat in vec3 vPart;
+out vec4 outColor;
+void main() {
+  float type = vPart.x, alpha = vPart.y, seed = vPart.z;
+  float r = length(vUV);
+  if (r > 1.) discard;
+  float soft = (1. - smoothstep(0.15, 1., r));
+  vec3 col;
+  float a = soft * alpha;
+  if (type < 0.5) {
+    col = mix(vec3(0.68, 0.78, 0.44), vec3(0.88, 0.63, 0.34), step(0.55, seed));
+    if (seed >= 0.55) {
+      float oval = length(vec2(vUV.x * 1.6, vUV.y));
+      if (oval > 0.92) discard;
+      a = (1. - smoothstep(0.4, 0.92, oval)) * alpha;
+    }
+  } else if (type < 1.5) {
+    col = vec3(0.76, 0.82, 0.86);
+    a = soft * soft * alpha;
+  } else if (type < 2.5) {
+    col = mix(vec3(0.52, 0.34, 0.95), vec3(0.42, 0.90, 0.96), step(0.5, seed));
+    a = pow(soft, 1.4) * alpha;
+  } else if (type < 3.5) {
+    col = vec3(0.86, 0.93, 0.97);
+    a = soft * alpha;
+  } else if (type < 4.5) {
+    col = vec3(0.56, 0.50, 0.43);
+    a = soft * soft * alpha;
+  } else {
+    col = mix(vec3(0.36, 0.22, 0.74), vec3(0.38, 0.85, 0.95), 0.5);
+    a = soft * alpha;
+  }
+  if (a < 0.008) discard;
+  outColor = vec4(col, a);
 }`;
 
 const rigGLSL = `
@@ -2140,6 +2947,7 @@ void main() {
   vec3 n=normalize(vNormal), eye=normalize(uEye-vPos);
   float key=.64+.49*max(0.,dot(n,normalize(vec3(-.47,.74,-.48))));
   float rim=pow(1.-max(0.,dot(n,eye)),2.6);
+  float specSheen=pow(max(0.,dot(n,normalize(sunDir+eye))),24.)*0.09;
   vec3 color;
   if(type>=24.) {
     bool risen=type==25. || type==27.;
@@ -2211,6 +3019,9 @@ void main() {
     color=m<.5 ? vec3(.168,.107,.145) : m<1.5 ? vec3(.265,.162,.213) : m<2.5 ? vec3(.57,.39,.26) : m<3.5 ? vec3(.102,.075,.114) : m<4.5 ? vec3(.55,.48,.94) : vec3(.59,.42,.37);
     color=color*key+vec3(.33,.23,.39)*rim*.28;
   }
+  float rough = (type>=15. && type<=17.) ? 0.62 : (type==4. || (type>=9. && type<=11.)) ? 0.68 : 0.78;
+  vec3 pbr = pbrLight(clamp(color,0.,1.), n, eye, rough, (type==4. && m>=1.5 && m<2.5) ? 0.35 : 0.0, 0.92);
+  color = mix(color, pbr, 0.36) + sunColor * specSheen;
   outColor=vec4(fogged(color,vPos),1);
 }`;
 
@@ -2222,20 +3033,20 @@ layout(location=5) in vec4 iStyle;
 uniform mat4 uVP;
 out vec2 vUV;
 out vec3 vPos;
-flat out vec3 vFx;
+flat out vec4 vFx;
 ${groundGLSL}
 void main() {
   float c=cos(iPose.w),s=sin(iPose.w);
   vec2 offset=iAnim.xy*aCorner;
   vec2 p=iPose.xz+mat2(c,-s,s,c)*offset;
-  vPos=vec3(p.x,groundAt(p)+iPose.y,p.y);
-  vUV=aCorner; vFx=vec3(iAnim.zw,iStyle.x);
+  vPos=vec3(p.x,max(groundAt(p),bridgeDeckAt(p))+iPose.y,p.y);
+  vUV=aCorner; vFx=vec4(iAnim.zw,iStyle.x,iAnim.x);
   gl_Position=uVP*vec4(vPos,1);
 }`;
 const groundFS = `
 in vec2 vUV;
 in vec3 vPos;
-flat in vec3 vFx;
+flat in vec4 vFx;
 uniform float uTime;
 out vec4 outColor;
 ${atmosphereGLSL}
@@ -2292,6 +3103,14 @@ void main() {
     float core=1.-smoothstep(.008,.047,edge);
     color=mix(vec3(.35,.17,.71),vec3(.48,1.,1.),core);
     a=(core*.96+(1.-smoothstep(.03,.13,edge))*.26)*vFx.x;
+  } else if(t==11.) {
+    float pulse=.76+.24*sin(angular*20.-uTime*2.4);
+    float edgeWorld=abs(d-.86)*vFx.w;
+    float aa=clamp(fwidth(edgeWorld),.015,.085);
+    float line=1.-smoothstep(.045,.045+aa+.045,edgeWorld);
+    float halo=1.-smoothstep(.07,.34,edgeWorld);
+    color=mix(vec3(.38,.22,.82),vec3(.48,.96,.98),line);
+    a=(line*.90*pulse+halo*.16)*vFx.x;
   }
   if(a<.005) discard;
   outColor=vec4(color,a*(1.-fogAmount(vPos)*.89));
@@ -2844,7 +3663,7 @@ function terrainGeometry() {
   };
   for (let i=0; i<840; i++) {
     const px=(rng()-.5)*150,pz=(rng()-.5)*150,py=sampleTerrainHeightAndNormal(px,pz)-.05;
-    if (distance2(px,pz)<13) continue;
+    if (distance2(px,pz)<13 || waterDepthAt(px,pz)>0.02 || isOnBridge(px,pz)) continue;
     if(i<155) {
       const raw=[], broad=i<15 && Math.hypot(px,pz)>31;
       const w=broad ? .65+rng()*1.45 : .14+rng()*.49, h=w*(.41+rng()*.56);
@@ -2896,6 +3715,7 @@ function detailedTerrainGeometry() {
 
 function refreshTerrainGraphics() {
   if (dirtyMaxX>=0) {
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D,farDeltaTex);
     gl.pixelStorei(gl.UNPACK_ROW_LENGTH,DELTA_SIDE);
     gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dirtyMinX);
@@ -2999,11 +3819,630 @@ const vp = new Float32Array(16);
 const verticalSpread = Math.tan(58*Math.PI/360);
 let horizontalSpread = verticalSpread;
 let programs, geometry, batches, dynamicBatches, drawCalls = 0, gpuTimer = null;
+let pbrTex = {}, envMeshes = [], bridgeMesh = null, riverMesh = null, gpuPartVao = null;
+
+// --- Offline procedural PBR textures (256x256 Uint8Array, tileable, mipmapped) ---
+function pbrHash2(ix, iy, period, seed) {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function pbrNoise2(u, v, freq, seed) {
+  const x = u * freq, y = v * freq;
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const a = pbrHash2(ix, iy, freq, seed), b = pbrHash2(ix + 1, iy, freq, seed);
+  const c = pbrHash2(ix, iy + 1, freq, seed), d = pbrHash2(ix + 1, iy + 1, freq, seed);
+  return mix(mix(a, b, sx), mix(c, d, sx), sy);
+}
+function pbrFbm(u, v, baseFreq, seed, octaves = 4) {
+  let sum = 0, amp = 0.5, norm = 0, f = baseFreq;
+  for (let i = 0; i < octaves; i++) {
+    sum += pbrNoise2(u, v, f, seed + i * 17) * amp;
+    norm += amp; amp *= 0.5; f *= 2;
+  }
+  return sum / norm;
+}
+function uploadTexRGBA(size, data, maxAniso) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  if (maxAniso) {
+    const ext = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (ext) gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, maxAniso));
+  }
+  return tex;
+}
+function heightToNormalRGBA(size, hField, strength, roughFn) {
+  const out = new Uint8Array(size * size * 4);
+  const idx = (x, y) => ((y + size) % size) * size + ((x + size) % size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const hl = hField[idx(x - 1, y)], hr = hField[idx(x + 1, y)];
+    const hu = hField[idx(x, y - 1)], hd = hField[idx(x, y + 1)];
+    let nx = (hl - hr) * strength, ny = (hu - hd) * strength, nz = 1;
+    const inv = 1 / Math.hypot(nx, ny, nz);
+    nx *= inv; ny *= inv; nz *= inv;
+    const i = (y * size + x), o = i * 4;
+    out[o] = clamp(Math.round((nx * 0.5 + 0.5) * 255), 0, 255);
+    out[o + 1] = clamp(Math.round((ny * 0.5 + 0.5) * 255), 0, 255);
+    out[o + 2] = roughFn ? clamp(Math.round(roughFn(i, hField[i]) * 255), 0, 255) : clamp(Math.round((nz * 0.5 + 0.5) * 255), 0, 255);
+    out[o + 3] = clamp(Math.round((0.55 + hField[i] * 0.45) * 255), 0, 255);
+  }
+  return out;
+}
+function createPbrTextures() {
+  const S = 256;
+  const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
+  const maxAniso = anisoExt ? gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) : 0;
+
+  // Ground moss/grass + normal
+  const gAlb = new Uint8Array(S * S * 4), gH = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const n1 = pbrFbm(u, v, 8, 11, 4);
+    const n2 = pbrFbm(u, v, 24, 37, 3);
+    const moss = smoothstep(0.32, 0.72, n1);
+    const blade = smoothstep(0.45, 0.85, n2);
+    const r = mix(0.24, 0.19, moss) + (blade - 0.5) * 0.08 + (n1 - 0.5) * 0.07;
+    const g = mix(0.21, 0.27, moss) + (blade - 0.5) * 0.10 + (n1 - 0.5) * 0.07;
+    const b = mix(0.14, 0.14, moss) + (n2 - 0.5) * 0.04;
+    const o = (y * S + x) * 4;
+    gAlb[o] = clamp(Math.round(r * 255), 0, 255);
+    gAlb[o + 1] = clamp(Math.round(g * 255), 0, 255);
+    gAlb[o + 2] = clamp(Math.round(b * 255), 0, 255);
+    gAlb[o + 3] = clamp(Math.round((0.72 + n2 * 0.28) * 255), 0, 255);
+    gH[y * S + x] = n1 * 0.55 + n2 * 0.45;
+  }
+  const gNorm = heightToNormalRGBA(S, gH, 3.2, (_, h) => 0.78 + (1 - h) * 0.2);
+
+  // Riverbank pebbles & cliff rock albedo (alpha = roughness)
+  const rAlb = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const n1 = pbrFbm(u, v, 10, 53, 4);
+    const n2 = pbrFbm(u, v, 28, 71, 3);
+    const peb = Math.sin(u * TAU * 12 + n1 * 5) * Math.sin(v * TAU * 12 + n2 * 5) * 0.5 + 0.5;
+    const tone = mix(0.25, 0.44, n1 * 0.65 + peb * 0.35);
+    const o = (y * S + x) * 4;
+    rAlb[o] = clamp(Math.round((tone * 1.04) * 255), 0, 255);
+    rAlb[o + 1] = clamp(Math.round((tone * 0.98) * 255), 0, 255);
+    rAlb[o + 2] = clamp(Math.round((tone * 0.91) * 255), 0, 255);
+    rAlb[o + 3] = clamp(Math.round((0.68 + (1 - peb) * 0.28) * 255), 0, 255);
+  }
+
+  // Carved ashlar stone albedo + normal
+  const sAlb = new Uint8Array(S * S * 4), sH = new Float32Array(S * S);
+  const rows = 4, cols = 2;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const row = Math.floor(v * rows), shift = (row & 1) * 0.5;
+    const bu = (u * cols + shift) % 1, bv = (v * rows) % 1;
+    const edgeU = Math.min(bu, 1 - bu), edgeV = Math.min(bv, 1 - bv);
+    const mortar = smoothstep(0.0, 0.045, Math.min(edgeU, edgeV));
+    const grain = pbrFbm(u, v, 12, 91, 4);
+    const crack = smoothstep(0.47, 0.50, Math.abs(pbrFbm(u, v, 6, 131, 3) - 0.5)) ? 1 : 0.6;
+    const blkVar = pbrHash2(Math.floor(u * cols + shift), row, 8, 211) * 0.14 - 0.07;
+    const shade = (0.38 + blkVar + (grain - 0.5) * 0.12) * (0.48 + 0.52 * mortar) * (0.72 + 0.28 * crack);
+    const o = (y * S + x) * 4;
+    sAlb[o] = clamp(Math.round((shade * 1.03) * 255), 0, 255);
+    sAlb[o + 1] = clamp(Math.round((shade * 0.99) * 255), 0, 255);
+    sAlb[o + 2] = clamp(Math.round((shade * 0.93) * 255), 0, 255);
+    sAlb[o + 3] = clamp(Math.round((0.55 + mortar * 0.45) * 255), 0, 255);
+    sH[y * S + x] = (grain * 0.32 + 0.68) * mortar * crack;
+  }
+  const sNorm = heightToNormalRGBA(S, sH, 4.5, (_, h) => 0.72 + (1 - h) * 0.24);
+
+  // Furrowed dark bark albedo + normal
+  const bAlb = new Uint8Array(S * S * 4), bH = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const ridge = pbrFbm(u * 2.5, v * 0.5, 8, 173, 4);
+    const furrow = Math.sin(u * TAU * 10 + ridge * 4.5) * 0.5 + 0.5;
+    const h = ridge * 0.45 + furrow * 0.55;
+    const o = (y * S + x) * 4;
+    bAlb[o] = clamp(Math.round((0.16 + h * 0.17) * 255), 0, 255);
+    bAlb[o + 1] = clamp(Math.round((0.11 + h * 0.12) * 255), 0, 255);
+    bAlb[o + 2] = clamp(Math.round((0.08 + h * 0.08) * 255), 0, 255);
+    bAlb[o + 3] = clamp(Math.round((0.55 + h * 0.45) * 255), 0, 255);
+    bH[y * S + x] = h;
+  }
+  const bNorm = heightToNormalRGBA(S, bH, 4.8, (_, h) => 0.80 + (1 - h) * 0.18);
+
+  // Foliage / fern alpha-cutout leaf cluster texture
+  const lAlb = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const dx = (u - 0.5) * 2, dy = (v - 0.5) * 2;
+    const r = Math.hypot(dx, dy);
+    const ang = Math.atan2(dy, dx);
+    const n = pbrFbm(u, v, 10, 257, 3);
+    const lobes = Math.sin(ang * 7 + n * 1.4) * 0.22 + Math.cos(ang * 3 - v * 4) * 0.14;
+    const leafShape = 1 - smoothstep(0.55 + lobes, 0.78 + lobes, r);
+    const subLeaf = pbrFbm(u, v, 20, 307, 2);
+    const alpha = leafShape * smoothstep(0.24, 0.52, subLeaf + leafShape * 0.42);
+    const shade = 0.62 + n * 0.55 + clamp(v * 0.25, 0, 0.25);
+    const o = (y * S + x) * 4;
+    lAlb[o] = clamp(Math.round(0.18 * shade * 255), 0, 255);
+    lAlb[o + 1] = clamp(Math.round(0.32 * shade * 255), 0, 255);
+    lAlb[o + 2] = clamp(Math.round(0.14 * shade * 255), 0, 255);
+    lAlb[o + 3] = alpha > 0.35 ? 255 : 0;
+  }
+
+  // Tileable water ripple normal + foam noise
+  const wH = new Float32Array(S * S), wFoam = new Float32Array(S * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const u = x / S, v = y / S;
+    const n1 = pbrFbm(u, v, 6, 401, 4);
+    const n2 = pbrFbm(u, v, 14, 449, 3);
+    const w = Math.sin((u * 4 + v * 2) * TAU + n1 * 3.1) * 0.35
+            + Math.cos((u * 2 - v * 6) * TAU + n2 * 2.6) * 0.30
+            + (n2 - 0.5) * 0.75;
+    wH[y * S + x] = w * 0.5 + 0.5;
+    wFoam[y * S + x] = pbrFbm(u, v, 12, 509, 3);
+  }
+  const wNorm = heightToNormalRGBA(S, wH, 5.2, i => wFoam[i]);
+
+  pbrTex = {
+    groundGrass: uploadTexRGBA(S, gAlb, maxAniso),
+    groundRock: uploadTexRGBA(S, rAlb, maxAniso),
+    groundNormal: uploadTexRGBA(S, gNorm, maxAniso),
+    stoneAlbedo: uploadTexRGBA(S, sAlb, maxAniso),
+    stoneNormal: uploadTexRGBA(S, sNorm, maxAniso),
+    barkAlbedo: uploadTexRGBA(S, bAlb, maxAniso),
+    barkNormal: uploadTexRGBA(S, bNorm, maxAniso),
+    leafAlbedo: uploadTexRGBA(S, lAlb, maxAniso),
+    waterNormal: uploadTexRGBA(S, wNorm, maxAniso)
+  };
+}
+
+// --- Procedural Environment Meshes (pos3, norm3, uv2, part1 = 9 floats/vertex) ---
+function envTri(mesh, a, b, c, ua, ub, uc, part) {
+  const ux = b[0]-a[0], uy = b[1]-a[1], uz = b[2]-a[2];
+  const vx = c[0]-a[0], vy = c[1]-a[1], vz = c[2]-a[2];
+  const nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+  const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+  mesh.push(a[0],a[1],a[2], nx*inv,ny*inv,nz*inv, ua[0],ua[1], part);
+  mesh.push(b[0],b[1],b[2], nx*inv,ny*inv,nz*inv, ub[0],ub[1], part);
+  mesh.push(c[0],c[1],c[2], nx*inv,ny*inv,nz*inv, uc[0],uc[1], part);
+}
+function envQuad(mesh, a, b, c, d, ua, ub, uc, ud, part) {
+  envTri(mesh, a, b, c, ua, ub, uc, part);
+  envTri(mesh, a, c, d, ua, uc, ud, part);
+}
+function envPrism(mesh, cx, y0, y1, cz, r0x, r0z, r1x, r1z, sides, part, uvScale = 1, twist = 0) {
+  const lo = [], hi = [];
+  for (let i = 0; i < sides; i++) {
+    const a0 = i * TAU / sides, a1 = a0 + twist;
+    lo.push([cx + Math.cos(a0)*r0x, y0, cz + Math.sin(a0)*r0z]);
+    hi.push([cx + Math.cos(a1)*r1x, y1, cz + Math.sin(a1)*r1z]);
+  }
+  for (let i = 0; i < sides; i++) {
+    const n = (i + 1) % sides;
+    const u0 = (i / sides) * uvScale, u1 = ((i + 1) / sides) * uvScale;
+    const v0 = y0 * uvScale * 0.45, v1 = y1 * uvScale * 0.45;
+    envQuad(mesh, lo[i], hi[i], hi[n], lo[n], [u0,v0],[u0,v1],[u1,v1],[u1,v0], part);
+  }
+  for (let i = 1; i < sides - 1; i++) {
+    envTri(mesh, hi[0], hi[i+1], hi[i], [0,0],[1,0],[1,1], part);
+    envTri(mesh, lo[0], lo[i], lo[i+1], [0,0],[1,1],[1,0], part);
+  }
+}
+function makePineMesh() {
+  const m = [];
+  // Tapered flared trunk (part 0 = bark)
+  envPrism(m, 0, -0.35, 1.8, 0, 0.48, 0.48, 0.30, 0.30, 6, 0, 1.6);
+  envPrism(m, 0, 1.8, 9.2, 0, 0.30, 0.30, 0.08, 0.08, 6, 0, 1.2);
+  // 5 layered star-profile drooping pine bough tiers (part 1 = opaque pine foliage)
+  const tiers = [
+    [2.5, 5.2, 2.75, 0.65], [4.1, 6.9, 2.35, 0.50],
+    [5.7, 8.4, 1.88, 0.36], [7.2, 9.9, 1.38, 0.22],
+    [8.6, 11.4, 0.88, 0.04]
+  ];
+  const segs = 10;
+  for (let t = 0; t < tiers.length; t++) {
+    const [y0, y1, rad, topR] = tiers[t];
+    const phaseOff = t * 0.35;
+    for (let i = 0; i < segs; i++) {
+      const a0 = i * TAU / segs + phaseOff, a1 = (i + 1) * TAU / segs + phaseOff;
+      const r0 = rad * (i % 2 ? 0.64 : 1.0), r1 = rad * ((i + 1) % 2 ? 0.64 : 1.0);
+      const drop0 = i % 2 ? 0.22 : -0.18, drop1 = (i + 1) % 2 ? 0.22 : -0.18;
+      const p0 = [Math.cos(a0)*r0, y0 + drop0, Math.sin(a0)*r0];
+      const p1 = [Math.cos(a1)*r1, y0 + drop1, Math.sin(a1)*r1];
+      const pt0 = [Math.cos(a0)*topR, y1, Math.sin(a0)*topR];
+      const pt1 = [Math.cos(a1)*topR, y1, Math.sin(a1)*topR];
+      envQuad(m, p0, pt0, pt1, p1, [0,0],[0.3,1],[0.7,1],[1,0], 1);
+      // Underside cap for thick layered silhouette
+      envTri(m, [0, y0 + 0.15, 0], p0, p1, [0.5,0.5],[0,0],[1,0], 1);
+    }
+  }
+  return m;
+}
+function makeOakMesh() {
+  const m = [];
+  envPrism(m, 0, -0.35, 2.2, 0, 0.62, 0.56, 0.38, 0.36, 6, 0, 1.8);
+  envPrism(m, 0, 2.2, 4.6, 0, 0.38, 0.36, 0.20, 0.22, 6, 0, 1.2, 0.25);
+  // 3 gnarled branches
+  for (let i = 0; i < 3; i++) {
+    const a = i * TAU / 3 + 0.4;
+    const bx = Math.cos(a) * 1.45, bz = Math.sin(a) * 1.45;
+    const pA = [Math.cos(a)*0.2, 3.2, Math.sin(a)*0.2];
+    const pB = [bx, 5.2, bz];
+    envTri(m, pA, [pA[0]-0.18,pA[1]+0.3,pA[2]+0.18], pB, [0,0],[0.5,0],[0.5,1], 0);
+    envTri(m, pA, pB, [pA[0]+0.18,pA[1]+0.25,pA[2]-0.18], [0,0],[0.5,1],[1,0], 0);
+  }
+  // Clustered faceted foliage crowns (part 1) + crossed cutout cards (part 2)
+  const blobs = [
+    [0, 6.2, 0, 2.35, 1.85],
+    [1.65, 5.3, 0.75, 1.65, 1.35],
+    [-1.55, 5.5, 0.85, 1.70, 1.40],
+    [0.25, 5.1, -1.65, 1.68, 1.35],
+    [-0.95, 6.8, -0.55, 1.45, 1.15],
+    [0.95, 6.5, 0.95, 1.35, 1.10]
+  ];
+  for (const [cx, cy, cz, rx, ry] of blobs) {
+    envPrism(m, cx, cy - ry*0.65, cy + ry*0.2, cz, rx*0.72, rx*0.72, rx, rx*0.95, 6, 1, 1.0, 0.2);
+    envPrism(m, cx, cy + ry*0.2, cy + ry*0.85, cz, rx, rx*0.95, rx*0.42, rx*0.42, 6, 1, 1.0, 0.4);
+  }
+  // 4 crossed alpha-cutout leaf tufts on crown perimeter (zero blending overdraw)
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI * 0.5 + 0.35;
+    const cx = Math.cos(a) * 1.9, cz = Math.sin(a) * 1.9, cy = 5.4 + (i % 2) * 0.7;
+    const nx = -Math.sin(a) * 1.25, nz = Math.cos(a) * 1.25;
+    envQuad(m, [cx-nx, cy-1.0, cz-nz], [cx-nx, cy+1.0, cz-nz], [cx+nx, cy+1.0, cz+nz], [cx+nx, cy-1.0, cz+nz],
+      [0,0],[0,1],[1,1],[1,0], 2);
+  }
+  return m;
+}
+function makeBushMesh() {
+  const m = [];
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI * 0.25;
+    const dx = Math.cos(a) * 1.05, dz = Math.sin(a) * 1.05;
+    envQuad(m, [-dx, -0.15, -dz], [-dx*1.12, 1.35, -dz*1.12], [dx*1.12, 1.35, dz*1.12], [dx, -0.15, dz],
+      [0,0],[0,1],[1,1],[1,0], 2);
+  }
+  return m;
+}
+function makeRuinPillarMesh() {
+  const m = [];
+  envPrism(m, 0, -0.5, 0.48, 0, 1.02, 1.02, 0.94, 0.94, 4, 3, 1.2);
+  envPrism(m, 0, 0.48, 3.85, 0, 0.72, 0.72, 0.64, 0.64, 8, 3, 1.8);
+  envPrism(m, 0, 3.85, 4.35, 0, 0.66, 0.66, 0.92, 0.92, 4, 3, 1.0);
+  // Subtle jagged top stones
+  envPrism(m, 0.14, 4.35, 4.78, -0.1, 0.56, 0.48, 0.28, 0.34, 5, 3, 0.8);
+  return m;
+}
+function makeRuinWallMesh() {
+  const m = [];
+  // Low broken carved wall block (length ~6.2 m along local X)
+  envPrism(m, -1.65, -0.55, 2.75, 0, 1.65, 0.78, 1.55, 0.72, 4, 3, 2.2);
+  envPrism(m, 1.55, -0.55, 1.65, 0.04, 1.60, 0.76, 1.38, 0.68, 4, 3, 1.8);
+  envPrism(m, -2.55, 2.75, 3.65, -0.02, 0.68, 0.66, 0.48, 0.55, 4, 3, 1.2);
+  return m;
+}
+function makeRuinMonolithMesh() {
+  const m = [];
+  envPrism(m, 0, -0.55, 1.45, 0, 0.68, 0.42, 0.58, 0.36, 4, 3, 1.1);
+  envPrism(m, 0.03, 1.45, 2.95, 0, 0.56, 0.35, 0.18, 0.15, 4, 3, 1.1, 0.18);
+  return m;
+}
+function makeBridgeMesh() {
+  const m = [];
+  const segs = 12;
+  for (let i = 0; i < segs; i++) {
+    const u0 = -BRIDGE_HALF_SPAN + (2 * BRIDGE_HALF_SPAN * i) / segs;
+    const u1 = -BRIDGE_HALF_SPAN + (2 * BRIDGE_HALF_SPAN * (i + 1)) / segs;
+    const t0 = u0 / BRIDGE_HALF_SPAN, t1 = u1 / BRIDGE_HALF_SPAN;
+    const y0 = BRIDGE_CROWN_Y - BRIDGE_ARCH_DROP * t0 * t0;
+    const y1 = BRIDGE_CROWN_Y - BRIDGE_ARCH_DROP * t1 * t1;
+    const thick = 0.58;
+    const pt = (u, v, y) => [
+      BRIDGE_X + BRIDGE_UX * u + BRIDGE_TX * v,
+      y,
+      BRIDGE_Z + BRIDGE_UZ * u + BRIDGE_TZ * v
+    ];
+    const hw = BRIDGE_HALF_WIDTH;
+    // Top deck
+    envQuad(m, pt(u0,-hw,y0), pt(u1,-hw,y1), pt(u1,hw,y1), pt(u0,hw,y0),
+      [i*0.5,0],[(i+1)*0.5,0],[(i+1)*0.5,2],[i*0.5,2], 3);
+    // Side walls
+    envQuad(m, pt(u0,-hw,y0-thick), pt(u0,-hw,y0), pt(u1,-hw,y1), pt(u1,-hw,y1-thick),
+      [i*0.5,0],[i*0.5,0.4],[(i+1)*0.5,0.4],[(i+1)*0.5,0], 3);
+    envQuad(m, pt(u1,hw,y1-thick), pt(u1,hw,y1), pt(u0,hw,y0), pt(u0,hw,y0-thick),
+      [(i+1)*0.5,0],[(i+1)*0.5,0.4],[i*0.5,0.4],[i*0.5,0], 3);
+    // Low broken stone curbs on outer sides
+    for (const side of [-1, 1]) {
+      const vOut = side * (hw + 0.05), vIn = side * (hw - 0.34);
+      const curbH = (i % 3 === 1 && side < 0) ? 0.28 : 0.62;
+      envQuad(m, pt(u0,vIn,y0), pt(u0,vIn,y0+curbH), pt(u1,vIn,y1+curbH), pt(u1,vIn,y1),
+        [i*0.4,0],[i*0.4,0.4],[(i+1)*0.4,0.4],[(i+1)*0.4,0], 3);
+      envQuad(m, pt(u1,vOut,y1), pt(u1,vOut,y1+curbH), pt(u0,vOut,y0+curbH), pt(u0,vOut,y0),
+        [(i+1)*0.4,0],[(i+1)*0.4,0.4],[i*0.4,0.4],[i*0.4,0], 3);
+      envQuad(m, pt(u0,vIn,y0+curbH), pt(u0,vOut,y0+curbH), pt(u1,vOut,y1+curbH), pt(u1,vIn,y1+curbH),
+        [i*0.4,0],[i*0.4,0.3],[(i+1)*0.4,0.3],[(i+1)*0.4,0], 3);
+    }
+  }
+  // 4 stone piers extending down into the riverbed
+  for (const [px, pz] of PIER_POSITIONS) {
+    envPrism(m, px, RIVER_WATER_Y - 2.3, BRIDGE_CROWN_Y - 0.22, pz, 0.72, 0.72, 0.64, 0.64, 6, 3, 1.4);
+  }
+  // West bridgehead arch lintel (spanned high above wide 6.2 m opening)
+  const gateU = -10.5;
+  const gA = [BRIDGE_X + BRIDGE_UX*gateU - BRIDGE_TX*3.9, BRIDGE_CROWN_Y - 0.4 + 4.35, BRIDGE_Z + BRIDGE_UZ*gateU - BRIDGE_TZ*3.9];
+  const gB = [BRIDGE_X + BRIDGE_UX*gateU + BRIDGE_TX*3.9, BRIDGE_CROWN_Y - 0.4 + 4.35, BRIDGE_Z + BRIDGE_UZ*gateU + BRIDGE_TZ*3.9];
+  const lY0 = gA[1], lY1 = lY0 + 0.72, w = 0.62;
+  const p = (side, yOff, uOff) => [
+    BRIDGE_X + BRIDGE_UX*(gateU+uOff) + BRIDGE_TX*side, yOff, BRIDGE_Z + BRIDGE_UZ*(gateU+uOff) + BRIDGE_TZ*side
+  ];
+  envQuad(m, p(-4.1,lY0,-w), p(-4.1,lY1,-w), p(4.1,lY1,-w), p(4.1,lY0,-w), [0,0],[0,0.5],[3,0.5],[3,0], 3);
+  envQuad(m, p(4.1,lY0,w), p(4.1,lY1,w), p(-4.1,lY1,w), p(-4.1,lY0,w), [3,0],[3,0.5],[0,0.5],[0,0], 3);
+  envQuad(m, p(-4.1,lY1,-w), p(-4.1,lY1,w), p(4.1,lY1,w), p(4.1,lY1,-w), [0,0],[0,0.5],[3,0.5],[3,0], 3);
+  envQuad(m, p(-4.1,lY0,w), p(-4.1,lY0,-w), p(4.1,lY0,-w), p(4.1,lY0,w), [0,0],[0,0.5],[3,0.5],[3,0], 3);
+  return baseGeometry(new Float32Array(m), 9, [3,3,2,1]);
+}
+function makeEnvBatch(vertices, instancesData) {
+  const geo = baseGeometry(new Float32Array(vertices), 9, [3,3,2,1]);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(instancesData), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(4);
+  gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 32, 0);
+  gl.vertexAttribDivisor(4, 1);
+  gl.enableVertexAttribArray(5);
+  gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 16);
+  gl.vertexAttribDivisor(5, 1);
+  return {vao:geo.vao, length:geo.length, count:instancesData.length / 8};
+}
+function makeRiverMesh() {
+  const zSegs = 144, xSegs = 18;
+  const verts = [], indices = [];
+  for (let iz = 0; iz <= zSegs; iz++) {
+    const z = mix(-122, 122, iz / zSegs);
+    const cx = riverCenterX(z), sl = riverSlopeX(z);
+    const hw = riverHalfWidth(z) + 7.5;
+    const len = Math.hypot(sl, 1);
+    const dx = sl / len, dz = 1 / len;
+    const nx = 1 / len, nz = -sl / len;
+    const flowS = z;
+    for (let ix = 0; ix <= xSegs; ix++) {
+      const u = (ix / xSegs) * 2 - 1;
+      const px = cx + nx * u * hw, pz = z + nz * u * hw;
+      verts.push(px, RIVER_WATER_Y, pz, u, flowS, dx, dz);
+    }
+  }
+  const stride = xSegs + 1;
+  for (let iz = 0; iz < zSegs; iz++) for (let ix = 0; ix < xSegs; ix++) {
+    const a = iz * stride + ix, b = a + 1, c = a + stride, d = c + 1;
+    indices.push(a, c, b, b, c, d);
+  }
+  return baseGeometry(new Float32Array(verts), 7, [3, 4], new Uint32Array(indices));
+}
+
+function initEnvironment() {
+  resetObstacles();
+  treeCount = ruinCount = bushCount = 0;
+  const pines = [], oaks = [], bushes = [], pillars = [], walls = [], monoliths = [];
+  const ruinPoints = [];
+  const addPillar = (px, pz, scale, yawAng, seed) => {
+    const py = sampleBedHeightAndNormal(px, pz);
+    pillars.push(px, py, pz, scale, yawAng, scale, seed, 0);
+    ruinPoints.push([px, py, pz]);
+    addObstacle(px, pz, 0.85 * scale, py + 4.4 * scale, OBS_RUIN);
+    ruinCount++;
+  };
+  const addWall = (px, pz, scaleXZ, scaleY, yawAng, seed) => {
+    const py = sampleBedHeightAndNormal(px, pz);
+    walls.push(px, py, pz, scaleXZ, yawAng, scaleY, seed, 0);
+    ruinPoints.push([px, py, pz]);
+    // Register overlapping collision circles along local X axis of wall
+    const c = Math.cos(yawAng), s = Math.sin(yawAng);
+    for (const off of [-2.05, -0.85, 0.35, 1.55, 2.35]) {
+      addObstacle(px + c * off * scaleXZ, pz - s * off * scaleXZ, 0.82 * scaleXZ, py + (off < 0 ? 2.8 : 1.75) * scaleY, OBS_RUIN);
+    }
+    ruinCount++;
+  };
+  const addMonolith = (px, pz, scale, yawAng, seed) => {
+    const py = sampleBedHeightAndNormal(px, pz);
+    monoliths.push(px, py, pz, scale, yawAng, scale, seed, 0);
+    ruinPoints.push([px, py, pz]);
+    addObstacle(px, pz, 0.65 * scale, py + 2.9 * scale, OBS_RUIN);
+    ruinCount++;
+  };
+
+  // Bridge side curbs registered as static collision rails (leaving wide 5.9 m center lane)
+  for (const side of [-1, 1]) {
+    for (let u = -8.4; u <= 8.4; u += 2.8) {
+      const px = BRIDGE_X + BRIDGE_UX * u + BRIDGE_TX * (side * (BRIDGE_HALF_WIDTH + 0.15));
+      const pz = BRIDGE_Z + BRIDGE_UZ * u + BRIDGE_TZ * (side * (BRIDGE_HALF_WIDTH + 0.15));
+      addObstacle(px, pz, 0.42, BRIDGE_CROWN_Y + 0.7, OBS_RUIN);
+    }
+  }
+  ruinCount++; // Count the stone arch bridge
+
+  // Bridgehead West archway pillars (wide 6.2 m clear opening between them)
+  const gateU = -10.5;
+  addPillar(BRIDGE_X + BRIDGE_UX*gateU - BRIDGE_TX*3.9, BRIDGE_Z + BRIDGE_UZ*gateU - BRIDGE_TZ*3.9, 1.05, BRIDGE_YAW, 0.21);
+  addPillar(BRIDGE_X + BRIDGE_UX*gateU + BRIDGE_TX*3.9, BRIDGE_Z + BRIDGE_UZ*gateU + BRIDGE_TZ*3.9, 1.05, BRIDGE_YAW, 0.63);
+  addPillar(BRIDGE_X + BRIDGE_UX*(gateU-3.2) - BRIDGE_TX*6.4, BRIDGE_Z + BRIDGE_UZ*(gateU-3.2) - BRIDGE_TZ*6.4, 0.72, 0.4, 0.41);
+  addPillar(BRIDGE_X + BRIDGE_UX*(gateU-2.8) + BRIDGE_TX*6.2, BRIDGE_Z + BRIDGE_UZ*(gateU-2.8) + BRIDGE_TZ*6.2, 0.68, 1.1, 0.88);
+  // East bridgehead flanking broken walls
+  addWall(BRIDGE_X + BRIDGE_UX*12.5 - BRIDGE_TX*7.2, BRIDGE_Z + BRIDGE_UZ*12.5 - BRIDGE_TZ*7.2, 0.92, 0.88, BRIDGE_YAW + 0.55, 0.35);
+  addMonolith(BRIDGE_X + BRIDGE_UX*12.2 + BRIDGE_TX*6.5, BRIDGE_Z + BRIDGE_UZ*12.2 + BRIDGE_TZ*6.5, 1.15, 0.75, 0.52);
+
+  // NW Sunken Pillar Circle around (-27, -23)
+  for (let i = 0; i < 6; i++) {
+    const a = i * TAU / 6 + 0.25;
+    addPillar(-27 + Math.cos(a)*7.8, -23 + Math.sin(a)*7.8, i % 2 ? 0.68 : 1.02, a, (i * 0.19) % 1);
+  }
+  // Southern Watchtower Ruins around (-17, 28)
+  addWall(-20, 29, 1.05, 1.0, 0.38, 0.14);
+  addWall(-11, 34, 0.95, 0.86, -0.72, 0.68);
+  addPillar(-25, 25, 1.12, 0.9, 0.47);
+  addPillar(-15, 22, 0.64, 1.5, 0.79);
+  addPillar(-7, 27, 0.96, 2.2, 0.26);
+  // Shallow Ford marker monoliths
+  const fordCX = riverCenterX(FORD_Z);
+  addMonolith(fordCX - 8.2, FORD_Z - 4.8, 1.25, 0.3, 0.12);
+  addMonolith(fordCX - 8.6, FORD_Z + 5.2, 1.05, 1.1, 0.58);
+  addMonolith(fordCX + 8.5, FORD_Z - 4.4, 1.22, 2.4, 0.39);
+  addMonolith(fordCX + 8.2, FORD_Z + 5.0, 1.08, 0.8, 0.83);
+  // Eastern ridge ruins
+  addPillar(46, -6, 1.15, 0.5, 0.18);
+  addPillar(50, 2, 0.74, 1.4, 0.61);
+  addWall(49, -12, 0.95, 0.92, 1.2, 0.45);
+
+  // Precompute default 10 portal ring anchors to keep them clear of ruins & trees
+  const portalAnchors = [];
+  for (let i = 0; i < PORTAL_CAP; i++) {
+    const angle = i * TAU / PORTAL_CAP + 0.18, radius = 36 + 4.4 * Math.sin(i * 2.16);
+    ensureSafeSpot(Math.sin(angle)*radius, Math.cos(angle)*radius, 3.0, safePos);
+    portalAnchors.push([safePos[0], safePos[1]]);
+  }
+
+  let seed = 0x71e49a;
+  const rng = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
+
+  // Outer arena weathered monoliths/gravestones (~16)
+  for (let i = 0; i < 16; i++) {
+    const a = i * TAU / 16 + (rng() - 0.5) * 0.25;
+    const rad = 43 + rng() * 14;
+    const px = Math.cos(a) * rad, pz = Math.sin(a) * rad;
+    if (waterDepthAt(px, pz) > 0.05 || isOnBridge(px, pz)) continue;
+    let blocked = false;
+    for (const [apx, apz] of portalAnchors) if (distance2(px - apx, pz - apz) < 42) blocked = true;
+    if (blocked) continue;
+    addMonolith(px, pz, 0.8 + rng() * 0.55, rng() * TAU, rng());
+  }
+
+  // Dense Forest (~350 trees: mid-ring groves + dense outer frame)
+  const treePositions = [];
+  const tryPlaceTree = (px, pz, minSpacing, allowPlayable) => {
+    const dist = Math.hypot(px, pz);
+    if (dist < 22.5) return false;
+    if (Math.abs(px) > 114 || Math.abs(pz) > 114) return false;
+    if (waterDepthAt(px, pz) > 0.02 || isOnBridge(px, pz)) return false;
+    // Keep bridge & ford corridors wide open
+    const bDist = Math.abs((px - BRIDGE_X) * BRIDGE_TX + (pz - BRIDGE_Z) * BRIDGE_TZ);
+    const bSpan = Math.abs((px - BRIDGE_X) * BRIDGE_UX + (pz - BRIDGE_Z) * BRIDGE_UZ);
+    if (bDist < 8.5 && bSpan < 20) return false;
+    if (Math.abs(pz - FORD_Z) < 8.2 && Math.abs(px - riverCenterX(pz)) < 16) return false;
+    for (const [apx, apz] of portalAnchors) if (distance2(px - apx, pz - apz) < 42) return false;
+    for (const [rx, , rz] of ruinPoints) if (distance2(px - rx, pz - rz) < 15.5) return false;
+    const ms2 = minSpacing * minSpacing;
+    for (const [tx, tz] of treePositions) if (distance2(px - tx, pz - tz) < ms2) return false;
+    const py = sampleBedHeightAndNormal(px, pz) - 0.12;
+    const isOak = rng() < 0.36;
+    const scaleXZ = (isOak ? 0.85 : 0.78) + rng() * (dist > 52 ? 0.58 : 0.38);
+    const scaleY = scaleXZ * (0.92 + rng() * 0.42);
+    const yawAng = rng() * TAU;
+    const tSeed = rng();
+    if (isOak) oaks.push(px, py, pz, scaleXZ, yawAng, scaleY, tSeed, 1);
+    else pines.push(px, py, pz, scaleXZ, yawAng, scaleY, tSeed, 0);
+    treePositions.push([px, pz]);
+    if (allowPlayable && Math.abs(px) < ARENA + 3 && Math.abs(pz) < ARENA + 3) {
+      addObstacle(px, pz, (isOak ? 0.50 : 0.40) * scaleXZ, py + 7 * scaleY, OBS_TREE);
+    }
+    treeCount++;
+    return true;
+  };
+  // Mid-ring groves
+  for (let attempt = 0; attempt < 900 && treeCount < 82; attempt++) {
+    const a = rng() * TAU, rad = 24 + rng() * 28;
+    tryPlaceTree(Math.cos(a) * rad, Math.sin(a) * rad, 5.2, true);
+  }
+  // Dense outer forest ringing the entire valley
+  for (let attempt = 0; attempt < 2400 && treeCount < 355; attempt++) {
+    const a = rng() * TAU, rad = 50 + Math.sqrt(rng()) * 62;
+    tryPlaceTree(Math.cos(a) * rad, Math.sin(a) * rad, 4.1, true);
+  }
+
+  // Undergrowth bushes & ferns (~180, non-colliding)
+  for (let attempt = 0; attempt < 900 && bushCount < 180; attempt++) {
+    let px, pz;
+    if (bushCount < 110 && treePositions.length) {
+      const [tx, tz] = treePositions[Math.floor(rng() * treePositions.length)];
+      const a = rng() * TAU, d = 1.6 + rng() * 3.8;
+      px = tx + Math.cos(a) * d; pz = tz + Math.sin(a) * d;
+    } else {
+      pz = (rng() - 0.5) * 140;
+      const side = rng() < 0.5 ? -1 : 1;
+      px = riverCenterX(pz) + side * (riverHalfWidth(pz) + 1.2 + rng() * 3.8);
+    }
+    if (Math.hypot(px, pz) < 18 || waterDepthAt(px, pz) > 0.02 || isOnBridge(px, pz)) continue;
+    const py = sampleBedHeightAndNormal(px, pz) - 0.05;
+    const sc = 0.72 + rng() * 0.85;
+    bushes.push(px, py, pz, sc, rng() * TAU, sc * (0.75 + rng() * 0.45), rng(), 0);
+    bushCount++;
+  }
+
+  envMeshes = [
+    makeEnvBatch(makePineMesh(), pines),
+    makeEnvBatch(makeOakMesh(), oaks),
+    makeEnvBatch(makeBushMesh(), bushes),
+    makeEnvBatch(makeRuinPillarMesh(), pillars),
+    makeEnvBatch(makeRuinWallMesh(), walls),
+    makeEnvBatch(makeRuinMonolithMesh(), monoliths)
+  ];
+  bridgeMesh = makeBridgeMesh();
+  riverMesh = makeRiverMesh();
+
+  // Populate static GPU particle emitters (720 spores/leaves, 160 river mist, 120 ruin embers)
+  let slot = 0;
+  for (let i = 0; i < 720; i++, slot++) {
+    const o = slot * GPU_PART_FLOATS;
+    const px = (rng() - 0.5) * 136, pz = (rng() - 0.5) * 136;
+    const py = 0.8 + rng() * 11.5;
+    gpuPartData[o] = px; gpuPartData[o+1] = py; gpuPartData[o+2] = pz; gpuPartData[o+3] = 0;
+    gpuPartData[o+4] = 0.65 + (rng() - 0.5) * 0.55; gpuPartData[o+5] = -0.18 - rng() * 0.22; gpuPartData[o+6] = 0.35 + (rng() - 0.5) * 0.45; gpuPartData[o+7] = 12;
+    gpuPartData[o+8] = 0; gpuPartData[o+9] = rng(); gpuPartData[o+10] = 0.08 + rng() * 0.11; gpuPartData[o+11] = 1;
+  }
+  for (let i = 0; i < 160; i++, slot++) {
+    const o = slot * GPU_PART_FLOATS;
+    const pz = (rng() - 0.5) * 130;
+    const sl = riverSlopeX(pz), len = Math.hypot(sl, 1);
+    const px = riverCenterX(pz) + (rng() - 0.5) * riverHalfWidth(pz) * 1.45;
+    gpuPartData[o] = px; gpuPartData[o+1] = RIVER_WATER_Y + 0.16 + rng() * 0.28; gpuPartData[o+2] = pz; gpuPartData[o+3] = 0;
+    gpuPartData[o+4] = (sl / len) * 1.15; gpuPartData[o+5] = 0; gpuPartData[o+6] = (1 / len) * 1.15; gpuPartData[o+7] = 9;
+    gpuPartData[o+8] = 1; gpuPartData[o+9] = rng(); gpuPartData[o+10] = 1.15 + rng() * 1.05; gpuPartData[o+11] = 1;
+  }
+  for (let i = 0; i < 120; i++, slot++) {
+    const o = slot * GPU_PART_FLOATS;
+    const rp = ruinPoints[i % ruinPoints.length];
+    gpuPartData[o] = rp[0] + (rng() - 0.5) * 2.2;
+    gpuPartData[o+1] = rp[1] + 0.3 + rng() * 1.4;
+    gpuPartData[o+2] = rp[2] + (rng() - 0.5) * 2.2;
+    gpuPartData[o+3] = 0;
+    gpuPartData[o+4] = 0; gpuPartData[o+5] = 0.65; gpuPartData[o+6] = 0; gpuPartData[o+7] = 6;
+    gpuPartData[o+8] = 2; gpuPartData[o+9] = rng(); gpuPartData[o+10] = 0.09 + rng() * 0.09; gpuPartData[o+11] = 1;
+  }
+  const gpGeo = baseGeometry(new Float32Array(makePlane(1)), 2, [2]);
+  gpuPartVao = gpGeo.vao;
+  gpuPartBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, gpuPartBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, gpuPartData, gl.DYNAMIC_DRAW);
+  for (let i = 0; i < 3; i++) {
+    gl.enableVertexAttribArray(1 + i);
+    gl.vertexAttribPointer(1 + i, 4, gl.FLOAT, false, GPU_PART_FLOATS * 4, i * 16);
+    gl.vertexAttribDivisor(1 + i, 1);
+  }
+}
 
 function initGraphics() {
+  createPbrTextures();
   programs = {
     sky:makeProgram('Langit',skyVS,skyFS,['uForward','uRight','uUp','uSpread']),
-    terrain:makeProgram('Medan',terrainVS,terrainFS,['uVP','uEye','uFine','uFarDelta','uDeltaBounds']),
+    terrain:makeProgram('Medan',terrainVS,terrainFS,['uVP','uEye','uFine','uFarDelta','uDeltaBounds','uGroundGrass','uGroundRock','uGroundNormal']),
+    env:makeProgram('Hutan & Reruntuhan',envVS,envFS,['uVP','uEye','uTime','uStoneAlbedo','uStoneNormal','uBarkAlbedo','uBarkNormal','uLeafAlbedo']),
+    water:makeProgram('Sungai',waterVS,waterFS,['uVP','uEye','uTime','uFarDelta','uDeltaBounds','uWaterNormal','uPiers']),
+    gpuPart:makeProgram('GPU Particles',gpuPartVS,gpuPartFS,['uVP','uEye','uTime','uRight','uUp']),
     actor:makeProgram('Karakter',actorVS,actorFS,['uVP','uEye','uHeroArm','uHeroJoints','uFirstPerson']),
     ground:makeProgram('Efek permukaan',groundVS,groundFS,['uVP','uEye','uTime','uFarDelta','uDeltaBounds']),
     portal:makeProgram('Portal',billboardVS,portalFS,['uVP','uEye','uTime']),
@@ -3016,12 +4455,39 @@ function initGraphics() {
   terrain.drawIndices=new Uint32Array(land.indices.length);
   geometry={sky:gl.createVertexArray(),terrain,detail:detailedTerrainGeometry()};
   farDeltaTex=gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D,farDeltaTex);
   gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,DELTA_SIDE,DELTA_SIDE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  // Bind static PBR textures to fixed units 1..9 once
+  const texUnits = [
+    pbrTex.groundGrass, pbrTex.groundRock, pbrTex.groundNormal,
+    pbrTex.stoneAlbedo, pbrTex.stoneNormal, pbrTex.barkAlbedo,
+    pbrTex.barkNormal, pbrTex.leafAlbedo, pbrTex.waterNormal
+  ];
+  for (let i = 0; i < texUnits.length; i++) {
+    gl.activeTexture(gl.TEXTURE1 + i);
+    gl.bindTexture(gl.TEXTURE_2D, texUnits[i]);
+  }
+  gl.activeTexture(gl.TEXTURE0);
+  // Pre-set constant sampler unit bindings
+  gl.useProgram(programs.terrain.program);
+  gl.uniform1i(programs.terrain.locations.uGroundGrass, 1);
+  gl.uniform1i(programs.terrain.locations.uGroundRock, 2);
+  gl.uniform1i(programs.terrain.locations.uGroundNormal, 3);
+  gl.useProgram(programs.env.program);
+  gl.uniform1i(programs.env.locations.uStoneAlbedo, 4);
+  gl.uniform1i(programs.env.locations.uStoneNormal, 5);
+  gl.uniform1i(programs.env.locations.uBarkAlbedo, 6);
+  gl.uniform1i(programs.env.locations.uBarkNormal, 7);
+  gl.uniform1i(programs.env.locations.uLeafAlbedo, 8);
+  gl.useProgram(programs.water.program);
+  gl.uniform1i(programs.water.locations.uWaterNormal, 9);
+  gl.uniform2fv(programs.water.locations.uPiers, new Float32Array(PIER_POSITIONS.flat()));
+  initEnvironment();
   batches = {
     wolf:makeBatch(makeWolf(),8,[3,3,2],CAPACITY),
     goblin:makeBatch(makeGoblin(),8,[3,3,2],CAPACITY),
@@ -3037,7 +4503,7 @@ function initGraphics() {
     player:makeBatch(makeNecromancer(),8,[3,3,2],1),
     ground:makeBatch(makePlane(2),2,[2],CAPACITY+PORTAL_CAP+2),
     wave:makeBatch(makePlane(28),2,[2],EFFECT_CAP),
-    ring:makeBatch(makeRing(),2,[2],CAPACITY+MAX_SHOCKS+EFFECT_CAP),
+    ring:makeBatch(makeRing(),2,[2],CAPACITY+MAX_SHOCKS+EFFECT_CAP+4),
     portal:makeBatch(plane,2,[2],PORTAL_CAP),
     sprite:makeBatch(plane,2,[2],CAPACITY*4+SHOT_CAP*3+BOLT_CAP*4+EFFECT_CAP*7+MAX_SHOCKS*5+12)
   };
@@ -3050,7 +4516,8 @@ function initGraphics() {
 function resizeGraphics() {
   const width=canvas.clientWidth, height=canvas.clientHeight;
   const nativeDpr=window.devicePixelRatio||1;
-  const nextDpr=$('quality').value === 'High' ? clamp(nativeDpr,1.35,2) : Math.min(1,nativeDpr);
+  const q=$('quality').value;
+  const nextDpr=q==='High150' ? 1.5 : q==='High' ? Math.min(1.25,nativeDpr) : Math.min(1,nativeDpr);
   if (width===viewWidth && height===viewHeight && dpr===nextDpr) return;
   viewWidth=width;
   viewHeight=height;
@@ -3270,11 +4737,25 @@ function prepareInstances() {
     pushInstance(portal,px,py+2.08,pz,portalYaw[i],2.03,2.63,portalClock[i]/crowd.period,Math.min(1,portalFlash[i]*1.7),20,i*.84);
     pushInstance(ground,px,.034,pz,portalYaw[i],2.1,1.56,.49,clamp(.51+portalFlash[i],0,1),3);
   }
-  if (ariseMode === 'single' && counts[CORPSE]) {
-    const id=selectCorpse();
-    if (id>=0) {
-      const ogreTarget=isBoss(species[id]);
-      pushInstance(ground,x[id],.076,z[id],yaw[id],ogreTarget ? 3.01 : 1.16,ogreTarget ? 2.33 : 1.16,1,0,4);
+  if (counts[CORPSE] && !paused) {
+    resolveAriseOrigin();
+    const ox=ariseOrigin[0], oz=ariseOrigin[2];
+    let hasCorpse=false;
+    for (let i=0; i<activeCount; i++) {
+      if (corpseInRange(active[i],ox,oz)) { hasCorpse=true; break; }
+    }
+    if (hasCorpse) {
+      pushInstance(ring,ox,.068,oz,0,BALANCE.arise.radius/.86,BALANCE.arise.radius/.86,ariseMode==='mass' ? .52 : .34,0,11);
+    }
+    if (ariseMode==='mass' && ariseOrigin[3]>.5) {
+      pushInstance(ring,ox,.072,oz,0,1.05,1.05,.65,0,11);
+    }
+    if (ariseMode==='single') {
+      const id=selectCorpse(ox,oz);
+      if (id>=0) {
+        const ogreTarget=isBoss(species[id]);
+        pushInstance(ground,x[id],.076,z[id],yaw[id],ogreTarget ? 3.01 : 1.16,ogreTarget ? 2.33 : 1.16,1,0,4);
+      }
     }
   }
   pushMobShots();
@@ -3332,6 +4813,23 @@ function render() {
     drawCalls++;
   }
   gl.enable(gl.CULL_FACE);
+  // Procedural forest & ruins (6 instanced batches + 1 world-space bridge mesh)
+  gl.disable(gl.CULL_FACE);
+  useProgram(programs.env);
+  for (const em of envMeshes) {
+    if (!em.count) continue;
+    gl.bindVertexArray(em.vao);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, em.length, em.count);
+    drawCalls++;
+  }
+  if (bridgeMesh) {
+    gl.bindVertexArray(bridgeMesh.vao);
+    gl.vertexAttrib4f(4, 0, 0, 0, 1);
+    gl.vertexAttrib4f(5, 0, 1, 0.5, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, bridgeMesh.length);
+    drawCalls++;
+  }
+  gl.enable(gl.CULL_FACE);
   useProgram(programs.actor);
   const actor=programs.actor.locations;
   gl.uniform3f(actor.uHeroArm,staff.upper,staff.fore,staff.angle);
@@ -3351,12 +4849,34 @@ function render() {
   gl.disable(gl.CULL_FACE);
   gl.enable(gl.BLEND);
   gl.depthMask(false);
+  // Flowing rippling river surface (1 draw call)
+  if (riverMesh) {
+    useProgram(programs.water);
+    gl.bindVertexArray(riverMesh.vao);
+    gl.drawElements(gl.TRIANGLES, riverMesh.length, gl.UNSIGNED_INT, 0);
+    drawCalls++;
+  }
   useProgram(programs.ground);
   drawBatch(batches.ground);
   drawBatch(batches.wave);
   drawBatch(batches.ring);
   if (batches.portal.count) { useProgram(programs.portal); drawBatch(batches.portal); }
   if (batches.sprite.count) { useProgram(programs.sprite); drawBatch(batches.sprite); }
+  // GPU instanced particles (1 draw call, zero CPU per-particle update)
+  if (gpuPartVao) {
+    if (gpuBurstDirtyHi >= gpuBurstDirtyLo) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gpuPartBuf);
+      const start = gpuBurstDirtyLo * GPU_PART_FLOATS;
+      const end = (gpuBurstDirtyHi + 1) * GPU_PART_FLOATS;
+      gl.bufferSubData(gl.ARRAY_BUFFER, start * 4, gpuPartData.subarray(start, end));
+      gpuBurstDirtyLo = GPU_PART_CAP;
+      gpuBurstDirtyHi = -1;
+    }
+    useProgram(programs.gpuPart);
+    gl.bindVertexArray(gpuPartVao);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, GPU_PART_CAP);
+    drawCalls++;
+  }
   if (batches.health.count) { useProgram(programs.health); drawBatch(batches.health); }
   gl.disable(gl.BLEND);
   gl.depthMask(true);
@@ -3451,9 +4971,15 @@ function syncControls() {
     control.value=control.dataset.mode==='arise' ? ariseMode : control.dataset.mode==='portal' ? portalMode : crowdMode;
   }
 }
+let lastGraveLabel='';
 function updateHud(now) {
   if (noticeUntil && now>=noticeUntil) { $('notice').hidden=true; noticeUntil=0; }
   $('hit').style.opacity=player.hit;
+  const graveLabel=graveCooldown>0 ? `Grave Blast · ${graveCooldown.toFixed(1)} dtk` : 'Grave Blast · Q';
+  if (graveLabel!==lastGraveLabel) {
+    lastGraveLabel=graveLabel;
+    $('graveButton').textContent=graveLabel;
+  }
   if (now-lastHud<230) return;
   lastHud=now;
   fps=hudTime ? 1000*hudFrames/hudTime : 0;
@@ -3476,12 +5002,19 @@ function updateHud(now) {
   $('craters').textContent=`${craterCount} / ${chunkCount}`;
   $('debris').textContent=debrisActive;
   $('kinetic').textContent=kineticCount;
-  $('graveButton').textContent=graveCooldown>0 ? `Grave Blast · ${graveCooldown.toFixed(1)} dtk` : 'Grave Blast · Q';
   $('wildGoblin').textContent=goblinCounts[WILD];
   $('corpses').textContent=speciesCounts(CORPSE);
   $('risen').textContent=speciesCounts(RISEN);
   $('portals').textContent=portalsPaused ? `0/10 · ${portalCount} dijeda` : `${portalCount}/10`;
   $('total').textContent=activeCount;
+  $('envProps').textContent=`${treeCount} / ${ruinCount}`;
+  let liveBursts=0;
+  for (let i=GPU_PART_STATIC; i<GPU_PART_CAP; i++) {
+    const o=i*GPU_PART_FLOATS;
+    if (gpuPartData[o+11]>0.5 && simTime-gpuPartData[o+3]<=gpuPartData[o+7]) liveBursts++;
+  }
+  gpuParticleCount=GPU_PART_STATIC+liveBursts;
+  $('gpuParticles').textContent=gpuParticleCount;
   $('renderDpr').textContent=`${format.format(dpr)}×`;
   $('health').textContent=`${player.hp} HP`;
   $('hits').textContent=`· ${player.hits} serangan`;
@@ -3504,7 +5037,9 @@ function populationLog() {
     ' · Goblin '+speciesBreakdown(GOBLIN)+' · Raksasa '+speciesBreakdown(OGRE)+' · Golem '+speciesBreakdown(GOLEM)+
     ' · Pemanah '+speciesBreakdown(ARCHER)+' · Penyihir '+speciesBreakdown(MAGE)+
     ' · Proyektil (panah / sihir / batu / mantra) '+projectileBreakdown()+
-    ' · Total unit aktif '+activeCount+' · Kawah / Chunk aktif '+craterCount+' / '+chunkCount+
+    ' · Total unit aktif '+activeCount+' · Pohon / Reruntuhan '+treeCount+' / '+ruinCount+
+    ' · GPU Particles '+gpuParticleCount+
+    ' · Kawah / Chunk aktif '+craterCount+' / '+chunkCount+
     ' · Puing aktif '+debrisActive+' · Airborne / Tumbling '+kineticCount+' · Transfer momentum '+chainHits;
 }
 function scenario() {
@@ -3553,7 +5088,7 @@ function cancelBenchmark() {
 }
 async function copyLog() {
   const log=[
-    'Medan Arwah | Tahap 1.3.1',
+    'Medan Arwah | Tahap 1.5',
     `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
     `${scenario()} · ${populationLog()}`,
     `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · ${drawCalls} draw calls`,
