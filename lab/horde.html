@@ -42,8 +42,8 @@
 <div id="hud">
   <div id="hit"></div>
   <div id="identity">
-    <span class="eyebrow">Eksperimen Horde · Tahap 1.9</span><strong>Medan Arwah</strong>
-    <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button><label class="mode-group weather-pick"><span class="caption">Cuaca</span><select id="weatherSelect" data-mode="weather" aria-label="Pilih cuaca"><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label></div>
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.9.1</span><strong>Medan Arwah</strong>
+    <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button><label class="mode-group weather-pick"><span class="caption">Cuaca</span><select id="weatherSelect" data-mode="weather" aria-label="Pilih cuaca"><option value="auto">Otomatis</option><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label></div>
   </div>
   <div id="telemetry">
     <div id="meters" class="panel row"><span>FPS <b id="fps">—</b></span><span>GPU ms <b id="gpu">—</b></span><button id="metricsToggle" aria-expanded="false" aria-controls="metrics">Metrik</button><button data-action="copy">Salin Log</button></div>
@@ -99,7 +99,8 @@
       <label><span>Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
       <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
       <label><span>Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
-      <label><span>Cuaca</span><select data-mode="weather"><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label>
+      <label><span>Cuaca</span><select data-mode="weather"><option value="auto">Otomatis</option><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label>
+      <label for="gamma"><span>Gamma <output id="gammaValue">1,00</output></span><span class="row" style="margin:0"><input id="gamma" type="range" min="0.80" max="1.60" step="0.05" value="1.00" aria-label="Gamma kecerahan"><button id="gammaReset" type="button" style="padding:3px 7px;font-size:11px" title="Kembalikan Gamma ke 1,00">Reset</button></span></label>
       <label><span>Kebal (Sandbox)</span><input id="sandbox" type="checkbox" checked></label>
     </section>
     <section id="settingsPane" role="tabpanel" aria-labelledby="settingsTab" hidden>
@@ -309,6 +310,28 @@ function norm2(a) {
   return [a[0] / l, a[1] / l];
 }
 const WEATHER_ORDER = ['clear', 'sunrise', 'sunset', 'lightRain', 'storm'];
+const WEATHER_CYCLE_ORDER = ['sunrise', 'clear', 'sunset', 'lightRain', 'storm'];
+const nextAutoWeatherInterval = () => 60 + Math.random() * 30;
+const GAMMA_STORAGE_KEY = 'medanArwah.gamma';
+let displayGamma = 1.0;
+function setDisplayGamma(val, persist = true) {
+  const num = Number(val);
+  const clamped = Number.isFinite(num) ? Math.round(clamp(num, 0.80, 1.60) * 20) / 20 : 1.0;
+  displayGamma = clamped;
+  const slider = $('gamma');
+  if (slider) slider.value = displayGamma.toFixed(2);
+  const out = $('gammaValue');
+  if (out) out.value = format.format(displayGamma);
+  if (persist) {
+    try { localStorage.setItem(GAMMA_STORAGE_KEY, displayGamma.toFixed(2)); } catch {}
+  }
+  return displayGamma;
+}
+function loadDisplayGamma() {
+  let saved = null;
+  try { saved = localStorage.getItem(GAMMA_STORAGE_KEY); } catch {}
+  return setDisplayGamma(saved !== null ? Number(saved) : 1.0, false);
+}
 const WEATHER_PRESETS = {
   clear: {
     id: 'clear', label: 'Cerah',
@@ -425,12 +448,12 @@ const WEATHER_PRESETS = {
   storm: {
     id: 'storm', label: 'Hujan Badai',
     sunDir: norm3([-0.50, 0.44, -0.74]),
-    sunColor: [0.14, 0.19, 0.28],
+    sunColor: [0.17, 0.23, 0.34],
     sunDisc: 0.3,
-    zenith: [0.010, 0.016, 0.030],
-    horizon: [0.032, 0.044, 0.064],
-    horizonSun: [0.050, 0.066, 0.092],
-    groundBounce: [0.012, 0.015, 0.020],
+    zenith: [0.012, 0.019, 0.036],
+    horizon: [0.039, 0.053, 0.077],
+    horizonSun: [0.060, 0.079, 0.110],
+    groundBounce: [0.015, 0.019, 0.025],
     mieStrength: 0.03,
     mieColor: [0.08, 0.11, 0.16],
     cloudCover: 0.97,
@@ -438,8 +461,8 @@ const WEATHER_PRESETS = {
     cloudSpeed: 2.45,
     cloudScale: 2.7,
     fogDensity: 0.0150,
-    fogColor: [0.030, 0.042, 0.060],
-    fogSunColor: [0.048, 0.064, 0.088],
+    fogColor: [0.036, 0.050, 0.072],
+    fogSunColor: [0.058, 0.077, 0.106],
     shadowStrength: 0.0,
     shadowSoftness: 2.4,
     wetness: 1.0,
@@ -447,8 +470,8 @@ const WEATHER_PRESETS = {
     storminess: 1.0,
     windDir: norm2([0.90, 0.44]),
     windStrength: 2.25,
-    iblIntensity: 1.22,
-    exposure: 1.20
+    iblIntensity: 1.44,
+    exposure: 1.42
   }
 };
 function cloneWeatherParams(src) {
@@ -537,8 +560,18 @@ const weather = {
   lightningNext: 4.5,
   lightningCount: 0,
   thunderScheduledCount: 0,
-  thunderQueue: []
+  thunderQueue: [],
+  autoMode: false,
+  autoTimer: 0.0,
+  autoInterval: 75.0
 };
+function advanceAutoWeather() {
+  const idx = WEATHER_CYCLE_ORDER.indexOf(weather.targetId);
+  const nextId = WEATHER_CYCLE_ORDER[(idx >= 0 ? idx + 1 : 0) % WEATHER_CYCLE_ORDER.length];
+  weather.autoTimer = 0.0;
+  weather.autoInterval = nextAutoWeatherInterval();
+  return setWeather(nextId, false, true);
+}
 function triggerLightning() {
   const az = Math.random() * TAU;
   const elev = 0.22 + Math.random() * 0.33;
@@ -555,9 +588,20 @@ function triggerLightning() {
   weather.thunderScheduledCount++;
   weather.lightningNext = 4.5 + Math.random() * 7.0;
 }
-function setWeather(id, instant = false) {
+function setWeather(id, instant = false, keepAuto = false) {
+  if (id === 'auto') {
+    weather.autoMode = true;
+    weather.autoTimer = 0.0;
+    weather.autoInterval = nextAutoWeatherInterval();
+    if (ready) syncControls();
+    return true;
+  }
   const preset = WEATHER_PRESETS[id];
   if (!preset) return false;
+  if (!keepAuto) {
+    weather.autoMode = false;
+    weather.autoTimer = 0.0;
+  }
   if (instant) {
     weather.currentId = id;
     weather.targetId = id;
@@ -615,6 +659,9 @@ function stepWeather(dt) {
       weather.iblBlend = 0.0;
     }
     updateAmbientRainAudio();
+  } else if (weather.autoMode) {
+    weather.autoTimer += dt;
+    if (weather.autoTimer >= weather.autoInterval) advanceAutoWeather();
   }
   weather.cloudPhase += dt * (0.35 + weather.active.cloudSpeed * 0.65);
   if (weather.active.storminess > 0.35) {
@@ -4413,6 +4460,7 @@ uniform vec3 uFogColor;
 uniform vec3 uFogSunColor;
 uniform float uFogDensity;
 uniform vec4 uWeatherParams; // wetness, rainIntensity, storminess, exposure
+uniform float uGamma;
 uniform vec4 uWind;          // dirX, dirZ, strength, cloudPhase
 uniform vec4 uLightning;     // dirX, dirY, dirZ, flash
 uniform vec4 uIblParams;     // iblIntensity, iblBlend, shadowStrength, shadowSoftness
@@ -4427,7 +4475,7 @@ const float PI_VAL = 3.14159265;
 const float RGBM_MAX = 24.0;
 
 vec3 toLinear(vec3 c) { vec3 v = max(c, vec3(0.0)); return v * v; }
-vec3 toSRGB(vec3 c) { return sqrt(max(c, vec3(0.0))); }
+vec3 toSRGB(vec3 c) { return pow(max(c, vec3(0.0)), vec3(0.5 / max(uGamma, 0.05))); }
 float fastAcos01(float y) { return clamp(0.5 - y * (0.31831 + 0.095 * y * y), 0.0, 1.0); }
 vec3 acesToneMap(vec3 x) {
   vec3 v = max(x * uWeatherParams.w, vec3(0.0));
@@ -7375,6 +7423,7 @@ function uploadWeatherUniforms(u, p = weather.active) {
   if (u.uFogSunColor) gl.uniform3f(u.uFogSunColor, p.fogSunColor[0], p.fogSunColor[1], p.fogSunColor[2]);
   if (u.uFogDensity) gl.uniform1f(u.uFogDensity, p.fogDensity);
   if (u.uWeatherParams) gl.uniform4f(u.uWeatherParams, p.wetness, p.rainIntensity, p.storminess, p.exposure);
+  if (u.uGamma) gl.uniform1f(u.uGamma, displayGamma);
   if (u.uWind) gl.uniform4f(u.uWind, p.windDir[0], p.windDir[1], p.windStrength, weather.cloudPhase);
   if (u.uLightning) gl.uniform4f(u.uLightning, weather.lightningDir[0], weather.lightningDir[1], weather.lightningDir[2], weather.lightningFlash);
   if (u.uIblParams) gl.uniform4f(u.uIblParams, p.iblIntensity, weather.iblBlend, shadowActive ? p.shadowStrength : 0.0, p.shadowSoftness);
@@ -8464,7 +8513,7 @@ function initEnvironment() {
 function initGraphics() {
   probeIblFormat();
   atmosphereGLSL = buildAtmosphereGLSL(iblUseRgbM);
-  const weatherUniforms = ['uSunDir','uSunColor','uSkyZenith','uSkyHorizon','uSkyHorizonSun','uSkyMie','uSkyGround','uSkyCloud','uFogColor','uFogSunColor','uFogDensity','uWeatherParams','uWind','uLightning','uIblParams','uIblA','uIblB','uShadowMap','uShadowVP','uShadowTexel'];
+  const weatherUniforms = ['uSunDir','uSunColor','uSkyZenith','uSkyHorizon','uSkyHorizonSun','uSkyMie','uSkyGround','uSkyCloud','uFogColor','uFogSunColor','uFogDensity','uWeatherParams','uGamma','uWind','uLightning','uIblParams','uIblA','uIblB','uShadowMap','uShadowVP','uShadowTexel'];
   createPbrTextures();
   programs = {
     iblSkyBake:makeProgram('IBL Sky Bake',iblBakeVS,buildIblSkyBakeFS(iblUseRgbM),weatherUniforms),
@@ -9327,7 +9376,7 @@ function syncControls() {
     control.setAttribute('aria-pressed',String(portalsPaused));
   }
   for (const control of document.querySelectorAll('[data-mode]')) {
-    control.value=control.dataset.mode==='arise' ? ariseMode : control.dataset.mode==='portal' ? portalMode : control.dataset.mode==='weather' ? weather.targetId : crowdMode;
+    control.value=control.dataset.mode==='arise' ? ariseMode : control.dataset.mode==='portal' ? portalMode : control.dataset.mode==='weather' ? (weather.autoMode ? 'auto' : weather.targetId) : crowdMode;
   }
 }
 let lastGraveLabel='';
@@ -9396,7 +9445,7 @@ function updateHud(now) {
   $('gpuParticles').textContent=gpuParticleCount;
   const shLabel=shadowActive ? `${shadowSize}²` : 'skip';
   const iblShort=iblUseRgbM ? 'RGBM' : 'RGBA16F';
-  $('weatherStats').textContent=`${WEATHER_PRESETS[weather.targetId].label} · ${shLabel} · ${iblShort}`;
+  $('weatherStats').textContent=`${weather.autoMode ? 'Otomatis · ' : ''}${WEATHER_PRESETS[weather.targetId].label} · ${shLabel} · ${iblShort}`;
   $('renderDpr').textContent=`${format.format(dpr)}×`;
   $('health').textContent=`${player.hp} HP`;
   $('hits').textContent=`· ${player.hits} serangan`;
@@ -9438,7 +9487,7 @@ function populationLog() {
     ' · Air aktif / CPU air ms '+waterActiveCells+' / '+msText(waterCpuMs)+
     ' · Jarak origin / rebase '+Math.round(Math.hypot(player.x+originX,player.z+originZ))+' m / '+rebaseCount+
     ' · Culled '+culledCount+
-    ' · Cuaca '+WEATHER_PRESETS[weather.targetId].label+' · Shadow '+(shadowActive ? shadowSize+'² ('+shadowDrawCalls+' calls)' : 'skip')+' · IBL '+iblFormat+
+    ' · Cuaca '+(weather.autoMode ? 'Otomatis · ' : '')+WEATHER_PRESETS[weather.targetId].label+' · Shadow '+(shadowActive ? shadowSize+'² ('+shadowDrawCalls+' calls)' : 'skip')+' · IBL '+iblFormat+
     ' · Frame p95 / max ms '+msText(frameP95Ms)+' / '+msText(frameMaxMs)+
     ' · Airborne / Tumbling '+kineticCount+' · Knockup aktif '+knockupActiveCount+' · Transfer momentum '+chainHits;
 }
@@ -9494,8 +9543,8 @@ function cancelBenchmark() {
 }
 async function copyLog() {
   const log=[
-    'Medan Arwah | Tahap 1.9',
-    `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
+    'Medan Arwah | Tahap 1.9.1',
+    `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · Gamma ${format.format(displayGamma)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
     `${scenario()} · ${populationLog()}`,
     `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · p95 ${msText(frameP95Ms)} / max ${msText(frameMaxMs)} ms · ${drawCalls} draw calls (shadow ${shadowDrawCalls})`,
     ...benchLog
@@ -9600,6 +9649,9 @@ function installControls() {
   $('arenaTab').onclick=()=>selectTab(false);
   $('settingsTab').onclick=()=>selectTab(true);
   $('sensitivity').oninput=()=>{ $('sensitivityValue').value=`${format.format(Number($('sensitivity').value))}×`; };
+  loadDisplayGamma();
+  $('gamma').oninput=()=>setDisplayGamma($('gamma').value,true);
+  $('gammaReset').onclick=()=>{ setDisplayGamma(1.0,true); announce('Gamma · 1,00'); };
   $('metricsToggle').onclick=toggleMetrics;
   $('measure').onclick=startBenchmark;
   $('sfxVolume').oninput=()=>{
@@ -9651,7 +9703,7 @@ function installControls() {
     else if (control.dataset.mode==='portal') portalMode=control.value;
     else if (control.dataset.mode==='weather') {
       setWeather(control.value, false);
-      announce(`Cuaca · ${WEATHER_PRESETS[control.value].label}`);
+      announce(control.value === 'auto' ? `Cuaca · Otomatis (${WEATHER_PRESETS[weather.targetId].label})` : `Cuaca · ${WEATHER_PRESETS[control.value].label}`);
     } else {
       const previousPeriod=crowd.period;
       crowdMode=control.value;
@@ -9790,9 +9842,12 @@ try {
       balance: BALANCE, crowdCalm: CROWD.calm, voiceCap: VOICE_CAP,
       propCount, loadedChunkCount: loadedChunks.size,
       fallingCount,
+      gamma: displayGamma,
       weather: {
         currentId: weather.currentId, targetId: weather.targetId,
         label: WEATHER_PRESETS[weather.targetId].label,
+        autoMode: weather.autoMode, autoTimer: weather.autoTimer,
+        autoInterval: weather.autoInterval, cycleOrder: WEATHER_CYCLE_ORDER.slice(),
         transitioning: weather.transitioning, transitionT: weather.transitionT,
         wetness: weather.active.wetness, rainIntensity: weather.active.rainIntensity,
         storminess: weather.active.storminess, shadowStrength: weather.active.shadowStrength,
@@ -9818,6 +9873,8 @@ try {
       }
     }),
     setWeather: (id, instant = false) => setWeather(id, instant),
+    setGamma: (v, persist = true) => setDisplayGamma(v, persist),
+    advanceAutoWeather: () => advanceAutoWeather(),
     triggerLightning: () => { triggerLightning(); return { flash: weather.lightningFlash, dir: weather.lightningDir.slice(), thunderQueueLen: weather.thunderQueue.length }; },
     getWeatherPresets: () => WEATHER_ORDER.slice(),
     getHudOverlap: () => {
