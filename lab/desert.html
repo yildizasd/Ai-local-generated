@@ -265,7 +265,7 @@
     <dl class="stats">
       <div title="Waktu simulasi dan render pada GPU. Anggaran 60 fps adalah 16,67 ms per frame."><dt>GPU ms</dt><dd id="gpuMs">—</dd></div>
       <div><dt>Properti (aktif/total)</dt><dd id="propsStat">0/0</dd></div>
-      <div title="Total waktu stepRigidbodies dan spatialHashPotatoes per frame"><dt>CPU physics ms</dt><dd id="physicsStat">0,00</dd></div>
+      <div title="Total waktu properti, tumpukan kentang, dan fisika ledakan per frame"><dt>CPU physics ms</dt><dd id="physicsStat">0,00</dd></div>
       <div class="potato-metric" hidden><dt>Tumpukan kentang lokal</dt><dd id="potatoHashStat">ON</dd></div>
       <div><dt>Mode Dunia</dt><dd id="worldModeStatus">Pasir</dd></div>
       <div><dt>Tahap</dt><dd id="phase">Dunia kosong</dd></div>
@@ -335,6 +335,7 @@
   ];
   const grainSteps = [100000, 250000, 500000, 750000, 1000000, 1250000, 1500000, cap];
   const sampleSize = 128, patchSize = 5, maxDrops = 16, streamCap = 40000, focal = 2.52;
+  const rockTop = 0.055;
   const groundY = 0.08, characterGrid = sizes.indexOf(384), characterGrains = 40000;
   const chunkSize = 32, chunkLimit = 1024, deltaScale = 4096, floorHeight = 0;
   const tankCapacity = 100, settleTime = 2800, shiftCells = 4;
@@ -467,20 +468,125 @@
     uniform bool uUseFar;
     const float FAR_STEP = ${farStep};
     const float FAR_SIZE = ${farSize}.0;
+    vec3 unpackFar(ivec2 p) {
+      vec4 value = texelFetch(uFarDelta, p, 0);
+      vec2 bytes = floor(value.rg * 255.0 + 0.5);
+      return vec3((dot(bytes, vec2(256.0, 1.0)) - 32768.0) / ${deltaScale}.0, value.ba);
+    }
+    bool farAffects(vec2 p, float padding) {
+      return uUseFar && all(greaterThanEqual(p, uFarBounds.xy - padding)) &&
+        all(lessThanEqual(p, uFarBounds.zw + padding));
+    }
     vec3 farDeltaAt(vec2 worldXZ) {
-      if (!uUseFar || any(lessThan(worldXZ, uFarBounds.xy)) || any(greaterThan(worldXZ, uFarBounds.zw))) return vec3(0.0);
+      if (!farAffects(worldXZ, 0.0)) return vec3(0.0);
       vec2 cell = (worldXZ - uFarOrigin) / FAR_STEP;
       vec2 edge = min(cell, FAR_SIZE - 1.0 - cell);
       float weight = smoothstep(0.0, 8.0, min(edge.x, edge.y));
       if (weight == 0.0) return vec3(0.0);
-      // Biased signed encoding is affine, so hardware bilinear filtering preserves the sign.
-      vec4 packedDelta = textureLod(uFarDelta, (cell + 0.5) / FAR_SIZE, 0.0);
-      float delta = (dot(packedDelta.rg, vec2(65280.0, 255.0)) - 32768.0) / ${deltaScale}.0;
-      return vec3(delta, packedDelta.ba) * weight;
+      ivec2 a = ivec2(floor(cell)), b = min(a + 1, ivec2(int(FAR_SIZE) - 1));
+      vec2 f = fract(cell);
+      return weight * mix(mix(unpackFar(a), unpackFar(ivec2(b.x, a.y)), f.x),
+        mix(unpackFar(ivec2(a.x, b.y)), unpackFar(b), f.x), f.y);
+    }
+    // Wider than a texel at the first outer LOD, so thin overlapping
+    // excavation rims do not survive as single vertices on that lattice.
+    float farFootprint(float stepSize) {
+      return max(0.40, stepSize * 0.44);
+    }
+    vec3 farTap(vec2 p, float stepSize) {
+      if (stepSize < 0.5) return farDeltaAt(p);
+      float d = farFootprint(stepSize);
+      if (!farAffects(p, d)) return vec3(0.0);
+      return (farDeltaAt(p + vec2(-d, -d)) + farDeltaAt(p + vec2(d, -d)) +
+        farDeltaAt(p + vec2(-d, d)) + farDeltaAt(p + vec2(d, d))) * 0.25;
     }
     float frozenHeight(vec2 worldXZ) {
       return clamp(worldSandHeight(worldXZ) + farDeltaAt(worldXZ).x, ${floorHeight}.0, HEIGHT);
     }`;
+
+  // One world-aligned lattice per LOD. Local origins retain numeric precision;
+  // adjacent squares are still joined by the original stitched triangles.
+  const horizonCode = `
+    uniform vec2 uHorizonAnchor;
+    vec2 ringSnap(float stepSize) {
+      return floor(uHorizonAnchor / stepSize + 0.5) * stepSize - uHorizonAnchor;
+    }
+  `;
+
+  const contactSurfaceCode = `
+    ${horizonCode}
+    const float ROCK_TOP = ${rockTop};
+    float boxDistance(vec2 p) { return max(abs(p.x), abs(p.y)); }
+    float triangleHeight(float a, float b, float c, float d, vec2 f) {
+      // Same diagonal as the terrain's triangle strip.
+      return f.x + f.y <= 1.0 ? a + (b - a) * f.x + (c - a) * f.y
+        : d + (c - d) * (1.0 - f.x) + (b - d) * (1.0 - f.y);
+    }
+    float groundVertex(vec2 p, float gridStep) {
+      return clamp(worldSandHeight(p) + farTap(p, gridStep).x, ${floorHeight}.0, HEIGHT);
+    }
+    float ringHeight(vec2 p, float gridStep, vec2 origin) {
+      vec2 cell = (p - origin) / gridStep;
+      vec2 f = fract(cell), a = origin + floor(cell) * gridStep;
+      return triangleHeight(groundVertex(a, gridStep), groundVertex(a + vec2(gridStep, 0.0), gridStep),
+        groundVertex(a + vec2(0.0, gridStep), gridStep), groundVertex(a + gridStep, gridStep), f);
+    }
+    vec2 frozenContact(vec2 p) {
+      vec3 far = farDeltaAt(p);
+      float h = clamp(worldSandHeight(p) + far.x, ${floorHeight}.0, HEIGHT);
+      if (farAffects(p, 2.0)) {
+        const float steps[${horizonGrids.length}] = float[${horizonGrids.length}](${horizonGrids.map(g => g.step.toFixed(2)).join(', ')});
+        const float outer[${horizonGrids.length}] = float[${horizonGrids.length}](${horizonGrids.map(g => g.half.toFixed(2)).join(', ')});
+        const float inner[${horizonGrids.length}] = float[${horizonGrids.length}](${horizonGrids.map(g => g.hole.toFixed(2)).join(', ')});
+        float gridStep = 0.0;
+        vec2 snap;
+        bool seam = false;
+        for (int ring = 0; ring < ${horizonGrids.length}; ring++) {
+          vec2 anchor = ringSnap(steps[ring]);
+          float distance = boxDistance(p - anchor);
+          if (distance <= outer[ring]) {
+            gridStep = steps[ring];
+            snap = anchor;
+            seam = distance < inner[ring];
+            break;
+          }
+        }
+        if (gridStep > 0.0) {
+          float meshHeight = ringHeight(p, gridStep, snap);
+          // The stitch spans two lattices. Use the lower estimate there to
+          // keep decorations seated as cameras cross a ring boundary.
+          h = seam ? min(meshHeight, h) : meshHeight;
+        }
+      }
+      return vec2(h, far.y);
+    }
+    float contactVertex(highp sampler2D map, ivec2 a, float last, bool packedHeight) {
+      float weight = liveWeight(vec2(a), last);
+      if (weight == 1.0) return loadHeight(map, a, packedHeight);
+      float far = frozenHeight(uMap.xy + vec2(a) * uMap.z);
+      return weight == 0.0 ? far : mix(far, loadHeight(map, a, packedHeight), weight);
+    }
+    vec2 terrainContact(highp sampler2D map, vec2 p, bool packedHeight, bool linearHeight) {
+      float last = float(textureSize(map, 0).x - 1);
+      vec2 cell = mapCell(p);
+      if (any(lessThan(cell, vec2(0.0))) || any(greaterThan(cell, vec2(last)))) return frozenContact(p);
+      vec2 base = min(floor(cell), vec2(last - 1.0));
+      vec2 f = cell - base;
+      ivec2 a = ivec2(base);
+      float weight = liveWeight(cell, last);
+      if (weight == 1.0 && linearHeight && !farAffects(p, uMap.z * 2.0)) {
+        return vec2(decodeHeight(textureLod(map, (cell + 0.5) / (last + 1.0), 0.0), false), 0.0);
+      }
+      float h = triangleHeight(contactVertex(map, a, last, packedHeight),
+        contactVertex(map, a + ivec2(1,0), last, packedHeight),
+        contactVertex(map, a + ivec2(0,1), last, packedHeight),
+        contactVertex(map, a + ivec2(1,1), last, packedHeight), f);
+      return vec2(h, weight < 1.0 ? farDeltaAt(p).y * (1.0 - weight) : 0.0);
+    }
+    bool bareRock(vec2 surface) {
+      return surface.x <= ROCK_TOP || (surface.x < 0.145 && surface.y >= 0.65);
+    }
+  `;
 
   const surfaceCode = `
     float surfaceHeight(highp sampler2D map, vec2 worldXZ, bool packedHeight) {
@@ -698,7 +804,6 @@
     uniform highp sampler2D uHeight;
     uniform bool uPacked, uDetail, uHigh, uShadowLinear;
     uniform int uSize;
-    uniform vec2 uFarSnap;
     out vec3 vWorld, vNormal;
     out float vOcclusion;
     out vec2 vFrozen;
@@ -707,31 +812,36 @@
     ${worldCode}
     ${mapCode}
     ${farCode}
+    ${horizonCode}
     ${cameraCode}
-    vec2 horizonXZ(int index) {
-      ${horizonGrids.map(({first, row, step, half}, ringIndex) => `
+    vec2 horizonXZ(int index, out float gridStep) {
+      ${horizonGrids.map(({first, row, step, half}) => `
       if (index < ${first + row ** 2}) {
         int i = index - ${first};
-        return vec2(i % ${row}, i / ${row}) * ${step.toFixed(2)} - ${half}.0${ringIndex ? ' + uFarSnap' : ''};
+        gridStep = ${step.toFixed(2)};
+        return vec2(i % ${row}, i / ${row}) * gridStep - ${half}.0 + ringSnap(gridStep);
       }`).join('')}
+      gridStep = FAR_STEP;
       return vec2(0.0);
     }
-    vec3 frozenProfile(vec2 xz, out vec2 marks, out float delta) {
+    vec3 frozenProfile(vec2 xz, float gridStep, out vec2 marks, out float delta) {
       vec3 profile = worldSandProfile(xz);
       float baseH = profile.x;
-      vec3 far = farDeltaAt(xz);
+      vec3 far = vec3(0.0);
+      float d = gridStep >= 0.5 ? farFootprint(gridStep) : FAR_STEP * 0.65;
+      if (farAffects(xz, d)) {
+        vec3 h00 = farDeltaAt(xz + vec2(-d, -d));
+        vec3 h10 = farDeltaAt(xz + vec2( d, -d));
+        vec3 h01 = farDeltaAt(xz + vec2(-d,  d));
+        vec3 h11 = farDeltaAt(xz + vec2( d,  d));
+        far = gridStep >= 0.5 ? (h00 + h10 + h01 + h11) * 0.25 : farDeltaAt(xz);
+        vec2 gradient = vec2((h10.x + h11.x) - (h00.x + h01.x),
+          (h01.x + h11.x) - (h00.x + h10.x)) / (4.0 * d);
+        profile.yz = (profile.yz + gradient) * smoothstep(0.0, 0.045, baseH + far.x);
+      }
       marks = far.yz;
       profile.x = clamp(baseH + far.x, ${floorHeight}.0, HEIGHT);
       delta = profile.x - baseH;
-      if (uUseFar && all(greaterThanEqual(xz, uFarBounds.xy - FAR_STEP * 1.5)) && all(lessThanEqual(xz, uFarBounds.zw + FAR_STEP * 1.5))) {
-        const float d = FAR_STEP * 0.65;
-        float h00 = farDeltaAt(xz + vec2(-d, -d)).x;
-        float h10 = farDeltaAt(xz + vec2( d, -d)).x;
-        float h01 = farDeltaAt(xz + vec2(-d,  d)).x;
-        float h11 = farDeltaAt(xz + vec2( d,  d)).x;
-        vec2 gradient = vec2((h10 + h11) - (h00 + h01), (h01 + h11) - (h00 + h10)) / (4.0 * d);
-        profile.yz = (profile.yz + gradient) * smoothstep(0.0, 0.045, profile.x);
-      }
       return profile;
     }
     float farSunOcclusion(vec2 xz, float ground) {
@@ -787,7 +897,7 @@
         xz = uMap.xy + vec2(p) * uMap.z;
         float weight = liveWeight(vec2(p), float(last));
         if (weight == 0.0) {
-          vec3 profile = frozenProfile(xz, vFrozen, vDelta);
+          vec3 profile = frozenProfile(xz, 0.0, vFrozen, vDelta);
           h = profile.x;
           slope = profile.yz;
           if (uDetail) vOcclusion = farSunOcclusion(xz, h);
@@ -798,7 +908,7 @@
           slope = vec2(dx, dz) * (0.5 / uMap.z);
           if (weight < 1.0) {
             float farDelta = 0.0;
-            vec3 profile = frozenProfile(xz, vFrozen, farDelta);
+            vec3 profile = frozenProfile(xz, 0.0, vFrozen, farDelta);
             float liveStone = 1.0 - smoothstep(0.011, 0.055, h);
             vFrozen = vec2(mix(vFrozen.x, liveStone * 0.82, weight), vFrozen.y * (1.0 - weight));
             vec2 t = renderEdge(vec2(p), float(last));
@@ -816,10 +926,11 @@
           }
         }
       } else {
-        xz = horizonXZ(vertex - n * n);
+        float gridStep;
+        xz = horizonXZ(vertex - n * n, gridStep);
         vec2 offset = xz - uEye.xz;
         if (dot(offset, offset) < 10000.0) {
-          vec3 profile = frozenProfile(xz, vFrozen, vDelta);
+          vec3 profile = frozenProfile(xz, gridStep, vFrozen, vDelta);
           h = profile.x;
           slope = profile.yz;
           if (uDetail) vOcclusion = farSunOcclusion(xz, h);
@@ -983,6 +1094,11 @@
       vec3 sand;
       if (uPotatoMode) {
         sand = potatoPileColor(p, normal, light, eyeDir, occlusion, distanceToEye);
+        // A top-down potato pattern stretches on a freshly exposed wall.
+        // Gradually reveal the cut material where the floor falls away.
+        float cutWall = smoothstep(0.25, 0.67, slope) * smoothstep(0.10, 0.52, -vDelta);
+        vec3 wallColor = vec3(0.69, 0.46, 0.29) * (0.65 + 0.52 * sunlight) * (1.0 - 0.28 * occlusion);
+        sand = mix(sand, wallColor, cutWall * 0.93);
       } else {
         sand = vec3(0.79, 0.52, 0.32) * (0.77 + sunlight * 0.51 + mottling * 0.026);
         float freshPile = smoothstep(0.08, 0.70, vDelta);
@@ -1022,11 +1138,11 @@
         }
       }
       {
-        if (vWorld.y < 0.135 || vFrozen.x > 0.22) {
+        if (vWorld.y < ${groundY + rockTop} || vFrozen.x > 0.22) {
           float farMask = smoothstep(0.28, 0.78, vFrozen.x)
                         * (1.0 - smoothstep(0.14, 0.34, vWorld.y))
                         * (1.0 - smoothstep(0.05, 0.22, slope));
-          float exposed = max(1.0 - smoothstep(0.091, 0.135, vWorld.y), farMask);
+          float exposed = max(1.0 - smoothstep(0.091, ${groundY + rockTop}, vWorld.y), farMask);
           sand = mix(sand, ruins(p, sunlight), exposed);
         }
         if (uExplorer.w > 0.0) {
@@ -1290,6 +1406,7 @@
     ${worldCode}
     ${farCode}
     ${cameraCode}
+    ${contactSurfaceCode}
     uint hashPotato(uint x) {
       x ^= x >> 16u;
       x *= 0x7feb352du;
@@ -1346,26 +1463,6 @@
         if (projPx < uSubpixel.x) { cull(); return; }
       }
 
-      float last = float(textureSize(uHeight, 0).x - 1);
-      vec2 cell = mapCell(xz);
-      float feather = liveWeight(cell, last);
-      float h;
-      float stoneMask = 0.0;
-      if (feather > 0.0) {
-        h = uLinear ? decodeHeight(textureLod(uHeight, (cell + 0.5) / (last + 1.0), 0.0), false)
-                    : sampleHeight(uHeight, cell / last, uPacked);
-      } else {
-        h = 0.0;
-      }
-      if (feather < 1.0) {
-        vec3 farSample = farDeltaAt(xz);
-        float frozenH = clamp(worldSandHeight(xz) + farSample.x, ${floorHeight}.0, HEIGHT);
-        h = feather > 0.0 ? mix(frozenH, h, feather) : frozenH;
-        stoneMask = farSample.y * (1.0 - feather);
-      }
-      float pileScale = smoothstep(0.052, 0.145, h) * (1.0 - smoothstep(0.28, 0.65, stoneMask));
-      if (pileScale <= 0.005) { cull(); return; }
-
       uint h1 = hashPotato(h0 ^ 0x68bc21ebu);
       uint h2 = hashPotato(h1 ^ 0x02e5be93u);
       float rSize = float((h0 >> 20u) & 255u) / 255.0;
@@ -1410,6 +1507,11 @@
         }
       }
 
+      vec2 surface = terrainContact(uHeight, xz, uPacked, uLinear);
+      if (bareRock(surface)) { cull(); return; }
+      float h = surface.x;
+      float pileScale = smoothstep(ROCK_TOP, 0.145, h) * (1.0 - smoothstep(0.28, 0.65, surface.y));
+      if (pileScale <= 0.005) { cull(); return; }
       float baseScale = mix(0.068, 0.118, rSize) * uSizeBoost * lodScale * pileScale;
       vec3 scaleVec = baseScale * vec3(mix(0.86, 1.18, rA), mix(0.82, 1.16, rB), mix(0.86, 1.16, rC));
       mat3 R = rotEuler(rot);
@@ -1429,9 +1531,16 @@
     layout(location=1) in vec3 aNormal;
     layout(location=2) in vec4 aInstPosScale;
     layout(location=3) in vec4 aInstRotTone;
+    uniform highp sampler2D uHeight;
+    uniform bool uPacked, uLinear;
     out vec3 vWorld, vNormal, vLocalPos, vSeed;
     out float vDist;
     ${cameraCode}
+    ${heightCode}
+    ${mapCode}
+    ${worldCode}
+    ${farCode}
+    ${contactSurfaceCode}
     mat3 rotEuler(vec3 ang) {
       float cx = cos(ang.x), sx = sin(ang.x);
       float cy = cos(ang.y), sy = sin(ang.y);
@@ -1444,6 +1553,13 @@
     }
     void main() {
       float s = aInstPosScale.w;
+      bool seated = aInstRotTone.w < 0.0;
+      vec3 center = aInstPosScale.xyz;
+      if (seated && s > 0.001) {
+        vec2 surface = terrainContact(uHeight, center.xz, uPacked, uLinear);
+        if (bareRock(surface)) s = 0.0;
+        center.y = ${groundY} + surface.x + s * 0.38;
+      }
       if (s <= 0.001) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         vWorld = vec3(0.0);
@@ -1453,12 +1569,12 @@
         vDist = 100.0;
         return;
       }
-      float tone = aInstRotTone.w;
+      float tone = seated ? -1.0 - aInstRotTone.w : aInstRotTone.w;
       float rA = fract(tone * 7.13 + float(gl_InstanceID & 31) * 0.031);
       float rB = fract(tone * 13.37 + float((gl_InstanceID >> 5) & 31) * 0.047);
       vec3 scaleVec = s * vec3(mix(0.88, 1.18, rA), mix(0.84, 1.14, rB), mix(0.88, 1.14, fract(rA + rB)));
       mat3 R = rotEuler(aInstRotTone.xyz);
-      vec3 worldPos = aInstPosScale.xyz + R * (aPosition * scaleVec);
+      vec3 worldPos = center + R * (aPosition * scaleVec);
       vWorld = worldPos;
       vNormal = normalize(R * (aNormal / max(scaleVec, vec3(0.001))));
       vLocalPos = aPosition;
@@ -1560,7 +1676,12 @@
       vec3 light = normalize(vec3(-0.81, 0.39, 0.46));
       float sun = max(0.0, dot(n, light));
       vec3 albedo;
-      if (vMaterial.x > 1.5) {
+      if (vMaterial.x > 2.5) {
+        n = normalize(mix(n, normalize(cross(dFdx(vWorld), dFdy(vWorld))), 0.65));
+        sun = max(0.0, dot(n, light));
+        vec3 sandClod = mix(vec3(0.47, 0.43, 0.35), vec3(0.83, 0.55, 0.30), smoothstep(0.05, 0.62, vMaterial.y));
+        albedo = mix(sandClod, vec3(0.66, 0.43, 0.21), smoothstep(0.72, 0.97, vMaterial.y));
+      } else if (vMaterial.x > 1.5) {
         float band = 1.0 - smoothstep(0.43, 0.58, abs(vLocal.y));
         albedo = mix(vec3(0.17, 0.13, 0.12), vec3(0.52, 0.07, 0.035), band);
       } else if (vMaterial.x > 0.5) {
@@ -1586,7 +1707,7 @@
       }
       vec3 lit = albedo * (vec3(0.58, 0.47, 0.40) + sun * vec3(0.98, 0.83, 0.68));
       lit *= mix(0.69, 1.0, smoothstep(-0.8, 0.45, n.y));
-      if (vMaterial.x > 1.5) lit += vec3(1.0, 0.13, 0.04) * vMaterial.z *
+      if (vMaterial.x > 1.5 && vMaterial.x < 2.5) lit += vec3(1.0, 0.13, 0.04) * vMaterial.z *
         (1.0 - smoothstep(0.43, 0.62, abs(vLocal.y)));
       color = vec4(mix(lit, vec3(0.99, 0.75, 0.55), smoothstep(14.0, 95.0, length(uEye - vWorld))), 1.0);
     }`;
@@ -1604,14 +1725,10 @@
     ${worldCode}
     ${mapCode}
     ${farCode}
+    ${contactSurfaceCode}
     const vec2 QUAD[6] = vec2[6](vec2(0,0), vec2(1,0), vec2(0,1), vec2(0,1), vec2(1,0), vec2(1,1));
     float ground(vec2 p) {
-      vec2 cell = mapCell(p);
-      float last = float(textureSize(uHeight, 0).x - 1);
-      float w = liveWeight(cell, last);
-      float h = w < 1.0 ? frozenHeight(p) : 0.0;
-      if (w > 0.0) h = mix(h, sampleHeight(uHeight, cell / last, uPacked), w);
-      return h + ${groundY};
+      return terrainContact(uHeight, p, uPacked, !uPacked).x + ${groundY};
     }
     void main() {
       vec2 uv = QUAD[gl_VertexID % 6];
@@ -1655,14 +1772,9 @@
         float cloud = 1.0 - smoothstep(0.22, 0.87, t + lobe * 0.11);
         vec3 dust = mix(vec3(0.34, 0.19, 0.12), vec3(0.83, 0.56, 0.34), clamp(vUv.y * 0.7 - vUv.x * 0.29 + 0.62 + lobe * 0.12, 0.0, 1.0));
         color = vec4(dust, opacity * cloud);
-      } else if (kind < 3.5) {
+      } else {
         vec3 flame = mix(vec3(1.0, 0.94, 0.65), vec3(1.0, 0.32, 0.067), smoothstep(0.045, 0.76, t));
         color = vec4(flame, opacity * (1.0 - smoothstep(0.0, 1.0, t)));
-      } else {
-        vec2 p = abs(vUv);
-        float chip = max(p.x * 0.82 + p.y * 0.39, p.x * 0.39 + p.y * 0.90);
-        vec3 grit = mix(vec3(0.46, 0.24, 0.11), vec3(1.0, 0.68, 0.34), clamp(0.35 + vUv.y * 0.38 + vEffect.z, 0.0, 1.0));
-        color = vec4(grit, opacity * (1.0 - smoothstep(0.70, 0.98, chip)));
       }
       if (color.a < 0.004) discard;
     }`;
@@ -1754,7 +1866,8 @@
   const bodies = new Float32Array(propLimit * propStride);
   const bodyKind = new Uint8Array(propLimit), bodyAwake = new Uint8Array(propLimit);
   const bodyActiveStep = new Uint8Array(propLimit);
-  const propUpload = new Float32Array((propLimit + 4) * 12);
+  const debrisLimit = 96, debrisStride = 12;
+  const propUpload = new Float32Array((propLimit + 4 + debrisLimit) * 12);
   const groundContact = new Float64Array(4);
   const contactBasis = new Float64Array(9);
   const aimCenter = {x: 0, y: 0};
@@ -1768,22 +1881,28 @@
   const potatoHashCell = new Int32Array(potatoHashLimit);
   let localPotatoPile = true;
 
-  const bombLimit = 4, bombFuse = 0.65, blastLife = 0.90, debrisPerBlast = 48;
-  const bombStride = 10;
-  // Age, launch XYZ, horizontal velocity XZ, vertical velocity, radius, and impact XZ.
+  const bombLimit = 4, bombFuse = 0.65, blastLimit = 8, blastLife = 0.96;
+  const shockSpeed = 32, blastSettleTime = 0.78;
+  // Age, position XYZ, horizontal velocity XZ, vertical velocity, radius, fuse.
+  const bombStride = 9, blastStride = 5;
   const bombs = new Float64Array(bombLimit * bombStride);
-  const blastStride = 5;
-  const blasts = new Float64Array(bombLimit * blastStride);
+  const blasts = new Float64Array(blastLimit * blastStride);
+  const shockTargets = propLimit + potatoDynMax + bombLimit + 1;
+  const shockHits = new Uint8Array(blastLimit * shockTargets);
+  const debris = new Float32Array(debrisLimit * debrisStride);
+  const settleTile = new Uint16Array(blastLimit);
+  const blastTile = {x0: 0, z0: 0, x1: 0, z1: 0, passes: 0};
+  const blastTileStrides = [6, 3, 1];
+  let debrisActive = 0, debrisCursor = 0, settleCursor = 0, blastSettleUntil = 0;
   const maxBlastReach = 4.5 * 1.25;
   const stampSide = Math.ceil(2 * maxBlastReach * sizes[sizes.length - 1] / span) + 2;
   const stampHeight = new Float32Array(stampSide ** 2);
-  const effectLimit = propLimit + bombLimit * (3 + debrisPerBlast);
+  const effectLimit = propLimit + blastLimit * 4;
   const effectData = new Float32Array(effectLimit * 8);
   const blastRelaxStrides = [4, 1];
   const highRelaxStrides = [6, 2, 1];
-  const blastFlowPasses = 26;
   let blastPower = 3, blastShake = true, blastSound = false, shakeEnergy = 0;
-  let blastAudio, blastNoise, blastRelax = 0, shoveX = 0, shoveZ = 0;
+  let blastAudio, blastNoise, shoveX = 0, shoveZ = 0;
 
   const shownTerrain = () => concealTerrain ? null : terrain;
   const isHigh = () => $('quality').value === 'High';
@@ -2208,8 +2327,8 @@
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, farDeltaTex);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, farSize, farSize);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     const potatoMeshes = [
@@ -2384,6 +2503,7 @@
 
   function bindFar(u) {
     const [x0, z0, x1, z1] = farMap.bounds;
+    if (u.uHorizonAnchor) gl.uniform2f(u.uHorizonAnchor, worldFrame.x, worldFrame.z);
     gl.uniform1i(u.uFarDelta, 1);
     gl.uniform1i(u.uUseFar, farEnabled && persistenceEnabled && farMap.populated.size > 0);
     gl.uniform2f(u.uFarOrigin, farMap.x * farStep - worldFrame.x, farMap.z * farStep - worldFrame.z);
@@ -2468,11 +2588,11 @@
       for (let col = 0; col < farBlock; col++, byte += 4) {
         const ix = x + col;
         const x0 = Math.ceil((ix - 0.5) * scale), x1 = Math.ceil((ix + 0.5) * scale);
-        let sum = 0, totalW = 0, low = 0, high = 0, rock = 0;
+        let sum = 0, totalW = 0, rock = 0;
         for (let sz = z0; sz < z1; sz++) {
-          const wz = 1.15 - Math.abs((sz + 0.5) / scale - iz);
+          const wz = 1.15 - Math.abs(sz / scale - iz);
           for (let sx = x0; sx < x1; sx++) {
-            const wx = 1.15 - Math.abs((sx + 0.5) / scale - ix);
+            const wx = 1.15 - Math.abs(sx / scale - ix);
             totalW += Math.max(0.15, wx * wz);
           }
         }
@@ -2484,28 +2604,23 @@
             const endX = Math.min(x1, left + chunkSize), endZ = Math.min(z1, bottom + chunkSize);
             for (let sz = Math.max(z0, bottom); sz < endZ; sz++) {
               const offset = (sz - bottom) * chunkSize - left;
-              const wz = 1.15 - Math.abs((sz + 0.5) / scale - iz);
+              const wz = 1.15 - Math.abs(sz / scale - iz);
               for (let sx = Math.max(x0, left); sx < endX; sx++) {
                 const delta = values[offset + sx];
-                const wx = 1.15 - Math.abs((sx + 0.5) / scale - ix);
+                if (!Number.isFinite(delta) || delta === 0) continue;
+                const wx = 1.15 - Math.abs(sx / scale - ix);
                 const w = Math.max(0.15, wx * wz);
                 sum += delta * w;
-                low = Math.min(low, delta);
-                high = Math.max(high, delta);
-                if (delta < -0.15 && worldSandHeight(sx * step, sz * step) + delta < 0.045) rock++;
+                if (delta < 0 && worldSandHeight(sx * step, sz * step) + delta <= rockTop) rock += w;
               }
             }
           }
         }
-        const count = (x1 - x0) * (z1 - z0);
-        const mean = sum / Math.max(totalW, 0.0001);
-        const rockRatio = rock / count;
-        const exposed = rock ? Math.min(1, rockRatio * 1.25) : 0;
-        let delta = mean < 0 ? mix(mean, low, 0.25) : mean;
-        if (rock) {
-          const base = worldSandHeight(ix * farStep, iz * farStep);
-          delta = Math.min(delta, mix(mean, floorHeight - base, exposed));
-        }
+        const mean = sum / totalW;
+        const exposed = clamp(rock / totalW, 0, 1);
+        const base = worldSandHeight(ix * farStep, iz * farStep);
+        const delta = clamp(mix(mean, floorHeight - base, clamp((exposed - 0.74) / 0.26, 0, 1)),
+          floorHeight - base, maxHeight - base);
         const code = clamp(Math.round(delta * deltaScale) + 32768, 0, 65535);
         const activity = Math.round(255 * Math.min(1, Math.abs(delta) * 2));
         farBlockBytes[byte] = code >> 8;
@@ -2956,14 +3071,14 @@
     cpuRelax.passes = Math.max(cpuRelax.passes, passes);
   }
 
-  function stepCpuRelax(map, strides) {
-    if (!map || !(flowing || blastRelax) || !persistenceEnabled || cpuRelax.passes <= 0) return;
-    const x0 = Math.max(map.originCellX, cpuRelax.x0);
-    const z0 = Math.max(map.originCellZ, cpuRelax.z0);
-    const x1 = Math.min(map.originCellX + map.size - 1, cpuRelax.x1);
-    const z1 = Math.min(map.originCellZ + map.size - 1, cpuRelax.z1);
+  function stepCpuRelax(map, strides, region = cpuRelax) {
+    if (!map || (!flowing && region === cpuRelax) || !persistenceEnabled || region.passes <= 0) return;
+    const x0 = Math.max(map.originCellX, region.x0);
+    const z0 = Math.max(map.originCellZ, region.z0);
+    const x1 = Math.min(map.originCellX + map.size - 1, region.x1);
+    const z1 = Math.min(map.originCellZ + map.size - 1, region.z1);
     const w = x1 - x0 + 1, h = z1 - z0 + 1;
-    if (w < 3 || h < 3 || w > relaxMax || h > relaxMax) { cpuRelax.passes = 0; return; }
+    if (w < 3 || h < 3 || w > relaxMax || h > relaxMax) { region.passes = 0; return; }
     const step = map.cellSize;
     for (let lz = 0; lz < h; lz++) {
       const wz = z0 + lz, row = lz * w;
@@ -3036,7 +3151,15 @@
       const values = deltaChunks.get(key);
       if (values) rememberChunk(key, values, map);
     }
-    cpuRelax.passes = Math.max(0, cpuRelax.passes - 1);
+    if (region === blastTile && relaxTouched.size) {
+      for (let i = 0; i < w * h; i++) stampHeight[i] = src[i];
+      stampTerrain(map, x0, z0, w, h);
+      const mx = (x0 + x1) * step * 0.5, mz = (z0 + z1) * step * 0.5;
+      const reach = Math.hypot(w, h) * step * 0.5;
+      wakeBodiesAlong(mx, mz, mx, mz, reach + 0.5);
+      if (worldMode === 'potato') markPotatoEdit(mx, mz, reach);
+    }
+    region.passes = Math.max(0, region.passes - 1);
   }
 
   function cpuHeight(x, z) {
@@ -3080,7 +3203,7 @@
       gl.uniform1f(u.uFlow, 1 - Math.pow(1 - coefficient, 1 / (passes === 3 ? 1.6 : 1)));
       gl.uniform1i(u.uStep, stepStride);
       const scale = 1 / map.cellSize;
-      gl.uniform3f(u.uBubble, (player.x - map.x) * scale, (player.z - map.z) * scale, hasBubble() && !blastRelax ? bubbleRadius() * scale : 0);
+      gl.uniform3f(u.uBubble, (player.x - map.x) * scale, (player.z - map.z) * scale, hasBubble() && sceneTime >= blastSettleUntil ? bubbleRadius() * scale : 0);
     } else {
       gl.uniform1i(u.uBrush, brush ? brush.id : 0);
       if (brush) {
@@ -3183,6 +3306,7 @@
   function addRigidBody(kind, x, y, z, vx, vz) {
     if (bodyCount >= propLimit) return;
     const i = bodyCount++, b = i * propStride;
+    for (let slot = 0; slot < blastLimit; slot++) shockHits[slot * shockTargets + i] = 0;
     const seed = Math.random();
     const size = kind ? 0.54 + seed * 0.15 : 0.42 + seed * 0.25;
     bodyKind[i] = kind;
@@ -3202,7 +3326,7 @@
     bodies[b + 11] = 0;
     bodies[b + 12] = 0;
     bodies[b + 13] = size;
-    bodies[b + 14] = (kind ? 1 : 0.63) * (0.56 / size) ** 3;
+    bodies[b + 14] = (kind ? 1.08 : 0.48) * clamp((0.59 / size) ** 2, 0.78, 1.23);
     bodies[b + 15] = size * (kind ? 1.12 : 0.98);
     bodies[b + 16] = 0;
     bodies[b + 17] = propPhysics ? 1 : 0;
@@ -3443,7 +3567,7 @@
   }
 
   function drawRigidbodies() {
-    if (!bodyCount && !bombsActive) return;
+    if (!bodyCount && !bombsActive && !debrisActive) return;
     const shader = gpu.rigid;
     gl.useProgram(shader.id);
     setView(shader.u);
@@ -3463,7 +3587,10 @@
         propUpload[o + 8] = kind;
         propUpload[o + 9] = bodies[b + 18];
       }
-      if (!kind && bombsActive) count = appendBombInstances(count);
+      if (!kind) {
+        if (bombsActive) count = appendBombInstances(count);
+        if (debrisActive) count = appendDebrisInstances(count);
+      }
       if (!count) continue;
       const mesh = kind ? gpu.crateMesh : gpu.rockMesh;
       gl.bindVertexArray(mesh.vao);
@@ -3545,8 +3672,6 @@
     bindWorld(u);
     bindMap(map, u);
     bindFar(u);
-    gl.uniform2f(u.uFarSnap, Math.round(worldFrame.x / 0.5) * 0.5 - worldFrame.x,
-      Math.round(worldFrame.z / 0.5) * 0.5 - worldFrame.z);
     gl.uniform2f(u.uWorldAnchor, worldFrame.x, worldFrame.z);
     gl.uniform1i(u.uPacked, map.format.packed);
     gl.uniform1i(u.uSize, map.size);
@@ -3675,7 +3800,7 @@
       const jx = hashSeed(i * 11 + 3), jz = hashSeed(i * 11 + 5);
       const x = cx - potatoDynRadius + (gx + jx) * step;
       const z = cz - potatoDynRadius + (gz + jz) * step;
-      const h = cpuHeightPotato(x, z);
+      const h = physicsHeight(x, z);
       const s = 0.072 + hashSeed(i * 11 + 7) * 0.048;
       dynX[i] = x;
       dynZ[i] = z;
@@ -3689,7 +3814,7 @@
       dynTone[i] = hashSeed(i * 11 + 23);
       dynTimer[i] = 0;
       dynVolume[i] = 0;
-      dynState[i] = h < 0.055 ? 4 : 0;
+      dynState[i] = h <= rockTop ? 4 : 0;
       const o = i * 8;
       potatoDynUpload[o] = x - worldFrame.x;
       potatoDynUpload[o + 1] = dynY[i];
@@ -3701,7 +3826,7 @@
       potatoDynUpload[o + 4] = dynRx[i];
       potatoDynUpload[o + 5] = dynRy[i];
       potatoDynUpload[o + 6] = dynRz[i];
-      potatoDynUpload[o + 7] = dynTone[i];
+      potatoDynUpload[o + 7] = -1 - dynTone[i];
       if (dynState[i] !== 4) activePlaced++;
     }
     potatoStats.dynActive = activePlaced;
@@ -3846,7 +3971,7 @@
         if (dynState[i] > 1) continue;
         const x = dynX[i], z = dynZ[i], distance = (x - fx) ** 2 + (z - fz) ** 2;
         if (ring ? distance <= 6.25 || distance >= 9 : distance > 6.25) continue;
-        if (dynY[i] < groundY + 0.24 && cpuHeightPotato(x, z) < 0.055) continue;
+        if (dynY[i] < groundY + 0.24 && cpuHeightPotato(x, z) <= rockTop) continue;
         const cx = Math.floor((x - left) / potatoHashStep), cz = Math.floor((z - bottom) / potatoHashStep);
         const cell = cz * side + cx;
         potatoHashIndex[count] = i;
@@ -3897,7 +4022,7 @@
       const i = potatoHashIndex[entry], o = i * 8;
       // A correction can move a potato over the rock boundary. Never leave a
       // settled potato on bare rock, even for the frame of that correction.
-      if (dynY[i] < groundY + 0.23 && dynVy[i] < 0.20 && cpuHeightPotato(dynX[i], dynZ[i]) < 0.055) {
+      if (dynY[i] < groundY + 0.23 && dynVy[i] < 0.20 && cpuHeightPotato(dynX[i], dynZ[i]) <= rockTop) {
         dynState[i] = 4;
         potatoDynUpload[o + 3] = 0;
       }
@@ -3954,7 +4079,7 @@
           dynVx[i] = dynVy[i] = dynVz[i] = 0;
           dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
           dynTimer[i] = 0;
-          st = h < 0.055 ? 4 : 0;
+          st = h <= rockTop ? 4 : 0;
         }
       } else if (st === 3) {
         dynVy[i] -= 11.5 * dt;
@@ -3992,7 +4117,7 @@
           dynVx[i] = dynVy[i] = dynVz[i] = 0;
           dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
           dynTimer[i] = 0;
-          st = h < 0.055 ? 4 : 0;
+          st = h <= rockTop ? 4 : 0;
         }
 
         // Tight organic calf/boot wake & settling-back behind heels (no bald disk around feet)
@@ -4049,7 +4174,7 @@
             if (!isMoving || fwdDot < -0.15) {
               // Gentle slump/settle back inward behind heels and around stationary boots.
               const hCheck = cpuHeightPotato(x, z);
-              if (hCheck >= 0.055) {
+              if (hCheck > rockTop) {
                 dynVx[i] -= nx * 0.55 * dt;
                 dynVz[i] -= nz * 0.55 * dt;
                 dynAvx[i] -= nz * 1.2 * dt;
@@ -4084,20 +4209,20 @@
             dynVx[i] *= drag;
             dynVz[i] *= drag;
             const speed2 = dynVx[i] * dynVx[i] + dynVz[i] * dynVz[i];
-            if (h < 0.055 && dynTimer[i] <= 0) {
+            if (h <= rockTop && dynTimer[i] <= 0) {
               st = 4;
               dynVx[i] = dynVy[i] = dynVz[i] = 0;
             } else if (speed2 < 0.0025 && dynVy[i] < 0.08) {
               dynVx[i] = dynVy[i] = dynVz[i] = 0;
               dynAvx[i] = dynAvy[i] = dynAvz[i] = 0;
-              st = h < 0.055 ? 4 : 0;
+              st = h <= rockTop ? 4 : 0;
             }
           }
         } else if (checkEdit) {
           const edx = x - ex, edz = z - ez;
           if (edx * edx + edz * edz <= er2) {
             const h = cpuHeightPotato(x, z);
-            if (h < 0.055) {
+            if (h <= rockTop) {
               st = 4;
             } else {
               y = groundY + h + s * 0.38;
@@ -4132,7 +4257,7 @@
       potatoDynUpload[o + 4] = dynRx[i];
       potatoDynUpload[o + 5] = dynRy[i];
       potatoDynUpload[o + 6] = dynRz[i];
-      potatoDynUpload[o + 7] = dynTone[i];
+      potatoDynUpload[o + 7] = st === 0 ? -1 - dynTone[i] : dynTone[i];
     }
 
     if (character && localPotatoPile) {
@@ -4236,6 +4361,12 @@
       const {id: dynId, u: du} = gpu.potatoDyn;
       gl.useProgram(dynId);
       setView(du);
+      bindHeight(map.front.texture, du);
+      bindWorld(du);
+      bindMap(map, du);
+      bindFar(du);
+      gl.uniform1i(du.uPacked, map.format.packed);
+      gl.uniform1i(du.uLinear, map.format.linear && !map.format.packed);
       gl.bindVertexArray(gpu.potatoDynVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, gpu.potatoDynBuffer);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, potatoDynUpload, 0, potatoDynCount * 8);
@@ -4319,7 +4450,6 @@
   }
 
   let bombsActive = 0, blastsActive = 0;
-  const blastSand = new Uint8Array(bombLimit);
   // A relaxation pass can touch several new chunks before LRU eviction.
   const deltaChunkCapacity = chunkLimit + 36;
   const deltaChunkBacking = new Float32Array(deltaChunkCapacity * chunkCells);
@@ -4337,13 +4467,11 @@
   }
 
   function clearBlasts() {
-    for (let i = 0; i < bombLimit; i++) {
-      bombs[i * bombStride] = -1;
-      blasts[i * blastStride] = -1;
-    }
-    bombsActive = blastsActive = 0;
-    blastRelax = 0;
-    blastSand.fill(0);
+    for (let i = 0; i < bombs.length; i += bombStride) bombs[i] = -1;
+    for (let i = 0; i < blasts.length; i += blastStride) blasts[i] = -1;
+    for (let i = 0; i < debris.length; i += debrisStride) debris[i] = -1;
+    bombsActive = blastsActive = debrisActive = 0;
+    debrisCursor = settleCursor = blastSettleUntil = 0;
     shoveX = shoveZ = shakeEnergy = 0;
   }
 
@@ -4366,8 +4494,9 @@
       bombs[o + 5] = (z - z0) / bombFuse;
       bombs[o + 6] = (targetY - y0) / bombFuse + 9.5 * bombFuse;
       bombs[o + 7] = blastPower;
-      bombs[o + 8] = x;
-      bombs[o + 9] = z;
+      bombs[o + 8] = bombFuse;
+      const target = propLimit + potatoDynMax + o / bombStride;
+      for (let i = 0; i < blastLimit; i++) shockHits[i * shockTargets + target] = 0;
       bombsActive++;
       if (blastSound) unlockBlastAudio();
       return;
@@ -4379,8 +4508,7 @@
       const t = bombs[b];
       if (t < 0) continue;
       const o = count++ * 12;
-      const x = bombs[b + 1] + bombs[b + 4] * t, z = bombs[b + 3] + bombs[b + 5] * t;
-      const y = bombs[b + 2] + (bombs[b + 6] - 9.5 * t) * t;
+      const x = bombs[b + 1], y = bombs[b + 2], z = bombs[b + 3];
       propUpload[o] = x - worldFrame.x;
       propUpload[o + 1] = Math.max(y, groundY + physicsHeight(x, z) + 0.12);
       propUpload[o + 2] = z - worldFrame.z;
@@ -4396,6 +4524,8 @@
   }
 
   function deformTerrain(x, z, radius, depth, track = false) {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(depth) ||
+        !Number.isFinite(radius) || radius <= 0) return;
     const map = terrain, step = map.cellSize, reach = radius * (track ? 1 : 1.25);
     const minX = Math.ceil((x - reach) / step), minZ = Math.ceil((z - reach) / step);
     const maxX = Math.floor((x + reach) / step), maxZ = Math.floor((z + reach) / step);
@@ -4421,15 +4551,19 @@
             const wx = ix * step, d2 = (wx - x) ** 2 + dz2;
             if (d2 >= reach2) continue;
             const cell = row + ix - startX, base = worldSandHeight(wx, wz);
-            const old = values?.[cell] ?? 0;
+            const stored = values?.[cell];
+            const old = Number.isFinite(stored) ? stored : 0;
             let displacement;
             if (track) {
               displacement = -depth * (1 - d2 / radius2) ** 2;
             } else {
               const d = Math.sqrt(d2 / radius2);
-              const bowl = Math.max(0, 1 - d2 / radius2);
-              const ejecta = Math.max(0, 1 - Math.abs(d - 0.96) / 0.29);
-              displacement = depth * (-bowl * bowl + 0.13 * ejecta * ejecta * (3 - 2 * ejecta));
+              const cut = clamp((d - 0.13) / 0.81, 0, 1);
+              const bowl = 1 - cut * cut * (3 - 2 * cut);
+              const ejecta = clamp((d - 0.72) / 0.53, 0, 1);
+              const envelope = 16 * (ejecta * (1 - ejecta)) ** 2;
+              const rim = Math.min(Math.min(0.24, depth * 0.092) * envelope, Math.max(0, 0.30 - old));
+              displacement = rim - depth * bowl;
             }
             const height = clamp(base + old + displacement, floorHeight, maxHeight);
             if (persistenceEnabled) {
@@ -4448,59 +4582,74 @@
       }
     }
 
-    if (inWindow) {
-      const stamp = gpu.stamp;
-      const u = beginPass(map.front, map.size, stamp);
-      const dx = liveX - map.originCellX, dz = liveZ - map.originCellZ;
-      gl.bindTexture(gl.TEXTURE_2D, stamp.texture);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.FLOAT, stampHeight);
-      gl.uniform1i(u.uStamp, 0);
-      gl.uniform1i(u.uPacked, map.format.packed);
-      gl.uniform2i(u.uOrigin, dx, dz);
-      gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(dx, dz, w, h);
-      triangle();
-      gl.disable(gl.SCISSOR_TEST);
-      heightDirty = true;
-      if (patchRead) patchRead.dirty = true;
-    }
-    if (!track) queueCpuRelax(map, minX, minZ, maxX, maxZ, blastFlowPasses);
+    if (inWindow) stampTerrain(map, liveX, liveZ, w, h);
   }
 
-  function blastImpulse(x, z, y, r) {
-    const reach = r * 2.5;
-    const reach2 = reach * reach;
+  function stampTerrain(map, x, z, w, h) {
+    const stamp = gpu.stamp;
+    const u = beginPass(map.front, map.size, stamp);
+    const dx = x - map.originCellX, dz = z - map.originCellZ;
+    gl.bindTexture(gl.TEXTURE_2D, stamp.texture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.FLOAT, stampHeight);
+    gl.uniform1i(u.uStamp, 0);
+    gl.uniform1i(u.uPacked, map.format.packed);
+    gl.uniform2i(u.uOrigin, dx, dz);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(dx, dz, w, h);
+    triangle();
+    gl.disable(gl.SCISSOR_TEST);
+    heightDirty = true;
+    if (patchRead) patchRead.dirty = true;
+  }
+
+  function impulseScale(d, r) {
+    const t = clamp((2.5 * r - d) / (0.36 * r), 0, 1);
+    return t * t * (3 - 2 * t) / (1 + d / r) ** 1.65;
+  }
+
+  function advanceShockwave(slot, x, y, z, r, age) {
+    const front = Math.min(r * 2.5, age * shockSpeed);
+    const front2 = front * front;
+    const offset = slot * shockTargets;
     if (propPhysics) {
       for (let i = 0, b = 0; i < bodyCount; i++, b += propStride) {
-        const dx = bodies[b] - x, dy = bodies[b + 1] - y, dz = bodies[b + 2] - z;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 >= reach2) continue;
-        const d = Math.sqrt(d2), horizontal = Math.hypot(dx, dz);
-        const nx = horizontal > 0.02 ? dx / horizontal : Math.cos(i * 2.4);
-        const nz = horizontal > 0.02 ? dz / horizontal : Math.sin(i * 2.4);
-        const push = (1 - d / reach) ** 1.35 * (6.1 + r * 1.25) * (bodyKind[i] ? 1 : 0.87);
+        if (shockHits[offset + i]) continue;
+        const dx = bodies[b] - x, dz = bodies[b + 2] - z, d2 = dx * dx + dz * dz;
+        if (d2 > front2) continue;
+        shockHits[offset + i] = 1;
+        const d = Math.sqrt(d2), dy = bodies[b + 1] - y;
+        const nx = d > 0.02 ? dx / d : Math.cos(i * 2.4), nz = d > 0.02 ? dz / d : Math.sin(i * 2.4);
+        const force = (9.8 + r * 2.4) * impulseScale(d, r) / (1 + Math.abs(dy) * 0.15);
+        const lift = clamp(0.57 + dy / Math.max(1.5, d + 0.5) * 0.64, 0.34, 1.02);
+        const ix = nx * force, iy = lift * force, iz = nz * force;
+        const invMass = bodies[b + 14], size = bodies[b + 13];
         wakeBody(i);
         bodies[b + 16] = 0;
-        bodies[b + 3] += nx * push;
-        bodies[b + 4] += push * 0.72 + 0.24;
-        bodies[b + 5] += nz * push;
-        bodies[b + 10] += nz * push * 2.4;
-        bodies[b + 11] += (bodies[b + 18] - 0.5) * push * 4.4;
-        bodies[b + 12] -= nx * push * 2.4;
+        bodies[b + 3] += ix * invMass;
+        bodies[b + 4] += iy * invMass;
+        bodies[b + 5] += iz * invMass;
+        // A hit off the center of mass converts part of the impulse into spin.
+        const edge = (bodies[b + 18] - 0.5) * 1.5;
+        const lx = size * (-0.38 * nx + edge * nz), ly = -0.32 * size;
+        const lz = size * (-0.38 * nz - edge * nx);
+        const invInertia = invMass * (bodyKind[i] ? 2.5 : 1.45) / (size * size);
+        bodies[b + 10] += (ly * iz - lz * iy) * invInertia;
+        bodies[b + 11] += (lz * ix - lx * iz) * invInertia;
+        bodies[b + 12] += (lx * iy - ly * ix) * invInertia;
       }
     }
     if (worldMode === 'potato' && potatoDynInitialized) {
+      const base = offset + propLimit;
       for (let i = 0; i < potatoDynCount; i++) {
-        if (dynState[i] === 4) continue;
-        const dx = dynX[i] - x, dy = dynY[i] - y, dz = dynZ[i] - z;
-        const d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 >= reach2) continue;
-        const d = Math.sqrt(d2), horizontal = Math.hypot(dx, dz);
-        const nx = horizontal > 0.02 ? dx / horizontal : Math.cos(i * 2.4);
-        const nz = horizontal > 0.02 ? dz / horizontal : Math.sin(i * 2.4);
-        const push = (1 - d / reach) ** 1.43 * (5.8 + r * 0.75);
+        if (shockHits[base + i] || dynState[i] === 4) continue;
+        const dx = dynX[i] - x, dz = dynZ[i] - z, d2 = dx * dx + dz * dz;
+        if (d2 > front2) continue;
+        shockHits[base + i] = 1;
+        const d = Math.sqrt(d2);
+        const nx = d > 0.02 ? dx / d : Math.cos(i * 2.4), nz = d > 0.02 ? dz / d : Math.sin(i * 2.4);
+        const push = (7.8 + r) * impulseScale(d, r);
         dynVx[i] += nx * push;
-        dynVy[i] = Math.max(0, dynVy[i]) + push * (0.48 + dynTone[i] * 0.29) + 0.16;
+        dynVy[i] = Math.max(0, dynVy[i]) + push * (0.49 + dynTone[i] * 0.30);
         dynVz[i] += nz * push;
         dynAvx[i] += nz * push * 3.9;
         dynAvy[i] += (dynTone[i] - 0.5) * push * 6;
@@ -4509,33 +4658,129 @@
         dynTimer[i] = 0;
       }
     }
-    if (inCharacter()) {
-      const dx = player.x - x, dz = player.z - z, d = Math.hypot(dx, dz);
-      const push = clamp(1 - d / (r * 1.45), 0, 1);
-      if (push > 0) {
-        shoveX += (d > 0.01 ? dx / d : Math.sin(followCamera.yaw)) * push * 2.1;
-        shoveZ += (d > 0.01 ? dz / d : Math.cos(followCamera.yaw)) * push * 2.1;
-        player.vy = Math.max(player.vy, 1.25 * push);
+    for (let i = 0, b = 0; i < bombLimit; i++, b += bombStride) {
+      const hit = offset + propLimit + potatoDynMax + i;
+      if (bombs[b] < 0 || shockHits[hit]) continue;
+      const dx = bombs[b + 1] - x, dz = bombs[b + 3] - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > front2) continue;
+      shockHits[hit] = 1;
+      const d = Math.sqrt(d2);
+      const push = 5.1 * impulseScale(d, r);
+      if (push < 0.12) continue;
+      const nx = d > 0.04 ? dx / d : Math.cos(i * 2.4), nz = d > 0.04 ? dz / d : Math.sin(i * 2.4);
+      bombs[b + 4] += nx * push;
+      bombs[b + 5] += nz * push;
+      bombs[b + 6] += 0.62 * push + 0.28;
+      bombs[b + 8] = Math.min(bombs[b + 8], Math.max(bombs[b] + 0.025, bombs[b + 8] - 0.10 - 0.015 * push));
+    }
+    const playerHit = offset + shockTargets - 1;
+    if (inCharacter() && !shockHits[playerHit]) {
+      const dx = player.x - x, dz = player.z - z, d2 = dx * dx + dz * dz;
+      if (d2 <= front2) {
+        shockHits[playerHit] = 1;
+        const d = Math.sqrt(d2), push = 2.1 * impulseScale(d, r);
+        shoveX += (d > 0.01 ? dx / d : Math.sin(followCamera.yaw)) * push;
+        shoveZ += (d > 0.01 ? dz / d : Math.cos(followCamera.yaw)) * push;
+        player.vy = Math.max(player.vy, 0.47 * push);
       }
     }
   }
 
-  function detonate(x, z, r, now) {
-    const surface = groundY + physicsHeight(x, z);
-    blastImpulse(x, z, surface, r);
-    deformTerrain(x, z, r, 0.55 + r * 0.59);
-    blastRelax = blastFlowPasses;
-    flowUntil = now + settleTime;
-    if (worldMode === 'potato') markPotatoEdit(x, z, r * 1.26);
-    if (inCharacter()) {
-      // In-flight PBO samples contain pre-explosion terrain. The next read
-      // can repopulate them without placing the player over the old surface.
-      releasePatches();
-    } else {
-      releaseSnapshot();
+  function emitBlastDebris(x, z, surface, r) {
+    const rock = physicsHeight(x, z) <= rockTop;
+    for (let i = 0; i < 24; i++) {
+      const b = debrisCursor * debrisStride;
+      debrisCursor = (debrisCursor + 1) % debrisLimit;
+      if (debris[b] < 0) debrisActive++;
+      const a = Math.random() * tau, u = Math.random(), size = 0.037 + 0.115 * u ** 2;
+      const nx = Math.cos(a), nz = Math.sin(a);
+      const horizontal = (1.8 + Math.random() * 4.1) * (0.75 + 0.16 * r);
+      debris[b] = 0;
+      debris[b + 1] = 1.23 + Math.random() * 1.12;
+      debris[b + 2] = x + nx * u * r * 0.53;
+      debris[b + 3] = surface + size + 0.13 + Math.random() * 0.21;
+      debris[b + 4] = z + nz * u * r * 0.53;
+      debris[b + 5] = nx * horizontal;
+      debris[b + 6] = 1.8 + Math.random() * (2.6 + r * 0.72);
+      debris[b + 7] = nz * horizontal;
+      debris[b + 8] = a;
+      debris[b + 9] = (4.5 + Math.random() * 8.3) * (i % 2 ? -1 : 1);
+      debris[b + 10] = size;
+      debris[b + 11] = (rock && i % 4 === 0 ? 0.04 : worldMode === 'potato' ? 0.82 : 0.43) + u * 0.22;
     }
+  }
+
+  function stepBlastDebris(dt) {
+    if (!debrisActive || dt <= 0) return;
+    const air = Math.exp(-dt * 0.58), groundDrag = Math.exp(-dt * 4.0);
+    for (let b = 0; b < debris.length; b += debrisStride) {
+      if (debris[b] < 0) continue;
+      if ((debris[b] += dt) >= debris[b + 1]) {
+        debris[b] = -1;
+        debrisActive--;
+        continue;
+      }
+      let vx = debris[b + 5] * air, vy = debris[b + 6] - 12.8 * dt, vz = debris[b + 7] * air;
+      const x = debris[b + 2] += vx * dt, z = debris[b + 4] += vz * dt;
+      let y = debris[b + 3] + vy * dt;
+      const size = debris[b + 10], floor = groundY + physicsHeight(x, z) + size * 0.84;
+      if (y <= floor) {
+        y = floor;
+        // Use terrain slopes only on impact. Small clods slide under gravity
+        // and lose energy to surface friction on each contact.
+        const ground = sampleCpuHeightAndNormal(x, z);
+        const nx = ground[1], ny = ground[2], nz = ground[3];
+        const approach = vx * nx + vy * ny + vz * nz;
+        if (approach < 0) {
+          const restitution = approach < -0.74 ? 1.32 : 1;
+          vx -= nx * approach * restitution;
+          vy -= ny * approach * restitution;
+          vz -= nz * approach * restitution;
+        }
+        if (Math.abs(approach) < 0.74) vy = Math.min(vy, 0);
+        vx *= groundDrag;
+        vz *= groundDrag;
+        debris[b + 9] = Math.sign(debris[b + 9]) * Math.min(24, Math.hypot(vx, vz) / size);
+      }
+      debris[b + 3] = y;
+      debris[b + 5] = vx;
+      debris[b + 6] = vy;
+      debris[b + 7] = vz;
+      debris[b + 8] += debris[b + 9] * dt;
+    }
+  }
+
+  function appendDebrisInstances(count) {
+    for (let b = 0; b < debris.length; b += debrisStride) {
+      const t = debris[b];
+      if (t < 0) continue;
+      const o = count++ * 12, half = debris[b + 8] * 0.5;
+      const turn = Math.sin(half);
+      propUpload[o] = debris[b + 2] - worldFrame.x;
+      propUpload[o + 1] = debris[b + 3];
+      propUpload[o + 2] = debris[b + 4] - worldFrame.z;
+      propUpload[o + 3] = debris[b + 10] * clamp((debris[b + 1] - t) / 0.48, 0.001, 1);
+      propUpload[o + 4] = 0.70 * turn;
+      propUpload[o + 5] = 0.20 * turn;
+      propUpload[o + 6] = 0.68556546 * turn * (b % 5 ? 1 : -1);
+      propUpload[o + 7] = Math.cos(half);
+      propUpload[o + 8] = 3;
+      propUpload[o + 9] = debris[b + 11];
+      propUpload[o + 10] = 0;
+    }
+    return count;
+  }
+
+  function detonate(x, z, r) {
+    const surface = groundY + physicsHeight(x, z);
+    deformTerrain(x, z, r, 0.55 + r * 0.59);
+    blastSettleUntil = sceneTime + blastSettleTime;
+    if (worldMode === 'potato') markPotatoEdit(x, z, r * 1.27);
+    if (inCharacter()) releasePatches();
+    else releaseSnapshot();
     let slot = 0;
-    for (let i = 0; i < bombLimit; i++) {
+    for (let i = 0; i < blastLimit; i++) {
       if (blasts[i * blastStride] < 0) { slot = i; break; }
       if (blasts[i * blastStride] > blasts[slot * blastStride]) slot = i;
     }
@@ -4546,65 +4791,85 @@
     blasts[o + 2] = surface;
     blasts[o + 3] = z;
     blasts[o + 4] = r;
-    blastSand[slot] = worldMode === 'sand';
-    if (blastSand[slot]) {
-      // Pasir reuses the otherwise idle dynamic-potato storage for grit.
-      // In Kentang the existing dynamic instances are the ejecta.
-      const first = slot * debrisPerBlast;
-      for (let i = first; i < first + debrisPerBlast; i++) {
-        const angle = Math.random() * tau, bias = Math.random(), out = 1.1 + bias * r * 1.6;
-        const nx = Math.cos(angle), nz = Math.sin(angle);
-        dynX[i] = x + nx * bias * r * 0.47;
-        dynY[i] = surface + Math.random() * 0.30;
-        dynZ[i] = z + nz * bias * r * 0.47;
-        dynVx[i] = nx * out;
-        dynVz[i] = nz * out;
-        dynVy[i] = 1.9 + Math.random() * (3.0 + r * 0.85);
-        dynScale[i] = 0.025 + Math.random() * 0.067;
-        dynTone[i] = Math.random() * 0.40;
+    shockHits.fill(0, slot * shockTargets, (slot + 1) * shockTargets);
+    settleTile[slot] = 0;
+    for (let i = 0; i < blastLimit; i++) {
+      const prior = i * blastStride;
+      if (i !== slot && blasts[prior] >= 0 && blasts[prior + 4] <= r &&
+          (blasts[prior + 1] - x) ** 2 + (blasts[prior + 3] - z) ** 2 < (r * 0.27) ** 2) {
+        // The new job covers an overlapping rim. Keep both waves and emitters.
+        settleTile[i] = 65535;
       }
     }
-    const eyeX = view ? view.eye[0] : x, eyeZ = view ? view.eye[2] : z;
-    shakeEnergy = Math.max(shakeEnergy, 0.23 * clamp(1 - Math.hypot(eyeX - x, eyeZ - z) / (5 + 5 * r), 0, 1));
+    emitBlastDebris(x, z, surface, r);
+    const eyeDistance = view ? Math.hypot(view.eye[0] - x, view.eye[1] - surface, view.eye[2] - z) : 0;
+    shakeEnergy = Math.max(shakeEnergy, 0.38 / (1 + eyeDistance / (1.3 * r)) ** 1.55);
     if (blastSound && blastAudio?.state === 'running') playBlastSound(r);
+    farMap.next = 0;
   }
 
-  function stepBombs(now, dt) {
+  function stepBombs(dt) {
     if (shakeEnergy > 0.0003) shakeEnergy *= Math.exp(-8 * dt);
     else shakeEnergy = 0;
-    if (blastsActive) {
-      for (let slot = 0; slot < bombLimit; slot++) {
-        const o = slot * blastStride;
-        if (blasts[o] < 0) continue;
-        blasts[o] += dt;
-        if (blasts[o] >= blastLife) {
-          blasts[o] = -1;
-          blastsActive--;
-        } else if (blastSand[slot] && worldMode === 'sand') {
-          const first = slot * debrisPerBlast;
-          for (let i = first; i < first + debrisPerBlast; i++) {
-            dynX[i] += dynVx[i] * dt;
-            dynZ[i] += dynVz[i] * dt;
-            dynVy[i] -= 12.9 * dt;
-            dynY[i] += dynVy[i] * dt;
-          }
-        }
+    if (!(blastsActive || bombsActive || debrisActive)) return;
+    const physicsStart = performance.now();
+    for (let slot = 0; slot < blastLimit; slot++) {
+      const o = slot * blastStride, old = blasts[o];
+      if (old < 0) continue;
+      const age = blasts[o] += dt, r = blasts[o + 4];
+      if (age >= blastLife) {
+        blasts[o] = -1;
+        blastsActive--;
+      } else if (old * shockSpeed < r * 2.5) {
+        advanceShockwave(slot, blasts[o + 1], blasts[o + 2], blasts[o + 3], r, age);
       }
     }
-    if (!bombsActive) return;
-    let detonated = false;
+    stepBlastDebris(dt);
+    physicsMs += performance.now() - physicsStart;
     for (let b = 0; b < bombs.length; b += bombStride) {
       if (bombs[b] < 0) continue;
-      bombs[b] += dt;
-      if (bombs[b] < bombFuse) continue;
-      detonate(bombs[b + 8], bombs[b + 9], bombs[b + 7], now);
-      detonated = true;
+      const travel = Math.min(dt, Math.max(0, bombs[b + 8] - bombs[b]));
+      bombs[b] += travel;
+      bombs[b + 1] += bombs[b + 4] * travel;
+      bombs[b + 2] += (bombs[b + 6] - 9.5 * travel) * travel;
+      bombs[b + 3] += bombs[b + 5] * travel;
+      bombs[b + 6] -= 19 * travel;
+      if (bombs[b] + 0.00001 < bombs[b + 8]) continue;
+      detonate(bombs[b + 1], bombs[b + 3], bombs[b + 7]);
       bombs[b] = -1;
       bombsActive--;
     }
-    if (detonated) {
-      farMap.next = 0;
-      updateFarMap(terrain, now);
+  }
+
+  function settleBlastTerrain(dt) {
+    if (dt <= 0 || sceneTime >= blastSettleUntil) return;
+    if (!persistenceEnabled) {
+      updateHeights(1, dt, null, 0, null, 4);
+      updateHeights(1, dt, null, 0, null);
+      return;
+    }
+    for (let i = 0; i < blastLimit; i++) {
+      const slot = (settleCursor + i) % blastLimit, o = slot * blastStride;
+      if (blasts[o] < 0 || blasts[o] >= blastSettleTime || settleTile[slot] === 65535) continue;
+      const x = blasts[o + 1], z = blasts[o + 3], r = blasts[o + 4];
+      const reach = r * 1.36, cell = terrain.cellSize;
+      // Adjacent tiles overlap by the widest relaxation kernel. Round robin
+      // bounds the CPU work even with several separate craters in view.
+      const core = 82, pad = 7, across = Math.ceil(reach * 2 / (cell * core));
+      const tile = (settleTile[slot]++ + Math.floor(across ** 2 / 2)) % across ** 2;
+      const tx = tile % across, tz = Math.floor(tile / across);
+      const left = Math.floor((x - reach) / cell), bottom = Math.floor((z - reach) / cell);
+      const right = Math.ceil((x + reach) / cell), top = Math.ceil((z + reach) / cell);
+      blastTile.x0 = left + tx * core - pad;
+      blastTile.z0 = bottom + tz * core - pad;
+      blastTile.x1 = Math.min(right, left + (tx + 1) * core) + pad;
+      blastTile.z1 = Math.min(top, bottom + (tz + 1) * core) + pad;
+      blastTile.passes = 1;
+      settleCursor = (slot + 1) % blastLimit;
+      const start = performance.now();
+      stepCpuRelax(terrain, blastTileStrides, blastTile);
+      physicsMs += performance.now() - start;
+      return;
     }
   }
 
@@ -4653,11 +4918,12 @@
       writeEffect(count++, bodies[b] + 0.09, 0, bodies[b + 2] - 0.07, size * 1.55 + gap * 0.26, 0, 0.49 / (1 + gap * 1.7));
     }
     for (let o = 0; o < blasts.length; o += blastStride) {
-      const t = blasts[o] / blastLife;
-      if (t < 0 || t > 0.85) continue;
-      const r = blasts[o + 4];
-      writeEffect(count++, blasts[o + 1], 0, blasts[o + 3], r * (0.26 + 2.1 * t), 1,
-        0.92 * (1 - t / 0.85) ** 1.1, 0.10 + 0.11 * t + 0.024 * r);
+      const age = blasts[o], r = blasts[o + 4], end = r * 2.5 / shockSpeed;
+      if (age < 0 || age > end + 0.26) continue;
+      const distance = Math.max(0.19, Math.min(r * 2.5, shockSpeed * age)) + 0.8 * Math.max(0, age - end);
+      const fade = Math.exp(-3.1 * age) * clamp(1 - (age - end) / 0.26, 0, 1);
+      writeEffect(count++, blasts[o + 1], 0, blasts[o + 3], distance, 1,
+        0.84 * fade, 0.12 + 0.48 * age + 0.05 * r);
       hasRing = true;
     }
     drawEffects(count, hasRing ? 48 * 6 : 16 * 6, map);
@@ -4666,19 +4932,19 @@
   function drawBlastBillboards() {
     if (!blastsActive) return;
     let count = 0;
-    for (let slot = 0; slot < bombLimit; slot++) {
-      const o = slot * blastStride, t = blasts[o] / blastLife;
+    for (let o = 0; o < blasts.length; o += blastStride) {
+      const t = blasts[o] / blastLife;
       if (t < 0) continue;
       const x = blasts[o + 1], y = blasts[o + 2], z = blasts[o + 3], r = blasts[o + 4];
-      writeEffect(count++, x + t * 0.47, y + 0.49 + t * 1.31, z - t * 0.27, r * (0.21 + 0.72 * t), 2, 0.59 * (1 - t) ** 0.85);
-      writeEffect(count++, x - t * 0.32, y + 0.36 + t * 0.66, z + t * 0.49, r * (0.18 + 0.58 * t), 2, 0.42 * (1 - t));
-      if (t < 0.29) writeEffect(count++, x, y + 0.30, z, r * (0.27 + 1.36 * t), 3, 0.96 * (1 - t / 0.29));
-      if (blastSand[slot] && worldMode === 'sand') {
-        const first = slot * debrisPerBlast;
-        for (let i = first; i < first + debrisPerBlast; i++) {
-          writeEffect(count++, dynX[i], dynY[i], dynZ[i], dynScale[i], 4, Math.min(1, (1 - t) * 2.2), dynTone[i]);
-        }
-      }
+      const rise = 1 - Math.exp(-2.65 * t), fade = (1 - t) ** 0.82;
+      writeEffect(count++, x + rise * 0.58, y + 0.42 + rise * 1.65, z - rise * 0.28,
+        r * (0.20 + rise * 0.51), 2, 0.56 * fade);
+      writeEffect(count++, x - rise * r * 0.37, y + 0.16 + rise * 1.12, z + rise * 0.66,
+        r * (0.14 + rise * 0.54), 2, 0.44 * fade);
+      writeEffect(count++, x + rise * 0.13, y + 0.17 + rise * 0.61, z - rise * r * 0.42,
+        r * (0.15 + rise * 0.44), 2, 0.35 * fade);
+      if (t < 0.25) writeEffect(count++, x, y + 0.31 + rise * 0.33, z,
+        r * (0.22 + rise * 0.98), 3, 0.98 * (1 - t / 0.25));
     }
     drawEffects(count, 6, null);
   }
@@ -5358,7 +5624,7 @@
     const character = inCharacter();
     const {brush, brushDt} = character ? {brush: characterBrush(dt), brushDt: dt} :
       (!stroke && !tap && !pointer ? noBrush : freeBrush(now, dt));
-    stepBombs(now, dt);
+    stepBombs(dt);
     const justLanded = character && player.wasAirborne && player.jump === 0;
     const dropCount = worldMode === 'potato'
       ? stepDynamicPotatoes(dt, justLanded)
@@ -5367,12 +5633,13 @@
       updateHeights(0, brushDt || dt, brush, dropCount, foot);
       flowUntil = now + settleTime;
     }
-    flowRunning = blastRelax > 0 || (flowing && (Boolean(benchmark) || now < flowUntil));
-    if (flowRunning && dt > 0) {
+    const settling = sceneTime < blastSettleUntil;
+    flowRunning = settling || (flowing && (Boolean(benchmark) || now < flowUntil));
+    if (settling) settleBlastTerrain(dt);
+    else if (flowRunning && dt > 0) {
       const strides = isHigh() ? highRelaxStrides : blastRelaxStrides;
       for (let i = 0; i < strides.length; i++) updateHeights(1, dt, null, 0, null, strides[i]);
       stepCpuRelax(terrain, strides);
-      if (blastRelax) blastRelax--;
     }
     if (bodyCount && propPhysics) {
       const start = performance.now();
@@ -5969,7 +6236,6 @@
     if (nextMode !== 'sand' && nextMode !== 'potato') return;
     if (nextMode === worldMode || benchmark) return;
     worldMode = nextMode;
-    blastSand.fill(0);
     wakeAllBodies();
     stream = [];
     impacts.clear();
@@ -5977,8 +6243,15 @@
     potatoPourFrac = potatoSuckFrac = pourFraction = 0;
     player.swimDepth = 0;
     player.swimRoll = 0;
-    if (worldMode === 'potato' && terrain) {
-      initDynamicPotatoes(characterStarted ? player.x : freeCamera.x, characterStarted ? player.z : freeCamera.z);
+    potatoDynInitialized = false;
+    if (terrain) {
+      releasePatches();
+      releaseSnapshot();
+      heightDirty = true;
+      farMap.next = 0;
+      updateFarMap(terrain, performance.now());
+      if (worldMode === 'potato') initDynamicPotatoes(inCharacter() ? player.x : freeCamera.x,
+        inCharacter() ? player.z : freeCamera.z);
     }
     notice = '';
     markStage(worldMode === 'potato' ? 'Mode Kentang 3D' : 'Mode Pasir');
@@ -6282,7 +6555,7 @@
     }
     const lines = ['# Log ukur · Laboratorium Pasir & Kentang 3D', '',
       'FPS dihitung dari interval frame browser. GPU ms adalah rata-rata sampel GPU untuk simulasi dan render pada tiap tahap, terpisah dari VSync.',
-      'CPU physics ms mengukur rata-rata stepRigidbodies dan spatialHashPotatoes saat simulasi berjalan.',
+      'CPU physics ms mengukur rata-rata waktu properti, tumpukan kentang lokal, gelombang kejut, puing, dan longsor kawah di CPU saat simulasi berjalan.',
       'Pada Mode Pasir, kolom butiran mencatat kandidat permukaan yang diajukan. Pada Mode Kentang, kolom LOD mencatat estimasi instance L0/L1/L2 terlihat dan segitiga/frame.', '',
       '| Uji | Mode | Tahap | Kualitas / kamera | Render / DPR | Grid | Longsor / detail | Radius aktif | Butiran / Kentang ambien | Kentang dinamis | LOD aktif (L0/L1/L2) | Segitiga vertex (raw) | Estimasi segitiga/frame | Mode LOD | Backface Culling | Cull sub-piksel | Mode butiran | Persistensi | Chunk mati | Properti (aktif/total) | CPU physics ms | Tumpukan kentang lokal | Draw calls | FBO | GPU ms | FPS | Rata-rata ms | p95 ms | Frame | Hasil |',
       '| --- | --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- | --- | --- | --- | --- | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |'];
