@@ -31,7 +31,7 @@
 <div id="hud">
   <div id="hit"></div>
   <div id="identity">
-    <span class="eyebrow">Eksperimen Horde · Tahap 1.1</span><strong>Medan Arwah</strong>
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.2</span><strong>Medan Arwah</strong>
     <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button></div>
   </div>
   <div id="telemetry">
@@ -42,6 +42,8 @@
         <div><dt>CPU AI/physics ms</dt><dd id="cpu">—</dd></div><div><dt>Draw calls</dt><dd id="draws">—</dd></div>
         <div><dt>Minion</dt><dd id="minions">0</dd></div><div><dt>Serigala Liar</dt><dd id="wild">0</dd></div><div><dt>Goblin Liar</dt><dd id="wildGoblin">0</dd></div>
         <div><dt>Jasad (Serigala / Goblin)</dt><dd id="corpses">0 / 0</dd></div><div><dt>Bangkit (Serigala / Goblin)</dt><dd id="risen">0 / 0</dd></div>
+        <div><dt>Raksasa Liar</dt><dd id="wildOgre">0</dd></div><div><dt>Jasad Raksasa</dt><dd id="corpseOgre">0</dd></div><div><dt>Raksasa Bangkit</dt><dd id="risenOgre">0</dd></div>
+        <div><dt>Kawah / Chunk aktif</dt><dd id="craters">0 / 0</dd></div><div><dt>Puing aktif</dt><dd id="debris">0</dd></div><div><dt>Airborne / Tumbling</dt><dd id="kinetic">0</dd></div>
         <div><dt>Portal aktif/10</dt><dd id="portals">0/10</dd></div><div><dt>Total unit aktif</dt><dd id="total">0</dd></div><div><dt>DPR</dt><dd id="renderDpr">—</dd></div>
       </dl>
       <button id="measure">Ukur 10 dtk</button><output id="measureStatus"></output>
@@ -50,12 +52,12 @@
   <div id="cross"></div><div id="notice" role="status" hidden></div>
   <div id="vitals" class="panel"><strong id="health">100 HP</strong> <span id="hits">· 0 serangan</span><div id="hpTrack"><div id="hpFill"></div></div></div>
   <div id="toolbar" class="panel">
-    <div class="row hint"><span><kbd>Kiri</kbd> Soul Bolt</span><span><kbd>E / Kanan</kbd> Arise</span><span><kbd>P</kbd> +1 Portal</span></div>
+    <div class="row hint"><span><kbd>Kiri</kbd> Soul Bolt</span><span><kbd>E / Kanan</kbd> Arise</span><span><kbd>P</kbd> +1 Portal</span><button id="graveButton" data-action="grave">Grave Blast · Q</button><button data-action="audio" aria-pressed="true">Audio ON</button></div>
     <div class="row">
       <label class="mode-group"><span class="caption">Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
-      <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option></select></label>
+      <label class="mode-group"><span class="caption">Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option></select></label>
     </div>
-    <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button></div>
+    <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><span class="split"></span><button data-action="one" title="Buka 1 Portal">+1 Portal</button><button data-action="ring" title="Munculkan 10 Portal">10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear" title="Hapus Semua Portal">Hapus Portal</button><button data-action="ogre">+1 Raksasa</button></div>
   </div>
 </div>
 <div id="pause" role="dialog" aria-modal="true" aria-labelledby="pauseTitle" hidden>
@@ -63,17 +65,19 @@
     <span class="eyebrow">Medan Arwah</span><h1 id="pauseTitle">Arena Dijeda</h1>
     <div class="row" role="tablist" aria-label="Menu jeda"><button id="arenaTab" role="tab" aria-controls="arenaPane" aria-selected="true">Arena</button><button id="settingsTab" role="tab" aria-controls="settingsPane" aria-selected="false" tabindex="-1">Pengaturan</button></div>
     <section id="arenaPane" role="tabpanel" aria-labelledby="arenaTab">
-      <p>WASD gerak · Shift lari · Space lompat · V kamera. Di kamera bebas, Q turun.</p>
+      <p>WASD gerak · Shift lari · Space lompat · V kamera. Q Grave Blast · Di kamera bebas, C turun.</p>
       <p>Jika Pointer Lock gagal, tahan tombol tengah mouse untuk menoleh.</p>
       <div class="row"><button data-action="one">Buka 1 Portal</button><button data-action="ring">Munculkan 10 Portal</button><button data-action="portalPause" aria-pressed="false">Pause Portal</button><button data-action="clear">Hapus Semua Portal</button></div>
-      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><button data-action="reset">Reset Arena</button></div>
+      <div class="row"><span class="caption">Summon</span><button data-add="1">+1</button><button data-add="5">+5</button><button data-add="10">+10</button><button data-add="100">+100</button><button data-action="ogre">+1 Raksasa</button><button data-action="craters">Reset Kawah</button><button data-action="reset">Reset Arena</button></div>
       <label><span>Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
-      <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option></select></label>
+      <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option></select></label>
       <label><span>Kebal (Sandbox)</span><input id="sandbox" type="checkbox" checked></label>
     </section>
     <section id="settingsPane" role="tabpanel" aria-labelledby="settingsTab" hidden>
       <label for="sensitivity"><span>Sensitivitas Kamera <output id="sensitivityValue">1,00×</output></span><input id="sensitivity" type="range" min="0.2" max="2.5" step="0.05" value="1"></label>
       <label>Invert Y <input id="invert" type="checkbox"></label>
+      <label>Efek suara <button data-action="audio" aria-pressed="true">Audio ON</button></label>
+      <label>Volume SFX <input id="sfxVolume" type="range" min="0" max="100" value="56"></label>
       <label>Kualitas / DPR <select id="quality"><option>Medium</option><option>High</option></select></label>
     </section>
     <div class="row"><button id="resume">Lanjutkan Arena</button><button data-action="copy">Salin Log</button></div>
@@ -89,12 +93,21 @@ const gl = canvas.getContext('webgl2', {alpha:false, antialias:false, depth:true
 const TAU = 2 * Math.PI, PITCH_LIMIT = 1.48, STEP = 1 / 60;
 const CAPACITY = 1536, WILD_CAP = 400, CORPSE_CAP = 250, PORTAL_CAP = 10;
 const EMPTY = 0, WILD = 1, CORPSE = 2, RISEN = 3, MINION = 4;
-const WOLF = 0, GOBLIN = 1;
+const WOLF = 0, GOBLIN = 1, OGRE = 2, SKELETON = 3;
+const BODY_MASS = new Float32Array([65,35,450,48]);
+const BODY_BOUNCE = new Float32Array([.26,.43,.12,.32]);
+const BODY_FRICTION = new Float32Array([.72,.64,.91,.68]);
+const BODY_RADIUS = new Float32Array([.61,.52,1.19,.55]);
+const BODY_CENTER = new Float32Array([.79,.80,2.48,.99]);
+const BODY_WIDTH = new Float32Array([.37,.43,1.53,.49]);
+const BODY_DEPTH = new Float32Array([.99,.46,1.03,.65]);
+const GRAVITY = 18, GROUND_SKIN = .000002, FAST_SPEED = 6.4, SLAM_WINDUP = .70;
+const OGRE_CLUB_X = -.96, OGRE_CLUB_Z = 2.65;
 const IDLE = 0, RUN = 1, ATTACK = 2, DEAD = 3, RISING = 4;
 const FRIEND = 1, HOSTILE = 2;
 const ARENA = 95, CELL = 3, TERRAIN_CELL = 1.5, TERRAIN_RADIUS = 123;
 const PERIOD = 5, CORPSE_LIFE = 25, RISE_TIME = .6, ARISE_RADIUS = 14;
-const BOLT_LIFE = 1.18, BOLT_SPEED = 33, BOLT_CAP = 24, EFFECT_CAP = 20;
+const BOLT_LIFE = 1.18, BOLT_SPEED = 33, BOLT_CAP = 24, EFFECT_CAP = 64;
 const BOLT_RELEASE = .083, BOLT_RECOVER = .34, ARISE_GESTURE = .47;
 const SHOULDER_X = -.365, SHOULDER_Y = 1.43, SHOULDER_Z = -.025;
 const UPPER_ARM = .325, FOREARM = .315, STAFF_TIP = .963;
@@ -107,41 +120,131 @@ function smoothstep(lo, hi, value) {
 const wrapAngle = v => ((v + Math.PI) % TAU + TAU) % TAU - Math.PI;
 const distance2 = (x, z) => x*x + z*z;
 
-// The analytic field is triangulated on a fixed lattice. The same interpolant
-// anchors CPU physics, terrain vertices and the GPU ground effects to each facet.
+// The base facets and the persistent delta lattice are anchored to world coordinates.
 function moorHeight(x, z) {
-  const edge = Math.max(0, Math.hypot(x * .9, z) - 50);
-  return 1.18*Math.sin(x*.059 + z*.038) + .89*Math.sin(z*.101 - x*.048)
-    + .44*Math.sin(x*.17 + z*.106) + .21*Math.cos(z*.21 - x*.18)
-    + edge*.039*(1 + .62*Math.sin(x*.085 - z*.063));
+  const edge = Math.max(0, Math.hypot(x*.9,z)-50);
+  return 1.18*Math.sin(x*.059+z*.038)+.89*Math.sin(z*.101-x*.048)
+    +.44*Math.sin(x*.17+z*.106)+.21*Math.cos(z*.21-x*.18)
+    +edge*.039*(1+.62*Math.sin(x*.085-z*.063));
 }
 const TERRAIN_SIDE = TERRAIN_RADIUS*2/TERRAIN_CELL+1;
-const terrainHeights = new Float64Array(TERRAIN_SIDE*TERRAIN_SIDE);
+const terrainHeights = new Float32Array(TERRAIN_SIDE*TERRAIN_SIDE);
 for (let iz=0; iz<TERRAIN_SIDE; iz++) for (let ix=0; ix<TERRAIN_SIDE; ix++) {
   terrainHeights[iz*TERRAIN_SIDE+ix] = moorHeight(ix*TERRAIN_CELL-TERRAIN_RADIUS,iz*TERRAIN_CELL-TERRAIN_RADIUS);
 }
-function sampleTerrainHeight(x, z) {
-  const ix = Math.floor((x+TERRAIN_RADIUS)/TERRAIN_CELL), iz = Math.floor((z+TERRAIN_RADIUS)/TERRAIN_CELL);
-  const bx = ix*TERRAIN_CELL-TERRAIN_RADIUS, bz = iz*TERRAIN_CELL-TERRAIN_RADIUS;
-  const u = (x-bx)/TERRAIN_CELL, v = (z-bz)/TERRAIN_CELL;
-  const index = iz*TERRAIN_SIDE+ix;
-  const cached = ix>=0 && iz>=0 && ix<TERRAIN_SIDE-1 && iz<TERRAIN_SIDE-1;
-  const east = cached ? terrainHeights[index+1] : moorHeight(bx+TERRAIN_CELL,bz);
-  const north = cached ? terrainHeights[index+TERRAIN_SIDE] : moorHeight(bx,bz+TERRAIN_CELL);
-  if (u+v <= 1) return east*u + north*v + (cached ? terrainHeights[index] : moorHeight(bx,bz))*(1-u-v);
-  const corner = cached ? terrainHeights[index+TERRAIN_SIDE+1] : moorHeight(bx+TERRAIN_CELL,bz+TERRAIN_CELL);
-  return east*(1-v) + north*(1-u) + corner*(u+v-1);
+
+// Sparse Delta Chunks. The CPU owns quantized heights; RGBA8 is a read-only GPU mirror.
+const DELTA_CELL = .375, DELTA_SCALE = 4096, CHUNK_CELLS = 16;
+const TILE_SIZE = DELTA_CELL*CHUNK_CELLS, TILE_SIDE = TERRAIN_RADIUS*2/TILE_SIZE;
+const DELTA_SIDE = TILE_SIDE*CHUNK_CELLS+1;
+const deltaChunks = new Array((TILE_SIDE+1)**2);
+const chunkStorage = new Float32Array(deltaChunks.length*CHUNK_CELLS**2);
+const chunkPool = Array.from({length:deltaChunks.length},(_,i)=>
+  chunkStorage.subarray(i*CHUNK_CELLS**2,(i+1)*CHUNK_CELLS**2));
+const fineTiles = new Uint8Array(TILE_SIDE**2);
+const deltaBytes = new Uint8Array(DELTA_SIDE**2*4);
+const groundSample = new Float32Array(4);
+let chunkCount=0, craterCount=0, fineTilesDirty=true, farDeltaTex;
+let dirtyMinX=DELTA_SIDE, dirtyMinZ=DELTA_SIDE, dirtyMaxX=-1, dirtyMaxZ=-1;
+let deltaMinX=DELTA_SIDE, deltaMinZ=DELTA_SIDE, deltaMaxX=-1, deltaMaxZ=-1;
+
+function deltaAtCell(ix, iz) {
+  if (ix<0 || iz<0 || ix>=DELTA_SIDE || iz>=DELTA_SIDE) return 0;
+  const chunk=deltaChunks[(iz>>4)*(TILE_SIDE+1)+(ix>>4)];
+  return chunk ? chunk[(iz&15)*CHUNK_CELLS+(ix&15)] : 0;
+}
+
+function sampleTerrainHeightAndNormal(px, pz, normal = null) {
+  const gx=(px+TERRAIN_RADIUS)/TERRAIN_CELL, gz=(pz+TERRAIN_RADIUS)/TERRAIN_CELL;
+  const ix=Math.floor(gx), iz=Math.floor(gz), u=gx-ix, v=gz-iz;
+  const bx=ix*TERRAIN_CELL-TERRAIN_RADIUS, bz=iz*TERRAIN_CELL-TERRAIN_RADIUS;
+  const index=iz*TERRAIN_SIDE+ix;
+  const cached=ix>=0 && iz>=0 && ix<TERRAIN_SIDE-1 && iz<TERRAIN_SIDE-1;
+  const e=cached ? terrainHeights[index+1] : moorHeight(bx+TERRAIN_CELL,bz);
+  const n=cached ? terrainHeights[index+TERRAIN_SIDE] : moorHeight(bx,bz+TERRAIN_CELL);
+  const first=u+v<=1;
+  const corner=first ? (cached ? terrainHeights[index] : moorHeight(bx,bz)) :
+    (cached ? terrainHeights[index+TERRAIN_SIDE+1] : moorHeight(bx+TERRAIN_CELL,bz+TERRAIN_CELL));
+  let height=first ? corner+(e-corner)*u+(n-corner)*v : corner+(n-corner)*(1-u)+(e-corner)*(1-v);
+  let dx=(first ? e-corner : corner-n)/TERRAIN_CELL;
+  let dz=(first ? n-corner : corner-e)/TERRAIN_CELL;
+  if (chunkCount) {
+    const fx=gx*(TERRAIN_CELL/DELTA_CELL), fz=gz*(TERRAIN_CELL/DELTA_CELL);
+    const ax=Math.floor(fx), az=Math.floor(fz), sx=fx-ax, sz=fz-az;
+    if (ax>=deltaMinX-1 && ax<=deltaMaxX && az>=deltaMinZ-1 && az<=deltaMaxZ) {
+      const a=deltaAtCell(ax,az), b=deltaAtCell(ax+1,az), c=deltaAtCell(ax,az+1), d=deltaAtCell(ax+1,az+1);
+      height+=mix(mix(a,b,sx),mix(c,d,sx),sz);
+      dx+=mix(b-a,d-c,sz)/DELTA_CELL;
+      dz+=mix(c-a,d-b,sx)/DELTA_CELL;
+    }
+  }
+  if (normal) {
+    const scale=1/Math.hypot(dx,1,dz);
+    normal[0]=height;
+    normal[1]=-dx*scale;
+    normal[2]=scale;
+    normal[3]=-dz*scale;
+  }
+  return height;
+}
+
+function writeDelta(ix, iz, value) {
+  const units=Math.round(clamp(value,-4.8,.48)*DELTA_SCALE);
+  if (units===deltaAtCell(ix,iz)*DELTA_SCALE) return;
+  const cx=ix>>4, cz=iz>>4, key=cz*(TILE_SIDE+1)+cx;
+  let chunk=deltaChunks[key];
+  if (!chunk) {
+    chunk=deltaChunks[key]=chunkPool[key];
+    chunkCount++;
+  }
+  chunk[(iz&15)*CHUNK_CELLS+(ix&15)]=units/DELTA_SCALE;
+  const offset=(iz*DELTA_SIDE+ix)*4, packed=units+32768;
+  deltaBytes[offset]=packed>>8;
+  deltaBytes[offset+1]=packed&255;
+  dirtyMinX=Math.min(ix,dirtyMinX); dirtyMaxX=Math.max(ix,dirtyMaxX);
+  dirtyMinZ=Math.min(iz,dirtyMinZ); dirtyMaxZ=Math.max(iz,dirtyMaxZ);
+  deltaMinX=Math.min(ix,deltaMinX); deltaMaxX=Math.max(ix,deltaMaxX);
+  deltaMinZ=Math.min(iz,deltaMinZ); deltaMaxZ=Math.max(iz,deltaMaxZ);
+  // A lattice sample on a tile boundary also influences the adjacent tile.
+  for (let tz=(iz-1)>>4; tz<=cz; tz++) for (let tx=(ix-1)>>4; tx<=cx; tx++) {
+    if (tx<0 || tz<0 || tx>=TILE_SIDE || tz>=TILE_SIDE) continue;
+    const tile=tz*TILE_SIDE+tx;
+    if (!fineTiles[tile]) { fineTiles[tile]=1; fineTilesDirty=true; }
+  }
+}
+
+function resetCraterTerrain() {
+  for (let i=0; i<deltaChunks.length; i++) {
+    if (deltaChunks[i]) deltaChunks[i].fill(0);
+    deltaChunks[i]=undefined;
+  }
+  chunkCount=craterCount=0;
+  fineTiles.fill(0);
+  fineTilesDirty=true;
+  deltaBytes.fill(0);
+  for (let i=0; i<deltaBytes.length; i+=4) deltaBytes[i]=128;
+  dirtyMinX=dirtyMinZ=0;
+  dirtyMaxX=dirtyMaxZ=DELTA_SIDE-1;
+  deltaMinX=deltaMinZ=DELTA_SIDE;
+  deltaMaxX=deltaMaxZ=-1;
 }
 
 const x = new Float32Array(CAPACITY), z = new Float32Array(CAPACITY);
 const vx = new Float32Array(CAPACITY), vz = new Float32Array(CAPACITY), yaw = new Float32Array(CAPACITY);
+const y = new Float32Array(CAPACITY), vy = new Float32Array(CAPACITY);
+const pitch = new Float32Array(CAPACITY), roll = new Float32Array(CAPACITY);
+const angVelX = new Float32Array(CAPACITY), angVelY = new Float32Array(CAPACITY), angVelZ = new Float32Array(CAPACITY);
+const slideTimer = new Float32Array(CAPACITY), sleepFlag = new Float32Array(CAPACITY);
+const tumble = new Uint8Array(CAPACITY), fastBody = new Uint8Array(CAPACITY);
+const bedX = new Float32Array(CAPACITY), bedZ = new Float32Array(CAPACITY), support = new Float32Array(CAPACITY);
+const slamX = new Float32Array(CAPACITY), slamZ = new Float32Array(CAPACITY);
 const hp = new Float32Array(CAPACITY), phase = new Float32Array(CAPACITY), timer = new Float32Array(CAPACITY);
 const animTimer = new Float32Array(CAPACITY), targetId = new Float32Array(CAPACITY);
 const kind = new Uint8Array(CAPACITY), species = new Uint8Array(CAPACITY);
 const team = new Uint8Array(CAPACITY), state = new Uint8Array(CAPACITY);
 const strike = new Uint8Array(CAPACITY), retarget = new Float32Array(CAPACITY), formation = new Float32Array(CAPACITY);
 const freeSlots = new Uint16Array(CAPACITY), active = new Uint16Array(CAPACITY), activeIndex = new Uint16Array(CAPACITY);
-const counts = new Uint16Array(5), goblinCounts = new Uint16Array(5);
+const counts = new Uint16Array(5), goblinCounts = new Uint16Array(5), ogreCounts = new Uint16Array(5);
 let freeCount = 0, activeCount = 0, spawnSerial = 0, simTime = 0, accumulator = 0;
 
 const HASH_SIZE = 4096, hashHeads = new Int16Array(HASH_SIZE), hashNext = new Int16Array(CAPACITY);
@@ -150,7 +253,7 @@ const hash = (cx, cz) => (Math.imul(cx,73856093) ^ Math.imul(cz,19349663)) & (HA
 
 const portalX = new Float32Array(PORTAL_CAP), portalZ = new Float32Array(PORTAL_CAP), portalY = new Float32Array(PORTAL_CAP);
 const portalYaw = new Float32Array(PORTAL_CAP), portalClock = new Float64Array(PORTAL_CAP), portalFlash = new Float32Array(PORTAL_CAP);
-const portalSpecies = new Uint8Array(PORTAL_CAP);
+const portalSpecies = new Uint8Array(PORTAL_CAP), portalWave = new Uint8Array(PORTAL_CAP);
 let portalCount = 0, portalsPaused = false, portalMode = 'mixed', ariseMode = 'mass';
 
 const boltX = new Float32Array(BOLT_CAP), boltY = new Float32Array(BOLT_CAP), boltZ = new Float32Array(BOLT_CAP);
@@ -163,16 +266,128 @@ let boltRequested = false, ariseRequested = false, boltWindup = 0;
 const player = {x:0,y:0,z:0,vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false};
 const staff = {upper:0,fore:0,angle:0,elbowY:0,elbowZ:0,gripY:0,gripZ:0,x:0,y:0,z:0,bob:0,boltTime:0,ariseTime:0};
 const camera = {mode:0,yaw:0,pitch:-.18,x:0,y:0,z:0, fx:0,fy:0,fz:-1, rx:1,rz:0, ux:0,uy:1,uz:0};
+let playerVX=0, playerVZ=0, playerGrounded=true, cameraShake=0;
+let renderEyeX=0, renderEyeY=0, renderEyeZ=0;
 const cameraNames = ['Orang Ketiga','Orang Pertama','Bebas'];
 const keys = new Set();
 let paused = false, ready = false, locked = false, lockPending = false, lockWarmup = 0;
 let pendingDx = 0, pendingDy = 0, dragging = false, firing = false, noticeUntil = 0;
 let viewWidth = 0, viewHeight = 0, dpr = 1;
 
+// Short synthesized effects share a limiter and a bounded number of envelopes.
+const SFX_BOLT=0, SFX_MAGIC=1, SFX_DAGGER=2, SFX_BITE=3, SFX_BONE=4;
+const SFX_STEP=5, SFX_SLAM=6, SFX_GRAVE=7, SFX_ARISE=8, VOICE_CAP=12;
+// Duration, initial and final pitch, filter cutoff, oscillator/noise balance, cooldown.
+const sfxProfiles=[
+  [.15,470,135,1550,.14,.11], [.23,189,73,1030,.39,.095],
+  [.12,910,310,3600,.78,.095], [.16,117,68,690,.77,.11],
+  [.13,244,96,1820,.53,.085], [.29,71,34,280,.36,.22],
+  [.72,73,28,395,.59,.26], [.86,94,30,555,.64,.24],
+  [.78,76,275,670,.19,.26]
+];
+const sfxNext = new Float64Array(sfxProfiles.length);
+let audioOn=true, audioVolume=.56, audioContext, sfxBus, sfxNoise, audioPending=false;
+let activeVoices=0, peakVoices=0;
+
+function unlockAudio() {
+  if (!audioOn || audioPending) return;
+  try {
+    if (!audioContext) {
+      const Context=window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      audioContext=new Context();
+      sfxBus=audioContext.createGain();
+      sfxBus.gain.value=audioVolume*.51;
+      const compressor=audioContext.createDynamicsCompressor();
+      compressor.threshold.value=-16;
+      compressor.knee.value=10;
+      compressor.ratio.value=8;
+      compressor.attack.value=.004;
+      compressor.release.value=.16;
+      sfxBus.connect(compressor).connect(audioContext.destination);
+      sfxNoise=audioContext.createBuffer(1,audioContext.sampleRate,audioContext.sampleRate);
+      const samples=sfxNoise.getChannelData(0);
+      for (let i=0; i<samples.length; i++) samples[i]=Math.random()*2-1;
+    }
+    if (audioContext.state==='suspended' || audioContext.state==='interrupted') {
+      audioPending=true;
+      audioContext.resume().catch(()=>{}).finally(()=>{ audioPending=false; });
+    }
+  } catch {
+    audioPending=false;
+  }
+}
+
+function updateAudioControls() {
+  for (const button of document.querySelectorAll('[data-action="audio"]')) {
+    button.textContent=audioOn ? 'Audio ON' : 'Audio OFF';
+    button.setAttribute('aria-pressed',String(audioOn));
+  }
+  if (sfxBus) sfxBus.gain.setTargetAtTime(audioOn ? audioVolume*.51 : 0,audioContext.currentTime,.022);
+}
+
+function playSfx(type, px, pz) {
+  if (!audioOn || audioContext?.state!=='running' || activeVoices>=VOICE_CAP) return;
+  const start=audioContext.currentTime, distance=Math.hypot(camera.x-px,camera.z-pz);
+  if (start<sfxNext[type] || distance>58) return;
+  const [duration,initial,final,cutoff,noise,cooldown]=sfxProfiles[type];
+  sfxNext[type]=start+cooldown;
+  const end=start+duration, variation=.91+Math.random()*.18;
+  const volume=(type===SFX_SLAM || type===SFX_GRAVE ? .72 : .46)/(1+distance*.078);
+  const envelope=audioContext.createGain();
+  envelope.gain.setValueAtTime(.001,start);
+  envelope.gain.exponentialRampToValueAtTime(volume,start+(type===SFX_ARISE ? .19 : .019));
+  envelope.gain.exponentialRampToValueAtTime(.001,end);
+  envelope.connect(sfxBus);
+  const tone=audioContext.createOscillator(), oscillatorGain=audioContext.createGain();
+  tone.type=type===SFX_DAGGER || type===SFX_ARISE ? 'triangle' : 'sine';
+  tone.frequency.setValueAtTime(initial*variation,start);
+  tone.frequency.exponentialRampToValueAtTime(final*variation,end);
+  oscillatorGain.gain.value=1-noise*.73;
+  tone.connect(oscillatorGain).connect(envelope);
+  const source=audioContext.createBufferSource(), filter=audioContext.createBiquadFilter(), grit=audioContext.createGain();
+  source.buffer=sfxNoise;
+  source.loop=true;
+  filter.type=type===SFX_DAGGER ? 'bandpass' : 'lowpass';
+  filter.frequency.setValueAtTime(cutoff*(.89+Math.random()*.24),start);
+  filter.frequency.exponentialRampToValueAtTime(cutoff*(type===SFX_ARISE ? 1.65 : .29),end);
+  filter.Q.value=type===SFX_DAGGER ? 1.3 : .52;
+  grit.gain.setValueAtTime(noise,start);
+  if (type===SFX_GRAVE || type===SFX_SLAM) {
+    grit.gain.exponentialRampToValueAtTime(noise*.18,start+.19);
+    for (let i=0; i<4; i++) {
+      const tick=start+.21+i*.081+Math.random()*.027;
+      grit.gain.setValueAtTime(noise*(.32+Math.random()*.31),tick);
+      grit.gain.exponentialRampToValueAtTime(noise*.12,tick+.053);
+    }
+  }
+  grit.gain.linearRampToValueAtTime(noise*.29,end);
+  source.connect(filter).connect(grit).connect(envelope);
+  activeVoices++;
+  peakVoices=Math.max(peakVoices,activeVoices);
+  source.onended=()=>{
+    source.disconnect();
+    tone.disconnect();
+    filter.disconnect();
+    oscillatorGain.disconnect();
+    grit.disconnect();
+    envelope.disconnect();
+    activeVoices--;
+  };
+  tone.start(start); source.start(start,Math.random()*.72);
+  tone.stop(end); source.stop(end);
+}
+
 function resetArena() {
+  resetCraterTerrain();
+  resetCombatEffects();
+  accumulator=0;
+  playerVX=playerVZ=cameraShake=0;
+  playerGrounded=true;
   kind.fill(EMPTY);
   counts.fill(0);
   goblinCounts.fill(0);
+  ogreCounts.fill(0);
   for (let i=0; i<CAPACITY; i++) freeSlots[i] = CAPACITY-1-i;
   freeCount = CAPACITY;
   activeCount = portalCount = spawnSerial = 0;
@@ -182,7 +397,7 @@ function resetArena() {
   boltCooldown = ariseCooldown = boltWindup = staff.boltTime = staff.ariseTime = 0;
   boltRequested = ariseRequested = false;
   hashHeads.fill(-1);
-  Object.assign(player,{x:0,z:0,y:sampleTerrainHeight(0,0),vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false});
+  Object.assign(player,{x:0,z:0,y:sampleTerrainHeightAndNormal(0,0),vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false});
   Object.assign(camera,{mode:0,yaw:0,pitch:-.18});
   updateCamera();
   syncControls();
@@ -193,10 +408,12 @@ function setKind(id, type) {
   if (previous !== EMPTY) {
     counts[previous]--;
     if (species[id] === GOBLIN) goblinCounts[previous]--;
+    if (species[id] === OGRE) ogreCounts[previous]--;
   }
   if (type !== EMPTY) {
     counts[type]++;
     if (species[id] === GOBLIN) goblinCounts[type]++;
+    if (species[id] === OGRE) ogreCounts[type]++;
   }
   kind[id] = type;
 }
@@ -205,14 +422,16 @@ function allocateAgent(type, px, pz, heading, creature = WOLF) {
   const id = freeSlots[--freeCount];
   activeIndex[id] = activeCount;
   active[activeCount++] = id;
-  species[id] = creature;
+  species[id] = type===MINION ? SKELETON : creature;
+  clearBodyMotion(id);
+  y[id]=sampleTerrainHeightAndNormal(px,pz)+GROUND_SKIN;
   setKind(id,type);
   team[id] = type === WILD ? HOSTILE : FRIEND;
   x[id] = px;
   z[id] = pz;
   yaw[id] = heading;
   vx[id] = vz[id] = timer[id] = animTimer[id] = 0;
-  hp[id] = type === WILD ? (creature === GOBLIN ? 24 : 36) : 76;
+  hp[id] = type===WILD ? (creature===OGRE ? 310 : creature===GOBLIN ? 24 : 36) : 76;
   state[id] = IDLE;
   strike[id] = 0;
   phase[id] = (spawnSerial * 2.39996323) % TAU;
@@ -242,8 +461,17 @@ function killWild(id) {
   setKind(id,CORPSE);
   state[id] = DEAD;
   team[id] = 0;
-  vx[id] = vz[id] = timer[id] = animTimer[id] = 0;
+  timer[id] = animTimer[id] = 0;
   targetId[id] = -1;
+  sleepFlag[id]=0;
+  slideTimer[id]=0;
+  tumble[id]=1;
+  angVelZ[id]+=(id%2 ? 1 : -1)*(species[id]===OGRE ? 2.8 : 4.6);
+  if (species[id]===OGRE) {
+    emitDebris(x[id],z[id],1.7,18,8);
+    shakeAt(x[id],z[id],.12,9);
+    playSfx(SFX_STEP,x[id],z[id]);
+  }
 }
 function damageAgent(id, amount) {
   hp[id] -= amount;
@@ -267,10 +495,10 @@ function addPortal(px, pz, face) {
   const index = portalCount++;
   portalX[index] = clamp(px,-ARENA+2,ARENA-2);
   portalZ[index] = clamp(pz,-ARENA+2,ARENA-2);
-  portalY[index] = sampleTerrainHeight(portalX[index],portalZ[index]);
+  portalY[index] = sampleTerrainHeightAndNormal(portalX[index],portalZ[index]);
   portalYaw[index] = face;
   portalSpecies[index] = index % 2;
-  portalClock[index] = portalFlash[index] = 0;
+  portalClock[index] = portalFlash[index] = portalWave[index] = 0;
 }
 function openPortal() {
   if (portalCount === PORTAL_CAP) { announce('10 portal sudah terbuka · gunakan Hapus Portal'); return; }
@@ -303,18 +531,29 @@ function stepPortals(dt) {
     if (counts[WILD] >= WILD_CAP || !freeCount) { portalFlash[i] = .19; continue; }
     const angle = portalYaw[i];
     const px = portalX[i]+Math.sin(angle)*1.25, pz = portalZ[i]+Math.cos(angle)*1.25;
-    const creature = portalMode === 'mixed' ? portalSpecies[i] : portalMode === 'goblin' ? GOBLIN : WOLF;
+    const mixed=portalMode==='mixed' || portalMode==='boss';
+    const wave=++portalWave[i];
+    const creature=portalMode==='boss' && (wave+i*3)%7===0 && ogreCounts[WILD]<8 ? OGRE :
+      mixed ? portalSpecies[i] : portalMode==='goblin' ? GOBLIN : WOLF;
     allocateAgent(WILD,px,pz,angle,creature);
-    if (portalMode === 'mixed') portalSpecies[i] ^= 1;
+    if (mixed && creature!==OGRE) portalSpecies[i]^=1;
     portalFlash[i] = .83;
   }
+}
+
+function spawnOgre() {
+  if (counts[WILD]>=WILD_CAP || !freeCount) { announce('Kapasitas unit liar penuh'); return; }
+  const distance=camera.mode===2 ? aimDistance(19) : 10;
+  const px=camera.mode===2 ? camera.x+camera.fx*distance : player.x+Math.sin(camera.yaw)*distance;
+  const pz=camera.mode===2 ? camera.z+camera.fz*distance : player.z-Math.cos(camera.yaw)*distance;
+  allocateAgent(WILD,clamp(px,-ARENA,ARENA),clamp(pz,-ARENA,ARENA),-camera.yaw,OGRE);
+  announce('Raksasa tulang memasuki arena');
 }
 
 function buildHash() {
   hashHeads.fill(-1);
   for (let i=0; i<activeCount; i++) {
     const id = active[i];
-    if (!team[id]) continue;
     const cx = Math.floor(x[id]/CELL), cz = Math.floor(z[id]/CELL);
     cellX[id] = cx;
     cellZ[id] = cz;
@@ -338,6 +577,194 @@ function nearestEnemy(id, range) {
   return result;
 }
 
+const contactVelocity = new Float32Array(3);
+let chainHits=0, debrisBounces=0, kineticCount=0;
+
+function clearBodyMotion(id) {
+  vx[id]=vy[id]=vz[id]=pitch[id]=roll[id]=angVelX[id]=angVelY[id]=angVelZ[id]=0;
+  slideTimer[id]=sleepFlag[id]=support[id]=bedX[id]=bedZ[id]=0;
+  tumble[id]=0;
+}
+
+function wakeBody(id, preserveSlope = false) {
+  sleepFlag[id]=0;
+  slideTimer[id]=0;
+  tumble[id]=1;
+  if (!preserveSlope) bedX[id]=bedZ[id]=0;
+  if (state[id]===ATTACK) { state[id]=IDLE; timer[id]=Math.max(.45,timer[id]); }
+}
+
+function impulseBody(id, ix, iy, iz, nx, nz) {
+  const t=species[id], inverse=1/BODY_MASS[t], size=BODY_RADIUS[t];
+  const dx=ix*inverse, dy=iy*inverse, dz=iz*inverse;
+  wakeBody(id);
+  vx[id]+=dx; vy[id]+=dy; vz[id]+=dz;
+  const side=(id%2 ? 1 : -1)*size*.24;
+  const rx=-nx*size*.46+side*nz, ry=-size*.23, rz=-nz*size*.46-side*nx;
+  const inertia=1.65/(size*size);
+  // Pitch is rotation about local +X, with the YZ convention shared by the vertex shader.
+  const wx=(ry*dz-rz*dy)*inertia, wz=(rx*dy-ry*dx)*inertia;
+  const c=Math.cos(yaw[id]), s=Math.sin(yaw[id]);
+  angVelX[id]+=c*wx-s*wz;
+  angVelY[id]+=(rz*dx-rx*dz)*inertia;
+  angVelZ[id]+=s*wx+c*wz;
+}
+
+function resolveGroundVelocity(vx, vy, vz, bounce, friction, threshold) {
+  const nx=groundSample[1], ny=groundSample[2], nz=groundSample[3];
+  const approach=vx*nx+vy*ny+vz*nz;
+  if (approach<0) {
+    const tx=vx-nx*approach, ty=vy-ny*approach, tz=vz-nz*approach;
+    const speed=Math.hypot(tx,ty,tz), steep=Math.hypot(nx,nz);
+    const drag=friction*(1-smoothstep(.26,.54,steep)*.83);
+    const keep=Math.max(0,1-drag*-approach/Math.max(.001,speed));
+    const rebound=approach < -threshold ? -approach*bounce : 0;
+    vx=tx*keep+nx*rebound; vy=ty*keep+ny*rebound; vz=tz*keep+nz*rebound;
+  }
+  contactVelocity[0]=vx; contactVelocity[1]=vy; contactVelocity[2]=vz;
+  return approach;
+}
+
+function updateSupport(id) {
+  const type=species[id], p=pitch[id], r=roll[id];
+  support[id]=Math.abs(Math.cos(r)*Math.cos(p))*BODY_CENTER[type]
+    +Math.abs(Math.sin(r))*BODY_WIDTH[type]+Math.abs(Math.cos(r)*Math.sin(p))*BODY_DEPTH[type];
+}
+
+function stepBody(id, dt) {
+  const type=species[id], corpse=kind[id]===CORPSE;
+  if (!Number.isFinite(x[id]) || !Number.isFinite(y[id]) || !Number.isFinite(z[id]) ||
+      !Number.isFinite(vx[id]+vy[id]+vz[id]+pitch[id]+roll[id]+angVelX[id]+angVelY[id]+angVelZ[id]+yaw[id])) {
+    x[id]=Number.isFinite(x[id]) ? clamp(x[id],-ARENA,ARENA) : player.x;
+    z[id]=Number.isFinite(z[id]) ? clamp(z[id],-ARENA,ARENA) : player.z;
+    y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
+    yaw[id]=0;
+    clearBodyMotion(id);
+    tumble[id]=Number(corpse);
+  }
+  const air=1-.31*dt;
+  let dx=clamp(vx[id]*air,-26,26), dz=clamp(vz[id]*air,-26,26);
+  let dy=clamp(vy[id]-GRAVITY*dt,-29,19);
+  x[id]=clamp(x[id]+dx*dt,-ARENA,ARENA);
+  z[id]=clamp(z[id]+dz*dt,-ARENA,ARENA);
+  if (Math.abs(x[id])>=ARENA) dx*= -.23;
+  if (Math.abs(z[id])>=ARENA) dz*= -.23;
+  const floor=sampleTerrainHeightAndNormal(x[id],z[id],groundSample);
+  y[id]+=dy*dt;
+  const contact=y[id]<=floor+.001;
+  if (contact) {
+    y[id]=floor+GROUND_SKIN;
+    resolveGroundVelocity(dx,dy,dz,BODY_BOUNCE[type],BODY_FRICTION[type],1.65);
+    dx=contactVelocity[0]; dy=contactVelocity[1]; dz=contactVelocity[2];
+  }
+  vx[id]=dx; vy[id]=dy; vz[id]=dz;
+  const angularDrag=1-(contact ? 5.6 : .73)*dt;
+  angVelX[id]=clamp(angVelX[id],-15,15)*angularDrag;
+  angVelY[id]=clamp(angVelY[id],-15,15)*angularDrag;
+  angVelZ[id]=clamp(angVelZ[id],-15,15)*angularDrag;
+  pitch[id]=wrapAngle(pitch[id]+angVelX[id]*dt);
+  yaw[id]=wrapAngle(yaw[id]+angVelY[id]*dt);
+  roll[id]=wrapAngle(roll[id]+angVelZ[id]*dt);
+  const speed=Math.hypot(dx,dy,dz);
+  const slope=Math.hypot(groundSample[1],groundSample[3]);
+  if (contact && speed<1.7) {
+    const lie=corpse ? (id%2 ? 1 : -1)*Math.PI*.5 : 0;
+    pitch[id]+=wrapAngle(-pitch[id])*dt*(corpse ? 7 : 11);
+    roll[id]+=wrapAngle(lie-roll[id])*dt*(corpse ? 7 : 11);
+    const blend=dt*9;
+    const align=corpse ? 1 : .35;
+    bedX[id]=mix(bedX[id],align*groundSample[1],blend);
+    bedZ[id]=mix(bedZ[id],align*groundSample[3],blend);
+    const spin=Math.abs(angVelX[id])+Math.abs(angVelY[id])+Math.abs(angVelZ[id]);
+    slideTimer[id]=speed<.52 && spin<.72 && slope<.41 ? slideTimer[id]+dt : 0;
+    if (slideTimer[id]>.29) {
+      clearBodyMotion(id);
+      if (corpse) {
+        sleepFlag[id]=1;
+        roll[id]=lie; bedX[id]=groundSample[1]; bedZ[id]=groundSample[3];
+        support[id]=BODY_WIDTH[type];
+      }
+      return;
+    }
+  } else {
+    slideTimer[id]=0;
+    bedX[id]*=.83; bedZ[id]*=.83;
+  }
+  updateSupport(id);
+}
+
+function stepBodies(dt) {
+  kineticCount=0;
+  for (let i=0; i<activeCount; i++) {
+    const id=active[i];
+    if (!tumble[id] || sleepFlag[id]) continue;
+    stepBody(id,dt);
+    if (tumble[id]) kineticCount++;
+  }
+}
+
+function bodyCenterY(id) {
+  return y[id]+(tumble[id] || kind[id]===CORPSE ? support[id] : BODY_CENTER[species[id]]);
+}
+
+function collideBodies() {
+  if (!kineticCount) return;
+  for (let i=0; i<activeCount; i++) {
+    const id=active[i];
+    fastBody[id]=tumble[id] && vx[id]**2+vy[id]**2+vz[id]**2>FAST_SPEED**2 ? 1 : 0;
+  }
+  for (let i=0; i<activeCount; i++) {
+    const a=active[i], fast=fastBody[a], corpse=kind[a]===CORPSE;
+    if (!fast && !(corpse && tumble[a])) continue;
+    const cx=cellX[a], cz=cellZ[a], ra=BODY_RADIUS[species[a]];
+    for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
+      for (let b=hashHeads[hash(gx,gz)]; b!==-1; b=hashNext[b]) {
+        if (a===b || cellX[b]!==gx || cellZ[b]!==gz) continue;
+        const rb=BODY_RADIUS[species[b]], reach=ra+rb;
+        const dx=x[b]-x[a], dz=z[b]-z[a], flat=dx*dx+dz*dz;
+        if (flat>=reach*reach) continue;
+        // Apply one small split when a grounded corpse settles beside another body.
+        if (corpse && kind[b]===CORPSE && (!tumble[b] || a<b) &&
+            flat<(reach*.72)**2 && Math.abs(y[a]-y[b])<.48 && Math.abs(vy[a])<.85) {
+          const d=Math.sqrt(flat), nx=d>.005 ? dx/d : a<b ? 1 : -1, nz=d>.005 ? dz/d : .15;
+          const push=Math.min(.47,(reach*.72-d)*1.35);
+          vx[a]-=nx*push; vz[a]-=nz*push;
+          if (!sleepFlag[b]) { vx[b]+=nx*push; vz[b]+=nz*push; }
+        }
+        if (!fast || fastBody[b] && a>b) continue;
+        const dy=bodyCenterY(b)-bodyCenterY(a), square=flat+dy*dy;
+        if (square>=reach*reach) continue;
+        const d=Math.sqrt(square), nx=d>.001 ? dx/d : 1, ny=d>.001 ? dy/d : 0, nz=d>.001 ? dz/d : 0;
+        const approach=(vx[b]-vx[a])*nx+(vy[b]-vy[a])*ny+(vz[b]-vz[a])*nz;
+        if (approach>=-2.3) continue;
+        const restitution=Math.min(BODY_BOUNCE[species[a]],BODY_BOUNCE[species[b]])*.85;
+        const impulse=-(1+restitution)*approach/(1/BODY_MASS[species[a]]+1/BODY_MASS[species[b]]);
+        impulseBody(a,-impulse*nx,-impulse*ny,-impulse*nz,-nx,-nz);
+        impulseBody(b,impulse*nx,impulse*ny,impulse*nz,nx,nz);
+        const px=mix(x[a],x[b],.5), pz=mix(z[a],z[b],.5);
+        chainHits++;
+        addEffect(3,px,mix(bodyCenterY(a),bodyCenterY(b),.5),pz);
+        playSfx(SFX_BONE,px,pz);
+      }
+    }
+  }
+}
+
+function ogreFootfall(id) {
+  const px=x[id], pz=z[id], cx=cellX[id], cz=cellZ[id];
+  shakeAt(px,pz,.069,5);
+  playSfx(SFX_STEP,px,pz);
+  for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
+    for (let other=hashHeads[hash(gx,gz)]; other!==-1; other=hashNext[other]) {
+      if (other===id || species[other]===OGRE || cellX[other]!==gx || cellZ[other]!==gz) continue;
+      const dx=x[other]-px, dz=z[other]-pz, d=Math.hypot(dx,dz);
+      if (d<.02 || d>1.95 || Math.abs(y[other]-y[id])>.8) continue;
+      const nx=dx/d, nz=dz/d, force=135*(1-d/2.15);
+      if (force>30) impulseBody(other,force*nx,force*.23,force*nz,nx,nz);
+    }
+  }
+}
+
 // Resolve damage after the agent loop so hash chains and the active list stay stable.
 const hitTarget = new Int16Array(CAPACITY), hitDamage = new Uint8Array(CAPACITY);
 let hitCount = 0;
@@ -356,10 +783,13 @@ function stepAgents(dt) {
       state[id] = IDLE;
     }
     timer[id] = Math.max(0,timer[id]-dt);
+    if (tumble[id]) continue;
     retarget[id] -= dt;
-    const px = x[id], pz = z[id], enemy = type === WILD, goblin = species[id] === GOBLIN;
+    const px=x[id], pz=z[id], enemy=type===WILD, creature=species[id];
+    const goblin=creature===GOBLIN, ogre=creature===OGRE;
+    const targetRange=ogre ? 20 : 15;
     const playerDist = distance2(px-player.x,pz-player.z);
-    const range = enemy ? Math.min(15,Math.sqrt(playerDist)) : 15;
+    const range=enemy ? Math.min(targetRange,Math.sqrt(playerDist)) : targetRange;
     let target = targetId[id];
     if (target >= 0 && (!team[target] || team[target] === team[id] || distance2(x[target]-px,z[target]-pz) > (enemy ? range : range+3)**2)) {
       target = -1;
@@ -382,31 +812,59 @@ function stepAgents(dt) {
       tz += Math.cos(orbit)*radius;
     }
     let dx = tx-px, dz = tz-pz;
-    const dist = Math.hypot(dx,dz), reach = goblin ? 1.13 : type === MINION ? 1.55 : 1.36;
-    if (dist > .025) yaw[id] += wrapAngle(Math.atan2(dx,dz)-yaw[id])*Math.min(1,dt*12);
+    const dist=Math.hypot(dx,dz);
+    const reach=ogre ? 4.15 : goblin ? 1.13 : type===MINION ? 1.55 : 1.48;
+    if (dist>.025 && !(ogre && state[id]===ATTACK)) {
+      yaw[id]+=wrapAngle(Math.atan2(dx,dz)-yaw[id])*Math.min(1,dt*(ogre ? 7 : 12));
+    }
     if (fighting && dist <= reach && timer[id] <= 0 && state[id] !== ATTACK) {
       state[id] = ATTACK;
       animTimer[id] = strike[id] = 0;
+      if (ogre) {
+        const face=Math.atan2(dx,dz), sin=Math.sin(face), cos=Math.cos(face);
+        yaw[id]=face;
+        slamX[id]=px+cos*OGRE_CLUB_X+sin*OGRE_CLUB_Z;
+        slamZ[id]=pz-sin*OGRE_CLUB_X+cos*OGRE_CLUB_Z;
+      }
     }
-    let speed = goblin ? (enemy ? 5.85 : 6.1) : type === MINION ? 3.25 : enemy ? 4.65 : 5.15;
+    let speed = ogre ? (enemy ? 1.95 : 2.25) : goblin ? (enemy ? 5.85 : 6.1) : type === MINION ? 3.25 : enemy ? 4.65 : 5.15;
     if (!fighting) speed *= clamp((dist-.3)*.66,0,1);
     else if (dist < reach*.82) speed = 0;
     if (state[id] === ATTACK) {
       animTimer[id] += dt;
-      const contact = goblin ? .14 : .22;
-      speed = type === MINION ? .34 : animTimer[id] < contact ? (goblin ? 3.55 : 3.05) : .42;
+      const contact = ogre ? SLAM_WINDUP : goblin ? .14 : .22;
+      speed = ogre ? 0 : type === MINION ? .34 : animTimer[id] < contact ? (goblin ? 3.55 : 3.05) : .42;
       if (!strike[id] && animTimer[id] >= contact) {
         strike[id] = 1;
-        if (dist <= reach + .32 && (target >= 0 || enemy && player.y-sampleTerrainHeight(player.x,player.z)<1.08)) {
+        if (ogre) {
+          blastAt(slamX[id],slamZ[id],3.15,.86,535,team[id],id);
+        } else if (dist<=reach+.32 && (target>=0 ? Math.abs(y[target]-y[id])<1.45 : enemy && playerGrounded)) {
+          const cx=mix(px,tx,.67), cz=mix(pz,tz,.67);
+          addEffect(3,cx,sampleTerrainHeightAndNormal(cx,cz)+.65,cz);
+          playSfx(goblin ? SFX_DAGGER : type===MINION ? SFX_BONE : SFX_BITE,cx,cz);
+          if (creature===WOLF && target>=0) {
+            const nx=Math.sin(yaw[id]), nz=Math.cos(yaw[id]);
+            impulseBody(target,nx*99,37,nz*99,nx,nz);
+          }
           hitTarget[hitCount] = target;
           hitDamage[hitCount++] = goblin ? (enemy ? 9 : 17) : type === MINION ? 24 : enemy ? 12 : 21;
         }
       }
-      if (animTimer[id] >= (goblin ? .32 : .48)) {
+      if (creature===WOLF && animTimer[id]>=contact) {
+        wakeBody(id);
+        vx[id]=Math.sin(yaw[id])*7.5; vy[id]=1.3; vz[id]=Math.cos(yaw[id])*7.5;
+        timer[id]=.55;
+      }
+      if (animTimer[id] >= (ogre ? 1.26 : goblin ? .32 : .48)) {
         state[id] = RUN;
-        timer[id] = goblin ? (enemy ? .44 : .31) : enemy ? .65 : .42;
+        timer[id] = ogre ? 1.23 : goblin ? (enemy ? .44 : .31) : enemy ? .65 : .42;
       }
     } else state[id] = speed > .18 ? RUN : IDLE;
+    if (tumble[id]) continue;
+    if (ogre && state[id]===ATTACK) {
+      vx[id]=vz[id]=0;
+      continue;
+    }
     const inv = speed / Math.max(.1,dist);
     dx *= inv;
     dz *= inv;
@@ -414,9 +872,9 @@ function stepAgents(dt) {
     let sx = 0, sz = 0;
     for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
       for (let other=hashHeads[hash(gx,gz)]; other!==-1; other=hashNext[other]) {
-        if (other === id || cellX[other] !== gx || cellZ[other] !== gz) continue;
+        if (other===id || !team[other] || cellX[other]!==gx || cellZ[other]!==gz || Math.abs(y[other]-y[id])>1.65) continue;
         const ax = px-x[other], az = pz-z[other], d = ax*ax+az*az;
-        const radius = team[other] === team[id] ? 1.23 : .81;
+        const radius=ogre || species[other]===OGRE ? 1.85 : team[other]===team[id] ? 1.23 : .81;
         if (d >= radius*radius) continue;
         if (d < .00001) { sx += id > other ? 1.8 : -1.8; continue; }
         const push = (radius/Math.sqrt(d)-1)*5.2;
@@ -434,7 +892,10 @@ function stepAgents(dt) {
     vz[id] += (dz+sz/separationLimit-vz[id])*steer;
     x[id] = clamp(px+vx[id]*dt,-ARENA,ARENA);
     z[id] = clamp(pz+vz[id]*dt,-ARENA,ARENA);
-    phase[id] = (phase[id]+dt*(2.1+Math.hypot(vx[id],vz[id])*2.85)) % TAU;
+    y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
+    const speedNow=Math.hypot(vx[id],vz[id]), oldPhase=phase[id];
+    phase[id]=(oldPhase+dt*(ogre ? speedNow*2.05 : 2.1+speedNow*2.85))%TAU;
+    if (ogre && speedNow>.75 && (oldPhase<Math.PI)!==(phase[id]<Math.PI)) ogreFootfall(id);
   }
   // Apply all hits before releasing any slots, including simultaneous strikes.
   for (let i=0; i<hitCount; i++) {
@@ -448,14 +909,239 @@ function stepAgents(dt) {
   }
 }
 
+const GRAVE_RADIUS=5.35, SHOCK_SPEED=34, SETTLE_TIME=.78, MAX_SHOCKS=20;
+const blastAge=new Float32Array(MAX_SHOCKS), blastX=new Float32Array(MAX_SHOCKS), blastZ=new Float32Array(MAX_SHOCKS);
+const blastRadius=new Float32Array(MAX_SHOCKS), blastPower=new Float32Array(MAX_SHOCKS);
+const blastTeam=new Uint8Array(MAX_SHOCKS), blastPass=new Uint8Array(MAX_SHOCKS);
+const blastCaster=new Int16Array(MAX_SHOCKS), blastHit=new Uint8Array(MAX_SHOCKS*(CAPACITY+1));
+const SETTLE_SIDE=Math.ceil(2*(GRAVE_RADIUS*1.24+.75)/DELTA_CELL)+2;
+const settlePatch=new Float32Array(SETTLE_SIDE**2);
+let nextBlast=0, graveRequested=false, graveCooldown=0, graveAge=0;
+let graveX=0, graveY=0, graveZ=0, graveVX=0, graveVY=0, graveVZ=0;
+
+const DEBRIS_CAP=112;
+const debrisAge=new Float32Array(DEBRIS_CAP), debrisLife=new Float32Array(DEBRIS_CAP);
+const debrisX=new Float32Array(DEBRIS_CAP), debrisY=new Float32Array(DEBRIS_CAP), debrisZ=new Float32Array(DEBRIS_CAP);
+const debrisVX=new Float32Array(DEBRIS_CAP), debrisVY=new Float32Array(DEBRIS_CAP), debrisVZ=new Float32Array(DEBRIS_CAP);
+const debrisPitch=new Float32Array(DEBRIS_CAP), debrisYaw=new Float32Array(DEBRIS_CAP), debrisSpin=new Float32Array(DEBRIS_CAP);
+const debrisSize=new Float32Array(DEBRIS_CAP), debrisMaterial=new Uint8Array(DEBRIS_CAP);
+let debrisCursor=0, debrisActive=0;
+
+function resetCombatEffects() {
+  blastAge.fill(-1);
+  debrisLife.fill(0);
+  nextBlast=debrisCursor=debrisActive=kineticCount=chainHits=debrisBounces=0;
+  graveCooldown=graveAge=0;
+  graveRequested=false;
+}
+
+function shakeAt(px,pz,intensity,range) {
+  cameraShake=Math.min(.32,cameraShake+intensity/(1+Math.hypot(camera.x-px,camera.z-pz)/range));
+}
+
+function regroundArea(px,pz,radius) {
+  const square=radius*radius;
+  for (let i=0; i<portalCount; i++) if (distance2(portalX[i]-px,portalZ[i]-pz)<square) {
+    portalY[i]=sampleTerrainHeightAndNormal(portalX[i],portalZ[i]);
+  }
+  for (let i=0; i<activeCount; i++) {
+    const id=active[i];
+    if (distance2(x[id]-px,z[id]-pz)>=square) continue;
+    const floor=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
+    if (kind[id]===CORPSE) {
+      const wasSleeping=sleepFlag[id];
+      wakeBody(id,true);
+      if (wasSleeping) updateSupport(id);
+      y[id]=Math.max(y[id],floor);
+    } else y[id]=tumble[id] ? Math.max(y[id],floor) : floor;
+  }
+  if (distance2(player.x-px,player.z-pz)<square) {
+    const floor=sampleTerrainHeightAndNormal(player.x,player.z);
+    player.y=playerGrounded ? floor : Math.max(player.y,floor);
+    updateCamera();
+  }
+}
+
+function resetCraters() {
+  resetCraterTerrain();
+  resetCombatEffects();
+  regroundArea(0,0,ARENA*1.5);
+  announce('Kawah arena dibersihkan');
+}
+
+function cutCrater(px,pz,radius,depth) {
+  const reach=radius*1.24, loX=Math.floor((px-reach+TERRAIN_RADIUS)/DELTA_CELL);
+  const loZ=Math.floor((pz-reach+TERRAIN_RADIUS)/DELTA_CELL);
+  const hiX=Math.ceil((px+reach+TERRAIN_RADIUS)/DELTA_CELL), hiZ=Math.ceil((pz+reach+TERRAIN_RADIUS)/DELTA_CELL);
+  for (let iz=loZ; iz<=hiZ; iz++) for (let ix=loX; ix<=hiX; ix++) {
+    const d=Math.hypot(ix*DELTA_CELL-TERRAIN_RADIUS-px,iz*DELTA_CELL-TERRAIN_RADIUS-pz)/radius;
+    if (d>=1.24) continue;
+    const bowl=1-smoothstep(.05,.99,d);
+    const e=clamp((d-.68)/.56,0,1), rim=(4*e*(1-e))**2;
+    const old=deltaAtCell(ix,iz);
+    writeDelta(ix,iz,old-depth*bowl+Math.min(.29,depth*.15)*rim);
+  }
+  craterCount++;
+  regroundArea(px,pz,reach+.6);
+}
+
+function settleCrater(px,pz,radius) {
+  const reach=radius*1.24+.75, gx=(px+TERRAIN_RADIUS)/DELTA_CELL, gz=(pz+TERRAIN_RADIUS)/DELTA_CELL;
+  const loX=Math.floor(gx-reach/DELTA_CELL), loZ=Math.floor(gz-reach/DELTA_CELL);
+  const hiX=Math.ceil(gx+reach/DELTA_CELL), hiZ=Math.ceil(gz+reach/DELTA_CELL);
+  const width=hiX-loX+1;
+  for (let iz=loZ; iz<=hiZ; iz++) for (let ix=loX; ix<=hiX; ix++) {
+    const east=deltaAtCell(ix+1,iz), west=deltaAtCell(ix-1,iz);
+    const north=deltaAtCell(ix,iz+1), south=deltaAtCell(ix,iz-1);
+    const old=deltaAtCell(ix,iz), average=(east+west+north+south)*.25;
+    const smooth=mix(old,average,.35);
+    const weight=1-smoothstep(reach-.7,reach,Math.hypot((ix-gx)*DELTA_CELL,(iz-gz)*DELTA_CELL));
+    const floor=Math.min(east,west,north,south)-.19, cap=Math.max(east,west,north,south)+.12;
+    settlePatch[(iz-loZ)*width+ix-loX]=mix(old,clamp(smooth,floor,cap),weight);
+  }
+  for (let iz=loZ; iz<=hiZ; iz++) for (let ix=loX; ix<=hiX; ix++) {
+    writeDelta(ix,iz,settlePatch[(iz-loZ)*width+ix-loX]);
+  }
+  regroundArea(px,pz,reach+.4);
+}
+
+function emitDebris(px,pz,radius,count,power) {
+  for (let j=0; j<count; j++) {
+    const i=debrisCursor++%DEBRIS_CAP;
+    if (!debrisLife[i]) debrisActive++;
+    const angle=(j+Math.random())*TAU/count, nx=Math.cos(angle), nz=Math.sin(angle);
+    const span=radius*(.26+Math.random()*.57), speed=1+Math.random()*power*.67;
+    const size=.085+Math.random()*.24;
+    debrisX[i]=px+nx*span; debrisZ[i]=pz+nz*span;
+    debrisY[i]=sampleTerrainHeightAndNormal(debrisX[i],debrisZ[i])+size+.16;
+    debrisVX[i]=nx*speed; debrisVZ[i]=nz*speed;
+    debrisVY[i]=2.1+Math.random()*power*.79;
+    debrisYaw[i]=angle;
+    debrisPitch[i]=angle*.74;
+    debrisSpin[i]=(j%2 ? -1 : 1)*(3+Math.random()*8);
+    debrisAge[i]=0; debrisLife[i]=1.4+Math.random();
+    debrisSize[i]=size; debrisMaterial[i]=j%7===0 ? 2 : j%3===0 ? 1 : 0;
+  }
+}
+
+function stepDebris(dt) {
+  if (!debrisActive) return;
+  for (let i=0; i<DEBRIS_CAP; i++) {
+    if (!debrisLife[i]) continue;
+    if ((debrisAge[i]+=dt)>=debrisLife[i]) { debrisLife[i]=0; debrisActive--; continue; }
+    let dx=debrisVX[i]*(1-.42*dt), dy=debrisVY[i]-GRAVITY*dt, dz=debrisVZ[i]*(1-.42*dt);
+    debrisX[i]+=dx*dt; debrisZ[i]+=dz*dt; debrisY[i]+=dy*dt;
+    const floor=sampleTerrainHeightAndNormal(debrisX[i],debrisZ[i],groundSample)+debrisSize[i]*.75;
+    if (debrisY[i]<=floor) {
+      debrisY[i]=floor;
+      const approach=resolveGroundVelocity(dx,dy,dz,.35,.47,.74);
+      dx=contactVelocity[0]; dy=contactVelocity[1]; dz=contactVelocity[2];
+      if (approach<-.74) debrisBounces++;
+      const spin=Math.min(Math.abs(debrisSpin[i]),1.8*Math.hypot(dx,dz)/debrisSize[i]);
+      debrisSpin[i]=Math.sign(debrisSpin[i])*spin;
+    }
+    debrisVX[i]=dx; debrisVY[i]=dy; debrisVZ[i]=dz;
+    debrisPitch[i]+=debrisSpin[i]*dt; debrisYaw[i]+=debrisSpin[i]*dt*.43;
+  }
+}
+
+function blastAt(px,pz,radius,depth,power,side,caster=-1) {
+  const edge=caster<0 ? ARENA : ARENA+4;
+  px=clamp(px,-edge,edge); pz=clamp(pz,-edge,edge);
+  const i=nextBlast++%MAX_SHOCKS;
+  blastAge[i]=blastPass[i]=0;
+  blastX[i]=px; blastZ[i]=pz;
+  blastRadius[i]=radius; blastPower[i]=power; blastTeam[i]=side; blastCaster[i]=caster;
+  blastHit.fill(0,i*(CAPACITY+1),(i+1)*(CAPACITY+1));
+  cutCrater(px,pz,radius,depth);
+  emitDebris(px,pz,radius,caster<0 ? 37 : 27,power/84);
+  shakeAt(px,pz,caster<0 ? .25 : .21,radius*1.4);
+  playSfx(caster<0 ? SFX_GRAVE : SFX_SLAM,px,pz);
+}
+
+function stepBlasts(dt) {
+  for (let i=0; i<MAX_SHOCKS; i++) {
+    if (blastAge[i]<0) continue;
+    const age=blastAge[i]+=dt, radius=blastRadius[i], px=blastX[i], pz=blastZ[i];
+    if (age>SETTLE_TIME+.08) { blastAge[i]=-1; continue; }
+    if (blastPass[i]<6 && age>=SETTLE_TIME*(blastPass[i]+1)/6) {
+      blastPass[i]++;
+      settleCrater(px,pz,radius);
+    }
+    const limit=radius*(blastCaster[i]<0 ? 2.05 : 2.75), front=Math.min(limit,SHOCK_SPEED*age);
+    if (SHOCK_SPEED*(age-dt)>limit) continue;
+    const offset=i*(CAPACITY+1), caster=blastCaster[i], side=blastTeam[i];
+    const centerHeight=sampleTerrainHeightAndNormal(px,pz);
+    for (let j=activeCount-1; j>=0; j--) {
+      const id=active[j];
+      if (blastHit[offset+id] || id===caster || caster>=0 && side===FRIEND && team[id]===FRIEND) continue;
+      const dx=x[id]-px, dz=z[id]-pz, d2=dx*dx+dz*dz;
+      if (d2>front*front) continue;
+      blastHit[offset+id]=1;
+      const d=Math.sqrt(d2), nx=d>.02 ? dx/d : Math.cos(id*2.4), nz=d>.02 ? dz/d : Math.sin(id*2.4);
+      const fade=1-smoothstep(radius*.25,limit+.45,d);
+      const floor=sampleTerrainHeightAndNormal(x[id],z[id]);
+      const force=blastPower[i]*fade/(1+Math.max(0,y[id]-floor)*.31);
+      const lift=clamp(.64+(floor-centerHeight)*.11,.45,.87);
+      impulseBody(id,nx*force,lift*force,nz*force,nx,nz);
+      if (team[id] && team[id]!==side) damageAgent(id,fade*(caster<0 ? 63 : 42));
+    }
+    const dx=player.x-px, dz=player.z-pz, d=Math.hypot(dx,dz);
+    if (side===HOSTILE && !blastHit[offset+CAPACITY] && d<=front) {
+      const push=8*(1-smoothstep(.7,limit+.3,d));
+      blastHit[offset+CAPACITY]=1;
+      hitPlayer(Math.ceil(push*3.7));
+      playerVX+=push*(d>.02 ? dx/d : Math.sin(camera.yaw));
+      playerVZ+=push*(d>.02 ? dz/d : -Math.cos(camera.yaw));
+      player.vy=Math.max(player.vy,push*.57);
+      playerGrounded=false;
+    }
+  }
+}
+
+function launchGrave() {
+  updateStaffPose();
+  const ray=aimDistance(26);
+  graveX=camera.mode===2 ? camera.x+camera.fx*.8 : staff.x;
+  graveY=camera.mode===2 ? camera.y-.17 : staff.y;
+  graveZ=camera.mode===2 ? camera.z+camera.fz*.8 : staff.z;
+  const tx=clamp(camera.x+camera.fx*ray,-ARENA,ARENA), tz=clamp(camera.z+camera.fz*ray,-ARENA,ARENA);
+  const ground=sampleTerrainHeightAndNormal(tx,tz);
+  const duration=clamp(Math.hypot(tx-graveX,tz-graveZ)*.046,.56,1.16);
+  graveVX=(tx-graveX)/duration; graveVZ=(tz-graveZ)/duration;
+  graveVY=(ground-graveY)/duration+GRAVITY*duration*.5;
+  graveAge=.001;
+  graveCooldown=1.0;
+}
+
+function stepGrave(dt) {
+  graveCooldown=Math.max(0,graveCooldown-dt);
+  if (graveRequested && graveCooldown<=0 && !graveAge) launchGrave();
+  graveRequested=false;
+  if (!graveAge) return;
+  graveAge+=dt;
+  for (let sub=0; sub<2; sub++) {
+    const slice=dt*.5;
+    graveX+=graveVX*slice; graveZ+=graveVZ*slice;
+    graveY+=(graveVY-GRAVITY*slice*.5)*slice;
+    graveVY-=GRAVITY*slice;
+    if (graveY<=sampleTerrainHeightAndNormal(graveX,graveZ)+.12 || graveAge>2.4) {
+      blastAt(graveX,graveZ,GRAVE_RADIUS,2.35,610,FRIEND);
+      graveAge=0;
+      break;
+    }
+  }
+}
+
 function hitPlayer(damage) {
   player.hits++;
   player.hit = 1;
   if ($('sandbox').checked) return;
   player.hp = Math.max(0,player.hp-damage);
   if (player.hp > 0) return;
-  player.x = player.z = player.vy = 0;
-  player.y = sampleTerrainHeight(0,0);
+  player.x=player.z=player.vy=playerVX=playerVZ=0;
+  playerGrounded=true;
+  player.y = sampleTerrainHeightAndNormal(0,0);
   player.hp = 100;
   announce('Necromancer kembali ke tengah arena');
 }
@@ -482,11 +1168,11 @@ function updateCamera() {
   let safe = distance;
   for (let t=.65; t<=distance; t+=.55) {
     const bx = player.x-camera.fx*t+camera.rx*shoulder, bz = player.z-camera.fz*t+camera.rz*shoulder;
-    if (eye-camera.fy*t < sampleTerrainHeight(bx,bz)+.33) { safe = Math.max(.2,t-.55); break; }
+    if (eye-camera.fy*t < sampleTerrainHeightAndNormal(bx,bz)+.33) { safe = Math.max(.2,t-.55); break; }
   }
   camera.x = player.x-camera.fx*safe+camera.rx*shoulder;
   camera.z = player.z-camera.fz*safe+camera.rz*shoulder;
-  camera.y = Math.max(eye-camera.fy*safe,sampleTerrainHeight(camera.x,camera.z)+.29);
+  camera.y = Math.max(eye-camera.fy*safe,sampleTerrainHeightAndNormal(camera.x,camera.z)+.29);
 }
 function stepPlayer(dt) {
   const forward = Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
@@ -496,22 +1182,24 @@ function stepPlayer(dt) {
   if (camera.mode === 2) {
     camera.x = clamp(camera.x+dt*speed*(camera.fx*forward+camera.rx*side),-111,111);
     camera.z = clamp(camera.z+dt*speed*(camera.fz*forward+camera.rz*side),-111,111);
-    const lift = Number(keys.has('Space'))-Number(keys.has('KeyQ'));
-    camera.y = clamp(camera.y+dt*speed*(camera.fy*forward+lift),sampleTerrainHeight(camera.x,camera.z)+.35,100);
+    const lift = Number(keys.has('Space'))-Number(keys.has('KeyC'));
+    camera.y = clamp(camera.y+dt*speed*(camera.fy*forward+lift),sampleTerrainHeightAndNormal(camera.x,camera.z)+.35,100);
   } else {
     const px = Math.sin(camera.yaw)*forward+camera.rx*side, pz = -Math.cos(camera.yaw)*forward+camera.rz*side;
-    const oldGround = sampleTerrainHeight(player.x,player.z);
-    player.x = clamp(player.x+px*dt*speed,-ARENA,ARENA);
-    player.z = clamp(player.z+pz*dt*speed,-ARENA,ARENA);
-    const ground = sampleTerrainHeight(player.x,player.z);
-    if (player.y <= oldGround+.015 && player.vy <= 0) {
+    player.x=clamp(player.x+(px*speed+playerVX)*dt,-ARENA,ARENA);
+    player.z=clamp(player.z+(pz*speed+playerVZ)*dt,-ARENA,ARENA);
+    const drag=Math.max(0,1-dt*(playerGrounded ? 7 : 1.6));
+    playerVX*=drag; playerVZ*=drag;
+    const ground = sampleTerrainHeightAndNormal(player.x,player.z);
+    if (playerGrounded) {
       player.y = ground;
       player.vy = player.jump ? 6.5 : 0;
+      if (player.jump) playerGrounded=false;
     }
-    if (player.vy || player.y > ground) {
-      player.vy -= 18*dt;
+    if (!playerGrounded) {
+      player.vy-=GRAVITY*dt;
       player.y += player.vy*dt;
-      if (player.y < ground) { player.y = ground; player.vy = 0; }
+      if (player.y <= ground) { player.y=ground; player.vy=0; playerGrounded=true; }
     }
     player.yaw = Math.PI-camera.yaw;
     player.speed = Math.min(1,Math.hypot(px,pz));
@@ -525,13 +1213,14 @@ function stepPlayer(dt) {
 function aimDistance(limit, checkEnemies = false) {
   for (let t=.6; t<=limit; t+=.48) {
     const px = camera.x+camera.fx*t, pz = camera.z+camera.fz*t, py = camera.y+camera.fy*t;
-    if (py <= sampleTerrainHeight(px,pz)+.12) return t;
+    if (py <= sampleTerrainHeightAndNormal(px,pz)+.12) return t;
     if (!checkEnemies) continue;
     const cx = Math.floor(px/CELL), cz = Math.floor(pz/CELL);
     for (let gz=cz-1; gz<=cz+1; gz++) for (let gx=cx-1; gx<=cx+1; gx++) {
       for (let id=hashHeads[hash(gx,gz)]; id!==-1; id=hashNext[id]) {
         if (kind[id] === WILD && cellX[id] === gx && cellZ[id] === gz
-          && distance2(x[id]-px,z[id]-pz)<.78 && Math.abs(sampleTerrainHeight(x[id],z[id])+.75-py)<.72) return t;
+          && distance2(x[id]-px,z[id]-pz)<(species[id]===OGRE ? 1.65 : .78)
+          && py>=y[id]-.12 && py<=y[id]+BODY_CENTER[species[id]]*2.1) return t;
       }
     }
   }
@@ -586,18 +1275,25 @@ function launchBolt() {
   boltVY[i] = dy*speed;
   boltVZ[i] = dz*speed;
   boltAge[i] = BOLT_LIFE;
+  playSfx(SFX_BOLT,staff.x,staff.z);
 }
 const splashTargets = new Uint16Array(WILD_CAP);
 function impact(px, py, pz) {
-  addEffect(2,px,Math.max(sampleTerrainHeight(px,pz)+.07,py),pz);
+  addEffect(2,px,Math.max(sampleTerrainHeightAndNormal(px,pz)+.07,py),pz);
+  playSfx(SFX_MAGIC,px,pz);
   let hits = 0;
   for (let i=0; i<activeCount; i++) {
     const id = active[i];
     if (kind[id] !== WILD) continue;
-    const dy = sampleTerrainHeight(x[id],z[id])+.69-py;
-    if (distance2(x[id]-px,z[id]-pz)+dy*dy<3.24) splashTargets[hits++] = id;
+    const dy=py-clamp(py,y[id]+.26,y[id]+BODY_CENTER[species[id]]*1.89);
+    if (distance2(x[id]-px,z[id]-pz)+dy*dy<3.24) splashTargets[hits++]=id;
   }
-  for (let i=0; i<hits; i++) killWild(splashTargets[i]);
+  for (let i=0; i<hits; i++) {
+    const id=splashTargets[i], dx=x[id]-px, dz=z[id]-pz, d=Math.hypot(dx,dz);
+    const nx=d>.03 ? dx/d : Math.sin(camera.yaw), nz=d>.03 ? dz/d : -Math.cos(camera.yaw);
+    if (species[id]!==OGRE) impulseBody(id,nx*112,52,nz*112,nx,nz);
+    damageAgent(id,species[id]===OGRE ? 54 : 42);
+  }
 }
 function stepBolts(dt) {
   for (let i=0; i<BOLT_CAP; i++) {
@@ -606,12 +1302,14 @@ function stepBolts(dt) {
     // Two samples per fixed tick keep the collision volume continuous at full speed.
     for (let sub=0; sub<2 && !hit; sub++) {
       const px = boltX[i] += boltVX[i]*dt*.5, py = boltY[i] += boltVY[i]*dt*.5, pz = boltZ[i] += boltVZ[i]*dt*.5;
-      hit = py < sampleTerrainHeight(px,pz)+.10;
+      hit = py < sampleTerrainHeightAndNormal(px,pz)+.10;
       const cx = Math.floor(px/CELL), cz = Math.floor(pz/CELL);
       for (let gz=cz-1; gz<=cz+1 && !hit; gz++) for (let gx=cx-1; gx<=cx+1 && !hit; gx++) {
         for (let id=hashHeads[hash(gx,gz)]; id!==-1; id=hashNext[id]) {
-          if (kind[id] !== WILD || cellX[id] !== gx || cellZ[id] !== gz || distance2(x[id]-px,z[id]-pz)>.83) continue;
-          if (Math.abs(sampleTerrainHeight(x[id],z[id])+.73-py)<.77) { hit = true; break; }
+          if (kind[id]!==WILD || cellX[id]!==gx || cellZ[id]!==gz) continue;
+          const t=species[id], radius=t===OGRE ? 1.22 : .81;
+          if (distance2(x[id]-px,z[id]-pz)>radius*radius) continue;
+          if (py>=y[id]-.11 && py<=y[id]+BODY_CENTER[t]*2.08) { hit=true; break; }
         }
       }
     }
@@ -623,24 +1321,25 @@ function stepBolts(dt) {
   }
   for (let i=0; i<EFFECT_CAP; i++) if (effectType[i]) {
     effectAge[i] += dt;
-    if (effectAge[i] > (effectType[i] === 1 ? .92 : .55)) effectType[i] = 0;
+    if (effectAge[i]>(effectType[i]===1 ? .92 : effectType[i]===3 ? .24 : .55)) effectType[i]=0;
   }
 }
 function corpseInRange(id) {
   return kind[id] === CORPSE && distance2(player.x-x[id],player.z-z[id]) <= ARISE_RADIUS**2;
 }
 function selectCorpse() {
-  let aimed = -1, nearest = -1, bestRay = .95**2, bestPlayer = Infinity, bestDepth = Infinity;
+  let aimed = -1, nearest = -1, bestRay = 1, bestPlayer = Infinity, bestDepth = Infinity;
   for (let i=0; i<activeCount; i++) {
     const id = active[i];
     if (!corpseInRange(id)) continue;
     const px = x[id], pz = z[id], playerDist = distance2(px-player.x,pz-player.z);
     if (playerDist < bestPlayer) { bestPlayer = playerDist; nearest = id; }
     if (camera.mode === 2) continue;
-    const dx = px-camera.x, dy = sampleTerrainHeight(px,pz)+.28-camera.y, dz = pz-camera.z;
+    const ogre=species[id]===OGRE;
+    const dx=px-camera.x, dy=y[id]+support[id]-camera.y, dz=pz-camera.z;
     const depth = dx*camera.fx+dy*camera.fy+dz*camera.fz;
     if (depth <= 0) continue;
-    const rayDist = dx*dx+dy*dy+dz*dz-depth*depth;
+    const rayDist=(dx*dx+dy*dy+dz*dz-depth*depth)/(ogre ? 2.24 : .95)**2;
     if (rayDist < bestRay || (rayDist === bestRay && depth < bestDepth)) {
       bestRay = rayDist; bestDepth = depth; aimed = id;
     }
@@ -651,7 +1350,9 @@ function raiseCorpse(id) {
   setKind(id,RISEN);
   team[id] = FRIEND;
   state[id] = RISING;
-  hp[id] = species[id] === GOBLIN ? 43 : 60;
+  hp[id]=species[id]===OGRE ? 435 : species[id]===GOBLIN ? 43 : 60;
+  clearBodyMotion(id);
+  y[id]=sampleTerrainHeightAndNormal(x[id],z[id])+GROUND_SKIN;
   timer[id] = animTimer[id] = retarget[id] = 0;
   targetId[id] = -1;
 }
@@ -669,6 +1370,7 @@ function arise() {
       if (corpseInRange(id)) { raiseCorpse(id); raised++; }
     }
   }
+  if (raised) playSfx(SFX_ARISE,player.x,player.z);
   announce(raised ? `Arise · ${raised} jasad bangkit` : 'Arise · tidak ada jasad dalam 14 m');
 }
 
@@ -700,7 +1402,13 @@ function simulate(dt) {
   stepPortals(dt);
   buildHash();
   stepAgents(dt);
+  stepGrave(dt);
+  stepBlasts(dt);
+  stepBodies(dt);
+  if (kineticCount) { buildHash(); collideBodies(); }
   stepSpells(dt);
+  stepDebris(dt);
+  cameraShake*=1-5.4*dt;
 }
 
 const shaderHeader = '#version 300 es\nprecision highp float;\n';
@@ -711,12 +1419,28 @@ float field(vec2 p) {
     + .44*sin(dot(p,vec2(.17,.106))) + .21*cos(dot(p,vec2(-.18,.21)))
     + edge*.039*(1.+.62*sin(dot(p,vec2(.085,-.063))));
 }
-float groundAt(vec2 p) {
-  vec2 b = floor(p/1.5)*1.5, f = (p-b)/1.5;
+uniform highp sampler2D uFarDelta;
+uniform vec4 uDeltaBounds;
+float unpackDelta(ivec2 cell) {
+  vec2 bytes=floor(texelFetch(uFarDelta,cell,0).rg*255.+.5);
+  return (dot(bytes,vec2(256.,1.))-32768.)/${DELTA_SCALE}.;
+}
+float farDeltaAt(vec2 p) {
+  if (any(lessThan(p,uDeltaBounds.xy)) || any(greaterThan(p,uDeltaBounds.zw))) return 0.;
+  vec2 grid=(p+${TERRAIN_RADIUS}.)/${DELTA_CELL};
+  ivec2 a=ivec2(floor(grid)), b=a+1;
+  vec2 f=fract(grid);
+  return mix(mix(unpackDelta(a),unpackDelta(ivec2(b.x,a.y)),f.x),
+    mix(unpackDelta(ivec2(a.x,b.y)),unpackDelta(b),f.x),f.y);
+}
+float baseGround(vec2 p) {
+  vec2 b=floor(p/1.5)*1.5, f=(p-b)/1.5;
   float e=field(b+vec2(1.5,0)), n=field(b+vec2(0,1.5));
   if (f.x+f.y<=1.) return e*f.x+n*f.y+field(b)*(1.-f.x-f.y);
   return e*(1.-f.y)+n*(1.-f.x)+field(b+1.5)*(f.x+f.y-1.);
-}`;
+}
+float groundAt(vec2 p) { return baseGround(p)+farDeltaAt(p); }
+`;
 const atmosphereGLSL = `
 uniform vec3 uEye;
 const vec3 sunDir = vec3(-.5815,.3108,-.7519);
@@ -768,18 +1492,36 @@ const terrainVS = `
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec3 aColor;
+layout(location=3) in vec2 iTile;
 uniform mat4 uVP;
+uniform bool uFine;
 out vec3 vPos,vNormal,vColor;
+out float vDelta;
+flat out float vFine;
+${groundGLSL}
 void main() {
-  vPos=aPos; vNormal=aNormal; vColor=aColor;
-  gl_Position=uVP*vec4(aPos,1);
+  vColor=aColor;
+  vFine=uFine ? 1. : 0.;
+  vPos=aPos;
+  vNormal=aNormal;
+  vDelta=0.;
+  if (uFine) {
+    vPos.xz+=iTile;
+    vDelta=farDeltaAt(vPos.xz);
+    vPos.y=baseGround(vPos.xz)+vDelta;
+    vColor=vec3(-1.,0.,0.);
+  } else if (aColor.r>=0.) vPos.y+=farDeltaAt(vPos.xz);
+  gl_Position=uVP*vec4(vPos,1);
 }`;
 const terrainFS = `
 in vec3 vPos,vNormal,vColor;
+in float vDelta;
+flat in float vFine;
 out vec4 outColor;
 ${atmosphereGLSL}
 void main() {
-  vec3 n=normalize(vNormal);
+  vec3 face=normalize(cross(dFdx(vPos),dFdy(vPos)));
+  vec3 n=vFine>0. ? face*sign(face.y) : normalize(vNormal);
   vec2 p=vPos.xz;
   vec3 color=vColor;
   if (color.r<0.) {
@@ -790,6 +1532,10 @@ void main() {
     color+=(fleck-.43)*.12+(broad-.47)*.14;
     float stone=smoothstep(.59,.81,noise(p*.53+p.y))*smoothstep(.28,.78,fleck);
     color=mix(color,vec3(.5,.469,.445),stone*.45);
+    float soil=smoothstep(.04,.49,abs(vDelta));
+    vec3 earth=mix(vec3(.185,.126,.106),vec3(.324,.227,.159),fleck);
+    earth+=vec3(.085,.053,.032)*smoothstep(.025,.16,vDelta);
+    color=mix(color,earth,soil*.88);
   }
   float light=.78+.34*max(0.,dot(n,normalize(vec3(-.48,.77,-.42))));
   outColor=vec4(fogged(color*light+vec3(.021,.019,.025),vPos),1.);
@@ -802,6 +1548,7 @@ layout(location=2) in vec2 aPart;
 layout(location=3) in vec4 iPose;
 layout(location=4) in vec4 iAnim;
 layout(location=5) in vec4 iStyle;
+layout(location=6) in vec4 iBody;
 uniform mat4 uVP;
 uniform vec3 uHeroArm;
 uniform vec4 uHeroJoints;
@@ -812,7 +1559,45 @@ mat2 rot(float a) { float c=cos(a),s=sin(a); return mat2(c,s,-s,c); }
 void main() {
   vec3 p=aPos,n=aNormal;
   float part=aPart.x, type=iStyle.x, wave=iAnim.x, gait=iAnim.y, action=iAnim.z, age=iAnim.w;
-  if (type<3.5) {
+  if (type>=12.) {
+    p*=iAnim.y;
+    p.yz=rot(iAnim.x)*p.yz;
+    n.yz=rot(iAnim.x)*n.yz;
+    p.xy=rot(iAnim.z)*p.xy;
+    n.xy=rot(iAnim.z)*n.xy;
+  } else if (type>=9.) {
+    float raise=action==2. ? smoothstep(0.,.53,age) : 0.;
+    float strike=action==2. ? smoothstep(.53,${SLAM_WINDUP},age) : 0.;
+    float recover=action==2. ? smoothstep(.79,1.25,age) : 0.;
+    float walk=action==2. ? 0. : sin(wave)*gait;
+    if (part==1. || part==2.) {
+      mat2 leg=rot(walk*(part==1. ? -.37 : .37));
+      p.yz=vec2(1.73,0.)+leg*(p.yz-vec2(1.73,0.)); n.yz=leg*n.yz;
+    } else if (part==3.) {
+      mat2 arm=rot(-walk*.35+raise*.23*(1.-recover));
+      p.yz=vec2(3.44,0.)+arm*(p.yz-vec2(3.44,0.)); n.yz=arm*n.yz;
+    } else if (part>=6.) {
+      float upper=mix(mix(-.21-walk*.32,-2.49,raise),-.70,strike);
+      float fore=mix(mix(-.78-walk*.16,-2.37,raise),-1.40,strike);
+      upper=mix(upper,-.21,recover);
+      fore=mix(fore,-.78,recover);
+      vec2 shoulder=vec2(3.44,.0);
+      vec2 elbow=shoulder+rot(upper)*vec2(-.84,0.);
+      vec2 grip=elbow+rot(fore)*vec2(-.80,0.);
+      vec2 aim=vec2(gait,${OGRE_CLUB_Z})-grip;
+      float strikeAngle=atan(-aim.y,-aim.x);
+      float clubAngle=mix(mix(-1.19-walk*.14,-3.66,raise),strikeAngle,strike);
+      clubAngle=mix(clubAngle,-1.19,recover);
+      float stretch=mix(1.,clamp(length(aim)/2.57,.7,1.33),strike*(1.-recover));
+      float limb=part==6. ? upper : part==7. || part==8. ? fore : clubAngle;
+      vec2 joint=part==6. ? shoulder : part==7. ? elbow : grip;
+      if (part==9.) p.y*=stretch;
+      p.x+=${OGRE_CLUB_X};
+      p.yz=joint+rot(limb)*p.yz;
+      n.yz=rot(limb)*n.yz;
+    }
+    p.y+=abs(walk)*.084;
+  } else if (type<3.5) {
     float lunge=action==2. ? pow(sin(clamp(age/.48,0.,1.)*3.14159),2.) : 0.;
     if (part>=1. && part<=4.) {
       float pair=part==1. || part==4. ? 1. : -1.;
@@ -828,13 +1613,6 @@ void main() {
     }
     p.y+=abs(sin(wave))*gait*.071+lunge*.12;
     p.z+=lunge*.24;
-    if (action==3. || action==4.) {
-      float lying=action==3. ? smoothstep(0.,.38,age) : 1.-smoothstep(0.,.60,age);
-      float side=iStyle.w<.5 ? -1. : 1.;
-      mat2 roll=rot(side*1.52*lying);
-      p.xy=roll*p.xy; n.xy=roll*n.xy;
-      p.y+=.36*lying;
-    }
   } else if (type>=6.) {
     float stab=action==2. ? smoothstep(0.,.14,age)*(1.-smoothstep(.15,.32,age)) : 0.;
     float pull=action==2. ? sin(clamp(age/.14,0.,1.)*3.14159) : 0.;
@@ -852,14 +1630,6 @@ void main() {
     p.yz=waist+hunch*(p.yz-waist); n.yz=hunch*n.yz;
     p.y+=abs(sin(wave*1.19))*gait*.052;
     p.z+=stab*.13;
-    if (action==3. || action==4.) {
-      float lying=action==3. ? smoothstep(0.,.31,age) : 1.-smoothstep(0.,.60,age);
-      float side=iStyle.w<.5 ? -1. : 1.;
-      mat2 fall=rot(side*1.54*lying);
-      p.xy=fall*p.xy; n.xy=fall*n.xy;
-      p.x+=side*.49*lying;
-      p.y+=.41*lying;
-    }
   } else if (type==5. && part>=6.) {
     vec2 joint=part==6. ? vec2(${SHOULDER_Y},${SHOULDER_Z}) : part==7. ? uHeroJoints.xy : uHeroJoints.zw;
     float angle=part==6. ? uHeroArm.x : part==7. ? uHeroArm.y : uHeroArm.z;
@@ -885,10 +1655,23 @@ void main() {
     }
     p.y+=abs(sin(wave))*gait*.052;
   }
+  if (iBody.z>.5) {
+    float pivot=type>=9. ? ${BODY_CENTER[OGRE]} : type>=6. ? ${BODY_CENTER[GOBLIN]} :
+      type==4. ? ${BODY_CENTER[SKELETON]} : ${BODY_CENTER[WOLF]};
+    p.y-=pivot;
+    mat2 tilt=rot(iStyle.y), bank=rot(iStyle.z);
+    p.yz=tilt*p.yz; n.yz=tilt*n.yz;
+    p.xy=bank*p.xy; n.xy=bank*n.xy;
+    p.y+=iStyle.w;
+  }
   mat2 heading=rot(-iPose.w);
   p.xz=heading*p.xz; n.xz=heading*n.xz;
-  p.y+=dot(p.xz,iStyle.yz);
-  n=normalize(n+vec3(-iStyle.y*n.y,0.,-iStyle.z*n.y));
+  if (dot(iBody.xy,iBody.xy)>.00001) {
+    vec3 up=vec3(iBody.x,sqrt(max(0.,1.-dot(iBody.xy,iBody.xy))),iBody.y);
+    vec3 axis=vec3(up.z,0.,-up.x);
+    p+=cross(axis,p)+cross(axis,cross(axis,p))/(1.+up.y);
+    n+=cross(axis,n)+cross(axis,cross(axis,n))/(1.+up.y);
+  }
   vPos=p+iPose.xyz; vNormal=n;
   vStyle=vec3(type,aPart.y,action==4. ? 1.-clamp(age/.6,0.,1.) : 0.);
   gl_Position=uVP*vec4(vPos,1);
@@ -905,7 +1688,25 @@ void main() {
   float key=.64+.49*max(0.,dot(n,normalize(vec3(-.47,.74,-.48))));
   float rim=pow(1.-max(0.,dot(n,eye)),2.6);
   vec3 color;
-  if(type<3.5) {
+  if(type>=12.) {
+    color=type==12. ? vec3(.24,.156,.117) : type==13. ? vec3(.36,.314,.278) : vec3(.68,.58,.41);
+    color*=key*(.77+.23*m);
+  } else if(type>=9.) {
+    vec3 edge=mix(vec3(.48,.26,1.),vec3(.11,.65,.77),smoothstep(-.65,.70,n.x+.35*n.z));
+    if (type==11.) {
+      color=m<1. ? vec3(.075,.065,.10) : m<2. ? vec3(.196,.17,.251) :
+        m<3. ? vec3(.105,.108,.153) : m<4. ? vec3(.075,.058,.09) : vec3(.103,.094,.14);
+      color=color*key+edge*(rim*(.58+.26*vStyle.z)+.018);
+      if (m==4.) color=vec3(.33,.83,1.)+edge*.17;
+      if (m==6.) color=vec3(.18,.34,.57)+edge*.35;
+    } else {
+      color=m<1. ? vec3(.33,.254,.217) : m<2. ? vec3(.61,.49,.358) :
+        m<3. ? vec3(.34,.218,.155) : m<4. ? vec3(.246,.166,.123) : vec3(.34,.289,.242);
+      color=color*key*(type==10. ? .74 : 1.)+vec3(.07,.035,.022)*rim;
+      if (m==4. && type==9.) color=vec3(.94,.40,.18);
+      if (m==6.) color=type==9. ? vec3(.58,.20,.098) : vec3(.27,.14,.099);
+    }
+  } else if(type<3.5) {
     if(type==3.) {
       color=mix(vec3(.098,.110,.144),vec3(.152,.165,.213),m<.5 ? .74 : m<1.5 ? .13 : .92)*key;
       if(m>2.5 && m<3.5) color=vec3(.073,.08,.108);
@@ -991,6 +1792,19 @@ void main() {
     a=.94*(1.-smoothstep(.012,.044,edge))+.19*(1.-smoothstep(.04,.14,edge));
     color=mix(vec3(.47,.28,.85),vec3(.69,1.,.97),1.-smoothstep(.008,.043,edge));
   }
+  if(t==5. || t==6.) {
+    float ripple=sin(angular*17.+uTime*7.)*.021;
+    float dust=1.-smoothstep(.009,.13,abs(d-.83-ripple));
+    float crest=1.-smoothstep(.004,.037,abs(d-.86));
+    color=mix(t==5. ? vec3(.42,.31,.29) : vec3(.51,.36,.26),
+      t==5. ? vec3(.83,.69,1.) : vec3(1.,.69,.38),crest*.77);
+    a=(dust*.48+crest*.45)*vFx.x*(.68+.32*sin(angular*27.+d*11.+uTime*8.));
+  } else if(t==7.) {
+    float edge=abs(d-.83);
+    float core=1.-smoothstep(.009,.042,edge);
+    color=mix(vec3(.56,.065,.026),vec3(1.,.49,.21),core);
+    a=(core*.96+(1.-smoothstep(.03,.13,edge))*.26)*vFx.x;
+  }
   if(a<.005) discard;
   outColor=vec4(color,a*(1.-fogAmount(vPos)*.89));
 }`;
@@ -1074,6 +1888,20 @@ void main() {
     float cross=pow(max(0.,cos(atan(vUV.y,vUV.x)*4.)),10.)*halo;
     a=(edge*.85+cross*.78+core*.95)*vFx.x;
     color=mix(vec3(.51,.27,.97),vec3(.73,1.,1.),max(core,cross));
+  }
+  if(t==6.) {
+    float angle=atan(vUV.y,vUV.x);
+    float spikes=pow(.5+.5*cos(angle*7.+vFx.y),9.)*halo;
+    color=mix(vec3(.68,.35,.19),vec3(1.,.91,.62),core);
+    a=(spikes*.9+core*.82)*vFx.x;
+  } else if(t==7.) {
+    float angle=atan(vUV.y,vUV.x);
+    float ribs=smoothstep(.62,.98,.5+.5*cos(angle*5.+r*8.+vFx.y));
+    color=mix(vec3(.21,.09,.43),vec3(.81,.94,1.),core+ribs*.18);
+    a=(halo*.67+core*.47+ribs*halo*.42)*vFx.x;
+  } else if(t==8.) {
+    color=mix(vec3(.08,.037,.13),vec3(.25,.14,.43),halo*.39);
+    a=halo*halo*vFx.x;
   }
   if(a<.006) discard;
   outColor=vec4(color,a*(1.-fogAmount(vPos)*.75));
@@ -1280,17 +2108,90 @@ function makeNecromancer() {
   return m;
 }
 
+function makeOgre() {
+  const m=[];
+  prism(m,0,1.48,2.24,0,.62,.41,.74,.46,0,3,0,0,6);
+  prism(m,0,2.0,3.30,-.03,.65,.43,1.02,.58,0,0,0,-.09,6);
+  prism(m,0,3.08,3.85,-.145,1.03,.57,.76,.51,0,0,0,-.09,6);
+  prism(m,0,3.72,4.08,-.04,.53,.41,.42,.38,0,2,0,.03,6);
+  prism(m,0,4.00,4.86,.09,.375,.34,.56,.435,0,0,0,-.015,6);
+  prism(m,0,4.67,5.16,.025,.54,.40,.39,.31,0,1,0,-.077,6);
+  prism(m,0,4.045,4.35,.30,.32,.32,.45,.28,0,1);
+  box(m,0,4.247,.599,.50,.067,.042,0,3);
+  box(m,0,2.255,.486,1.31,.246,.095,0,2);
+  jewel(m,0,2.265,.555,.18,.16,.095,0,1);
+  for (const s of [-1,1]) {
+    const leg=s<0 ? 1 : 2;
+    prism(m,s*.46,.63,1.80,-.04,.244,.31,.34,.366,leg,0,0,-.02,6);
+    prism(m,s*.48,.15,.92,.001,.225,.26,.292,.307,leg,2,0,.03,6);
+    box(m,s*.49,.158,.15,.54,.312,.80,leg,3);
+    box(m,s*.50,.96,.296,.37,.39,.235,leg,1);
+    jewel(m,s*.49,.98,.421,.11,.145,.051,leg,2);
+    prism(m,s*.43,4.79,5.27,-.031,.24,.23,.15,.143,0,1,s*.24,-.21,6);
+    prism(m,s*.67,5.26,5.57,-.245,.147,.14,.083,.071,0,1,s*.14,-.11,6);
+    box(m,s*.232,4.556,.449,.305,.198,.152,0,3);
+    box(m,s*.213,4.571,.533,.184,.064,.027,0,4);
+    prism(m,s*.245,4.60,4.75,.471,.159,.091,.213,.051,0,1,s*.055,0);
+    prism(m,s*.222,4.24,4.39,.565,.049,.036,.06,.044,0,1,s*.022,-.021);
+    prism(m,s*.95,3.22,3.67,-.04,.445,.443,.42,.47,0,2,s*.095,-.043,6);
+    prism(m,s*1.03,3.53,3.91,-.069,.44,.434,.29,.34,0,1,s*.104,-.10,6);
+    jewel(m,s*1.16,3.66,.339,.17,.21,.084,0,2);
+    for (let j=0; j<3; j++) {
+      const height=2.64+j*.228, rib=.31+j*.081;
+      prism(m,s*rib,height,height+.117,.427,.27+j*.033,.095,.233+j*.033,.076,0,1,s*.064,-.043,6);
+    }
+    quad(m,[s*.09,2.55,.43],[s*.13,2.56,.44],[s*.32,3.25,.534],[s*.26,3.25,.535],0,6);
+  }
+  prism(m,.97,2.65,3.48,0,.278,.283,.357,.346,3,0,0,-.027,6);
+  prism(m,1.0,1.91,2.76,.025,.224,.26,.284,.29,3,2,0,.029,6);
+  box(m,1.01,1.90,.073,.51,.49,.52,3,0);
+  prism(m,0,-.91,.09,0,.245,.248,.355,.316,6,0,0,-.032,6);
+  prism(m,0,-.87,.05,0,.244,.26,.287,.271,7,2,0,.028,6);
+  box(m,0,-.50,.242,.49,.275,.145,7,1);
+  box(m,0,0,.027,.49,.48,.57,8,0);
+  for (let j=0; j<3; j++) box(m,-.12+j*.119,-.025,.312,.108,.279,.08,8,1);
+  box(m,.226,.074,.124,.123,.329,.243,8,0);
+
+  // All club parts use the hand grip as their local origin.
+  prism(m,0,-1.85,.51,0,.168,.135,.108,.113,9,3,0,0,6);
+  prism(m,0,.39,.64,0,.143,.133,.175,.155,9,1,0,0,6);
+  for (let j=0; j<4; j++) {
+    const at=.32-j*.185;
+    prism(m,0,at-.044,at+.022,0,.14,.143,.141,.142,9,2,0,0,6);
+  }
+  prism(m,0,-2.57,-2.09,0,.43,.34,.53,.45,9,5,.035,0,6);
+  prism(m,.035,-2.10,-1.47,0,.53,.45,.285,.275,9,5,-.05,-.027,6);
+  prism(m,.025,-2.31,-2.15,0,.504,.432,.539,.462,9,2,0,0,6);
+  prism(m,0,-1.96,-1.83,0,.495,.421,.437,.386,9,2,0,0,6);
+  for (const s of [-1,1]) {
+    jewel(m,s*.33,-2.20,.342,.18,.169,.145,9,1);
+    jewel(m,s*.45,-2.05,-.11,.19,.14,.15,9,1);
+  }
+  jewel(m,.04,-2.095,.394,.13,.14,.061,9,6);
+  return m;
+}
+
+function makeDebris() {
+  const m=[];
+  prism(m,0,-.73,.36,0,.63,.52,.85,.65,0,1,.12,.15,5);
+  prism(m,.12,.36,.89,.15,.85,.65,.18,.23,0,0,-.26,-.25,5);
+  return m;
+}
+
 function terrainGeometry() {
   const vertices=[],indices=[], side=TERRAIN_RADIUS*2/TERRAIN_CELL+1;
   for (let iz=0; iz<side; iz++) for (let ix=0; ix<side; ix++) {
     const px=ix*TERRAIN_CELL-TERRAIN_RADIUS, pz=iz*TERRAIN_CELL-TERRAIN_RADIUS;
-    const py=sampleTerrainHeight(px,pz);
+    const py=sampleTerrainHeightAndNormal(px,pz);
     const dx=(moorHeight(px-.45,pz)-moorHeight(px+.45,pz))/.9;
     const dz=(moorHeight(px,pz-.45)-moorHeight(px,pz+.45))/.9;
     vertices.push(px,py,pz,dx,1,dz,-1,0,0);
-    if(ix<side-1 && iz<side-1) {
-      const a=iz*side+ix,b=a+1,c=a+side,d=c+1;
-      indices.push(a,c,b,b,c,d);
+  }
+  const cells=TILE_SIZE/TERRAIN_CELL;
+  for (let tz=0; tz<TILE_SIDE; tz++) for (let tx=0; tx<TILE_SIDE; tx++) {
+    for (let iz=0; iz<cells; iz++) for (let ix=0; ix<cells; ix++) {
+      const a=(tz*cells+iz)*side+tx*cells+ix, b=a+1, c=a+side;
+      indices.push(a,c,b,b,c,c+1);
     }
   }
   let seed=0x45ce73;
@@ -1299,7 +2200,7 @@ function terrainGeometry() {
     return seed/4294967296;
   };
   for (let i=0; i<840; i++) {
-    const px=(rng()-.5)*150,pz=(rng()-.5)*150,py=sampleTerrainHeight(px,pz)-.05;
+    const px=(rng()-.5)*150,pz=(rng()-.5)*150,py=sampleTerrainHeightAndNormal(px,pz)-.05;
     if (distance2(px,pz)<13) continue;
     if(i<155) {
       const raw=[], broad=i<15 && Math.hypot(px,pz)>31;
@@ -1314,7 +2215,7 @@ function terrainGeometry() {
       for(let j=0; j<3; j++) {
         const angle=rng()*TAU, dx=Math.cos(angle), dz=Math.sin(angle), h=.14+rng()*.25;
         const w=.018+rng()*.025, lean=.07+rng()*.09, cx=px+(rng()-.5)*.25, cz=pz+(rng()-.5)*.25;
-        const y=sampleTerrainHeight(cx,cz)-.037, gold=rng()*.11;
+        const y=sampleTerrainHeightAndNormal(cx,cz)-.037, gold=rng()*.11;
         const base=vertices.length/9;
         vertices.push(cx-dx*w,y,cz-dz*w,dz,.7,-dx,.24+gold,.237+gold*.6,.167,
           cx+dx*w,y,cz+dz*w,dz,.7,-dx,.24+gold,.237+gold*.6,.167,
@@ -1326,7 +2227,85 @@ function terrainGeometry() {
   return {vertices:new Float32Array(vertices),indices:new Uint32Array(indices)};
 }
 
-const INSTANCE_FLOATS = 12;
+function detailedTerrainGeometry() {
+  const divisions=CHUNK_CELLS*2, side=divisions+1;
+  const vertices=new Float32Array(side*side*3), indices=new Uint32Array(divisions**2*6);
+  let offset=0;
+  for (let iz=0; iz<side; iz++) for (let ix=0; ix<side; ix++) {
+    const a=iz*side+ix;
+    vertices[a*3]=ix*TILE_SIZE/divisions;
+    vertices[a*3+2]=iz*TILE_SIZE/divisions;
+    if (ix===divisions || iz===divisions) continue;
+    indices[offset++]=a; indices[offset++]=a+side; indices[offset++]=a+1;
+    indices[offset++]=a+1; indices[offset++]=a+side; indices[offset++]=a+side+1;
+  }
+  const mesh=baseGeometry(vertices,3,[3],indices);
+  mesh.offsets=new Float32Array(TILE_SIDE**2*2);
+  mesh.instances=gl.createBuffer();
+  mesh.count=0;
+  gl.bindBuffer(gl.ARRAY_BUFFER,mesh.instances);
+  gl.bufferData(gl.ARRAY_BUFFER,mesh.offsets.byteLength,gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3,2,gl.FLOAT,false,8,0);
+  gl.vertexAttribDivisor(3,1);
+  return mesh;
+}
+
+function refreshTerrainGraphics() {
+  if (dirtyMaxX>=0) {
+    gl.bindTexture(gl.TEXTURE_2D,farDeltaTex);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH,DELTA_SIDE);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,dirtyMinX);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS,dirtyMinZ);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,dirtyMinX,dirtyMinZ,dirtyMaxX-dirtyMinX+1,dirtyMaxZ-dirtyMinZ+1,
+      gl.RGBA,gl.UNSIGNED_BYTE,deltaBytes);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH,0);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,0);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS,0);
+    dirtyMinX=dirtyMinZ=DELTA_SIDE;
+    dirtyMaxX=dirtyMaxZ=-1;
+  }
+  if (!fineTilesDirty) return;
+  fineTilesDirty=false;
+  const {terrain,detail}=geometry, source=terrain.indices;
+  const tileIndices=(TILE_SIZE/TERRAIN_CELL)**2*6;
+  let length=0, count=0;
+  for (let tile=0; tile<fineTiles.length; tile++) {
+    if (fineTiles[tile]) {
+      detail.offsets[count*2]=(tile%TILE_SIDE)*TILE_SIZE-TERRAIN_RADIUS;
+      detail.offsets[count*2+1]=Math.floor(tile/TILE_SIDE)*TILE_SIZE-TERRAIN_RADIUS;
+      count++;
+    } else {
+      const end=(tile+1)*tileIndices;
+      for (let i=end-tileIndices; i<end; i++) terrain.drawIndices[length++]=source[i];
+    }
+  }
+  for (let i=fineTiles.length*tileIndices; i<source.length; i++) terrain.drawIndices[length++]=source[i];
+  terrain.length=length;
+  detail.count=count;
+  gl.bindVertexArray(terrain.vao);
+  gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER,0,terrain.drawIndices,0,length);
+  if (count) {
+    gl.bindBuffer(gl.ARRAY_BUFFER,detail.instances);
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,detail.offsets,0,count*2);
+  }
+}
+
+function makeRing() {
+  const vertices=[], segments=96, bands=5;
+  for (let band=0; band<bands; band++) {
+    const r0=.65+band*.07, r1=r0+.07;
+    for (let i=0; i<segments; i++) {
+      const a=i*TAU/segments, b=(i+1)*TAU/segments;
+      const ax=Math.cos(a), az=Math.sin(a), bx=Math.cos(b), bz=Math.sin(b);
+      vertices.push(ax*r0,az*r0,bx*r0,bz*r0,ax*r1,az*r1,
+        ax*r1,az*r1,bx*r0,bz*r0,bx*r1,bz*r1);
+    }
+  }
+  return vertices;
+}
+
+const INSTANCE_FLOATS = 16;
 function baseGeometry(vertices, size, attributes, indices) {
   const vao = gl.createVertexArray(), buffer = gl.createBuffer();
   gl.bindVertexArray(vao);
@@ -1350,18 +2329,19 @@ function makeBatch(vertices, size, attributes, capacity) {
   const data = new Float32Array(capacity*INSTANCE_FLOATS), buffer = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
   gl.bufferData(gl.ARRAY_BUFFER,data.byteLength,gl.DYNAMIC_DRAW);
-  for (let i=0; i<3; i++) {
+  for (let i=0; i<4; i++) {
     gl.enableVertexAttribArray(3+i);
     gl.vertexAttribPointer(3+i,4,gl.FLOAT,false,INSTANCE_FLOATS*4,i*16);
     gl.vertexAttribDivisor(3+i,1);
   }
   return {...geometry,data,buffer,count:0};
 }
-function pushInstance(batch,px,py,pz,heading,a0,a1,a2,a3,s0,s1=0,s2=0,s3=0) {
+function pushInstance(batch,px,py,pz,heading,a0,a1,a2,a3,s0,s1=0,s2=0,s3=0,bx=0,bz=0,physical=0) {
   const i=batch.count++*INSTANCE_FLOATS, d=batch.data;
   d[i]=px; d[i+1]=py; d[i+2]=pz; d[i+3]=heading;
   d[i+4]=a0; d[i+5]=a1; d[i+6]=a2; d[i+7]=a3;
   d[i+8]=s0; d[i+9]=s1; d[i+10]=s2; d[i+11]=s3;
+  d[i+12]=bx; d[i+13]=bz; d[i+14]=physical;
 }
 function makePlane(divisions) {
   const vertices=[];
@@ -1380,23 +2360,36 @@ let programs, geometry, batches, dynamicBatches, drawCalls = 0, gpuTimer = null;
 function initGraphics() {
   programs = {
     sky:makeProgram('Langit',skyVS,skyFS,['uForward','uRight','uUp','uSpread']),
-    terrain:makeProgram('Medan',terrainVS,terrainFS,['uVP','uEye']),
+    terrain:makeProgram('Medan',terrainVS,terrainFS,['uVP','uEye','uFine','uFarDelta','uDeltaBounds']),
     actor:makeProgram('Karakter',actorVS,actorFS,['uVP','uEye','uHeroArm','uHeroJoints','uFirstPerson']),
-    ground:makeProgram('Bayangan dan Arise',groundVS,groundFS,['uVP','uEye','uTime']),
+    ground:makeProgram('Efek permukaan',groundVS,groundFS,['uVP','uEye','uTime','uFarDelta','uDeltaBounds']),
     portal:makeProgram('Portal',billboardVS,portalFS,['uVP','uEye','uTime']),
     sprite:makeProgram('Partikel',billboardVS,spriteFS,['uVP','uEye','uRight','uUp'])
   };
   const land = terrainGeometry(), plane = makePlane(1);
-  geometry = {sky:gl.createVertexArray(),terrain:baseGeometry(land.vertices,9,[3,3,3],land.indices)};
+  const terrain=baseGeometry(land.vertices,9,[3,3,3],land.indices);
+  terrain.indices=land.indices;
+  terrain.drawIndices=new Uint32Array(land.indices.length);
+  geometry={sky:gl.createVertexArray(),terrain,detail:detailedTerrainGeometry()};
+  farDeltaTex=gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D,farDeltaTex);
+  gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,DELTA_SIDE,DELTA_SIDE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   batches = {
     wolf:makeBatch(makeWolf(),8,[3,3,2],CAPACITY),
     goblin:makeBatch(makeGoblin(),8,[3,3,2],CAPACITY),
     skeleton:makeBatch(makeSkeleton(),8,[3,3,2],CAPACITY),
+    ogre:makeBatch(makeOgre(),8,[3,3,2],CAPACITY),
+    debris:makeBatch(makeDebris(),8,[3,3,2],DEBRIS_CAP),
     player:makeBatch(makeNecromancer(),8,[3,3,2],1),
     ground:makeBatch(makePlane(2),2,[2],CAPACITY+PORTAL_CAP+2),
     wave:makeBatch(makePlane(28),2,[2],EFFECT_CAP),
+    ring:makeBatch(makeRing(),2,[2],CAPACITY+MAX_SHOCKS),
     portal:makeBatch(plane,2,[2],PORTAL_CAP),
-    sprite:makeBatch(plane,2,[2],CAPACITY*2+BOLT_CAP*4+EFFECT_CAP*7+2)
+    sprite:makeBatch(plane,2,[2],CAPACITY*4+BOLT_CAP*4+EFFECT_CAP*7+12)
   };
   dynamicBatches = Object.values(batches);
   gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
@@ -1421,7 +2414,10 @@ function updateViewProjection() {
   const near=.085, far=240, depth=(far+near)/(far-near);
   const sx=1/horizontalSpread, sy=1/verticalSpread;
   const rx=camera.rx, rz=camera.rz, ux=camera.ux, uy=camera.uy, uz=camera.uz;
-  const fx=camera.fx, fy=camera.fy, fz=camera.fz, px=camera.x, py=camera.y, pz=camera.z;
+  const fx=camera.fx, fy=camera.fy, fz=camera.fz;
+  const px=renderEyeX=camera.x+rx*cameraShake*Math.sin(simTime*61)*.37;
+  const py=renderEyeY=camera.y+cameraShake*Math.sin(simTime*73)*.46;
+  const pz=renderEyeZ=camera.z+rz*cameraShake*Math.sin(simTime*61)*.37;
   const forwardEye=fx*px+fy*py+fz*pz;
   vp[0]=rx*sx; vp[1]=ux*sy; vp[2]=fx*depth; vp[3]=fx;
   vp[4]=0;     vp[5]=uy*sy; vp[6]=fy*depth; vp[7]=fy;
@@ -1437,6 +2433,31 @@ function visible(px,py,pz,radius) {
 }
 function pushSprites() {
   const {sprite,wave}=batches;
+  if (graveAge) {
+    for (let j=0; j<8; j++) {
+      const t=j*.019, scale=.49-j*.041;
+      pushInstance(sprite,graveX-graveVX*t,graveY-graveVY*t-GRAVITY*t*t*.5,graveZ-graveVZ*t,
+        0,scale,scale,1-j*.105,simTime*8+j*.4,7);
+    }
+  }
+  for (let i=0; i<MAX_SHOCKS; i++) {
+    if (blastAge[i]<0) continue;
+    const age=blastAge[i], r=blastRadius[i], slam=blastCaster[i]>=0;
+    const limit=r*(slam ? 2.75 : 2.05), end=limit/SHOCK_SPEED;
+    const radius=(Math.min(limit,age*SHOCK_SPEED)+.32)/.86;
+    const alpha=Math.exp(-2.5*age)*(1-smoothstep(end,end+.30,age));
+    if (alpha>.015 && visible(blastX[i],0,blastZ[i],radius+2)) {
+      pushInstance(batches.ring,blastX[i],.087,blastZ[i],0,radius,radius,alpha,age,slam ? 6 : 5);
+    }
+    if (age<.53) {
+      const span=.67+age*3.9, px=blastX[i], pz=blastZ[i], py=sampleTerrainHeightAndNormal(px,pz);
+      for (let j=0; j<5; j++) {
+        const angle=j*2.399963+i;
+        pushInstance(sprite,px+Math.cos(angle)*span,py+.47+age*(1.8+j*.27),pz+Math.sin(angle)*span,
+          0,.48+age,.36+age*1.8,(1-age/.53)*.64,simTime*5+j,slam ? 6 : 7);
+      }
+    }
+  }
   for (let i=0; i<BOLT_CAP; i++) {
     if (!boltAge[i]) continue;
     for (let j=0; j<4; j++) {
@@ -1449,6 +2470,13 @@ function pushSprites() {
     if (effectType[i] === 1) {
       const age=clamp(effectAge[i]/.92,0,1), radius=mix(.42,ARISE_RADIUS/.85,age*(1.45-.45*age));
       pushInstance(wave,effectX[i],.050,effectZ[i],0,radius,radius,1,age,2);
+    } else if (effectType[i]===3) {
+      const age=effectAge[i]/.24, span=.13+age*.48;
+      for (let j=0; j<3; j++) {
+        const angle=i*1.73+j*2.399963;
+        pushInstance(sprite,effectX[i]+Math.cos(angle)*span,effectY[i]+age*(.22+j*.13),effectZ[i]+Math.sin(angle)*span,
+          0,span*.9,span*.79,1-age,angle+age*3,6);
+      }
     } else if (effectType[i] === 2) {
       const age=effectAge[i]/.55, radius=.2+age*1.5;
       pushInstance(sprite,effectX[i],effectY[i],effectZ[i],0,radius,radius,1-age,0,4);
@@ -1461,8 +2489,8 @@ function pushSprites() {
   }
 }
 function prepareInstances() {
-  const {player:hero,wolf,goblin,skeleton,ground,portal,sprite,wave}=batches;
-  hero.count=wolf.count=goblin.count=skeleton.count=ground.count=portal.count=sprite.count=wave.count=0;
+  const {player:hero,wolf,goblin,skeleton,ogre,debris,ground,portal,sprite,ring}=batches;
+  for (const batch of dynamicBatches) batch.count=0;
   updateStaffPose();
   pushInstance(hero,player.x,player.y,player.z,player.yaw,player.phase,player.speed,IDLE,0,5);
   const spellAge=BOLT_RECOVER-staff.boltTime-BOLT_RELEASE;
@@ -1475,34 +2503,55 @@ function prepareInstances() {
     pushInstance(sprite,staff.x,staff.y,staff.z,0,radius,radius,glow,0,5);
   }
   if (camera.mode !== 1) {
-    const air=player.y-sampleTerrainHeight(player.x,player.z);
+    const air=player.y-sampleTerrainHeightAndNormal(player.x,player.z);
     pushInstance(ground,player.x,.024,player.z,player.yaw,.69+air*.1,.56+air*.08,.36/(1+air*.7),0,0);
   }
   for (let i=0; i<activeCount; i++) {
-    const id=active[i], type=kind[id], px=x[id], pz=z[id];
-    if (!visible(px,1.2,pz,6)) continue;
-    const py=sampleTerrainHeight(px,pz), heading=yaw[id], skeletonUnit=type===MINION, goblinUnit=species[id]===GOBLIN;
-    const gait=clamp(Math.hypot(vx[id],vz[id])*.25,0,1);
-    const slopeX=(sampleTerrainHeight(px+.47,pz)-sampleTerrainHeight(px-.47,pz))/.94;
-    const slopeZ=(sampleTerrainHeight(px,pz+.47)-sampleTerrainHeight(px,pz-.47))/.94;
-    pushInstance(skeletonUnit ? skeleton : goblinUnit ? goblin : wolf,px,py,pz,heading,phase[id],gait,state[id],
-      type===CORPSE ? timer[id] : animTimer[id],goblinUnit ? type+5 : type,slopeX,slopeZ,(id%2)*.99);
-    const risen=type===RISEN;
-    const shadowWidth=skeletonUnit ? .61 : goblinUnit ? (risen ? 1.20 : .65) : risen ? 1.53 : .75;
-    const shadowDepth=skeletonUnit ? .56 : goblinUnit ? (risen ? 1.33 : .69) : risen ? 1.72 : 1.16;
-    pushInstance(ground,px,risen?.031:.024,pz,heading,shadowWidth,shadowDepth,risen?.48:.38,0,risen?1:0);
-    if (type===CORPSE && timer[id]>.20) {
-      const pulse=Math.sin(simTime*4.5+id)*.5+.5;
-      pushInstance(sprite,px+.12*Math.sin(id),py+.55+pulse*.20,pz+.12*Math.cos(id),
-        0,.16+pulse*.07,.23+pulse*.06,(.76+pulse*.22)*Math.min(1,(CORPSE_LIFE-timer[id])*.8),0,1);
-    } else if (risen) {
-      for (let j=0; j<2; j++) {
-        const lifetime=(simTime*.67+id*.662+j*.51)%1, orbit=simTime*2.5+id*.77+j*2.9;
-        const radius=.64+lifetime*.48, size=.17+lifetime*.14;
-        pushInstance(sprite,px+Math.cos(orbit)*radius,py+.13+lifetime*1.12,pz+Math.sin(orbit)*radius,
-          0,size,size*1.8,Math.sin(lifetime*Math.PI)*.75,0,2);
+    const id=active[i], type=kind[id], px=x[id], pz=z[id], py=y[id], creature=species[id], heading=yaw[id];
+    const ogreUnit=creature===OGRE, goblinUnit=creature===GOBLIN, skeletonUnit=creature===SKELETON;
+    if (!visible(px,py+(ogreUnit ? 2.45 : 1.0),pz,ogreUnit ? 6 : 2.5)) continue;
+    const stateValue=state[id], rising=stateValue===RISING, risen=type===RISEN;
+    const physical=Boolean(tumble[id] || type===CORPSE || rising);
+    const animation=type===CORPSE ? timer[id] : animTimer[id];
+    let gait=physical ? 0 : clamp(Math.hypot(vx[id],vz[id])*(ogreUnit ? .51 : .25),0,1);
+    let bodyRoll=roll[id], bodyLift=support[id];
+    if (rising) {
+      bodyRoll=(id%2 ? 1 : -1)*Math.PI*.5*(1-smoothstep(0,RISE_TIME,animation));
+      bodyLift=Math.cos(bodyRoll)*BODY_CENTER[creature]+Math.abs(Math.sin(bodyRoll))*BODY_WIDTH[creature];
+    }
+    if (ogreUnit && stateValue===ATTACK) {
+      gait=sampleTerrainHeightAndNormal(slamX[id],slamZ[id])-py;
+      if (animation<SLAM_WINDUP) {
+        const charge=clamp(animation/SLAM_WINDUP,0,1), radius=mix(1.05,3.64,charge);
+        pushInstance(ring,slamX[id],.083,slamZ[id],0,radius,radius,mix(.55,.93,charge),charge,7);
       }
     }
+    const batch=ogreUnit ? ogre : skeletonUnit ? skeleton : goblinUnit ? goblin : wolf;
+    const style=ogreUnit ? type+8 : goblinUnit ? type+5 : type;
+    pushInstance(batch,px,py,pz,heading,phase[id],gait,physical && !rising ? (type===CORPSE ? DEAD : IDLE) : stateValue,
+      animation,style,pitch[id],bodyRoll,bodyLift,bedX[id],bedZ[id],Number(physical));
+    const shadowWidth=ogreUnit ? (risen ? 2.47 : 1.86) : skeletonUnit ? .61 : goblinUnit ? (risen ? 1.20 : .65) : risen ? 1.53 : .75;
+    const shadowDepth=ogreUnit ? (risen ? 2.59 : 1.52) : skeletonUnit ? .56 : goblinUnit ? (risen ? 1.33 : .69) : risen ? 1.72 : 1.16;
+    const air=physical ? Math.max(0,py-sampleTerrainHeightAndNormal(px,pz)) : 0;
+    pushInstance(ground,px,risen ? .043 : .034,pz,heading,shadowWidth,shadowDepth,(risen ? .56 : .38)/(1+air*.64),0,risen ? 1 : 0);
+    if (type===CORPSE && timer[id]>.20) {
+      const pulse=Math.sin(simTime*4.5+id)*.5+.5, size=ogreUnit ? 1.5 : 1;
+      pushInstance(sprite,px+.12*Math.sin(id),py+bodyLift+.27+pulse*.20,pz+.12*Math.cos(id),
+        0,(.16+pulse*.07)*size,(.23+pulse*.06)*size,(.76+pulse*.22)*Math.min(1,(CORPSE_LIFE-timer[id])*.8),0,1);
+    } else if (risen) {
+      for (let j=0; j<(ogreUnit ? 4 : 2); j++) {
+        const life=(simTime*.67+id*.662+j*.51)%1, orbit=simTime*2.5+id*.77+j*2.9;
+        const radius=(.64+life*.48)*(ogreUnit ? 1.85 : 1), size=(.17+life*.14)*(ogreUnit ? 3.2 : 1);
+        pushInstance(sprite,px+Math.cos(orbit)*radius,py+.13+life*(ogreUnit ? .80 : 1.12),pz+Math.sin(orbit)*radius,
+          0,size,size*(ogreUnit ? 1.08 : 1.8),Math.sin(life*Math.PI)*(ogreUnit ? .95 : .75),0,ogreUnit ? 8 : 2);
+      }
+    }
+  }
+  for (let i=0; i<DEBRIS_CAP; i++) {
+    if (!debrisLife[i]) continue;
+    const size=debrisSize[i]*smoothstep(0,.48,debrisLife[i]-debrisAge[i]);
+    pushInstance(debris,debrisX[i],debrisY[i],debrisZ[i],debrisYaw[i],
+      debrisPitch[i],size,debrisPitch[i]*.31,0,12+debrisMaterial[i]);
   }
   for (let i=0; i<portalCount; i++) {
     const px=portalX[i], py=portalY[i], pz=portalZ[i];
@@ -1512,7 +2561,10 @@ function prepareInstances() {
   }
   if (ariseMode === 'single' && counts[CORPSE]) {
     const id=selectCorpse();
-    if (id>=0) pushInstance(ground,x[id],.057,z[id],0,1.16,1.16,1,0,4);
+    if (id>=0) {
+      const ogreTarget=species[id]===OGRE;
+      pushInstance(ground,x[id],.076,z[id],yaw[id],ogreTarget ? 3.01 : 1.16,ogreTarget ? 2.33 : 1.16,1,0,4);
+    }
   }
   pushSprites();
 }
@@ -1521,7 +2573,12 @@ function useProgram(entry) {
   const u=entry.locations;
   gl.useProgram(entry.program);
   if (u.uVP) gl.uniformMatrix4fv(u.uVP,false,vp);
-  if (u.uEye) gl.uniform3f(u.uEye,camera.x,camera.y,camera.z);
+  if (u.uEye) gl.uniform3f(u.uEye,renderEyeX,renderEyeY,renderEyeZ);
+  if (u.uFarDelta) {
+    gl.uniform1i(u.uFarDelta,0);
+    gl.uniform4f(u.uDeltaBounds,(deltaMinX-1)*DELTA_CELL-TERRAIN_RADIUS,(deltaMinZ-1)*DELTA_CELL-TERRAIN_RADIUS,
+      (deltaMaxX+1)*DELTA_CELL-TERRAIN_RADIUS,(deltaMaxZ+1)*DELTA_CELL-TERRAIN_RADIUS);
+  }
   if (u.uTime) gl.uniform1f(u.uTime,simTime);
   if (u.uForward) gl.uniform3f(u.uForward,camera.fx,camera.fy,camera.fz);
   if (u.uRight) gl.uniform3f(u.uRight,camera.rx,0,camera.rz);
@@ -1552,9 +2609,16 @@ function render() {
   drawCalls++;
   gl.enable(gl.DEPTH_TEST);
   useProgram(programs.terrain);
+  gl.uniform1i(programs.terrain.locations.uFine,0);
   gl.bindVertexArray(geometry.terrain.vao);
   gl.drawElements(gl.TRIANGLES,geometry.terrain.length,gl.UNSIGNED_INT,0);
   drawCalls++;
+  if (geometry.detail.count) {
+    gl.uniform1i(programs.terrain.locations.uFine,1);
+    gl.bindVertexArray(geometry.detail.vao);
+    gl.drawElementsInstanced(gl.TRIANGLES,geometry.detail.length,gl.UNSIGNED_INT,0,geometry.detail.count);
+    drawCalls++;
+  }
   gl.enable(gl.CULL_FACE);
   useProgram(programs.actor);
   const actor=programs.actor.locations;
@@ -1565,12 +2629,15 @@ function render() {
   drawBatch(batches.goblin);
   drawBatch(batches.skeleton);
   drawBatch(batches.player);
+  drawBatch(batches.ogre);
+  drawBatch(batches.debris);
   gl.disable(gl.CULL_FACE);
   gl.enable(gl.BLEND);
   gl.depthMask(false);
   useProgram(programs.ground);
   drawBatch(batches.ground);
   drawBatch(batches.wave);
+  drawBatch(batches.ring);
   if (batches.portal.count) { useProgram(programs.portal); drawBatch(batches.portal); }
   if (batches.sprite.count) { useProgram(programs.sprite); drawBatch(batches.sprite); }
   gl.disable(gl.BLEND);
@@ -1677,7 +2744,14 @@ function updateHud(now) {
   $('cpu').textContent=msText(cpuMs);
   $('draws').textContent=drawCalls;
   $('minions').textContent=counts[MINION];
-  $('wild').textContent=counts[WILD]-goblinCounts[WILD];
+  $('wild').textContent=counts[WILD]-goblinCounts[WILD]-ogreCounts[WILD];
+  $('wildOgre').textContent=ogreCounts[WILD];
+  $('corpseOgre').textContent=ogreCounts[CORPSE];
+  $('risenOgre').textContent=ogreCounts[RISEN];
+  $('craters').textContent=`${craterCount} / ${chunkCount}`;
+  $('debris').textContent=debrisActive;
+  $('kinetic').textContent=kineticCount;
+  $('graveButton').textContent=graveCooldown>0 ? `Grave Blast · ${graveCooldown.toFixed(1)} dtk` : 'Grave Blast · Q';
   $('wildGoblin').textContent=goblinCounts[WILD];
   $('corpses').textContent=speciesCounts(CORPSE);
   $('risen').textContent=speciesCounts(RISEN);
@@ -1689,14 +2763,16 @@ function updateHud(now) {
   $('hpFill').style.transform=`scaleX(${player.hp/100})`;
 }
 function speciesCounts(type) {
-  return `${counts[type]-goblinCounts[type]} / ${goblinCounts[type]}`;
+  return `${counts[type]-goblinCounts[type]-ogreCounts[type]} / ${goblinCounts[type]}`;
 }
 function populationLog() {
-  return `Serigala Liar ${counts[WILD]-goblinCounts[WILD]} · Goblin Liar ${goblinCounts[WILD]} · Jasad (Serigala/Goblin) ${speciesCounts(CORPSE)} · Bangkit (Serigala/Goblin) ${speciesCounts(RISEN)} · Total unit aktif ${activeCount}`;
+  return `Serigala Liar ${counts[WILD]-goblinCounts[WILD]-ogreCounts[WILD]} · Goblin Liar ${goblinCounts[WILD]} · Raksasa Liar ${ogreCounts[WILD]} · Jasad (Serigala/Goblin) ${speciesCounts(CORPSE)} · Jasad Raksasa ${ogreCounts[CORPSE]} · Bangkit (Serigala/Goblin) ${speciesCounts(RISEN)} · Raksasa Bangkit ${ogreCounts[RISEN]} · Total unit aktif ${activeCount} · Kawah / Chunk aktif ${craterCount} / ${chunkCount} · Puing aktif ${debrisActive} · Airborne / Tumbling ${kineticCount} · Transfer momentum ${chainHits}`;
 }
 function scenario() {
-  const contents=portalMode==='mixed' ? 'Campur' : portalMode==='goblin' ? 'Goblin' : 'Serigala';
-  return !portalCount && !activeCount ? 'Dunia Kosong' : `${counts[MINION]} minion + ${portalCount} portal ${contents}`;
+  const contents=portalMode==='boss' ? 'Campur + Boss' : portalMode==='mixed' ? 'Campur' : portalMode==='goblin' ? 'Goblin' : 'Serigala';
+  const ogres=ogreCounts[WILD]+ogreCounts[RISEN];
+  return !portalCount && !activeCount ? 'Dunia Kosong' :
+    `${counts[MINION]} minion + ${portalCount} portal ${contents}${ogres ? ` + ${ogres} Raksasa` : ''}`;
 }
 function startBenchmark() {
   if (benchmark) return;
@@ -1737,7 +2813,7 @@ function cancelBenchmark() {
 }
 async function copyLog() {
   const log=[
-    'Medan Arwah | Tahap 1.1',
+    'Medan Arwah | Tahap 1.2',
     `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
     `${scenario()} · ${populationLog()}`,
     `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · ${drawCalls} draw calls`,
@@ -1801,7 +2877,7 @@ function setPause(value) {
   $('hud').inert=value;
   accumulator=pendingDx=pendingDy=0;
   firing=dragging=player.jump=false;
-  boltRequested=ariseRequested=false;
+  boltRequested=ariseRequested=graveRequested=false;
   keys.clear();
   if (value) {
     cancelBenchmark();
@@ -1833,10 +2909,22 @@ function installControls() {
   $('sensitivity').oninput=()=>{ $('sensitivityValue').value=`${format.format(Number($('sensitivity').value))}×`; };
   $('metricsToggle').onclick=toggleMetrics;
   $('measure').onclick=startBenchmark;
+  $('sfxVolume').oninput=()=>{
+    audioVolume=Number($('sfxVolume').value)*.01;
+    updateAudioControls();
+  };
+  window.addEventListener('pointerdown',unlockAudio,{passive:true});
+  window.addEventListener('keydown',unlockAudio);
   const actions={one:openPortal,ring:openPortalRing,portalPause:()=>{
     portalsPaused=!portalsPaused; syncControls(); announce(portalsPaused ? 'Portal dijeda' : 'Portal aktif kembali');
   },clear:()=>{ portalCount=0; syncControls(); announce('Semua portal ditutup'); },reset:()=>{
     resetArena(); announce('Arena dikosongkan');
+  },craters:resetCraters,ogre:()=>{ applyLook(); spawnOgre(); },grave:()=>{
+    if (!paused) graveRequested=true;
+  },audio:()=>{
+    audioOn=!audioOn;
+    if (audioOn) unlockAudio();
+    updateAudioControls();
   },copy:copyLog};
   for (const button of document.querySelectorAll('[data-action]')) button.onclick=()=>{
     actions[button.dataset.action]();
@@ -1912,6 +3000,7 @@ function installControls() {
     if (code==='KeyV') cycleCamera();
     if (code==='KeyP') { applyLook(); openPortal(); }
     if (code==='KeyE') ariseRequested=true;
+    if (code==='KeyQ') graveRequested=true;
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
 }
@@ -1924,13 +3013,14 @@ function frame(now) {
   const before=performance.now();
   if (!paused) {
     applyLook();
-    accumulator+=Math.min(.233,elapsed*.001);
+    accumulator+=clamp(elapsed*.001,0,.05);
     while (accumulator>=STEP) { simulate(STEP); accumulator-=STEP; }
   }
+  const cpu=paused ? 0 : performance.now()-before;
+  refreshTerrainGraphics();
   updateViewProjection();
   prepareInstances();
   for (const batch of dynamicBatches) uploadBatch(batch);
-  const cpu=performance.now()-before;
   sampleCpu(now,cpu);
   render();
   if (elapsed>0) { hudFrames++; hudTime+=elapsed; }
