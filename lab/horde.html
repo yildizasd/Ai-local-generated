@@ -15,6 +15,9 @@
   button,select,#metrics,#pause,.menu-controls{pointer-events:auto} .eyebrow{color:var(--accent);font-size:10px;font-weight:650;letter-spacing:.20em;text-transform:uppercase;text-shadow:0 1px 6px #181317e0}
   #identity{position:absolute;left:24px;top:21px} #identity strong{display:block;font:31px/1.1 var(--serif);font-weight:400;margin:3px 0 11px;text-shadow:0 2px 9px #252121}
   .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap} .status{padding:7px 9px;color:var(--muted)}
+  .weather-pick{background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:2px 6px 2px 9px}
+  .weather-pick select{border:none;background:transparent;padding:4px 4px;font-size:13px}
+  .weather-pick select:hover,.weather-pick select:focus-visible{background:#534038;border-radius:3px}
   #telemetry{position:absolute;right:24px;top:24px;display:grid;justify-items:end;gap:8px;max-width:calc(100vw - 32px)}
   #meters{padding:4px;gap:4px;background:#262121ed} #meters span{padding:0 9px;color:var(--muted);font-size:12px} #meters b{color:var(--ink);font-variant-numeric:tabular-nums}
   #metrics{width:min(392px,calc(100vw - 32px));max-height:calc(100vh - 255px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;padding:15px} #metrics h2{font:22px var(--serif);margin:0 0 9px} dl{margin:0 0 12px;font-size:13px} dl div{display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:4px 0;border-bottom:1px solid #9d807338} dt{color:var(--muted);white-space:nowrap} dd{margin:0;font-variant-numeric:tabular-nums;white-space:nowrap} #measureStatus{display:block;margin-top:8px;min-height:18px;color:var(--cool);font-size:12px}
@@ -33,14 +36,14 @@
     #toolbar button{padding:4px 7px;font-size:12px}
   }
   @media(max-width:980px){#vitals{position:fixed;top:123px;left:24px} #hpTrack{width:112px}}
-  @media(max-width:590px){#identity{top:11px;left:10px} #identity strong{font-size:23px} #telemetry{top:10px;right:10px} #meters button{padding:5px 6px} #meters span{padding:0 4px} #meters{max-width:185px;justify-content:end} #vitals{left:10px;top:110px} #bottomHud{inset:auto 10px 10px} #toolbar{padding:6px} #toolbar button{padding:5px 6px} .split{display:none} .hint,.caption{font-size:10px}}
+  @media(max-width:590px){#identity{top:11px;left:10px} #identity strong{font-size:23px} #telemetry{top:10px;right:10px} #meters button{padding:5px 6px} #meters span{padding:0 4px} #meters{max-width:185px;justify-content:end} #vitals{left:10px;top:110px} #bottomHud{inset:auto 10px 10px} #toolbar{padding:6px} #toolbar button{padding:5px 6px} .split{display:none} .hint,.caption{font-size:10px} .weather-pick{padding:2px 4px} .weather-pick select{padding:2px;font-size:11px}}
 </style>
 <canvas id="world" tabindex="0" aria-label="Arena tiga dimensi Medan Arwah"></canvas>
 <div id="hud">
   <div id="hit"></div>
   <div id="identity">
-    <span class="eyebrow">Eksperimen Horde · Tahap 1.8</span><strong>Medan Arwah</strong>
-    <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button></div>
+    <span class="eyebrow">Eksperimen Horde · Tahap 1.9</span><strong>Medan Arwah</strong>
+    <div class="row"><button id="openMenu">Menu · Esc</button><button id="cameraMode">Orang Ketiga · V</button><label class="mode-group weather-pick"><span class="caption">Cuaca</span><select id="weatherSelect" data-mode="weather" aria-label="Pilih cuaca"><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label></div>
   </div>
   <div id="telemetry">
     <div id="meters" class="panel row"><span>FPS <b id="fps">—</b></span><span>GPU ms <b id="gpu">—</b></span><button id="metricsToggle" aria-expanded="false" aria-controls="metrics">Metrik</button><button data-action="copy">Salin Log</button></div>
@@ -63,7 +66,7 @@
         <div><dt>Puing aktif / tidur</dt><dd id="debris">0 / 0</dd></div><div><dt>Air aktif / CPU air ms</dt><dd id="waterStats">0 / 0,00</dd></div>
         <div><dt>Airborne / Tumbling</dt><dd id="kinetic">0</dd></div><div><dt>Knockup aktif</dt><dd id="knockupStats">0</dd></div><div><dt>Jarak origin / rebase</dt><dd id="originStats">0 m / 0</dd></div>
         <div><dt>Culled instances</dt><dd id="culledStats">0</dd></div>
-        <div><dt>Portal aktif/10</dt><dd id="portals">0/10</dd></div><div><dt>Total unit aktif</dt><dd id="total">0</dd></div><div><dt>Pohon / Reruntuhan</dt><dd id="envProps">0 / 0</dd></div><div><dt>GPU Particles aktif</dt><dd id="gpuParticles">0</dd></div><div><dt>DPR</dt><dd id="renderDpr">—</dd></div>
+        <div><dt>Portal aktif/10</dt><dd id="portals">0/10</dd></div><div><dt>Total unit aktif</dt><dd id="total">0</dd></div><div><dt>Pohon / Reruntuhan</dt><dd id="envProps">0 / 0</dd></div><div><dt>GPU Particles aktif</dt><dd id="gpuParticles">0</dd></div><div><dt>Cuaca / Shadow / IBL</dt><dd id="weatherStats">—</dd></div><div><dt>DPR</dt><dd id="renderDpr">—</dd></div>
       </dl>
       <button id="measure">Ukur 10 dtk</button><output id="measureStatus"></output>
     </section>
@@ -96,6 +99,7 @@
       <label><span>Arise</span><select data-mode="arise"><option value="mass">Massal</option><option value="single">1 Jasad</option></select></label>
       <label><span>Isi Portal</span><select data-mode="portal"><option value="wolf">Serigala</option><option value="goblin">Goblin</option><option value="orc">Orc</option><option value="mixed" selected>Campur</option><option value="boss">Campur + Boss</option><option value="ranged">Jarak Jauh</option></select></label>
       <label><span>Intensitas Kerumunan</span><select data-mode="crowd"><option value="calm">Tenang</option><option value="chaos" selected>Rusuh</option><option value="flood">Banjir</option></select></label>
+      <label><span>Cuaca</span><select data-mode="weather"><option value="clear">Cerah</option><option value="sunrise">Fajar</option><option value="sunset" selected>Senja</option><option value="lightRain">Hujan Ringan</option><option value="storm">Hujan Badai</option></select></label>
       <label><span>Kebal (Sandbox)</span><input id="sandbox" type="checkbox" checked></label>
     </section>
     <section id="settingsPane" role="tabpanel" aria-labelledby="settingsTab" hidden>
@@ -292,6 +296,350 @@ function smoothstep(lo, hi, value) {
 }
 const wrapAngle = v => ((v + Math.PI) % TAU + TAU) % TAU - Math.PI;
 const distance2 = (x, z) => x*x + z*z;
+
+// =========================================================================
+// Dynamic Weather Presets (1 config source, linear HDR sky/sun/fog values)
+// =========================================================================
+function norm3(a) {
+  const l = Math.hypot(a[0], a[1], a[2]) || 1;
+  return [a[0] / l, a[1] / l, a[2] / l];
+}
+function norm2(a) {
+  const l = Math.hypot(a[0], a[1]) || 1;
+  return [a[0] / l, a[1] / l];
+}
+const WEATHER_ORDER = ['clear', 'sunrise', 'sunset', 'lightRain', 'storm'];
+const WEATHER_PRESETS = {
+  clear: {
+    id: 'clear', label: 'Cerah',
+    sunDir: norm3([-0.42, 0.81, -0.41]),
+    sunColor: [3.20, 2.84, 2.22],
+    sunDisc: 18.0,
+    zenith: [0.035, 0.145, 0.48],
+    horizon: [0.28, 0.48, 0.76],
+    horizonSun: [0.95, 0.72, 0.45],
+    groundBounce: [0.055, 0.062, 0.042],
+    mieStrength: 0.09,
+    mieColor: [1.05, 0.86, 0.58],
+    cloudCover: 0.24,
+    cloudDarkness: 0.08,
+    cloudSpeed: 0.45,
+    cloudScale: 1.9,
+    fogDensity: 0.0036,
+    fogColor: [0.28, 0.44, 0.64],
+    fogSunColor: [0.76, 0.64, 0.46],
+    shadowStrength: 1.0,
+    shadowSoftness: 0.85,
+    wetness: 0.0,
+    rainIntensity: 0.0,
+    storminess: 0.0,
+    windDir: norm2([0.78, 0.62]),
+    windStrength: 0.35,
+    iblIntensity: 1.05,
+    exposure: 1.10
+  },
+  sunrise: {
+    id: 'sunrise', label: 'Fajar',
+    sunDir: norm3([0.92, 0.182, -0.34]),
+    sunColor: [2.85, 1.35, 0.58],
+    sunDisc: 15.0,
+    zenith: [0.032, 0.058, 0.185],
+    horizon: [0.30, 0.22, 0.28],
+    horizonSun: [1.38, 0.48, 0.16],
+    groundBounce: [0.052, 0.036, 0.030],
+    mieStrength: 0.19,
+    mieColor: [1.45, 0.56, 0.20],
+    cloudCover: 0.38,
+    cloudDarkness: 0.16,
+    cloudSpeed: 0.62,
+    cloudScale: 2.1,
+    fogDensity: 0.0074,
+    fogColor: [0.22, 0.21, 0.30],
+    fogSunColor: [0.95, 0.44, 0.20],
+    shadowStrength: 0.94,
+    shadowSoftness: 1.05,
+    wetness: 0.08,
+    rainIntensity: 0.0,
+    storminess: 0.0,
+    windDir: norm2([0.64, -0.77]),
+    windStrength: 0.42,
+    iblIntensity: 1.12,
+    exposure: 1.24
+  },
+  sunset: {
+    id: 'sunset', label: 'Senja',
+    sunDir: norm3([-0.63, 0.165, -0.76]),
+    sunColor: [2.75, 1.12, 0.42],
+    sunDisc: 14.5,
+    zenith: [0.032, 0.062, 0.165],
+    horizon: [0.20, 0.20, 0.26],
+    horizonSun: [1.32, 0.38, 0.11],
+    groundBounce: [0.044, 0.030, 0.026],
+    mieStrength: 0.18,
+    mieColor: [1.38, 0.44, 0.14],
+    cloudCover: 0.42,
+    cloudDarkness: 0.22,
+    cloudSpeed: 0.60,
+    cloudScale: 2.2,
+    fogDensity: 0.0078,
+    fogColor: [0.17, 0.19, 0.26],
+    fogSunColor: [0.84, 0.36, 0.15],
+    shadowStrength: 0.92,
+    shadowSoftness: 1.05,
+    wetness: 0.0,
+    rainIntensity: 0.0,
+    storminess: 0.0,
+    windDir: norm2([-0.55, 0.83]),
+    windStrength: 0.45,
+    iblIntensity: 1.10,
+    exposure: 1.26
+  },
+  lightRain: {
+    id: 'lightRain', label: 'Hujan Ringan',
+    sunDir: norm3([-0.46, 0.56, -0.69]),
+    sunColor: [0.46, 0.54, 0.65],
+    sunDisc: 1.2,
+    zenith: [0.075, 0.105, 0.145],
+    horizon: [0.20, 0.24, 0.29],
+    horizonSun: [0.29, 0.33, 0.38],
+    groundBounce: [0.032, 0.038, 0.042],
+    mieStrength: 0.05,
+    mieColor: [0.32, 0.36, 0.42],
+    cloudCover: 0.86,
+    cloudDarkness: 0.42,
+    cloudSpeed: 1.10,
+    cloudScale: 2.5,
+    fogDensity: 0.0110,
+    fogColor: [0.18, 0.22, 0.27],
+    fogSunColor: [0.25, 0.29, 0.34],
+    shadowStrength: 0.26,
+    shadowSoftness: 2.3,
+    wetness: 0.62,
+    rainIntensity: 0.42,
+    storminess: 0.0,
+    windDir: norm2([0.82, 0.57]),
+    windStrength: 0.95,
+    iblIntensity: 1.25,
+    exposure: 1.26
+  },
+  storm: {
+    id: 'storm', label: 'Hujan Badai',
+    sunDir: norm3([-0.50, 0.44, -0.74]),
+    sunColor: [0.14, 0.19, 0.28],
+    sunDisc: 0.3,
+    zenith: [0.010, 0.016, 0.030],
+    horizon: [0.032, 0.044, 0.064],
+    horizonSun: [0.050, 0.066, 0.092],
+    groundBounce: [0.012, 0.015, 0.020],
+    mieStrength: 0.03,
+    mieColor: [0.08, 0.11, 0.16],
+    cloudCover: 0.97,
+    cloudDarkness: 0.86,
+    cloudSpeed: 2.45,
+    cloudScale: 2.7,
+    fogDensity: 0.0150,
+    fogColor: [0.030, 0.042, 0.060],
+    fogSunColor: [0.048, 0.064, 0.088],
+    shadowStrength: 0.0,
+    shadowSoftness: 2.4,
+    wetness: 1.0,
+    rainIntensity: 1.0,
+    storminess: 1.0,
+    windDir: norm2([0.90, 0.44]),
+    windStrength: 2.25,
+    iblIntensity: 1.22,
+    exposure: 1.20
+  }
+};
+function cloneWeatherParams(src) {
+  return {
+    sunDir: src.sunDir.slice(),
+    sunColor: src.sunColor.slice(),
+    sunDisc: src.sunDisc,
+    zenith: src.zenith.slice(),
+    horizon: src.horizon.slice(),
+    horizonSun: src.horizonSun.slice(),
+    groundBounce: src.groundBounce.slice(),
+    mieStrength: src.mieStrength,
+    mieColor: src.mieColor.slice(),
+    cloudCover: src.cloudCover,
+    cloudDarkness: src.cloudDarkness,
+    cloudSpeed: src.cloudSpeed,
+    cloudScale: src.cloudScale,
+    fogDensity: src.fogDensity,
+    fogColor: src.fogColor.slice(),
+    fogSunColor: src.fogSunColor.slice(),
+    shadowStrength: src.shadowStrength,
+    shadowSoftness: src.shadowSoftness,
+    wetness: src.wetness,
+    rainIntensity: src.rainIntensity,
+    storminess: src.storminess,
+    windDir: src.windDir.slice(),
+    windStrength: src.windStrength,
+    iblIntensity: src.iblIntensity,
+    exposure: src.exposure
+  };
+}
+function lerpVec3(out, a, b, t) {
+  out[0] = a[0] + (b[0] - a[0]) * t;
+  out[1] = a[1] + (b[1] - a[1]) * t;
+  out[2] = a[2] + (b[2] - a[2]) * t;
+}
+function lerpWeatherParams(out, a, b, t) {
+  lerpVec3(out.sunDir, a.sunDir, b.sunDir, t);
+  out.sunDir[1] = Math.max(0.10, out.sunDir[1]);
+  const sl = Math.hypot(out.sunDir[0], out.sunDir[1], out.sunDir[2]) || 1;
+  out.sunDir[0] /= sl; out.sunDir[1] /= sl; out.sunDir[2] /= sl;
+  lerpVec3(out.sunColor, a.sunColor, b.sunColor, t);
+  out.sunDisc = mix(a.sunDisc, b.sunDisc, t);
+  lerpVec3(out.zenith, a.zenith, b.zenith, t);
+  lerpVec3(out.horizon, a.horizon, b.horizon, t);
+  lerpVec3(out.horizonSun, a.horizonSun, b.horizonSun, t);
+  lerpVec3(out.groundBounce, a.groundBounce, b.groundBounce, t);
+  out.mieStrength = mix(a.mieStrength, b.mieStrength, t);
+  lerpVec3(out.mieColor, a.mieColor, b.mieColor, t);
+  out.cloudCover = mix(a.cloudCover, b.cloudCover, t);
+  out.cloudDarkness = mix(a.cloudDarkness, b.cloudDarkness, t);
+  out.cloudSpeed = mix(a.cloudSpeed, b.cloudSpeed, t);
+  out.cloudScale = mix(a.cloudScale, b.cloudScale, t);
+  out.fogDensity = mix(a.fogDensity, b.fogDensity, t);
+  lerpVec3(out.fogColor, a.fogColor, b.fogColor, t);
+  lerpVec3(out.fogSunColor, a.fogSunColor, b.fogSunColor, t);
+  out.shadowStrength = mix(a.shadowStrength, b.shadowStrength, t);
+  out.shadowSoftness = mix(a.shadowSoftness, b.shadowSoftness, t);
+  out.wetness = mix(a.wetness, b.wetness, t);
+  out.rainIntensity = mix(a.rainIntensity, b.rainIntensity, t);
+  out.storminess = mix(a.storminess, b.storminess, t);
+  const wx = mix(a.windDir[0], b.windDir[0], t), wz = mix(a.windDir[1], b.windDir[1], t);
+  const wl = Math.hypot(wx, wz);
+  if (wl > 0.001) { out.windDir[0] = wx / wl; out.windDir[1] = wz / wl; }
+  else { out.windDir[0] = b.windDir[0]; out.windDir[1] = b.windDir[1]; }
+  out.windStrength = mix(a.windStrength, b.windStrength, t);
+  out.iblIntensity = mix(a.iblIntensity, b.iblIntensity, t);
+  out.exposure = mix(a.exposure, b.exposure, t);
+}
+const DEFAULT_WEATHER = 'sunset';
+const weather = {
+  currentId: DEFAULT_WEATHER,
+  targetId: DEFAULT_WEATHER,
+  fromSnap: cloneWeatherParams(WEATHER_PRESETS[DEFAULT_WEATHER]),
+  active: cloneWeatherParams(WEATHER_PRESETS[DEFAULT_WEATHER]),
+  transitionT: 1.0,
+  transitionDur: 2.1,
+  transitioning: false,
+  iblBlend: 0.0,
+  iblBakes: 0,
+  cloudPhase: 0.0,
+  lightningFlash: 0.0,
+  lightningDir: [0.32, 0.34, -0.88],
+  lightningAge: 99,
+  lightningDur: 0.48,
+  lightningNext: 4.5,
+  lightningCount: 0,
+  thunderScheduledCount: 0,
+  thunderQueue: []
+};
+function triggerLightning() {
+  const az = Math.random() * TAU;
+  const elev = 0.22 + Math.random() * 0.33;
+  const ce = Math.cos(elev);
+  weather.lightningDir[0] = Math.cos(az) * ce;
+  weather.lightningDir[1] = Math.sin(elev);
+  weather.lightningDir[2] = Math.sin(az) * ce;
+  weather.lightningAge = 0;
+  weather.lightningDur = 0.48;
+  weather.lightningFlash = 1.25;
+  weather.lightningCount++;
+  const delay = 0.6 + Math.random() * 1.9;
+  weather.thunderQueue.push({ wait: delay, distFactor: clamp((delay - 0.6) / 1.9, 0, 1) });
+  weather.thunderScheduledCount++;
+  weather.lightningNext = 4.5 + Math.random() * 7.0;
+}
+function setWeather(id, instant = false) {
+  const preset = WEATHER_PRESETS[id];
+  if (!preset) return false;
+  if (instant) {
+    weather.currentId = id;
+    weather.targetId = id;
+    weather.fromSnap = cloneWeatherParams(preset);
+    weather.active = cloneWeatherParams(preset);
+    weather.transitionT = 1.0;
+    weather.transitioning = false;
+    weather.iblBlend = 0.0;
+    if (iblReady) bakeIblSlot('A', weather.active);
+    if (preset.storminess < 0.35) {
+      weather.lightningFlash = 0;
+      weather.lightningAge = 99;
+      weather.thunderQueue.length = 0;
+    } else {
+      weather.lightningNext = Math.min(weather.lightningNext, 4.5);
+    }
+    updateAmbientRainAudio();
+    if (ready) syncControls();
+    return true;
+  }
+  if (!weather.transitioning && weather.currentId === id) return true;
+  // Consecutive mid-transition switch safeguard: bake current blended state into slot A first (0 pop).
+  if (weather.transitioning && weather.iblBlend > 0.005 && iblReady) {
+    bakeIblSlot('A', weather.active);
+  }
+  weather.fromSnap = cloneWeatherParams(weather.active);
+  weather.targetId = id;
+  weather.transitionT = 0.0;
+  weather.transitioning = true;
+  weather.iblBlend = 0.0;
+  if (iblReady) bakeIblSlot('B', preset);
+  if (preset.storminess > 0.35 && weather.lightningNext > 5.0) weather.lightningNext = 4.2;
+  if (ready) syncControls();
+  return true;
+}
+function stepWeather(dt) {
+  if (weather.transitioning) {
+    weather.transitionT = Math.min(1.0, weather.transitionT + dt / weather.transitionDur);
+    const s = smoothstep(0, 1, weather.transitionT);
+    lerpWeatherParams(weather.active, weather.fromSnap, WEATHER_PRESETS[weather.targetId], s);
+    weather.iblBlend = s;
+    if (weather.transitionT >= 1.0) {
+      if (iblReady) {
+        const tmp = iblTexA;
+        iblTexA = iblTexB;
+        iblTexB = tmp;
+        gl.activeTexture(gl.TEXTURE11);
+        gl.bindTexture(gl.TEXTURE_2D, iblTexA);
+        gl.activeTexture(gl.TEXTURE12);
+        gl.bindTexture(gl.TEXTURE_2D, iblTexB);
+        gl.activeTexture(gl.TEXTURE0);
+      }
+      weather.currentId = weather.targetId;
+      weather.transitioning = false;
+      weather.iblBlend = 0.0;
+    }
+    updateAmbientRainAudio();
+  }
+  weather.cloudPhase += dt * (0.35 + weather.active.cloudSpeed * 0.65);
+  if (weather.active.storminess > 0.35) {
+    weather.lightningNext -= dt;
+    if (weather.lightningNext <= 0) triggerLightning();
+  } else if (weather.lightningAge >= weather.lightningDur) {
+    weather.lightningFlash = 0;
+  }
+  if (weather.lightningAge < weather.lightningDur) {
+    weather.lightningAge += dt;
+    const t = weather.lightningAge;
+    const p1 = Math.exp(-t * 14.0);
+    const p2 = t > 0.11 ? Math.exp(-(t - 0.11) * 16.0) * 0.78 : 0;
+    const p3 = t > 0.24 ? Math.exp(-(t - 0.24) * 22.0) * 0.36 : 0;
+    weather.lightningFlash = clamp(Math.max(p1, p2, p3) * 1.25, 0, 1.35);
+    if (t >= weather.lightningDur) weather.lightningFlash = 0;
+  }
+  for (let i = weather.thunderQueue.length - 1; i >= 0; i--) {
+    weather.thunderQueue[i].wait -= dt;
+    if (weather.thunderQueue[i].wait <= 0) {
+      const item = weather.thunderQueue.splice(i, 1)[0];
+      playThunder(item.distFactor);
+    }
+  }
+}
 
 // Open-world floating-origin state (all constants are exact multiples of REBASE_STEP = 480 m).
 const CLIP_SNAP = 12.0, STREAM_CHUNK = 48.0;
@@ -1256,8 +1604,54 @@ const sfxProfiles=[
   [.86,138,28,760,.74,.28]
 ];
 const sfxNext = new Float64Array(sfxProfiles.length);
-let audioOn=true, audioVolume=.56, audioContext, sfxBus, sfxNoise, audioPending=false;
+let audioOn=true, audioVolume=.56, audioContext, sfxBus, sfxNoise, sfxCompressor, audioPending=false;
+let rainGain=null, rainLowpass=null, rainSource=null, activeThunderVoices=0;
 let activeVoices=0, peakVoices=0;
+
+function updateAmbientRainAudio() {
+  if (!rainGain || !audioContext) return;
+  const audible = audioOn && !paused && !document.hidden;
+  const ri = weather.active.rainIntensity;
+  const targetGain = audible ? audioVolume * ri * 0.26 : 0;
+  const tNow = audioContext.currentTime;
+  rainGain.gain.setTargetAtTime(targetGain, tNow, 0.025);
+  if (rainLowpass) {
+    rainLowpass.frequency.setTargetAtTime(1600 + ri * 1800, tNow, 0.05);
+  }
+}
+function playThunder(distFactor = 0.5) {
+  if (!audioOn || paused || document.hidden || audioContext?.state !== 'running' || !sfxNoise || !sfxCompressor || activeThunderVoices >= 2) return;
+  try {
+    const start = audioContext.currentTime;
+    const dur = 2.3 + distFactor * 1.25;
+    const end = start + dur;
+    const src = audioContext.createBufferSource();
+    src.buffer = sfxNoise;
+    src.loop = true;
+    const lp = audioContext.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(155 - distFactor * 45, start);
+    lp.frequency.exponentialRampToValueAtTime(55, end);
+    lp.Q.value = 0.85;
+    const gain = audioContext.createGain();
+    const peak = audioVolume * (0.48 - distFactor * 0.16);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.01, peak), start + 0.09);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.01, peak * 0.42), start + 0.55);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.01, peak * 0.68), start + 0.88);
+    gain.gain.exponentialRampToValueAtTime(0.001, end);
+    src.connect(lp).connect(gain).connect(sfxCompressor);
+    activeThunderVoices++;
+    src.onended = () => {
+      src.disconnect();
+      lp.disconnect();
+      gain.disconnect();
+      activeThunderVoices = Math.max(0, activeThunderVoices - 1);
+    };
+    src.start(start, Math.random() * 0.7);
+    src.stop(end);
+  } catch { /* Ignore optional audio playback errors */ }
+}
 
 function unlockAudio() {
   if (!audioOn || audioPending) return;
@@ -1268,7 +1662,7 @@ function unlockAudio() {
       audioContext=new Context();
       sfxBus=audioContext.createGain();
       sfxBus.gain.value=audioVolume*.51;
-      const compressor=audioContext.createDynamicsCompressor();
+      const compressor=sfxCompressor=audioContext.createDynamicsCompressor();
       compressor.threshold.value=-16;
       compressor.knee.value=10;
       compressor.ratio.value=8;
@@ -1278,10 +1672,26 @@ function unlockAudio() {
       sfxNoise=audioContext.createBuffer(1,audioContext.sampleRate,audioContext.sampleRate);
       const samples=sfxNoise.getChannelData(0);
       for (let i=0; i<samples.length; i++) samples[i]=Math.random()*2-1;
+      // Continuous ambient rain bed isolated from combat sfxBus & VOICE_CAP = 12.
+      rainSource = audioContext.createBufferSource();
+      rainSource.buffer = sfxNoise;
+      rainSource.loop = true;
+      const rainHP = audioContext.createBiquadFilter();
+      rainHP.type = 'highpass';
+      rainHP.frequency.value = 450;
+      rainLowpass = audioContext.createBiquadFilter();
+      rainLowpass.type = 'lowpass';
+      rainLowpass.frequency.value = 2400;
+      rainGain = audioContext.createGain();
+      rainGain.gain.value = 0;
+      rainSource.connect(rainHP).connect(rainLowpass).connect(rainGain).connect(compressor);
+      rainSource.start();
     }
     if (audioContext.state==='suspended' || audioContext.state==='interrupted') {
       audioPending=true;
-      audioContext.resume().catch(()=>{}).finally(()=>{ audioPending=false; });
+      audioContext.resume().then(()=>updateAmbientRainAudio()).catch(()=>{}).finally(()=>{ audioPending=false; });
+    } else {
+      updateAmbientRainAudio();
     }
   } catch {
     audioPending=false;
@@ -1294,6 +1704,7 @@ function updateAudioControls() {
     button.setAttribute('aria-pressed',String(audioOn));
   }
   if (sfxBus) sfxBus.gain.setTargetAtTime(audioOn ? audioVolume*.51 : 0,audioContext.currentTime,.022);
+  updateAmbientRainAudio();
 }
 
 function playSfx(type, px, pz) {
@@ -1399,6 +1810,10 @@ function resetArena() {
   boltCooldown = ariseCooldown = boltWindup = staff.boltTime = staff.ariseTime = 0;
   boltRequested = ariseRequested = false;
   if (++currentHashStamp === 0) { hashStamp.fill(0); currentHashStamp = 1; }
+  weather.lightningFlash = 0;
+  weather.lightningAge = 99;
+  weather.thunderQueue.length = 0;
+  weather.lightningNext = 3.5;
   restoreAllDestructibles();
   initWaterSolver();
   Object.assign(player,{x:0,z:0,y:sampleTerrainHeightAndNormal(0,0),vy:0,yaw:Math.PI,phase:0,speed:0,hp:100,hits:0,hit:0,jump:false,moveVX:0,moveVZ:0,moveSpeed:0});
@@ -3866,6 +4281,7 @@ function rebaseOrigin(sx, sz) {
 function simulate(dt) {
   simTime += dt;
   simTick++;
+  stepWeather(dt);
   stepPlayer(dt);
   const focusX = camera.mode === 2 ? camera.x : player.x;
   const focusZ = camera.mode === 2 ? camera.z : player.z;
@@ -3981,73 +4397,367 @@ float baseGround(vec2 lp) {
 }
 float groundAt(vec2 lp) { return baseGround(lp)+farDeltaAt(lp); }
 `;
-const atmosphereGLSL = `
+function buildAtmosphereGLSL(useRgbM) {
+  return `
+#define IBL_RGBM ${useRgbM ? 1 : 0}
 uniform vec3 uEye;
-const vec3 sunDir = normalize(vec3(-.62,.22,-.75));
-const vec3 sunColor = vec3(1.55,1.08,.72);
-const vec3 ambientSky = vec3(.32,.40,.54);
-const vec3 ambientGround = vec3(.18,.16,.15);
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uSkyHorizonSun;
+uniform vec3 uSkyMie;
+uniform vec3 uSkyGround;
+uniform vec4 uSkyCloud;   // cover, darkness, scale, sunDisc
+uniform vec3 uFogColor;
+uniform vec3 uFogSunColor;
+uniform float uFogDensity;
+uniform vec4 uWeatherParams; // wetness, rainIntensity, storminess, exposure
+uniform vec4 uWind;          // dirX, dirZ, strength, cloudPhase
+uniform vec4 uLightning;     // dirX, dirY, dirZ, flash
+uniform vec4 uIblParams;     // iblIntensity, iblBlend, shadowStrength, shadowSoftness
+uniform sampler2D uIblA;
+uniform sampler2D uIblB;
+uniform highp sampler2DShadow uShadowMap;
+uniform mat4 uShadowVP;
+uniform vec2 uShadowTexel;
+
+const float INV_PI = 0.318309886;
+const float PI_VAL = 3.14159265;
+const float RGBM_MAX = 24.0;
+
+vec3 toLinear(vec3 c) { vec3 v = max(c, vec3(0.0)); return v * v; }
+vec3 toSRGB(vec3 c) { return sqrt(max(c, vec3(0.0))); }
+float fastAcos01(float y) { return clamp(0.5 - y * (0.31831 + 0.095 * y * y), 0.0, 1.0); }
+vec3 acesToneMap(vec3 x) {
+  vec3 v = max(x * uWeatherParams.w, vec3(0.0));
+  return clamp((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0);
+}
+vec4 encodeRGBM(vec3 col) {
+  vec3 c = clamp(col, vec3(0.0), vec3(22.0)) / RGBM_MAX;
+  float m = clamp(max(max(c.r, c.g), max(c.b, 1e-6)), 0.0, 1.0);
+  m = ceil(m * 255.0) / 255.0;
+  return vec4(clamp(c / m, 0.0, 1.0), m);
+}
+vec3 decodeRGBM(vec4 rgbm) { return rgbm.rgb * (rgbm.a * RGBM_MAX); }
+
 float rand(vec2 p) { return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float noise(vec2 p) {
   vec2 i=floor(p), f=fract(p);
   f=f*f*(3.-2.*f);
   return mix(mix(rand(i),rand(i+vec2(1,0)),f.x),mix(rand(i+vec2(0,1)),rand(i+1.),f.x),f.y);
 }
-vec3 skyRadiance(vec3 dir) {
-  vec3 d = normalize(dir);
-  float elev = clamp(d.y, -0.15, 1.0);
-  float mu = max(0., dot(d, sunDir));
-  float g = 0.76;
-  float mie = (1. - g*g) / pow(max(0.08, 1. + g*g - 2.*g*mu), 1.5) * 0.10;
-  float rayleigh = 0.75 * (1. + mu*mu);
-  vec3 zenith = vec3(0.16, 0.25, 0.39);
-  vec3 horizon = mix(vec3(0.46, 0.50, 0.56), vec3(0.76, 0.54, 0.37), pow(mu, 2.2)*0.82);
-  float band = exp(-max(0., elev) * 4.2);
-  vec3 col = mix(zenith, horizon, band) * (0.72 + 0.28 * rayleigh);
-  col += vec3(0.86, 0.56, 0.32) * mie * (0.35 + 0.65 * band);
-  if (d.y > 0.01) {
-    vec2 cloud = d.xz / (d.y + 0.24) * 2.4;
-    float w = smoothstep(0.42, 0.78, noise(cloud*vec2(0.55, 2.2))*0.65 + noise(cloud*vec2(1.6, 4.9))*0.35);
-    vec3 cloudCol = mix(vec3(0.36, 0.37, 0.44), vec3(0.84, 0.58, 0.38), pow(mu, 3.0)*0.75 + 0.18);
-    col = mix(col, cloudCol, w * smoothstep(0.02, 0.22, d.y) * (1. - smoothstep(0.55, 0.95, d.y)) * 0.42);
+float fbm3(vec2 p) {
+  float s = 0.0, a = 0.52;
+  mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
+  for (int i = 0; i < 3; i++) {
+    s += a * noise(p);
+    p = m * p * 2.03 + vec2(17.1, 31.7);
+    a *= 0.5;
   }
-  col += sunColor * smoothstep(0.9986, 0.99965, mu) * 0.34;
-  return col;
+  return s;
 }
-vec3 pbrLight(vec3 albedo, vec3 N, vec3 V, float rough, float metallic, float ao) {
-  float r = clamp(rough, 0.08, 0.99);
+float fbm4(vec2 p) {
+  float s = 0.0, a = 0.5;
+  mat2 m = mat2(0.80, -0.60, 0.60, 0.80);
+  for (int i = 0; i < 4; i++) {
+    s += a * noise(p);
+    p = m * p * 2.02 + vec2(13.7, 29.3);
+    a *= 0.5;
+  }
+  return s;
+}
+vec2 rainRippleFast(vec2 p, float t) {
+  vec2 i = floor(p);
+  vec2 f = fract(p) - 0.5;
+  float h = rand(i);
+  float phase = fract(t * (0.85 + h * 0.42) + h * 7.3);
+  vec2 delta = f - (vec2(rand(i + 3.1), rand(i + 7.7)) - 0.5) * 0.42;
+  float dist = length(delta) + 1e-4;
+  float dR = dist - phase * 0.44;
+  float env = exp(-abs(dR) * 34.0) * (1.0 - phase) * smoothstep(0.0, 0.08, phase);
+  float grad = env * cos(dR * 30.0) * 1.1;
+  return (delta / dist) * grad;
+}
+
+vec3 proceduralSkyHDR(vec3 dir, bool withLightning) {
+  vec3 d = normalize(dir);
+  float elev = d.y;
+  float mu = max(0.0, dot(d, uSunDir));
+  float g = 0.76;
+  float mie = (1.0 - g * g) / pow(max(0.08, 1.0 + g * g - 2.0 * g * mu), 1.5) * 0.12;
+  float rayleigh = 0.76 + 0.24 * mu * mu;
+  float band = exp(-max(0.0, elev) * 4.4);
+  vec3 horizonMix = mix(uSkyHorizon, uSkyHorizonSun, pow(mu, 2.0) * 0.88);
+  vec3 col = mix(uSkyZenith, horizonMix, band) * rayleigh;
+  col += uSkyMie * mie * (0.28 + 0.72 * band);
+  float sunVis = smoothstep(0.0, 0.12, elev + 0.04) * (1.0 - clamp(uSkyCloud.x * 0.85, 0.0, 0.96));
+  float sunDisc = smoothstep(0.9988, 0.9997, mu) * uSkyCloud.w;
+  col += uSunColor * (sunDisc * (0.28 + 0.72 * (1.0 - uSkyCloud.x * 0.7)) * max(0.15, sunVis));
+  // Layered procedural FBM clouds drifting along uWind.
+  if (elev > 0.008) {
+    vec2 drift = uWind.xy * (uWind.w * 0.14);
+    vec2 uv = d.xz / (elev + 0.22) * uSkyCloud.z;
+    float c1 = fbm3(uv * 0.82 - drift);
+    float c2 = noise(uv * 2.15 - drift * 1.45 + vec2(3.1, 7.4));
+    float density = mix(c1, c2, 0.36);
+    float thresh = mix(0.68, 0.16, clamp(uSkyCloud.x, 0.0, 1.0));
+    float mask = smoothstep(thresh, thresh + mix(0.32, 0.42, uSkyCloud.x), density);
+    mask *= smoothstep(0.01, 0.18, elev) * mix(1.0, 0.72, smoothstep(0.7, 1.0, uSkyCloud.x) * (1.0 - clamp(uSkyCloud.y, 0.0, 1.0)));
+    float shadeBase = smoothstep(0.25, 0.85, c2) * 0.5 + 0.5;
+    vec3 cloudLit = mix(horizonMix * 1.25, uSunColor * 0.65 + horizonMix * 0.7, pow(mu, 3.0) * 0.75 + 0.15);
+    vec3 cloudDark = mix(uSkyZenith * 0.75, vec3(0.025, 0.032, 0.048), uSkyCloud.y);
+    vec3 cloudCol = mix(cloudLit * (0.65 + 0.35 * shadeBase), cloudDark, uSkyCloud.y * (0.45 + 0.55 * (1.0 - shadeBase)));
+    float silver = pow(mu, 7.0) * (1.0 - mask * 0.55) * (1.0 - uSkyCloud.y * 0.65);
+    cloudCol += uSunColor * silver * 0.48;
+    if (withLightning && uLightning.w > 0.02) {
+      float lDot = max(0.0, dot(d, normalize(uLightning.xyz)));
+      float lGlow = pow(lDot, 4.0) * (0.4 + 0.6 * density);
+      cloudCol += vec3(0.85, 0.92, 1.35) * uLightning.w * (0.28 + lGlow * 2.2);
+    }
+    col = mix(col, cloudCol, mask * clamp(0.45 + uSkyCloud.x * 0.55, 0.0, 0.98));
+  }
+  if (withLightning && uLightning.w > 0.25 && elev > 0.02) {
+    vec3 lDir = normalize(uLightning.xyz);
+    vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), lDir));
+    float dx = dot(d - lDir, side);
+    float dy = d.y - lDir.y;
+    if (dy < 0.24 && dy > -0.34 && abs(dx) < 0.09) {
+      float zig = (noise(vec2(dy * 22.0, uWind.w * 0.3)) - 0.5) * 0.028
+                + (noise(vec2(dy * 55.0, 3.7)) - 0.5) * 0.011;
+      float bolt = exp(-abs(dx - zig) * 280.0);
+      col += vec3(2.8, 3.2, 4.6) * bolt * smoothstep(0.25, 0.95, uLightning.w);
+    }
+  }
+  // Valley ground bounce below horizon for coherent lower-hemisphere IBL reflections.
+  if (elev < 0.0) {
+    float gMix = smoothstep(0.0, -0.32, elev);
+    col = mix(mix(uSkyHorizon, uSkyHorizonSun, pow(mu, 2.0) * 0.35) * 0.72, uSkyGround, gMix);
+  }
+  return max(col, vec3(0.0));
+}
+
+#if IBL_RGBM
+vec3 sampleRgbMLod(sampler2D tex, vec2 uv, int level) {
+  ivec2 sz = textureSize(tex, level);
+  vec2 p = vec2(fract(uv.x) * float(sz.x), clamp(uv.y, 0.0, 1.0) * float(sz.y - 1)) - vec2(0.5, 0.0);
+  int x0 = int(floor(p.x));
+  int y0 = clamp(int(floor(p.y)), 0, sz.y - 1);
+  int x1 = x0 + 1;
+  int y1 = min(y0 + 1, sz.y - 1);
+  float fx = fract(p.x);
+  float fy = clamp(p.y - float(y0), 0.0, 1.0);
+  x0 = ((x0 % sz.x) + sz.x) % sz.x;
+  x1 = ((x1 % sz.x) + sz.x) % sz.x;
+  vec3 c00 = decodeRGBM(texelFetch(tex, ivec2(x0, y0), level));
+  vec3 c10 = decodeRGBM(texelFetch(tex, ivec2(x1, y0), level));
+  vec3 c01 = decodeRGBM(texelFetch(tex, ivec2(x0, y1), level));
+  vec3 c11 = decodeRGBM(texelFetch(tex, ivec2(x1, y1), level));
+  return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+}
+vec3 sampleTexIBL(sampler2D tex, vec2 uv, float lod) {
+  int l0 = clamp(int(floor(lod)), 0, 4);
+  int l1 = min(l0 + 1, 4);
+  float f = fract(lod);
+  vec3 a = sampleRgbMLod(tex, uv, l0);
+  if (l0 == l1 || f < 0.01) return a;
+  return mix(a, sampleRgbMLod(tex, uv, l1), f);
+}
+#else
+vec3 sampleTexIBL(sampler2D tex, vec2 uv, float lod) {
+  return textureLod(tex, uv, lod).rgb;
+}
+#endif
+
+vec3 sampleIBL(vec3 dir, float roughness) {
+  vec3 d = normalize(dir);
+  float u = atan(d.z, d.x) * (0.5 * INV_PI) + 0.5;
+  float v = fastAcos01(clamp(d.y, -1.0, 1.0));
+  float lod = clamp(roughness, 0.0, 1.0) * 4.0;
+  vec3 col = sampleTexIBL(uIblA, vec2(u, v), lod);
+  if (uIblParams.y > 0.001) {
+    col = mix(col, sampleTexIBL(uIblB, vec2(u, v), lod), uIblParams.y);
+  }
+  if (uLightning.w > 0.01) {
+    float lBoost = 0.28 + 0.72 * max(0.0, dot(d, normalize(uLightning.xyz)));
+    col += vec3(0.75, 0.88, 1.32) * (uLightning.w * lBoost * 0.92);
+  }
+  return max(col, vec3(0.0));
+}
+
+float shadowFactor(vec3 worldPos, vec3 N) {
+  if (uIblParams.z < 0.01) return 1.0;
+  float NdotL = max(0.0, dot(N, uSunDir));
+  vec3 sp = worldPos + N * (0.045 + 0.085 * (1.0 - NdotL));
+  vec4 sc = uShadowVP * vec4(sp, 1.0);
+  vec3 proj = sc.xyz * 0.5 + 0.5;
+  float edge = max(abs(proj.x - 0.5), abs(proj.y - 0.5));
+  if (edge >= 0.5 || proj.z <= 0.0 || proj.z >= 1.0) return 1.0;
+  float bias = 0.00055 + 0.00125 * (1.0 - NdotL);
+  float refZ = proj.z - bias;
+  vec2 stepUV = uShadowTexel * uIblParams.w;
+  float vis = 0.5 * (
+    texture(uShadowMap, vec3(proj.xy + vec2(-0.48, -0.32) * stepUV, refZ)) +
+    texture(uShadowMap, vec3(proj.xy + vec2( 0.48,  0.32) * stepUV, refZ))
+  );
+  float fade = 1.0 - smoothstep(0.42, 0.50, edge);
+  return mix(1.0, vis, fade * uIblParams.z);
+}
+
+vec3 iblDiffuseIrradiance(vec3 N) {
+  float up = N.y * 0.5 + 0.5;
+  float cloudDim = mix(1.0, 1.0 - uSkyCloud.y * 0.52, clamp(uSkyCloud.x, 0.0, 1.0));
+  vec3 skyCol = mix(uSkyHorizon, uSkyZenith, smoothstep(0.35, 1.0, up)) * cloudDim;
+  float sunSide = max(0.0, dot(N, uSunDir));
+  skyCol = mix(skyCol, uSkyHorizonSun * (0.55 + 0.45 * cloudDim), sunSide * 0.35);
+  vec3 irr = mix(uSkyGround * 1.35, skyCol * 1.45, smoothstep(0.05, 0.85, up));
+  if (uLightning.w > 0.01) {
+    float lBoost = 0.28 + 0.72 * max(0.0, dot(N, normalize(uLightning.xyz)));
+    irr += vec3(0.75, 0.88, 1.32) * (uLightning.w * lBoost * 0.75);
+  }
+  return max(irr, vec3(0.0));
+}
+
+vec3 pbrLight(vec3 albedo, vec3 N, vec3 V, float rough, float metallic, float ao, vec3 worldPos) {
+  float r = clamp(rough, 0.05, 0.99);
   float a = r * r;
   float a2 = a * a;
-  vec3 H = normalize(sunDir + V);
-  float NdotL = max(0., dot(N, sunDir));
   float NdotV = max(0.001, dot(N, V));
-  float NdotH = max(0., dot(N, H));
-  float VdotH = max(0., dot(V, H));
-  float denom = NdotH*NdotH*(a2 - 1.) + 1.;
-  float D = a2 / (3.14159265 * denom * denom + 0.0001);
-  float k = (r + 1.)*(r + 1.) * 0.125;
-  float G = (NdotL / (NdotL*(1.-k)+k+0.0001)) * (NdotV / (NdotV*(1.-k)+k+0.0001));
   vec3 F0 = mix(vec3(0.04), albedo, metallic);
-  vec3 F = F0 + (1. - F0) * pow(1. - VdotH, 5.);
-  vec3 spec = (D * G * F) / (4. * NdotL * NdotV + 0.001);
-  vec3 kD = (1. - F) * (1. - metallic);
-  vec3 hemi = mix(ambientGround, ambientSky, N.y * 0.5 + 0.5) * ao;
-  vec3 fill = albedo * vec3(0.14, 0.18, 0.24) * max(0., dot(N, normalize(vec3(0.65, 0.45, 0.6)))) * ao;
-  return (kD * albedo / 3.14159265 + spec) * sunColor * NdotL * 1.45 + albedo * hemi * 0.92 + fill;
+  // Direct sun (Cook-Torrance GGX) modulated by directional shadow map
+  vec3 H = normalize(uSunDir + V);
+  float NdotL = max(0.0, dot(N, uSunDir));
+  float NdotH = max(0.0, dot(N, H));
+  float VdotH = max(0.0, dot(V, H));
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  float D = a2 / (PI_VAL * denom * denom + 0.0001);
+  float k = (r + 1.0) * (r + 1.0) * 0.125;
+  float G = (NdotL / (NdotL * (1.0 - k) + k + 0.0001)) * (NdotV / (NdotV * (1.0 - k) + k + 0.0001));
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+  vec3 spec = (D * G * F) / (4.0 * NdotL * NdotV + 0.001);
+  vec3 kD = (1.0 - F) * (1.0 - metallic);
+  float sh = shadowFactor(worldPos, N);
+  vec3 direct = (kD * albedo * INV_PI + spec) * uSunColor * NdotL * sh;
+  // Lightning transient directional boost (no shadow pass needed in storm).
+  if (uLightning.w > 0.01) {
+    vec3 lDir = normalize(uLightning.xyz);
+    vec3 lH = normalize(lDir + V);
+    float lNL = max(0.0, dot(N, lDir));
+    float lNH = max(0.0, dot(N, lH));
+    float lDen = lNH * lNH * (a2 - 1.0) + 1.0;
+    float lD = a2 / (PI_VAL * lDen * lDen + 0.0001);
+    vec3 lSpec = lD * F0 * (0.28 + 0.72 * (1.0 - r));
+    direct += (albedo * INV_PI * (1.0 - metallic) + min(lSpec, vec3(2.2))) * vec3(1.15, 1.32, 1.95) * (uLightning.w * lNL);
+  }
+  // Unified HDRI-coherent diffuse irradiance + pre-filtered specular IBL lookup.
+  vec3 R = reflect(-V, N);
+  vec3 Frough = F0 + (max(vec3(1.0 - r), F0) - F0) * pow(1.0 - NdotV, 5.0);
+  vec3 kD_ibl = (1.0 - Frough) * (1.0 - metallic);
+  vec3 irr = iblDiffuseIrradiance(N);
+  vec3 pref = (r >= 0.75 && metallic <= 0.05) ? irr : sampleIBL(R, r);
+  vec3 env = (kD_ibl * albedo * irr * 0.72 + Frough * pref * mix(0.95, 0.22, r * r)) * ao * uIblParams.x;
+  return direct + env;
 }
+
 float fogAmount(vec3 p) {
-  vec3 ray=p-uEye;
-  float low=max(0.,min(p.y,uEye.y)-0.2);
-  float layer=exp(-low*.085)/(1.+abs(ray.y)*.075);
-  return clamp(1.-exp(-pow(length(ray)*.0082,1.28)*(.17+.85*layer)),0.,0.95);
+  vec3 ray = p - uEye;
+  float low = max(0.0, min(p.y, uEye.y) - 0.2);
+  float layer = exp(-low * 0.085) / (1.0 + abs(ray.y) * 0.075);
+  return clamp(1.0 - exp(-pow(length(ray) * uFogDensity, 1.24) * (0.24 + 0.78 * layer)), 0.0, 0.94);
 }
 vec3 mistColor(vec3 dir) {
   vec3 d = normalize(dir);
-  float mu = max(0., dot(d, sunDir));
-  return mix(vec3(0.41, 0.47, 0.54), vec3(0.72, 0.55, 0.42), pow(mu, 2.5)*0.72);
+  float mu = max(0.0, dot(d, uSunDir));
+  vec3 col = mix(uFogColor, uFogSunColor, pow(mu, 2.4) * 0.72);
+  if (uLightning.w > 0.01) col += vec3(0.18, 0.22, 0.34) * uLightning.w;
+  return col;
 }
-vec3 fogged(vec3 color, vec3 pos) {
-  return mix(color, mistColor(normalize(pos-uEye)), fogAmount(pos));
+vec3 fogged(vec3 colorLinear, vec3 pos) {
+  return mix(colorLinear, mistColor(normalize(pos - uEye)), fogAmount(pos));
+}
+vec3 finalizeColor(vec3 colorLinear, vec3 pos) {
+  return toSRGB(acesToneMap(fogged(colorLinear, pos)));
+}
+`;
+}
+let atmosphereGLSL = '';
+
+const iblBakeVS = `
+out vec2 vUV;
+void main() {
+  vUV = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(vUV * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const buildIblSkyBakeFS = useRgbM => `
+in vec2 vUV;
+out vec4 outColor;
+${atmosphereGLSL}
+void main() {
+  float phi = (vUV.x - 0.5) * 6.2831853;
+  float theta = vUV.y * 3.14159265;
+  float st = sin(theta);
+  vec3 dir = vec3(st * cos(phi), cos(theta), st * sin(phi));
+  vec3 hdr = proceduralSkyHDR(dir, false);
+  ${useRgbM ? 'outColor = encodeRGBM(hdr);' : 'outColor = vec4(clamp(hdr, vec3(0.0), vec3(24.0)), 1.0);'}
+}`;
+const buildIblPrefilterFS = useRgbM => `
+in vec2 vUV;
+out vec4 outColor;
+uniform sampler2D uSrcTex;
+uniform float uSrcLevel;
+uniform float uSpread;
+const float PI_V = 3.14159265;
+const float TAU_V = 6.2831853;
+vec3 fetchDir(vec3 d) {
+  vec3 n = normalize(d);
+  float u = atan(n.z, n.x) / TAU_V + 0.5;
+  float v = acos(clamp(n.y, -1.0, 1.0)) / PI_V;
+  ${useRgbM ? `
+  int lvl = int(uSrcLevel + 0.5);
+  ivec2 sz = textureSize(uSrcTex, lvl);
+  vec2 p = vec2(fract(u) * float(sz.x), clamp(v, 0.0, 1.0) * float(sz.y - 1)) - vec2(0.5, 0.0);
+  int x0 = ((int(floor(p.x)) % sz.x) + sz.x) % sz.x;
+  int x1 = (x0 + 1) % sz.x;
+  int y0 = clamp(int(floor(p.y)), 0, sz.y - 1);
+  int y1 = min(y0 + 1, sz.y - 1);
+  float fx = fract(p.x), fy = clamp(p.y - float(y0), 0.0, 1.0);
+  vec4 t00 = texelFetch(uSrcTex, ivec2(x0, y0), lvl);
+  vec4 t10 = texelFetch(uSrcTex, ivec2(x1, y0), lvl);
+  vec4 t01 = texelFetch(uSrcTex, ivec2(x0, y1), lvl);
+  vec4 t11 = texelFetch(uSrcTex, ivec2(x1, y1), lvl);
+  vec3 c00 = t00.rgb * (t00.a * 24.0);
+  vec3 c10 = t10.rgb * (t10.a * 24.0);
+  vec3 c01 = t01.rgb * (t01.a * 24.0);
+  vec3 c11 = t11.rgb * (t11.a * 24.0);
+  return mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+  ` : `return textureLod(uSrcTex, vec2(u, v), uSrcLevel).rgb;`}
+}
+void main() {
+  float phi = (vUV.x - 0.5) * TAU_V;
+  float theta = vUV.y * PI_V;
+  float st = sin(theta);
+  vec3 N = vec3(st * cos(phi), cos(theta), st * sin(phi));
+  vec3 up = abs(N.y) < 0.98 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 T = normalize(cross(up, N));
+  vec3 B = cross(N, T);
+  vec3 sum = fetchDir(N) * 0.22;
+  float wSum = 0.22;
+  for (int i = 0; i < 6; i++) {
+    float a = float(i) * (TAU_V / 6.0);
+    vec3 off1 = (T * cos(a) + B * sin(a)) * (uSpread * 0.52);
+    sum += fetchDir(N + off1) * 0.08;
+    float a2 = a + (TAU_V / 12.0);
+    vec3 off2 = (T * cos(a2) + B * sin(a2)) * uSpread;
+    sum += fetchDir(N + off2) * 0.05;
+    wSum += 0.13;
+  }
+  vec3 hdr = sum / wSum;
+  ${useRgbM ? `
+  vec3 c = clamp(hdr, vec3(0.0), vec3(22.0)) / 24.0;
+  float m = clamp(max(max(c.r, c.g), max(c.b, 1e-6)), 0.0, 1.0);
+  m = ceil(m * 255.0) / 255.0;
+  outColor = vec4(clamp(c / m, 0.0, 1.0), m);
+  ` : `outColor = vec4(clamp(hdr, vec3(0.0), vec3(24.0)), 1.0);`}
 }`;
 
 const skyVS = `
@@ -4056,7 +4766,7 @@ void main() {
   vScreen=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2))*2.-1.;
   gl_Position=vec4(vScreen,1,1);
 }`;
-const skyFS = `
+const buildSkyFS = () => `
 in vec2 vScreen;
 out vec4 outColor;
 uniform vec3 uForward,uRight,uUp;
@@ -4064,7 +4774,7 @@ uniform vec2 uSpread;
 ${atmosphereGLSL}
 void main() {
   vec3 dir=normalize(uForward+vScreen.x*uSpread.x*uRight+vScreen.y*uSpread.y*uUp);
-  outColor=vec4(skyRadiance(dir),1.);
+  outColor=vec4(toSRGB(acesToneMap(proceduralSkyHDR(dir, true))),1.);
 }`;
 
 const terrainVS = `
@@ -4110,14 +4820,22 @@ void main() {
   vDelta = dlt;
   gl_Position = uVP * vec4(vPos, 1.);
 }`;
-const terrainFS = `
+const buildTerrainFS = () => `
 in vec3 vPos;
 in vec2 vWorldXZ;
 in float vDelta;
 flat in float vFine;
 uniform sampler2D uGroundGrass, uGroundRock, uGroundNormal;
+uniform highp sampler2D uWaterFlow;
+uniform vec2 uWaterOrigin;
 out vec4 outColor;
 ${atmosphereGLSL}
+float sampleWaterDepthLocal(vec2 lp) {
+  vec2 uv = (lp - uWaterOrigin) / ${glf(WATER_SPAN)};
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  ivec2 c = clamp(ivec2(floor(uv * float(${WATER_N - 1}) + 0.5)), ivec2(0), ivec2(${WATER_N - 1}));
+  return texelFetch(uWaterFlow, c, 0).r * 4.0;
+}
 void main() {
   vec3 face = normalize(cross(dFdx(vPos), dFdy(vPos)));
   mediump vec3 n = face * sign(face.y + 0.0001);
@@ -4138,18 +4856,40 @@ void main() {
   mediump float shoreWet = 1. - smoothstep(-0.08, 0.72, riverH);
   mediump float gravelMask = (1. - smoothstep(0.18, 1.35, riverH)) * smoothstep(0.28, 0.78, broad + 0.25);
   mediump float cliffMask = smoothstep(0.91, 0.72, n.y);
-  mediump vec3 albedo = mix(grassAlb, mix(vec3(0.24, 0.20, 0.16), vec3(0.34, 0.36, 0.24), smoothstep(0.25, 0.7, broad)), 0.25);
-  albedo = mix(albedo, rockS.rgb * vec3(0.95, 0.91, 0.86), max(cliffMask, gravelMask*0.85));
+  mediump vec3 albedoSrgb = mix(grassAlb, mix(vec3(0.24, 0.20, 0.16), vec3(0.34, 0.36, 0.24), smoothstep(0.25, 0.7, broad)), 0.25);
+  albedoSrgb = mix(albedoSrgb, rockS.rgb * vec3(0.95, 0.91, 0.86), max(cliffMask, gravelMask*0.85));
   mediump float soil = smoothstep(0.04, 0.48, abs(vDelta));
   mediump vec3 earth = mix(vec3(0.14, 0.095, 0.075), vec3(0.26, 0.175, 0.12), noise(p*1.9));
   earth += vec3(0.075, 0.048, 0.03) * smoothstep(0.025, 0.16, vDelta);
-  albedo = mix(albedo, earth, soil * 0.88);
-  albedo *= mix(1., 0.66, shoreWet * 0.85);
-  mediump float rough = mix(mix(0.88, rockS.a, max(cliffMask, gravelMask)), 0.92, soil);
-  rough = mix(rough, 0.48, shoreWet * 0.78);
+  albedoSrgb = mix(albedoSrgb, earth, soil * 0.88);
+  vec3 albedo = toLinear(albedoSrgb);
+  float wet = uWeatherParams.x;
+  float rain = uWeatherParams.y;
+  float wetSurf = clamp(max(shoreWet * 0.85, wet * (0.65 + 0.35 * n.y)), 0.0, 1.0);
+  albedo *= mix(1.0, 0.56, wetSurf * 0.82);
+  float rough = mix(mix(0.88, rockS.a, max(cliffMask, gravelMask)), 0.92, soil);
+  rough = mix(rough, 0.18, wetSurf * 0.82);
+  // Subtle localized dry-land puddles ONLY on flat foreground basins where waterDepth == 0.
+  float distEye = length(uEye - vPos);
+  if (wet > 0.20 && n.y > 0.965 && riverH > 0.14 && distEye < 42.0) {
+    float wDepthHere = sampleWaterDepthLocal(vPos.xz);
+    float pNoise = noise(p * 0.23) * 0.65 + noise(p * 0.61) * 0.35;
+    float puddle = smoothstep(0.966, 0.994, n.y)
+      * (1.0 - smoothstep(0.004, 0.030, wDepthHere))
+      * smoothstep(0.16, 0.45, riverH)
+      * smoothstep(0.60, 0.76, pNoise)
+      * smoothstep(0.22, 0.92, wet)
+      * (1.0 - smoothstep(26.0, 40.0, distEye));
+    if (puddle > 0.01) {
+      vec2 rp = (rain > 0.05 && distEye < 28.0) ? rainRippleFast(p * 0.85, uWind.w) * (rain * 0.26) : vec2(0.0);
+      N = normalize(mix(N, normalize(vec3(rp.x, 1.0, rp.y)), puddle * 0.92));
+      albedo *= mix(1.0, 0.72, puddle);
+      rough = mix(rough, 0.045, puddle);
+    }
+  }
   mediump float ao = mix(grassAO, 0.86, max(cliffMask, gravelMask));
-  vec3 col = pbrLight(albedo, N, V, rough, 0.0, ao);
-  outColor = vec4(fogged(col, vPos), 1.);
+  vec3 col = pbrLight(albedo, N, V, rough, 0.0, ao, vPos);
+  outColor = vec4(finalizeColor(col, vPos), 1.);
 }`;
 
 const envVS = `
@@ -4164,6 +4904,7 @@ uniform mat4 uVP;
 uniform float uTime;
 uniform vec3 uEye;
 uniform vec2 uOrigin;
+uniform vec4 uWind;
 uniform int uIsBridge;
 uniform float uBridgeMask[8];
 uniform float uBridgeJiggle[8];
@@ -4196,10 +4937,14 @@ void main() {
   p.xz *= iPosScale.w * lod;
   p.y *= iRotVar.y * lod;
   if (aPart >= 0.85 && aPart < 2.5) {
-    float sway = max(0., aPos.y - 0.5) * 0.032;
-    float ph = uTime * 1.35 + iRotVar.z * 6.283185;
-    p.x += (sin(ph) + 0.38*sin(ph*2.17 + p.z)) * sway;
-    p.z += cos(ph*0.87 + p.x*0.5) * sway * 0.72;
+    float wStr = 0.45 + uWind.z * 0.85;
+    float wSpd = 1.05 + uWind.z * 0.95;
+    float sway = max(0., aPos.y - 0.5) * 0.032 * wStr;
+    float ph = uTime * wSpd + iRotVar.z * 6.283185;
+    float gust = (sin(ph) + 0.38*sin(ph*2.17 + p.z)) * sway;
+    float lean = max(0., aPos.y - 0.8) * 0.022 * uWind.z;
+    p.x += gust + uWind.x * lean;
+    p.z += cos(ph*0.87 + p.x*0.5) * sway * 0.72 + uWind.y * lean;
   }
   float c = cos(iRotVar.x), s = sin(iRotVar.x);
   p.xz = vec2(c*p.x + s*p.z, -s*p.x + c*p.z);
@@ -4226,7 +4971,7 @@ void main() {
   gl_Position = uVP * vec4(p, 1.);
 }`;
 
-const envOpaqueFS = `
+const buildEnvOpaqueFS = () => `
 in vec3 vPos, vNormal;
 in vec2 vUV;
 flat in vec3 vMeta;
@@ -4238,46 +4983,49 @@ void main() {
   mediump float seed = vMeta.y;
   mediump vec3 n = normalize(vNormal);
   mediump vec3 V = normalize(uEye - vPos);
-  mediump vec3 albedo;
+  mediump vec3 albedoSrgb;
   mediump float rough = 0.84;
   mediump float ao = 0.92;
   if (part >= 3.5) {
-    // Cut wood face of stump
-    albedo = vec3(0.46, 0.34, 0.22) * mix(0.85, 1.08, seed);
+    albedoSrgb = vec3(0.46, 0.34, 0.22) * mix(0.85, 1.08, seed);
     rough = 0.86; ao = 0.92;
   } else if (part >= 2.5) {
     mediump vec4 sA = texture(uStoneAlbedo, vUV);
     mediump vec4 sN = texture(uStoneNormal, vUV);
-    albedo = sA.rgb * mix(0.84, 1.08, seed);
+    albedoSrgb = sA.rgb * mix(0.84, 1.08, seed);
     ao = sA.a;
     rough = mix(0.76, 0.94, sN.b);
     mediump vec3 tN = sN.rgb * 2. - 1.;
     n = normalize(n + vec3(tN.x, 0., tN.y) * 0.28);
     mediump float topMoss = smoothstep(0.45, 0.88, n.y) * smoothstep(0.32, 0.75, noise(vPos.xz*0.72 + vPos.y*0.4));
-    albedo = mix(albedo, vec3(0.20, 0.27, 0.14), topMoss * 0.65);
+    albedoSrgb = mix(albedoSrgb, vec3(0.20, 0.27, 0.14), topMoss * 0.65);
     rough = mix(rough, 0.91, topMoss * 0.5);
   } else if (part >= 0.5) {
     mediump vec4 lA = texture(uLeafAlbedo, vUV * 1.4);
     mediump vec3 basePine = mix(vec3(0.10, 0.19, 0.12), vec3(0.19, 0.28, 0.15), seed);
     mediump vec3 baseOak = mix(vec3(0.18, 0.29, 0.13), vec3(0.31, 0.32, 0.14), seed);
     mediump vec3 baseF = vMeta.z > 0.5 ? baseOak : basePine;
-    albedo = mix(baseF, lA.rgb * mix(0.72, 1.05, seed), 0.45);
+    albedoSrgb = mix(baseF, lA.rgb * mix(0.72, 1.05, seed), 0.45);
     rough = 0.78;
     ao = 0.62 + 0.38 * clamp(n.y * 0.5 + 0.5, 0., 1.);
   } else {
     mediump vec4 bA = texture(uBarkAlbedo, vUV);
     mediump vec4 bN = texture(uBarkNormal, vUV);
-    albedo = bA.rgb * mix(0.78, 1.06, seed);
+    albedoSrgb = bA.rgb * mix(0.78, 1.06, seed);
     ao = bA.a;
     rough = mix(0.86, 0.96, bN.b);
     mediump vec3 tN = bN.rgb * 2. - 1.;
     n = normalize(n + vec3(tN.x, 0., tN.y) * 0.35);
   }
-  vec3 col = pbrLight(albedo, n, V, rough, 0.0, ao);
-  outColor = vec4(fogged(col, vPos), 1.);
+  vec3 albedo = toLinear(albedoSrgb);
+  float wetExp = uWeatherParams.x * (0.45 + 0.55 * clamp(n.y * 0.6 + 0.4, 0.0, 1.0));
+  albedo *= mix(1.0, 0.62, wetExp * 0.78);
+  rough = mix(rough, 0.18, wetExp * 0.80);
+  vec3 col = pbrLight(albedo, n, V, rough, 0.0, ao, vPos);
+  outColor = vec4(finalizeColor(col, vPos), 1.);
 }`;
 
-const envCutoutFS = `
+const buildEnvCutoutFS = () => `
 in vec3 vPos, vNormal;
 in vec2 vUV;
 flat in vec3 vMeta;
@@ -4291,9 +5039,12 @@ void main() {
   mediump vec3 n = normalize(vNormal);
   mediump vec3 V = normalize(uEye - vPos);
   mediump vec3 tint = mix(vec3(0.80, 0.96, 0.78), vec3(1.12, 0.92, 0.68), seed);
-  mediump vec3 albedo = lA.rgb * tint;
-  vec3 col = pbrLight(albedo, n, V, 0.72, 0.0, 0.68 + 0.32 * clamp(vUV.y, 0., 1.));
-  outColor = vec4(fogged(col, vPos), 1.);
+  vec3 albedo = toLinear(lA.rgb * tint);
+  float wetExp = uWeatherParams.x * 0.65;
+  albedo *= mix(1.0, 0.70, wetExp);
+  float rough = mix(0.72, 0.24, wetExp);
+  vec3 col = pbrLight(albedo, n, V, rough, 0.0, 0.68 + 0.32 * clamp(vUV.y, 0., 1.), vPos);
+  outColor = vec4(finalizeColor(col, vPos), 1.);
 }`;
 
 const bridgeVS = `
@@ -4347,7 +5098,7 @@ void main() {
   vPos = p; vNormal = normalize(n); vUV = aUV; vMat = iPosMat.w;
   gl_Position = uVP * vec4(p, 1.);
 }`;
-const debrisFS = `
+const buildDebrisFS = () => `
 in vec3 vPos, vNormal;
 in vec2 vUV;
 flat in float vMat;
@@ -4357,27 +5108,31 @@ ${atmosphereGLSL}
 void main() {
   mediump vec3 n = normalize(vNormal);
   mediump vec3 V = normalize(uEye - vPos);
-  mediump vec3 albedo;
+  mediump vec3 albedoSrgb;
   mediump float rough = 0.85;
   mediump float ao = 0.9;
   if (vMat < 1.5) {
     mediump vec4 sA = texture(uStoneAlbedo, vUV);
     mediump vec4 sN = texture(uStoneNormal, vUV);
-    albedo = sA.rgb * (vMat < 0.5 ? 1.0 : 0.92);
+    albedoSrgb = sA.rgb * (vMat < 0.5 ? 1.0 : 0.92);
     ao = sA.a; rough = mix(0.75, 0.94, sN.b);
   } else if (vMat < 2.5) {
     mediump vec4 bA = texture(uBarkAlbedo, vUV);
-    albedo = mix(bA.rgb, vec3(0.38, 0.27, 0.17), smoothstep(0.55, 0.92, abs(vNormal.y)) * 0.55);
+    albedoSrgb = mix(bA.rgb, vec3(0.38, 0.27, 0.17), smoothstep(0.55, 0.92, abs(vNormal.y)) * 0.55);
     ao = bA.a; rough = 0.88;
   } else if (vMat < 3.5) {
-    albedo = vec3(0.24, 0.31, 0.14);
+    albedoSrgb = vec3(0.24, 0.31, 0.14);
     rough = 0.78;
   } else {
-    albedo = vec3(0.22, 0.15, 0.11);
+    albedoSrgb = vec3(0.22, 0.15, 0.11);
     rough = 0.94;
   }
-  vec3 col = pbrLight(albedo, n, V, rough, 0.0, ao);
-  outColor = vec4(fogged(col, vPos), 1.);
+  vec3 albedo = toLinear(albedoSrgb);
+  float wetExp = uWeatherParams.x * (0.45 + 0.55 * clamp(n.y * 0.6 + 0.4, 0.0, 1.0));
+  albedo *= mix(1.0, 0.64, wetExp * 0.76);
+  rough = mix(rough, 0.20, wetExp * 0.78);
+  vec3 col = pbrLight(albedo, n, V, rough, 0.0, ao, vPos);
+  outColor = vec4(finalizeColor(col, vPos), 1.);
 }`;
 
 const waterVS = `
@@ -4415,7 +5170,7 @@ void main() {
   gl_Position = uVP * vec4(vPos, 1.);
 }`;
 
-const waterFS = `
+const buildWaterFS = () => `
 in vec3 vPos;
 in vec2 vGridUV;
 in float vEdgeMask;
@@ -4432,7 +5187,6 @@ vec4 unpackWaterTex(ivec2 cell) {
   return vec4(s.r * 4.0, (s.g - 0.5) * 12.0, (s.b - 0.5) * 12.0, s.a);
 }
 void main() {
-  // Manual bilinear decode of RGBA8 flowmap (zero float-texture extension dependency).
   vec2 fg = vGridUV * float(${WATER_N - 1}) - 0.5;
   ivec2 a = ivec2(floor(fg));
   vec2 f = fract(fg);
@@ -4446,44 +5200,54 @@ void main() {
   vec2 flow = wSample.gb;
   float fSpd = length(flow);
   vec2 fDir = fSpd > 0.02 ? flow / fSpd : vec2(0., 1.);
-  // Dual-phase flowmap scrolling following actual (flowVx, flowVz) vector into craters!
   float cycle = 2.6;
   float ph0 = fract(uTime / cycle);
   float ph1 = fract(uTime / cycle + 0.5);
   float blend = abs(2. * ph0 - 1.);
-  vec2 uvBase = (vPos.xz + uOrigin) * 0.16;
-  vec2 adv = fDir * clamp(fSpd * 0.42, 0.08, 1.35);
+  vec2 wp = vPos.xz + uOrigin;
+  vec2 uvBase = wp * 0.16;
+  vec2 adv = fDir * clamp(fSpd * 0.42, 0.08, 1.35) + uWind.xy * (uWind.z * 0.06);
   vec4 r0 = texture(uWaterNormal, uvBase - adv * ph0);
   vec4 r1 = texture(uWaterNormal, uvBase - adv * ph1 + vec2(0.37, 0.53));
   vec4 wA = mix(r0, r1, blend);
   vec4 wB = texture(uWaterNormal, uvBase * 1.9 - adv * (uTime * 0.12));
-  mediump vec2 rip = (wA.rg * 2. - 1.) * 0.62 + (wB.rg * 2. - 1.) * 0.38;
+  float stormRip = 1.0 + uWeatherParams.z * 0.72 + uWind.z * 0.12;
+  mediump vec2 rip = ((wA.rg * 2. - 1.) * 0.62 + (wB.rg * 2. - 1.) * 0.38) * stormRip;
+  float rain = uWeatherParams.y;
+  float distEyeW = length(uEye - vPos);
+  if (rain > 0.01 && distEyeW < 48.0) {
+    float rFade = 1.0 - smoothstep(30.0, 48.0, distEyeW);
+    vec2 rp = rainRippleFast(wp * 0.75, uWind.w) + rainRippleFast(wp * 1.25 + vec2(7.3, 3.1), uWind.w * 1.13) * 0.55;
+    rip += rp * (rain * 0.55 * rFade);
+  }
   mediump vec3 N = normalize(vec3(rip.x * 0.28, 1., rip.y * 0.28));
   mediump vec3 V = normalize(uEye - vPos);
   mediump float NdotV = max(0.001, dot(N, V));
   mediump float F = 0.035 + (1. - 0.035) * pow(1. - NdotV, 4.5);
   mediump vec3 R = reflect(-V, N);
   R.y = max(0.03, R.y);
-  vec3 refl = skyRadiance(R) * 0.88;
-  mediump vec3 H = normalize(sunDir + V);
-  float spec = pow(max(0., dot(N, H)), 140.) * 1.9 + pow(max(0., dot(N, H)), 28.) * 0.16;
-  mediump vec3 shallowCol = vec3(0.24, 0.31, 0.29);
-  mediump vec3 deepCol = vec3(0.04, 0.15, 0.18);
-  mediump vec3 waterBody = mix(shallowCol, deepCol, smoothstep(0.08, 1.35, depth));
-  vec3 col = mix(waterBody, refl, clamp(F * 1.15, 0., 0.86)) + sunColor * spec;
-  vec2 wp = vPos.xz + uOrigin;
+  vec3 refl = sampleIBL(R, 0.05) * uIblParams.x;
+  float sh = shadowFactor(vPos, N);
+  mediump vec3 H = normalize(uSunDir + V);
+  float spec = (pow(max(0., dot(N, H)), 140.) * 1.45 + pow(max(0., dot(N, H)), 28.) * 0.14) * sh;
+  vec3 shallowLin = toLinear(vec3(0.24, 0.31, 0.29));
+  vec3 deepLin = toLinear(vec3(0.04, 0.15, 0.18));
+  vec3 skyAmb = iblDiffuseIrradiance(vec3(0.0, 1.0, 0.0)) * uIblParams.x;
+  vec3 waterBody = mix(shallowLin, deepLin, smoothstep(0.08, 1.35, depth)) * (skyAmb * 0.85 + uSunColor * (0.28 * sh));
+  vec3 col = mix(waterBody, refl, clamp(F * 1.15, 0., 0.90)) + uSunColor * spec;
   float pierDist = 99.;
   for (int i = 0; i < 4; i++) pierDist = min(pierDist, length(wp - uPiers[i]));
   float pierFoam = (1. - smoothstep(0.55, 1.45, pierDist)) * smoothstep(0.32, 0.72, wA.b * 0.55 + wB.a * 0.45);
   float shoreBand = 1. - smoothstep(0.02, 0.32, depth);
   float foamNoise = wA.a * 0.55 + wB.a * 0.45;
-  float shoreFoam = shoreBand * smoothstep(0.32, 0.78, foamNoise + shoreBand * 0.28) * 0.58;
-  float rushFoam = clamp(wSample.a * 1.25 * (0.45 + 0.55 * foamNoise), 0., 0.92);
+  float shoreFoam = shoreBand * smoothstep(0.32, 0.78, foamNoise + shoreBand * 0.28) * (0.58 + uWeatherParams.z * 0.22);
+  float rushFoam = clamp((wSample.a * 1.25 + uWeatherParams.z * 0.16) * (0.45 + 0.55 * foamNoise), 0., 0.94);
   float foam = clamp(max(max(shoreFoam, pierFoam * 0.92), rushFoam), 0., 0.95);
-  col = mix(col, vec3(0.85, 0.90, 0.92), foam);
+  vec3 foamLit = toLinear(vec3(0.85, 0.90, 0.92)) * (skyAmb * 0.78 + uSunColor * (0.32 * sh));
+  col = mix(col, foamLit, foam);
   float edgeFeather = smoothstep(0.025, 0.12, depth) * vEdgeMask;
   float alpha = clamp(mix(0.46, 0.92, smoothstep(0.04, 1.15, depth)) + foam * 0.32, 0., 0.96) * edgeFeather;
-  outColor = vec4(fogged(col, vPos), alpha);
+  outColor = vec4(finalizeColor(col, vPos), alpha);
 }`;
 
 const gpuPartVS = `
@@ -4495,6 +5259,7 @@ uniform mat4 uVP;
 uniform float uTime;
 uniform vec3 uRight, uUp, uEye;
 uniform vec2 uOrigin;
+uniform vec4 uWind;
 out vec2 vUV;
 flat out vec3 vPart;
 void main() {
@@ -4505,7 +5270,7 @@ void main() {
   float size = baseSize;
   if (type < 0.5) {
     float t = mod(uTime * (0.28 + seed * 0.22) + seed * 17.3, 12.);
-    pos += iVel.xyz * t;
+    pos += (iVel.xyz + vec3(uWind.x * uWind.z * 2.4, 0.0, uWind.y * uWind.z * 2.4)) * t;
     pos.x += sin(uTime * 0.9 + seed * 41.) * 1.65;
     pos.y += sin(uTime * 1.3 + seed * 29.) * 0.65;
     pos.z += cos(uTime * 0.75 + seed * 37.) * 1.45;
@@ -4519,8 +5284,8 @@ void main() {
     float age = t / life;
     float wz = mod((pos.z + uOrigin.y) - (uEye.z + uOrigin.y) + 65., 130.) - 65. + (uEye.z + uOrigin.y);
     float cx = 23.5 + 8.5*sin(wz*0.036 + 0.45) + 3.8*sin(wz*0.081 - 0.7);
-    pos.x = cx - uOrigin.x + (seed - 0.5) * 9.5 + sin(uTime * 0.7 + seed * 19.) * 0.9;
-    pos.z = wz - uOrigin.y + iVel.z * t;
+    pos.x = cx - uOrigin.x + (seed - 0.5) * 9.5 + sin(uTime * 0.7 + seed * 19.) * 0.9 + uWind.x * uWind.z * t * 0.55;
+    pos.z = wz - uOrigin.y + (iVel.z + uWind.y * uWind.z * 0.55) * t;
     pos.y += sin(uTime * 0.45 + seed * 13.) * 0.14 + age * 0.55;
     size = baseSize * (0.75 + age * 0.95);
     alpha = sin(age * 3.14159) * 0.21;
@@ -5007,7 +5772,7 @@ void main() {
   gl_Position=uVP*vec4(vPos,1);
 }`;
 
-const actorFS = `
+const buildActorFS = () => `
 in vec3 vPos,vNormal;
 flat in vec3 vStyle;
 out vec4 outColor;
@@ -5015,127 +5780,144 @@ ${atmosphereGLSL}
 void main() {
   float type=vStyle.x, m=vStyle.y;
   vec3 n=normalize(vNormal), eye=normalize(uEye-vPos);
-  float key=.64+.49*max(0.,dot(n,normalize(vec3(-.47,.74,-.48))));
   float rim=pow(1.-max(0.,dot(n,eye)),2.6);
-  float specSheen=pow(max(0.,dot(n,normalize(sunDir+eye))),24.)*0.09;
-  vec3 color;
+  vec3 base=vec3(0.35);
+  vec3 emissive=vec3(0.0);
+  float metallic=0.0;
+  float rough=0.72;
+  bool risen=false;
   if(type>=34. && type<=36.) {
-    bool risen=type==36., dead=type==35.;
-    vec3 edge=mix(vec3(.48,.22,1.),vec3(.18,.84,.96),smoothstep(-.60,.65,n.x+.4*n.z));
-    vec3 base=m<.5 ? vec3(.22,.19,.20) : m<1.5 ? vec3(.42,.15,.14) :
+    risen=type==36.; bool dead=type==35.;
+    vec3 edge=mix(vec3(.50,.22,1.),vec3(.18,.86,.98),smoothstep(-.60,.65,n.x+.4*n.z));
+    vec3 raw=m<.5 ? vec3(.22,.19,.20) : m<1.5 ? vec3(.42,.15,.14) :
       m<2.5 ? vec3(.34,.25,.20) : m<3.5 ? vec3(.14,.11,.12) :
       m<4.5 ? vec3(1.,.48,.12) : vec3(.38,.14,.11);
+    rough = m>=4.5 ? 0.76 : 0.48;
     if (risen) {
-      color=mix(vec3(.068,.055,.118),base,.22)*key+edge*(.05+rim*(.68+.24*vStyle.z));
-      if (m>=4. && m<4.5) color=vec3(.34,.92,1.)+edge*.28;
-      if (m>=4.5) color=vec3(.14,.11,.24)*key+edge*(.22+.45*rim);
+      base=mix(vec3(.095,.075,.165),raw,.22);
+      emissive=toLinear(edge)*(0.09+rim*(1.15+0.42*vStyle.z));
+      if (m>=4. && m<4.5) { base=vec3(.08); emissive=toLinear(vec3(.34,.92,1.))*1.8+toLinear(edge)*.5; }
+      if (m>=4.5) emissive+=toLinear(edge)*(.28+.55*rim);
     } else {
-      color=base*key*(dead ? .64 : 1.)+vec3(.12,.045,.02)*rim;
-      if (m>=4. && m<4.5) color=dead ? vec3(.24,.16,.13)*key : vec3(1.,.56,.16)*1.18;
-      if (m>=4.5 && !dead) color+=vec3(.18,.04,.01)*rim;
+      base=raw*(dead ? .64 : 1.);
+      emissive=toLinear(vec3(.18,.06,.02))*rim*0.6;
+      if (m>=4. && m<4.5) emissive=dead ? vec3(0.0) : toLinear(vec3(1.,.56,.16))*1.9;
     }
   } else if(type>=24. && type<=27.) {
-    bool risen=type==25. || type==27.;
+    risen=type==25. || type==27.;
     vec3 energy=risen ? vec3(.30,.78,1.) : vec3(1.,.55,.23);
-    color=type>=26. ? mix(vec3(.25,.197,.167),vec3(.49,.36,.27),m*.72)*key :
-      (m<1. ? vec3(.34,.19,.11)*key : energy*.95);
-    if (risen) color=mix(color,vec3(.076,.067,.13),.68)+energy*(.18+rim*.59);
+    base=type>=26. ? mix(vec3(.25,.197,.167),vec3(.49,.36,.27),m*.72) : vec3(.34,.19,.11);
+    if (m>=1. && type<26.) emissive=toLinear(energy)*1.6;
+    if (risen) { base=mix(base,vec3(.08,.07,.15),.65); emissive+=toLinear(energy)*(.25+rim*.95); }
   } else if(type>=28. && type<=30.) {
-    bool risen=type==30., dead=type==29.;
-    vec3 edge=mix(vec3(.47,.29,.96),vec3(.18,.72,.85),smoothstep(-.60,.65,n.x+.4*n.z));
-    vec3 base=m<.5 ? vec3(.24,.34,.18) : m<1.5 ? vec3(.32,.40,.22) :
+    risen=type==30.; bool dead=type==29.;
+    vec3 edge=mix(vec3(.48,.29,.98),vec3(.18,.76,.88),smoothstep(-.60,.65,n.x+.4*n.z));
+    vec3 raw=m<.5 ? vec3(.24,.34,.18) : m<1.5 ? vec3(.32,.40,.22) :
       m<2.5 ? vec3(.28,.19,.13) : m<3.5 ? vec3(.19,.17,.16) :
       m<4.5 ? vec3(.95,.54,.19) : m<5.5 ? vec3(.58,.62,.64) : vec3(.34,.22,.13);
+    if (m>=5. && m<5.5) { metallic=0.68; rough=0.34; }
     if (risen) {
-      color=mix(vec3(.082,.074,.118),base,.22)*key+edge*(.04+rim*(.55+.24*vStyle.z));
-      if (m>=4. && m<4.5) color=vec3(.34,.85,1.)+edge*.20;
-      if (m>=5. && m<5.5) color=vec3(.30,.40,.48)*key+edge*(.18+.42*rim);
+      base=mix(vec3(.095,.082,.15),raw,.22);
+      emissive=toLinear(edge)*(0.08+rim*(0.98+0.36*vStyle.z));
+      if (m>=4. && m<4.5) emissive=toLinear(vec3(.34,.85,1.))*1.6+toLinear(edge)*.35;
+      if (m>=5. && m<5.5) emissive+=toLinear(edge)*(.22+.55*rim);
     } else {
-      color=base*key*(dead ? .69 : 1.)+vec3(.05,.04,.025)*rim;
-      if (m>=4. && m<4.5 && dead) color=vec3(.26,.20,.16)*key;
+      base=raw*(dead ? .69 : 1.);
+      if (m>=4. && m<4.5 && !dead) emissive=toLinear(vec3(.98,.54,.18))*1.2;
     }
   } else if(type>=31. && type<=33.) {
-    bool risen=type==33., dead=type==32.;
-    vec3 edge=mix(vec3(.48,.26,1.),vec3(.15,.72,.86),smoothstep(-.60,.68,n.x+.35*n.z));
-    vec3 base=m<.5 ? vec3(.38,.24,.20) : m<1.5 ? vec3(.49,.34,.26) :
+    risen=type==33.; bool dead=type==32.;
+    vec3 edge=mix(vec3(.50,.26,1.),vec3(.16,.76,.90),smoothstep(-.60,.68,n.x+.35*n.z));
+    vec3 raw=m<.5 ? vec3(.38,.24,.20) : m<1.5 ? vec3(.49,.34,.26) :
       m<2.5 ? vec3(.24,.15,.11) : m<3.5 ? vec3(.18,.16,.15) :
       m<4.5 ? vec3(1.,.44,.16) : m<5.5 ? vec3(.36,.33,.30) : vec3(.31,.21,.13);
+    rough=0.62;
     if (risen) {
-      color=mix(vec3(.076,.068,.112),base,.19)*key+edge*(.035+rim*(.60+.25*vStyle.z));
-      if (m>=4. && m<4.5) color=vec3(.34,.86,1.)+edge*.22;
-      if (m>=6.) color=vec3(.18,.38,.58)+edge*.34;
+      base=mix(vec3(.09,.078,.148),raw,.19);
+      emissive=toLinear(edge)*(0.08+rim*(1.05+0.42*vStyle.z));
+      if (m>=4. && m<4.5) emissive=toLinear(vec3(.34,.86,1.))*1.7+toLinear(edge)*.4;
+      if (m>=6.) emissive=toLinear(vec3(.18,.38,.58))*1.1+toLinear(edge)*.5;
     } else {
-      color=base*key*(dead ? .66 : 1.)+vec3(.09,.042,.026)*rim;
-      if (m>=4. && m<4.5 && dead) color=vec3(.26,.19,.16)*key;
+      base=raw*(dead ? .66 : 1.);
+      if (m>=4. && m<4.5 && !dead) emissive=toLinear(vec3(1.,.44,.16))*1.5;
     }
   } else if(type>=15. && type<=23.) {
     bool golem=type<=17., archer=type>=18. && type<=20.;
-    bool risen=type==17. || type==20. || type==23., dead=type==16. || type==19. || type==22.;
-    vec3 edge=mix(vec3(.47,.28,.96),vec3(.16,.71,.84),smoothstep(-.60,.65,n.x+.4*n.z));
-    vec3 glow=risen ? vec3(.35,.80,1.)+edge*.17 :
+    risen=type==17. || type==20. || type==23.; bool dead=type==16. || type==19. || type==22.;
+    vec3 edge=mix(vec3(.49,.28,.98),vec3(.16,.75,.88),smoothstep(-.60,.65,n.x+.4*n.z));
+    vec3 glow=risen ? vec3(.35,.82,1.)+edge*.2 :
       golem ? vec3(1.0,.48,.09) : archer ? vec3(.83,.67,.34) : vec3(.98,.24,.075);
     vec3 stone=m<.5 ? vec3(.29,.251,.224) : m<1.5 ? vec3(.46,.393,.312) : vec3(.19,.186,.175);
     vec3 cloth=archer ? vec3(.22,.32,.213) : vec3(.33,.139,.231);
-    vec3 base=golem ? stone : m<.5 ? cloth : m<1.5 ? cloth*.62 :
+    vec3 raw=golem ? stone : m<.5 ? cloth : m<1.5 ? cloth*.62 :
       m<2.5 ? vec3(.49,.34,.234) : vec3(.43,.276,.144);
-    if (risen) color=mix(vec3(.079,.071,.105),base,.18)*key+edge*(.029+rim*(.56+.24*vStyle.z));
-    else color=base*key*(dead ? .64 : 1.)+vec3(.12,.064,.028)*rim;
-    if(m>=4. && !dead) color=glow*(m>4.5 ? .67 : 1.0);
+    rough=golem ? 0.56 : 0.76;
+    if (risen) {
+      base=mix(vec3(.092,.08,.145),raw,.18);
+      emissive=toLinear(edge)*(0.075+rim*(1.02+0.40*vStyle.z));
+    } else base=raw*(dead ? .64 : 1.);
+    if(m>=4. && !dead) emissive=toLinear(glow)*(m>4.5 ? 1.15 : 1.75);
   } else if(type>=12.) {
-    color=type==12. ? vec3(.24,.156,.117) : type==13. ? vec3(.36,.314,.278) : vec3(.68,.58,.41);
-    color*=key*(.77+.23*m);
+    base=(type==12. ? vec3(.24,.156,.117) : type==13. ? vec3(.36,.314,.278) : vec3(.68,.58,.41))*(.77+.23*m);
   } else if(type>=9.) {
-    vec3 edge=mix(vec3(.48,.26,1.),vec3(.11,.65,.77),smoothstep(-.65,.70,n.x+.35*n.z));
+    vec3 edge=mix(vec3(.50,.26,1.),vec3(.13,.70,.84),smoothstep(-.65,.70,n.x+.35*n.z));
     if (type==11.) {
-      color=m<1. ? vec3(.075,.065,.10) : m<2. ? vec3(.196,.17,.251) :
-        m<3. ? vec3(.105,.108,.153) : m<4. ? vec3(.075,.058,.09) : vec3(.103,.094,.14);
-      color=color*key+edge*(rim*(.58+.26*vStyle.z)+.018);
-      if (m==4.) color=vec3(.33,.83,1.)+edge*.17;
-      if (m==6.) color=vec3(.18,.34,.57)+edge*.35;
+      risen=true;
+      base=m<1. ? vec3(.095,.08,.14) : m<2. ? vec3(.21,.18,.28) :
+        m<3. ? vec3(.12,.12,.19) : m<4. ? vec3(.09,.07,.13) : vec3(.12,.11,.17);
+      emissive=toLinear(edge)*(rim*(1.05+0.40*vStyle.z)+0.06);
+      if (m==4.) emissive=toLinear(vec3(.33,.83,1.))*1.8+toLinear(edge)*.35;
+      if (m==6.) emissive=toLinear(vec3(.18,.34,.57))*1.0+toLinear(edge)*.55;
     } else {
-      color=m<1. ? vec3(.33,.254,.217) : m<2. ? vec3(.61,.49,.358) :
-        m<3. ? vec3(.34,.218,.155) : m<4. ? vec3(.246,.166,.123) : vec3(.34,.289,.242);
-      color=color*key*(type==10. ? .74 : 1.)+vec3(.07,.035,.022)*rim;
-      if (m==4. && type==9.) color=vec3(.94,.40,.18);
-      if (m==6.) color=type==9. ? vec3(.58,.20,.098) : vec3(.27,.14,.099);
+      base=(m<1. ? vec3(.33,.254,.217) : m<2. ? vec3(.61,.49,.358) :
+        m<3. ? vec3(.34,.218,.155) : m<4. ? vec3(.246,.166,.123) : vec3(.34,.289,.242))*(type==10. ? .74 : 1.);
+      if (m==4. && type==9.) emissive=toLinear(vec3(.94,.40,.18))*1.5;
+      if (m==6.) base=type==9. ? vec3(.58,.20,.098) : vec3(.27,.14,.099);
     }
   } else if(type<3.5) {
     if(type==3.) {
-      color=mix(vec3(.098,.110,.144),vec3(.152,.165,.213),m<.5 ? .74 : m<1.5 ? .13 : .92)*key;
-      if(m>2.5 && m<3.5) color=vec3(.073,.08,.108);
-      vec3 edge=mix(vec3(.47,.32,1.),vec3(.216,.659,.722),smoothstep(-.5,.65,n.x+.4*n.z));
-      color+=edge*(rim*(.44+.23*vStyle.z)+.035);
-      if(m>3.5) color=vec3(.34,.74,.81)+edge*.17;
+      risen=true;
+      base=mix(vec3(.105,.118,.175),vec3(.165,.178,.245),m<.5 ? .74 : m<1.5 ? .13 : .92);
+      if(m>2.5 && m<3.5) base=vec3(.085,.092,.135);
+      vec3 edge=mix(vec3(.49,.32,1.),vec3(.22,.70,.78),smoothstep(-.5,.65,n.x+.4*n.z));
+      emissive=toLinear(edge)*(rim*(0.88+0.36*vStyle.z)+0.075);
+      if(m>3.5) emissive=toLinear(vec3(.34,.78,.86))*1.6+toLinear(edge)*.35;
     } else {
-      color=m<.5 ? vec3(.405,.331,.265) : m<1.5 ? vec3(.324,.270,.232) : m<2.5 ? vec3(.57,.48,.358) : vec3(.158,.115,.105);
-      color=color*key*((type==2.) ? .71 : 1.)+vec3(.04,.025,.023)*rim;
-      if(m>3.5 && type==1.) color=vec3(1.,.65,.184);
+      base=(m<.5 ? vec3(.405,.331,.265) : m<1.5 ? vec3(.324,.270,.232) : m<2.5 ? vec3(.57,.48,.358) : vec3(.158,.115,.105))*((type==2.) ? .71 : 1.);
+      if(m>3.5 && type==1.) emissive=toLinear(vec3(1.,.65,.184))*1.5;
     }
   } else if(type==4.) {
-    color= m<.5 ? vec3(.73,.69,.57) : m<1.5 ? vec3(.26,.31,.29) : m<2.5 ? vec3(.32,.43,.43) : m<3.5 ? vec3(.14,.16,.16) : vec3(.52,.83,.75);
-    color=color*key+vec3(.14,.25,.21)*rim*.25;
+    base=m<.5 ? vec3(.73,.69,.57) : m<1.5 ? vec3(.26,.31,.29) : m<2.5 ? vec3(.32,.43,.43) : m<3.5 ? vec3(.14,.16,.16) : vec3(.52,.83,.75);
+    if (m>=1.5 && m<2.5) { metallic=0.58; rough=0.35; }
+    emissive=toLinear(vec3(.14,.25,.21))*rim*0.45;
+    if (m>=3.5) emissive=toLinear(vec3(.52,.88,.80))*1.2;
   } else if(type>=6.) {
-    vec3 edge=mix(vec3(.47,.32,1.),vec3(.216,.659,.722),smoothstep(-.5,.65,n.x+.4*n.z));
+    vec3 edge=mix(vec3(.49,.32,1.),vec3(.22,.70,.78),smoothstep(-.5,.65,n.x+.4*n.z));
     if(type==8.) {
-      color=m<1.5 ? vec3(.155,.173,.154) : m<2.5 ? vec3(.116,.111,.137) : vec3(.083,.079,.108);
-      color=color*key+edge*(rim*(.47+.25*vStyle.z)+.03);
-      if(m==4.) color=vec3(.43,.81,.89);
-      if(m==5.) color=vec3(.25,.32,.37)*key+edge*(.16+.48*rim);
-      if(m==6.) color=vec3(.18,.16,.23)*key+edge*.16*rim;
+      risen=true;
+      base=m<1.5 ? vec3(.17,.19,.18) : m<2.5 ? vec3(.13,.125,.165) : vec3(.095,.09,.135);
+      emissive=toLinear(edge)*(rim*(0.92+0.38*vStyle.z)+0.07);
+      if(m==4.) emissive=toLinear(vec3(.43,.84,.92))*1.6;
+      if(m==5.) { metallic=0.65; rough=0.34; emissive+=toLinear(edge)*(.22+.65*rim); }
     } else {
-      color=m<.5 ? vec3(.349,.431,.231) : m<1.5 ? vec3(.435,.514,.29)
+      base=(m<.5 ? vec3(.349,.431,.231) : m<1.5 ? vec3(.435,.514,.29)
         : m<2.5 ? vec3(.304,.204,.146) : m<3.5 ? vec3(.17,.131,.11)
-        : m<4.5 ? vec3(.87,.65,.25) : m<5.5 ? vec3(.63,.66,.67) : vec3(.41,.31,.21);
-      color=color*key*(type==7. ? .79 : 1.)+vec3(.05,.038,.025)*rim;
+        : m<4.5 ? vec3(.87,.65,.25) : m<5.5 ? vec3(.63,.66,.67) : vec3(.41,.31,.21))*(type==7. ? .79 : 1.);
+      if (m>=4.5 && m<5.5) { metallic=0.65; rough=0.36; }
+      if (m>=3.5 && m<4.5 && type==6.) emissive=toLinear(vec3(.92,.68,.24))*1.1;
     }
   } else {
-    color=m<.5 ? vec3(.168,.107,.145) : m<1.5 ? vec3(.265,.162,.213) : m<2.5 ? vec3(.57,.39,.26) : m<3.5 ? vec3(.102,.075,.114) : m<4.5 ? vec3(.55,.48,.94) : vec3(.59,.42,.37);
-    color=color*key+vec3(.33,.23,.39)*rim*.28;
+    base=m<.5 ? vec3(.18,.11,.16) : m<1.5 ? vec3(.28,.17,.22) : m<2.5 ? vec3(.57,.39,.26) : m<3.5 ? vec3(.12,.085,.13) : m<4.5 ? vec3(.55,.48,.94) : vec3(.59,.42,.37);
+    emissive=toLinear(vec3(.38,.24,.50))*rim*0.55;
+    if (m>=3.5 && m<4.5) emissive=toLinear(vec3(.58,.48,1.))*1.5;
   }
-  float rough = (type>=15. && type<=17.) ? 0.62 : (type>=34. && type<=36.) ? (m>=4.5 ? 0.82 : 0.56) : (type==4. || (type>=9. && type<=11.) || (type>=31. && type<=33.)) ? 0.68 : 0.78;
-  vec3 pbr = pbrLight(clamp(color,0.,1.), n, eye, rough, (type==4. && m>=1.5 && m<2.5) ? 0.35 : 0.0, 0.92);
-  color = mix(color, pbr, 0.36) + sunColor * specSheen;
-  outColor=vec4(fogged(color,vPos),1);
+  vec3 albedoLin = toLinear(base);
+  float wetExp = uWeatherParams.x * (0.45 + 0.55 * clamp(n.y * 0.6 + 0.4, 0.0, 1.0));
+  albedoLin *= mix(1.0, 0.68, wetExp * 0.65);
+  rough = mix(rough, 0.16, wetExp * 0.78);
+  vec3 lit = pbrLight(albedoLin, n, eye, rough, metallic, 0.92, vPos);
+  if (risen) lit += vec3(0.015, 0.013, 0.032);
+  outColor = vec4(finalizeColor(lit + emissive, vPos), 1);
 }`;
 
 const groundVS = `
@@ -5158,7 +5940,7 @@ void main() {
   vUV=aCorner; vFx=vec4(iAnim.zw,iStyle.x,iAnim.x);
   gl_Position=uVP*vec4(vPos,1);
 }`;
-const groundFS = `
+const buildGroundFS = () => `
 in vec2 vUV;
 in vec3 vPos;
 flat in vec4 vFx;
@@ -5270,7 +6052,7 @@ void main() {
   vFx=vec4(iAnim.zw,iStyle.xy);
   gl_Position=uVP*vec4(vPos,1);
 }`;
-const portalFS = `
+const buildPortalFS = () => `
 in vec2 vUV;
 in vec3 vPos;
 flat in vec4 vFx;
@@ -5302,9 +6084,10 @@ void main() {
   float a=clamp(membrane+corona*.42+glow*.34+scale*.8+marks*.26+sparks*.5,0.,.97);
   if(a<.008) discard;
   float fog=fogAmount(vPos);
-  outColor=vec4(mix(color,mistColor(normalize(vPos-uEye)),fog*.40),a*(1.-fog*.24));
+  vec3 mistSrgb=toSRGB(acesToneMap(mistColor(normalize(vPos-uEye))));
+  outColor=vec4(mix(color,mistSrgb,fog*.40),a*(1.-fog*.24));
 }`;
-const spriteFS = `
+const buildSpriteFS = () => `
 in vec2 vUV;
 in vec3 vPos;
 flat in vec4 vFx;
@@ -5354,6 +6137,173 @@ void main() {
   }
   if(a<.006) discard;
   outColor=vec4(color,a*(1.-fogAmount(vPos)*.75));
+}`;
+
+// Minimal depth-only shadow pass shaders (zero color/discard overhead).
+const shadowEmptyFS = `void main() {}`;
+const terrainShadowVS = `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aSeam;
+layout(location=3) in vec2 iTile;
+uniform mat4 uShadowVP;
+uniform int uMode;
+uniform vec2 uClipCenter;
+${groundGLSL}
+void main() {
+  vec2 lp = uMode == 1 ? (aPos.xz + iTile) : (aPos.xz + uClipCenter);
+  float h = baseGround(lp) + farDeltaAt(lp);
+  gl_Position = uShadowVP * vec4(lp.x, h, lp.y, 1.0);
+}`;
+const envShadowVS = `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec2 aUV;
+layout(location=3) in float aPart;
+layout(location=4) in vec4 iPosScale;
+layout(location=5) in vec4 iRotVar;
+layout(location=6) in vec4 iTilt;
+uniform mat4 uShadowVP;
+uniform float uTime;
+uniform vec4 uWind;
+void main() {
+  vec3 p = aPos;
+  p.xz *= iPosScale.w;
+  p.y *= iRotVar.y;
+  if (aPart >= 0.85 && aPart < 2.5) {
+    float wStr = 0.45 + uWind.z * 0.85;
+    float wSpd = 1.05 + uWind.z * 0.95;
+    float sway = max(0., aPos.y - 0.5) * 0.032 * wStr;
+    float ph = uTime * wSpd + iRotVar.z * 6.283185;
+    float gust = (sin(ph) + 0.38*sin(ph*2.17 + p.z)) * sway;
+    float lean = max(0., aPos.y - 0.8) * 0.022 * uWind.z;
+    p.x += gust + uWind.x * lean;
+    p.z += cos(ph*0.87 + p.x*0.5) * sway * 0.72 + uWind.y * lean;
+  }
+  float c = cos(iRotVar.x), s = sin(iRotVar.x);
+  p.xz = vec2(c*p.x + s*p.z, -s*p.x + c*p.z);
+  float fallA = iTilt.z;
+  if (fallA > 0.001) {
+    vec3 pivot = vec3(0., 0.55, 0.);
+    vec3 q = p - pivot;
+    vec3 axis = normalize(vec3(-iTilt.y, 0., iTilt.x));
+    float cf = cos(fallA), sf = sin(fallA);
+    p = q * cf + cross(axis, q) * sf + axis * dot(axis, q) * (1. - cf) + pivot;
+  }
+  p += iPosScale.xyz;
+  gl_Position = uShadowVP * vec4(p, 1.0);
+}`;
+const bridgeShadowVS = `
+layout(location=0) in vec3 aPos;
+layout(location=4) in float aSegId;
+uniform mat4 uShadowVP;
+uniform vec2 uOrigin;
+uniform float uBridgeMask[8];
+void main() {
+  int seg = int(clamp(floor(aSegId + 0.5), 0., 7.));
+  if (uBridgeMask[seg] < 0.5) { gl_Position = vec4(2.,2.,2.,1.); return; }
+  vec3 p = aPos;
+  p.xz -= uOrigin;
+  gl_Position = uShadowVP * vec4(p, 1.0);
+}`;
+const debrisShadowVS = `
+layout(location=0) in vec3 aPos;
+layout(location=3) in vec4 iPosMat;
+layout(location=4) in vec4 iScaleAge;
+layout(location=5) in vec4 iRot;
+uniform mat4 uShadowVP;
+mat2 rot2(float a) { float c=cos(a),s=sin(a); return mat2(c,s,-s,c); }
+void main() {
+  vec3 p = aPos * (iScaleAge.xyz * iScaleAge.w);
+  p.xy = rot2(iRot.z) * p.xy;
+  p.yz = rot2(iRot.x) * p.yz;
+  p.xz = rot2(iRot.y) * p.xz;
+  p += iPosMat.xyz;
+  gl_Position = uShadowVP * vec4(p, 1.0);
+}`;
+const actorShadowVS = actorVS.replace(/uniform mat4 uVP;/, 'uniform mat4 uShadowVP;').replace(/uVP\*vec4\(vPos,1\)/, 'uShadowVP*vec4(vPos,1)');
+
+// Single-draw-call GPU Rain (near diagonal streaks + compact far mist curtains).
+const RAIN_NEAR = 1200, RAIN_FAR = 72, RAIN_CAP = RAIN_NEAR + RAIN_FAR;
+const rainVS = `
+layout(location=0) in vec2 aCorner;
+layout(location=1) in vec4 iDrop; // rx, ry, rz, kind (0..1 near, >1 far)
+uniform mat4 uVP;
+uniform vec3 uEye, uRight;
+uniform vec4 uWind;          // dirX, dirZ, strength, time
+uniform vec4 uWeatherParams; // wetness, rainIntensity, storminess, exposure
+uniform float uTime;
+out vec2 vUV;
+out float vAlpha;
+flat out float vIsFar;
+${groundGLSL}
+void main() {
+  float rain = uWeatherParams.y;
+  bool isFar = iDrop.w >= 1.0;
+  float fracIdx = isFar ? (iDrop.w - 1.0) : iDrop.w;
+  if (rain < 0.01 || fracIdx > rain) { gl_Position = vec4(2.,2.,2.,1.); return; }
+  float windSpd = uWind.z;
+  vec3 pos;
+  float width, height, alpha;
+  if (!isFar) {
+    float spanXZ = 34.0, spanY = 18.0;
+    float fallSpd = 21.0 + windSpd * 3.5;
+    float tOff = uTime * fallSpd;
+    vec2 drift = uWind.xy * (uTime * windSpd * 4.2);
+    pos.x = mod(iDrop.x + drift.x - uEye.x + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uEye.x;
+    pos.z = mod(iDrop.z + drift.y - uEye.z + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uEye.z;
+    pos.y = mod(iDrop.y - tOff - (uEye.y - 5.0), spanY) + (uEye.y - 5.0);
+    float d = length(pos - uEye);
+    if (d < 1.4 || d > 18.0) { gl_Position = vec4(2.,2.,2.,1.); return; }
+    float floorY = max(groundAt(pos.xz), RIVER_WATER_Y);
+    if (pos.y < floorY - 0.1) { gl_Position = vec4(2.,2.,2.,1.); return; }
+    width = 0.007 + rain * 0.004;
+    height = 0.42 + windSpd * 0.18 + rain * 0.16;
+    alpha = smoothstep(1.4, 3.6, d) * (1.0 - smoothstep(12.5, 18.0, d)) * (0.18 + 0.18 * rain);
+  } else {
+    float spanXZ = 88.0;
+    float driftX = uWind.x * uTime * (1.8 + windSpd * 2.2);
+    float driftZ = uWind.y * uTime * (1.8 + windSpd * 2.2);
+    pos.x = mod(iDrop.x + driftX - uEye.x + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uEye.x;
+    pos.z = mod(iDrop.z + driftZ - uEye.z + spanXZ * 0.5, spanXZ) - spanXZ * 0.5 + uEye.z;
+    float floorY = max(uEye.y - 2.0, RIVER_WATER_Y);
+    pos.y = floorY + 2.0 + iDrop.y * 0.20;
+    float d = length(pos.xz - uEye.xz);
+    if (d < 22.0 || d > 48.0) { gl_Position = vec4(2.,2.,2.,1.); return; }
+    width = 2.0;
+    height = 3.4;
+    alpha = smoothstep(22.0, 29.0, d) * (1.0 - smoothstep(37.0, 48.0, d)) * (0.042 + 0.050 * rain);
+  }
+  vec3 fallDir = normalize(vec3(uWind.x * windSpd * 0.24, -1.0, uWind.y * windSpd * 0.24));
+  vec3 side = isFar ? uRight : normalize(cross(uEye - pos, fallDir));
+  vec3 world = pos + side * (aCorner.x * width) + fallDir * (aCorner.y * height);
+  vUV = aCorner;
+  vAlpha = alpha;
+  vIsFar = isFar ? 1.0 : 0.0;
+  gl_Position = uVP * vec4(world, 1.0);
+}`;
+const rainFS = `
+in vec2 vUV;
+in float vAlpha;
+flat in float vIsFar;
+uniform vec4 uLightning;
+uniform vec3 uFogColor;
+uniform vec4 uWeatherParams;
+out vec4 outColor;
+void main() {
+  float a;
+  if (vIsFar > 0.5) {
+    float edge = (1.0 - abs(vUV.x)) * (1.0 - abs(vUV.y));
+    float streak = 0.65 + 0.35 * sin(vUV.x * 19.0 + vUV.y * 4.0);
+    a = smoothstep(0.0, 0.75, edge) * streak * vAlpha;
+  } else {
+    float core = 1.0 - smoothstep(0.0, 0.92, abs(vUV.x));
+    float taper = 1.0 - smoothstep(0.2, 1.0, abs(vUV.y));
+    a = core * taper * vAlpha;
+  }
+  if (a < 0.004) discard;
+  vec3 col = sqrt(clamp(uFogColor * 1.8 + vec3(0.16, 0.20, 0.26), 0.0, 1.0));
+  col += vec3(0.45, 0.55, 0.82) * (uLightning.w * 0.55);
+  outColor = vec4(col, a);
 }`;
 
 const bossBarVS = `
@@ -6202,8 +7152,235 @@ function makePlane(divisions) {
 const vp = new Float32Array(16);
 const verticalSpread = Math.tan(58*Math.PI/360);
 let horizontalSpread = verticalSpread;
-let programs, geometry, batches, dynamicBatches, drawCalls = 0, gpuTimer = null;
+let programs, geometry, batches, dynamicBatches, drawCalls = 0, shadowDrawCalls = 0, gpuTimer = null;
 let pbrTex = {}, envMeshes = [], bridgeMesh = null, riverMesh = null, gpuPartVao = null;
+// IBL & Shadow Map resources (WebGL2 texture units 11=iblA, 12=iblB, 13=shadow, 14=bake scratch).
+const IBL_W = 256, IBL_H = 128, IBL_MIPS = 5;
+const SHADOW_EXTENT = 42.0, SHADOW_DEPTH = 140.0;
+let maxTextureUnits = 0, iblUseRgbM = false, iblFormat = '—', iblReady = false;
+let iblTexA = null, iblTexB = null, iblFBO = null, iblQuadVao = null;
+let shadowSize = 2048, shadowFBO = null, shadowMapTex = null, shadowFormat = '—', shadowActive = false;
+let rainVao = null, rainBuf = null;
+const shadowVP = new Float32Array(16);
+const shadowSnappedCenter = [0, 0, 0];
+let shadowHasNaN = false;
+const shadowLightDir = [0, 1, 0];
+
+function probeIblFormat() {
+  maxTextureUnits = gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS);
+  const extF = gl.getExtension('EXT_color_buffer_float');
+  const extH = gl.getExtension('EXT_color_buffer_half_float');
+  let ok = false;
+  if (extF || extH) {
+    const tex = gl.createTexture();
+    const fbo = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, 16, 8);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    const err = gl.getError();
+    ok = status === gl.FRAMEBUFFER_COMPLETE && err === gl.NO_ERROR;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(tex);
+  }
+  iblUseRgbM = !ok;
+  iblFormat = ok ? 'RGBA16F' : 'RGBA8 RGBM';
+}
+function createIblTexture() {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, IBL_MIPS, iblUseRgbM ? gl.RGBA8 : gl.RGBA16F, IBL_W, IBL_H);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  if (iblUseRgbM) {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  } else {
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  }
+  return tex;
+}
+function bakeIblSlot(slot, params) {
+  if (!iblReady || !iblFBO) return;
+  const targetTex = slot === 'A' ? iblTexA : iblTexB;
+  // Unbind IBL slots to prevent WebGL feedback loops while baking.
+  gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.disable(gl.DEPTH_TEST);
+  gl.disable(gl.BLEND);
+  gl.disable(gl.CULL_FACE);
+  gl.depthMask(false);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, iblFBO);
+  gl.bindVertexArray(iblQuadVao);
+
+  // Mip 0: procedural equirectangular HDR sky + ground bounce
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, targetTex, 0);
+  gl.viewport(0, 0, IBL_W, IBL_H);
+  const skyP = programs.iblSkyBake;
+  gl.useProgram(skyP.program);
+  uploadWeatherUniforms(skyP.locations, params);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // Mips 1..4: spherical tangent-frame prefilter (13-tap) from previous mip
+  const spreads = [0.0, 0.14, 0.28, 0.52, 0.95];
+  const preP = programs.iblPrefilter;
+  gl.useProgram(preP.program);
+  gl.uniform1i(preP.locations.uSrcTex, 14);
+  gl.activeTexture(gl.TEXTURE14);
+  gl.bindTexture(gl.TEXTURE_2D, targetTex);
+  for (let lvl = 1; lvl < IBL_MIPS; lvl++) {
+    const w = IBL_W >> lvl, h = IBL_H >> lvl;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, lvl - 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, lvl - 1);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, targetTex, lvl);
+    gl.viewport(0, 0, w, h);
+    gl.uniform1f(preP.locations.uSrcLevel, lvl - 1);
+    gl.uniform1f(preP.locations.uSpread, spreads[lvl]);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, IBL_MIPS - 1);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, canvas.width || 1, canvas.height || 1);
+  gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, iblTexA);
+  gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, iblTexB);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.depthMask(true);
+  gl.enable(gl.DEPTH_TEST);
+  weather.iblBakes++;
+}
+function setupShadowResources(size) {
+  if (shadowFBO && shadowSize === size && shadowMapTex) return;
+  if (shadowFBO) gl.deleteFramebuffer(shadowFBO);
+  if (shadowMapTex) gl.deleteTexture(shadowMapTex);
+  shadowSize = size;
+  shadowFBO = gl.createFramebuffer();
+  const tryFormat = (internalFmt, label) => {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, internalFmt, size, size);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFBO);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+    gl.drawBuffers([gl.NONE]);
+    gl.readBuffer(gl.NONE);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) { gl.deleteTexture(tex); return null; }
+    shadowFormat = label;
+    return tex;
+  };
+  shadowMapTex = tryFormat(gl.DEPTH_COMPONENT24, 'DEPTH24') || tryFormat(gl.DEPTH_COMPONENT16, 'DEPTH16');
+  gl.activeTexture(gl.TEXTURE13);
+  gl.bindTexture(gl.TEXTURE_2D, shadowMapTex);
+  gl.activeTexture(gl.TEXTURE0);
+}
+function updateShadowMatrix() {
+  // Clamp shadow elevation >= 0.24 so flying Wyvern shadows (8.5-13.5 m) stay inside ±42 m at sunrise/sunset.
+  const sd = weather.active.sunDir;
+  let lx = sd[0], ly = Math.max(0.24, sd[1]), lz = sd[2];
+  const lLen = Math.hypot(lx, ly, lz) || 1;
+  lx /= lLen; ly /= lLen; lz /= lLen;
+  shadowLightDir[0] = lx; shadowLightDir[1] = ly; shadowLightDir[2] = lz;
+  // Build light ortho basis in JS double precision (R = right, U = up, F = toward light = sL).
+  let rx = -lz, ry = 0, rz = lx;
+  const rLen = Math.hypot(rx, rz);
+  if (rLen < 1e-4) { rx = 1; rz = 0; }
+  else { rx /= rLen; rz /= rLen; }
+  const ux = ly * rz - lz * ry;
+  const uy = lz * rx - lx * rz;
+  const uz = lx * ry - ly * rx;
+  // Focus 15 m ahead of camera horizontally in world-space double precision.
+  let hfx = camera.fx, hfz = camera.fz;
+  const hfLen = Math.hypot(hfx, hfz) || 1;
+  hfx /= hfLen; hfz /= hfLen;
+  const focusLX = (camera.mode === 2 ? camera.x : player.x) + hfx * 15.0;
+  const focusLZ = (camera.mode === 2 ? camera.z : player.z) + hfz * 15.0;
+  const focusWX = focusLX + originX;
+  const focusWZ = focusLZ + originZ;
+  const focusWY = sampleTerrainHeightAndNormal(camera.mode === 2 ? camera.x : player.x, camera.mode === 2 ? camera.z : player.z);
+  const texelWorld = (2.0 * SHADOW_EXTENT) / shadowSize;
+  const lsX = Math.round((focusWX * rx + focusWY * ry + focusWZ * rz) / texelWorld) * texelWorld;
+  const lsY = Math.round((focusWX * ux + focusWY * uy + focusWZ * uz) / texelWorld) * texelWorld;
+  const lsZ = focusWX * lx + focusWY * ly + focusWZ * lz;
+  const cWX = lsX * rx + lsY * ux + lsZ * lx;
+  const cWY = lsX * ry + lsY * uy + lsZ * ly;
+  const cWZ = lsX * rz + lsY * uz + lsZ * lz;
+  const cLX = cWX - originX;
+  const cLY = cWY;
+  const cLZ = cWZ - originZ;
+  shadowSnappedCenter[0] = cWX; shadowSnappedCenter[1] = cWY; shadowSnappedCenter[2] = cWZ;
+  const invE = 1.0 / SHADOW_EXTENT;
+  const invZ = -1.0 / SHADOW_DEPTH;
+  const tx = -(cLX * rx + cLY * ry + cLZ * rz) * invE;
+  const ty = -(cLX * ux + cLY * uy + cLZ * uz) * invE;
+  const tz = -(cLX * lx + cLY * ly + cLZ * lz) * invZ;
+  shadowVP[0] = rx * invE; shadowVP[1] = ux * invE; shadowVP[2] = lx * invZ; shadowVP[3] = 0;
+  shadowVP[4] = ry * invE; shadowVP[5] = uy * invE; shadowVP[6] = ly * invZ; shadowVP[7] = 0;
+  shadowVP[8] = rz * invE; shadowVP[9] = uz * invE; shadowVP[10] = lz * invZ; shadowVP[11] = 0;
+  shadowVP[12] = tx;       shadowVP[13] = ty;       shadowVP[14] = tz;       shadowVP[15] = 1;
+  shadowHasNaN = false;
+  for (let i = 0; i < 16; i++) if (!Number.isFinite(shadowVP[i])) { shadowHasNaN = true; break; }
+}
+function initRainGeometry() {
+  const data = new Float32Array(RAIN_CAP * 4);
+  let seed = 0x2f6e2b;
+  const rng = () => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let i = 0; i < RAIN_NEAR; i++) {
+    const o = i * 4;
+    data[o] = (rng() - 0.5) * 34.0;
+    data[o + 1] = rng() * 18.0;
+    data[o + 2] = (rng() - 0.5) * 34.0;
+    data[o + 3] = i / RAIN_NEAR;
+  }
+  for (let i = 0; i < RAIN_FAR; i++) {
+    const o = (RAIN_NEAR + i) * 4;
+    data[o] = (rng() - 0.5) * 88.0;
+    data[o + 1] = rng() * 10.0;
+    data[o + 2] = (rng() - 0.5) * 88.0;
+    data[o + 3] = 1.0 + i / RAIN_FAR;
+  }
+  const geo = baseGeometry(new Float32Array(makePlane(1)), 2, [2]);
+  rainVao = geo.vao;
+  rainBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, rainBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, 0);
+  gl.vertexAttribDivisor(1, 1);
+}
+function uploadWeatherUniforms(u, p = weather.active) {
+  if (u.uSunDir) gl.uniform3f(u.uSunDir, p.sunDir[0], p.sunDir[1], p.sunDir[2]);
+  if (u.uSunColor) gl.uniform3f(u.uSunColor, p.sunColor[0], p.sunColor[1], p.sunColor[2]);
+  if (u.uSkyZenith) gl.uniform3f(u.uSkyZenith, p.zenith[0], p.zenith[1], p.zenith[2]);
+  if (u.uSkyHorizon) gl.uniform3f(u.uSkyHorizon, p.horizon[0], p.horizon[1], p.horizon[2]);
+  if (u.uSkyHorizonSun) gl.uniform3f(u.uSkyHorizonSun, p.horizonSun[0], p.horizonSun[1], p.horizonSun[2]);
+  if (u.uSkyMie) gl.uniform3f(u.uSkyMie, p.mieColor[0] * p.mieStrength, p.mieColor[1] * p.mieStrength, p.mieColor[2] * p.mieStrength);
+  if (u.uSkyGround) gl.uniform3f(u.uSkyGround, p.groundBounce[0], p.groundBounce[1], p.groundBounce[2]);
+  if (u.uSkyCloud) gl.uniform4f(u.uSkyCloud, p.cloudCover, p.cloudDarkness, p.cloudScale, p.sunDisc);
+  if (u.uFogColor) gl.uniform3f(u.uFogColor, p.fogColor[0], p.fogColor[1], p.fogColor[2]);
+  if (u.uFogSunColor) gl.uniform3f(u.uFogSunColor, p.fogSunColor[0], p.fogSunColor[1], p.fogSunColor[2]);
+  if (u.uFogDensity) gl.uniform1f(u.uFogDensity, p.fogDensity);
+  if (u.uWeatherParams) gl.uniform4f(u.uWeatherParams, p.wetness, p.rainIntensity, p.storminess, p.exposure);
+  if (u.uWind) gl.uniform4f(u.uWind, p.windDir[0], p.windDir[1], p.windStrength, weather.cloudPhase);
+  if (u.uLightning) gl.uniform4f(u.uLightning, weather.lightningDir[0], weather.lightningDir[1], weather.lightningDir[2], weather.lightningFlash);
+  if (u.uIblParams) gl.uniform4f(u.uIblParams, p.iblIntensity, weather.iblBlend, shadowActive ? p.shadowStrength : 0.0, p.shadowSoftness);
+  if (u.uShadowVP) gl.uniformMatrix4fv(u.uShadowVP, false, shadowVP);
+  if (u.uShadowTexel) gl.uniform2f(u.uShadowTexel, 1.0 / shadowSize, 1.0 / shadowSize);
+}
 
 // --- Offline procedural PBR textures (256x256 Uint8Array, tileable, mipmapped) ---
 function pbrHash2(ix, iy, period, seed) {
@@ -7285,21 +8462,32 @@ function initEnvironment() {
 }
 
 function initGraphics() {
+  probeIblFormat();
+  atmosphereGLSL = buildAtmosphereGLSL(iblUseRgbM);
+  const weatherUniforms = ['uSunDir','uSunColor','uSkyZenith','uSkyHorizon','uSkyHorizonSun','uSkyMie','uSkyGround','uSkyCloud','uFogColor','uFogSunColor','uFogDensity','uWeatherParams','uWind','uLightning','uIblParams','uIblA','uIblB','uShadowMap','uShadowVP','uShadowTexel'];
   createPbrTextures();
   programs = {
-    sky:makeProgram('Langit',skyVS,skyFS,['uForward','uRight','uUp','uSpread']),
-    terrain:makeProgram('Medan',terrainVS,terrainFS,['uVP','uEye','uOrigin','uClipCenter','uMode','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask','uGroundGrass','uGroundRock','uGroundNormal']),
-    envOpaque:makeProgram('Hutan & Reruntuhan Opaque',envVS,envOpaqueFS,['uVP','uEye','uTime','uOrigin','uIsBridge','uBridgeMask','uBridgeJiggle','uStoneAlbedo','uStoneNormal','uBarkAlbedo','uBarkNormal','uLeafAlbedo']),
-    envCutout:makeProgram('Semak Cutout',envVS,envCutoutFS,['uVP','uEye','uTime','uOrigin','uIsBridge','uBridgeMask','uBridgeJiggle','uLeafAlbedo']),
-    bridge:makeProgram('Jembatan Modular',bridgeVS,envOpaqueFS,['uVP','uEye','uTime','uOrigin','uBridgeMask','uBridgeJiggle','uStoneAlbedo','uStoneNormal','uBarkAlbedo','uBarkNormal','uLeafAlbedo']),
-    debris:makeProgram('Puing 3D',debrisVS,debrisFS,['uVP','uEye','uStoneAlbedo','uStoneNormal','uBarkAlbedo','uBarkNormal']),
-    water:makeProgram('Sungai Dinamis',waterVS,waterFS,['uVP','uEye','uTime','uOrigin','uWaterOrigin','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask','uWaterFlow','uWaterNormal','uPiers']),
-    gpuPart:makeProgram('GPU Particles',gpuPartVS,gpuPartFS,['uVP','uEye','uTime','uOrigin','uRight','uUp']),
-    actor:makeProgram('Karakter',actorVS,actorFS,['uVP','uEye','uHeroArm','uHeroJoints','uFirstPerson']),
-    ground:makeProgram('Efek permukaan',groundVS,groundFS,['uVP','uEye','uTime','uOrigin','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask']),
-    portal:makeProgram('Portal',billboardVS,portalFS,['uVP','uEye','uTime']),
-    sprite:makeProgram('Partikel',billboardVS,spriteFS,['uVP','uEye','uRight','uUp']),
-    health:makeProgram('HP Bos',bossBarVS,bossBarFS,['uVP','uRight','uUp'])
+    iblSkyBake:makeProgram('IBL Sky Bake',iblBakeVS,buildIblSkyBakeFS(iblUseRgbM),weatherUniforms),
+    iblPrefilter:makeProgram('IBL Prefilter',iblBakeVS,buildIblPrefilterFS(iblUseRgbM),['uSrcTex','uSrcLevel','uSpread']),
+    sky:makeProgram('Langit',skyVS,buildSkyFS(),['uForward','uRight','uUp','uSpread',...weatherUniforms]),
+    terrain:makeProgram('Medan',terrainVS,buildTerrainFS(),['uVP','uEye','uOrigin','uClipCenter','uMode','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask','uGroundGrass','uGroundRock','uGroundNormal','uWaterFlow','uWaterOrigin',...weatherUniforms]),
+    envOpaque:makeProgram('Hutan & Reruntuhan Opaque',envVS,buildEnvOpaqueFS(),['uVP','uEye','uTime','uOrigin','uIsBridge','uBridgeMask','uBridgeJiggle','uStoneAlbedo','uStoneNormal','uBarkAlbedo','uBarkNormal','uLeafAlbedo',...weatherUniforms]),
+    envCutout:makeProgram('Semak Cutout',envVS,buildEnvCutoutFS(),['uVP','uEye','uTime','uOrigin','uIsBridge','uBridgeMask','uBridgeJiggle','uLeafAlbedo',...weatherUniforms]),
+    bridge:makeProgram('Jembatan Modular',bridgeVS,buildEnvOpaqueFS(),['uVP','uEye','uTime','uOrigin','uBridgeMask','uBridgeJiggle','uStoneAlbedo','uStoneNormal','uBarkAlbedo','uBarkNormal','uLeafAlbedo',...weatherUniforms]),
+    debris:makeProgram('Puing 3D',debrisVS,buildDebrisFS(),['uVP','uEye','uStoneAlbedo','uStoneNormal','uBarkAlbedo','uBarkNormal',...weatherUniforms]),
+    water:makeProgram('Sungai Dinamis',waterVS,buildWaterFS(),['uVP','uEye','uTime','uOrigin','uWaterOrigin','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask','uWaterFlow','uWaterNormal','uPiers',...weatherUniforms]),
+    gpuPart:makeProgram('GPU Particles',gpuPartVS,gpuPartFS,['uVP','uEye','uTime','uOrigin','uRight','uUp','uWind']),
+    actor:makeProgram('Karakter',actorVS,buildActorFS(),['uVP','uEye','uHeroArm','uHeroJoints','uFirstPerson',...weatherUniforms]),
+    ground:makeProgram('Efek permukaan',groundVS,buildGroundFS(),['uVP','uEye','uTime','uOrigin','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask',...weatherUniforms]),
+    portal:makeProgram('Portal',billboardVS,buildPortalFS(),['uVP','uEye','uTime',...weatherUniforms]),
+    sprite:makeProgram('Partikel',billboardVS,buildSpriteFS(),['uVP','uEye','uRight','uUp',...weatherUniforms]),
+    health:makeProgram('HP Bos',bossBarVS,bossBarFS,['uVP','uRight','uUp']),
+    terrainShadow:makeProgram('Shadow Medan',terrainShadowVS,shadowEmptyFS,['uShadowVP','uOrigin','uClipCenter','uMode','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask']),
+    envShadow:makeProgram('Shadow Env',envShadowVS,shadowEmptyFS,['uShadowVP','uTime','uWind']),
+    bridgeShadow:makeProgram('Shadow Jembatan',bridgeShadowVS,shadowEmptyFS,['uShadowVP','uOrigin','uBridgeMask']),
+    debrisShadow:makeProgram('Shadow Puing',debrisShadowVS,shadowEmptyFS,['uShadowVP']),
+    actorShadow:makeProgram('Shadow Karakter',actorShadowVS,shadowEmptyFS,['uShadowVP','uHeroArm','uHeroJoints','uFirstPerson']),
+    rain:makeProgram('Hujan GPU',rainVS,rainFS,['uVP','uEye','uRight','uWind','uWeatherParams','uTime','uOrigin','uFarDelta','uDeltaBounds','uDeltaOrigin','uBridgeMask','uLightning','uFogColor'])
   };
   const plane = makePlane(1);
   geometry = {
@@ -7324,6 +8512,15 @@ function initGraphics() {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  // Allocate offscreen IBL textures (units 11/12) & bake initial weather preset (Senja).
+  iblQuadVao = gl.createVertexArray();
+  iblFBO = gl.createFramebuffer();
+  iblTexA = createIblTexture();
+  iblTexB = createIblTexture();
+  iblReady = true;
+  const initQ = $('quality').value;
+  setupShadowResources(initQ === 'Medium' ? 1024 : 2048);
+  initRainGeometry();
   // Bind static PBR textures to fixed units 1..9 once
   const texUnits = [
     pbrTex.groundGrass, pbrTex.groundRock, pbrTex.groundNormal,
@@ -7335,10 +8532,20 @@ function initGraphics() {
     gl.bindTexture(gl.TEXTURE_2D, texUnits[i]);
   }
   gl.activeTexture(gl.TEXTURE0);
+  // Bind shared IBL & Shadow sampler units once per program.
+  for (const key of Object.keys(programs)) {
+    const entry = programs[key], u = entry.locations;
+    if (!u.uIblA && !u.uIblB && !u.uShadowMap) continue;
+    gl.useProgram(entry.program);
+    if (u.uIblA) gl.uniform1i(u.uIblA, 11);
+    if (u.uIblB) gl.uniform1i(u.uIblB, 12);
+    if (u.uShadowMap) gl.uniform1i(u.uShadowMap, 13);
+  }
   gl.useProgram(programs.terrain.program);
   gl.uniform1i(programs.terrain.locations.uGroundGrass, 1);
   gl.uniform1i(programs.terrain.locations.uGroundRock, 2);
   gl.uniform1i(programs.terrain.locations.uGroundNormal, 3);
+  gl.uniform1i(programs.terrain.locations.uWaterFlow, 10);
   gl.useProgram(programs.envOpaque.program);
   gl.uniform1i(programs.envOpaque.locations.uStoneAlbedo, 4);
   gl.uniform1i(programs.envOpaque.locations.uStoneNormal, 5);
@@ -7364,6 +8571,7 @@ function initGraphics() {
   gl.uniform1i(programs.water.locations.uWaterNormal, 9);
   gl.uniform1i(programs.water.locations.uWaterFlow, 10);
   gl.uniform2fv(programs.water.locations.uPiers, new Float32Array(PIER_POSITIONS.flat()));
+  bakeIblSlot('A', weather.active);
   initEnvironment();
   debrisBatch = makeDebrisBatch(makeEnvDebrisMesh(), DEBRIS_CAP);
   batches = {
@@ -7398,6 +8606,8 @@ function resizeGraphics() {
   const nativeDpr=window.devicePixelRatio||1;
   const q=$('quality').value;
   const nextDpr=q==='High150' ? 1.5 : q==='High' ? Math.min(1.25,nativeDpr) : Math.min(1,nativeDpr);
+  const nextShadow=q==='Medium' ? 1024 : 2048;
+  if (shadowFBO && shadowSize!==nextShadow) setupShadowResources(nextShadow);
   if (width===viewWidth && height===viewHeight && dpr===nextDpr) return;
   viewWidth=width;
   viewHeight=height;
@@ -7585,6 +8795,10 @@ function prepareInstances() {
   culledCount=0;
   updateStaffPose();
   // Frustum-culled destructible & streamed environment props into dynamic instanced batches.
+  const wantShadow = weather.active.shadowStrength >= 0.06;
+  const shCX = shadowSnappedCenter[0] - originX, shCZ = shadowSnappedCenter[2] - originZ;
+  const shHalf = SHADOW_EXTENT + 4.0;
+  const blobDamp = wantShadow ? (1.0 - weather.active.shadowStrength * 0.72) : 1.0;
   for (let i=0; i<propCount; i++) {
     const t=propType[i];
     if (t===255) continue;
@@ -7593,7 +8807,9 @@ function prepareInstances() {
     const px=propX[i], py=propY[i], pz=propZ[i], sXZ=propScaleXZ[i], sY=propScaleY[i];
     const dist2=distance2(px-camera.x, pz-camera.z);
     if (dist2>170*170) { culledCount++; continue; }
-    if (!visible(px, py + (t<=PROP_OAK ? 5*sY : 2*sY), pz, t<=PROP_OAK ? 6.5*sXZ : 3.5*sXZ)) continue;
+    const inCam=visible(px, py + (t<=PROP_OAK ? 5*sY : 2*sY), pz, t<=PROP_OAK ? 6.5*sXZ : 3.5*sXZ);
+    const inShBox=wantShadow && t!==PROP_BUSH && Math.abs(px-shCX)<shHalf && Math.abs(pz-shCZ)<shHalf;
+    if (!inCam && !inShBox) continue;
     if (st===P_STUMP) {
       pushEnvInstance(envBatches[PROP_STUMP], px, py, pz, sXZ, propYaw[i], sXZ, propSeed[i], 0, 1, 0, 0, 0);
     } else if (st===P_FALLING) {
@@ -7620,7 +8836,7 @@ function prepareInstances() {
   }
   if (camera.mode !== 1) {
     const air=player.y-sampleTerrainHeightAndNormal(player.x,player.z);
-    pushInstance(ground,player.x,.024,player.z,player.yaw,.69+air*.1,.56+air*.08,.36/(1+air*.7),0,0);
+    pushInstance(ground,player.x,.024,player.z,player.yaw,.69+air*.1,.56+air*.08,(.36/(1+air*.7))*blobDamp,0,0);
   }
   for (let i=0; i<activeCount; i++) {
     const id=active[i], type=kind[id], px=x[id], pz=z[id], py=y[id], creature=species[id], heading=yaw[id];
@@ -7629,7 +8845,8 @@ function prepareInstances() {
     const boss=isBoss(creature), golemUnit=creature===GOLEM;
     const thrown=state[id]===ATTACK && skill[id]===LEAP && animTimer[id]>=LEAP_WINDUP && !strike[id];
     const inView=visible(px,py+(wyvernUnit ? 2.1 : boss ? 2.45 : orcUnit ? 1.2 : 1.0),pz,wyvernUnit ? 9.5 : boss ? 6.7 : orcUnit ? 3.1 : 2.5);
-    if (!inView && !(boss && (state[id]===ATTACK || (wyvernUnit && (wyvPhase[id]===WYV_DIVE_TELEGRAPH || wyvPhase[id]===WYV_DIVING))))) continue;
+    const inShadowCast=wantShadow && (wyvernUnit || boss) && Math.abs(px-shCX)<shHalf && Math.abs(pz-shCZ)<shHalf;
+    if (!inView && !inShadowCast && !(boss && (state[id]===ATTACK || (wyvernUnit && (wyvPhase[id]===WYV_DIVE_TELEGRAPH || wyvPhase[id]===WYV_DIVING))))) continue;
     const stateValue=state[id], rising=stateValue===RISING, risen=type===RISEN;
     const physical=Boolean(tumble[id] || type===CORPSE || rising);
     const animation=type===CORPSE ? timer[id] : animTimer[id];
@@ -7672,7 +8889,7 @@ function prepareInstances() {
         }
       }
     }
-    if (!inView) continue;
+    if (!inView && !inShadowCast) continue;
     const batch=wyvernUnit ? wyvern : golemUnit ? golem : bruteUnit ? brute : ogreUnit ? ogre : orcUnit ? orc :
       creature===ARCHER ? archer : creature===MAGE ? mage :
       skeletonUnit ? skeleton : goblinUnit ? goblin : wolf;
@@ -7694,7 +8911,7 @@ function prepareInstances() {
     const shadowDepth=boss ? (wyvernUnit ? 3.4 : bruteUnit ? 2.68 : risen ? 2.59 : 1.65) : orcUnit ? (risen ? 1.38 : .92) : skeletonUnit ? .56 :
       goblinUnit || rangedUnit ? (risen ? 1.33 : .69) : risen ? 1.72 : 1.16;
     const air=physical || thrown || (wyvernUnit && wyvPhase[id]!==WYV_GROUND) ? Math.max(0,py-sampleTerrainHeightAndNormal(px,pz)) : 0;
-    pushInstance(ground,px,risen ? .043 : .034,pz,heading,shadowWidth/(1+air*.04),shadowDepth/(1+air*.04),(risen ? .56 : .38)/(1+air*(wyvernUnit ? .10 : .64)),0,risen ? 1 : 0);
+    pushInstance(ground,px,risen ? .043 : .034,pz,heading,shadowWidth/(1+air*.04),shadowDepth/(1+air*.04),(risen ? .56 : .38*blobDamp)/(1+air*(wyvernUnit ? .10 : .64)),0,risen ? 1 : 0);
     if (type===CORPSE && timer[id]>.20) {
       const pulse=Math.sin(simTime*4.5+id)*.5+.5, size=boss ? 1.5 : 1;
       pushInstance(sprite,px+.12*Math.sin(id),py+bodyLift+.27+pulse*.20,pz+.12*Math.cos(id),
@@ -7781,6 +8998,7 @@ function useProgram(entry) {
   if (u.uRight) gl.uniform3f(u.uRight,camera.rx,0,camera.rz);
   if (u.uUp) gl.uniform3f(u.uUp,camera.ux,camera.uy,camera.uz);
   if (u.uSpread) gl.uniform2f(u.uSpread,horizontalSpread,verticalSpread);
+  uploadWeatherUniforms(u);
 }
 function uploadBatch(batch) {
   if (!batch.count) return;
@@ -7802,6 +9020,83 @@ function render() {
   pollGpuTimer();
   const query=beginGpuTimer();
   drawCalls=0;
+  shadowDrawCalls=0;
+  // Upload instanced env & debris buffers once so shadow and main passes share them without double upload.
+  for (const idx of [PROP_WALL, PROP_PILLAR, PROP_MONOLITH, PROP_STUMP, PROP_PINE, PROP_OAK, PROP_BUSH, PROP_TREE_LOD]) {
+    const em = envBatches[idx];
+    if (em && em.count) uploadCustomBatch(em);
+  }
+  if (debrisBatch && debrisBatch.count) uploadCustomBatch(debrisBatch);
+
+  // 0. Texel-snapped directional shadow depth pass (100% skipped in storm when shadowStrength < 0.06).
+  shadowActive = weather.active.shadowStrength >= 0.06 && !!shadowFBO && !!shadowMapTex;
+  if (shadowActive) {
+    gl.activeTexture(gl.TEXTURE13);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFBO);
+    gl.viewport(0, 0, shadowSize, shadowSize);
+    gl.colorMask(false, false, false, false);
+    gl.depthMask(true);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(1.8, 3.5);
+    gl.disable(gl.CULL_FACE);
+    useProgram(programs.terrainShadow);
+    if (geometry.detail.count) {
+      gl.uniform1i(programs.terrainShadow.locations.uMode, 1);
+      gl.bindVertexArray(geometry.detail.vao);
+      gl.drawElementsInstanced(gl.TRIANGLES, geometry.detail.length, gl.UNSIGNED_INT, 0, geometry.detail.count);
+      shadowDrawCalls++;
+    }
+    gl.uniform1i(programs.terrainShadow.locations.uMode, 0);
+    gl.bindVertexArray(geometry.terrain.vao);
+    gl.drawElements(gl.TRIANGLES, geometry.terrain.length, gl.UNSIGNED_INT, 0);
+    shadowDrawCalls++;
+    useProgram(programs.envShadow);
+    for (const idx of [PROP_WALL, PROP_PILLAR, PROP_MONOLITH, PROP_STUMP, PROP_PINE, PROP_OAK]) {
+      const em = envBatches[idx];
+      if (!em || !em.count) continue;
+      gl.bindVertexArray(em.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, em.length, em.count);
+      shadowDrawCalls++;
+    }
+    if (bridgeMesh) {
+      useProgram(programs.bridgeShadow);
+      gl.bindVertexArray(bridgeMesh.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, bridgeMesh.length);
+      shadowDrawCalls++;
+    }
+    if (debrisBatch && debrisBatch.count) {
+      useProgram(programs.debrisShadow);
+      gl.bindVertexArray(debrisBatch.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, debrisBatch.length, debrisBatch.count);
+      shadowDrawCalls++;
+    }
+    gl.enable(gl.CULL_FACE);
+    useProgram(programs.actorShadow);
+    const aSh = programs.actorShadow.locations;
+    gl.uniform3f(aSh.uHeroArm, staff.upper, staff.fore, staff.angle);
+    gl.uniform4f(aSh.uHeroJoints, staff.elbowY, staff.elbowZ, staff.gripY, staff.gripZ);
+    gl.uniform1i(aSh.uFirstPerson, 0);
+    for (const b of [batches.wolf, batches.goblin, batches.skeleton, batches.player, batches.ogre, batches.golem, batches.orc, batches.brute, batches.wyvern, batches.archer, batches.mage, batches.rock]) {
+      if (!b.count) continue;
+      gl.bindVertexArray(b.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, b.length, b.count);
+      shadowDrawCalls++;
+    }
+    drawCalls += shadowDrawCalls;
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.colorMask(true, true, true, true);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.activeTexture(gl.TEXTURE13);
+    gl.bindTexture(gl.TEXTURE_2D, shadowMapTex);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
   // Front-to-back opaque pass maximizes Early-Z rejection on Intel Iris Xe!
   gl.depthMask(true);
   gl.enable(gl.DEPTH_TEST);
@@ -7828,7 +9123,6 @@ function render() {
   for (const idx of [PROP_WALL, PROP_PILLAR, PROP_MONOLITH, PROP_STUMP, PROP_PINE, PROP_OAK]) {
     const em = envBatches[idx];
     if (!em || !em.count) continue;
-    uploadCustomBatch(em);
     gl.bindVertexArray(em.vao);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, em.length, em.count);
     drawCalls++;
@@ -7840,7 +9134,6 @@ function render() {
     drawCalls++;
   }
   if (debrisBatch && debrisBatch.count) {
-    uploadCustomBatch(debrisBatch);
     useProgram(programs.debris);
     gl.bindVertexArray(debrisBatch.vao);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, debrisBatch.length, debrisBatch.count);
@@ -7882,19 +9175,17 @@ function render() {
   if ((bushEm && bushEm.count) || (lodEm && lodEm.count)) {
     useProgram(programs.envCutout);
     if (bushEm && bushEm.count) {
-      uploadCustomBatch(bushEm);
       gl.bindVertexArray(bushEm.vao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, bushEm.length, bushEm.count);
       drawCalls++;
     }
     if (lodEm && lodEm.count) {
-      uploadCustomBatch(lodEm);
       gl.bindVertexArray(lodEm.vao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, lodEm.length, lodEm.count);
       drawCalls++;
     }
   }
-  // 6. Transparent water, decals, portals, sprites, GPU particles & boss bars
+  // 6. Transparent water, decals, portals, sprites, GPU particles, rain & boss bars
   gl.enable(gl.BLEND);
   gl.depthMask(false);
   if (riverMesh) {
@@ -7921,6 +9212,12 @@ function render() {
     useProgram(programs.gpuPart);
     gl.bindVertexArray(gpuPartVao);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, GPU_PART_CAP);
+    drawCalls++;
+  }
+  if (rainVao && weather.active.rainIntensity >= 0.01) {
+    useProgram(programs.rain);
+    gl.bindVertexArray(rainVao);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, RAIN_CAP);
     drawCalls++;
   }
   if (batches.health.count) { useProgram(programs.health); drawBatch(batches.health); }
@@ -8030,7 +9327,7 @@ function syncControls() {
     control.setAttribute('aria-pressed',String(portalsPaused));
   }
   for (const control of document.querySelectorAll('[data-mode]')) {
-    control.value=control.dataset.mode==='arise' ? ariseMode : control.dataset.mode==='portal' ? portalMode : crowdMode;
+    control.value=control.dataset.mode==='arise' ? ariseMode : control.dataset.mode==='portal' ? portalMode : control.dataset.mode==='weather' ? weather.targetId : crowdMode;
   }
 }
 let lastGraveLabel='';
@@ -8097,6 +9394,9 @@ function updateHud(now) {
   }
   gpuParticleCount=GPU_PART_STATIC+liveBursts;
   $('gpuParticles').textContent=gpuParticleCount;
+  const shLabel=shadowActive ? `${shadowSize}²` : 'skip';
+  const iblShort=iblUseRgbM ? 'RGBM' : 'RGBA16F';
+  $('weatherStats').textContent=`${WEATHER_PRESETS[weather.targetId].label} · ${shLabel} · ${iblShort}`;
   $('renderDpr').textContent=`${format.format(dpr)}×`;
   $('health').textContent=`${player.hp} HP`;
   $('hits').textContent=`· ${player.hits} serangan`;
@@ -8138,6 +9438,7 @@ function populationLog() {
     ' · Air aktif / CPU air ms '+waterActiveCells+' / '+msText(waterCpuMs)+
     ' · Jarak origin / rebase '+Math.round(Math.hypot(player.x+originX,player.z+originZ))+' m / '+rebaseCount+
     ' · Culled '+culledCount+
+    ' · Cuaca '+WEATHER_PRESETS[weather.targetId].label+' · Shadow '+(shadowActive ? shadowSize+'² ('+shadowDrawCalls+' calls)' : 'skip')+' · IBL '+iblFormat+
     ' · Frame p95 / max ms '+msText(frameP95Ms)+' / '+msText(frameMaxMs)+
     ' · Airborne / Tumbling '+kineticCount+' · Knockup aktif '+knockupActiveCount+' · Transfer momentum '+chainHits;
 }
@@ -8155,7 +9456,7 @@ function scenario() {
 }
 function startBenchmark() {
   if (benchmark) return;
-  benchmark={name:scenario(),warmUntil:performance.now()+1000,frames:0,elapsed:0,cpu:0,draws:0,gpu:0,gpuFrames:0,
+  benchmark={name:scenario(),warmUntil:performance.now()+1000,frames:0,elapsed:0,cpu:0,draws:0,shDraws:0,gpu:0,gpuFrames:0,
     recording:false,drainUntil:0};
   $('measure').disabled=true;
   $('measureStatus').textContent='Pemanasan 1 dtk…';
@@ -8165,7 +9466,7 @@ function sampleBenchmark(now, elapsed, cpu) {
   if (benchmark.drainUntil) {
     if (now<benchmark.drainUntil && gpuTimer?.slots.some(slot=>slot.sample===benchmark)) return;
     const b=benchmark;
-    benchLog.push(`${b.name} · ${(b.elapsed/1000).toFixed(1)} dtk · ${msText(1000*b.frames/b.elapsed)} FPS · GPU ${msText(b.gpuFrames ? b.gpu/b.gpuFrames : null)} ms (${b.gpuFrames} sampel) · CPU AI/physics ${msText(b.cpu/b.frames)} ms · ${msText(b.draws/b.frames)} draw calls · ${populationLog()}`);
+    benchLog.push(`${b.name} · ${(b.elapsed/1000).toFixed(1)} dtk · ${msText(1000*b.frames/b.elapsed)} FPS · GPU ${msText(b.gpuFrames ? b.gpu/b.gpuFrames : null)} ms (${b.gpuFrames} sampel) · CPU AI/physics ${msText(b.cpu/b.frames)} ms · ${msText(b.draws/b.frames)} draw calls (shadow ${msText(b.shDraws/b.frames)}) · ${populationLog()}`);
     if (benchLog.length>8) benchLog.shift();
     $('measureStatus').textContent=`${b.name} · pengukuran selesai`;
     $('measure').disabled=false;
@@ -8182,6 +9483,7 @@ function sampleBenchmark(now, elapsed, cpu) {
   b.elapsed+=elapsed;
   b.cpu+=cpu;
   b.draws+=drawCalls;
+  b.shDraws+=shadowDrawCalls;
   if (b.elapsed>=10000) { b.recording=false; b.drainUntil=now+1200; }
 }
 function cancelBenchmark() {
@@ -8192,10 +9494,10 @@ function cancelBenchmark() {
 }
 async function copyLog() {
   const log=[
-    'Medan Arwah | Tahap 1.8',
+    'Medan Arwah | Tahap 1.9',
     `${canvas.width}×${canvas.height} · DPR ${format.format(dpr)} · ${$('quality').value} · ${cameraNames[camera.mode]}`,
     `${scenario()} · ${populationLog()}`,
-    `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · p95 ${msText(frameP95Ms)} / max ${msText(frameMaxMs)} ms · ${drawCalls} draw calls`,
+    `${msText(fps)} FPS · GPU ${msText(gpuMs)} ms · CPU AI/physics ${msText(cpuMs)} ms · p95 ${msText(frameP95Ms)} / max ${msText(frameMaxMs)} ms · ${drawCalls} draw calls (shadow ${shadowDrawCalls})`,
     ...benchLog
   ].join('\n');
   try {
@@ -8263,6 +9565,7 @@ function setPause(value) {
     if (document.pointerLockElement===canvas) document.exitPointerLock();
     $('resume').focus({preventScroll:true});
   } else canvas.focus({preventScroll:true});
+  updateAmbientRainAudio();
   syncControls();
 }
 function selectTab(settings) {
@@ -8346,7 +9649,10 @@ function installControls() {
   for (const control of document.querySelectorAll('[data-mode]')) control.onchange=()=>{
     if (control.dataset.mode==='arise') ariseMode=control.value;
     else if (control.dataset.mode==='portal') portalMode=control.value;
-    else {
+    else if (control.dataset.mode==='weather') {
+      setWeather(control.value, false);
+      announce(`Cuaca · ${WEATHER_PRESETS[control.value].label}`);
+    } else {
       const previousPeriod=crowd.period;
       crowdMode=control.value;
       crowd=CROWD[crowdMode];
@@ -8383,8 +9689,8 @@ function installControls() {
     if (locked && paused) document.exitPointerLock();
     if (wasLocked && !locked) setPause(true);
   });
-  window.addEventListener('blur',()=>setPause(true));
-  document.addEventListener('visibilitychange',()=>{ if (document.hidden) setPause(true); });
+  window.addEventListener('blur',()=>{ setPause(true); updateAmbientRainAudio(); });
+  document.addEventListener('visibilitychange',()=>{ if (document.hidden) setPause(true); updateAmbientRainAudio(); });
   window.addEventListener('keydown',event=>{
     if (!ready || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.code==='Escape') {
@@ -8433,6 +9739,7 @@ function frame(now) {
   }
   refreshTerrainGraphics();
   updateViewProjection();
+  if (weather.active.shadowStrength >= 0.06 && shadowFBO && shadowMapTex) updateShadowMatrix();
   prepareInstances();
   for (const batch of dynamicBatches) uploadBatch(batch);
   const cpu=paused ? 0 : performance.now()-before;
@@ -8478,12 +9785,67 @@ try {
       destroyed: { tree: destroyedTreeCount, bridge: destroyedBridgeCount, stone: destroyedStoneCount },
       debris: { active: debrisActiveCount, sleeping: debrisSleepCount, total: debrisActive },
       water: { sleeping: waterSleeping, activeCells: waterActiveCells, cpuMs: waterCpuMs, winX: wWinX, winZ: wWinZ },
-      culledCount, drawCalls, cpuMs, gpuMs, fps, frameP95Ms, frameMaxMs,
+      culledCount, drawCalls, shadowDrawCalls, cpuMs, gpuMs, fps, frameP95Ms, frameMaxMs,
       bridgeSegIntact: Array.from(bridgeSegIntact),
       balance: BALANCE, crowdCalm: CROWD.calm, voiceCap: VOICE_CAP,
       propCount, loadedChunkCount: loadedChunks.size,
-      fallingCount
+      fallingCount,
+      weather: {
+        currentId: weather.currentId, targetId: weather.targetId,
+        label: WEATHER_PRESETS[weather.targetId].label,
+        transitioning: weather.transitioning, transitionT: weather.transitionT,
+        wetness: weather.active.wetness, rainIntensity: weather.active.rainIntensity,
+        storminess: weather.active.storminess, shadowStrength: weather.active.shadowStrength,
+        exposure: weather.active.exposure, iblIntensity: weather.active.iblIntensity,
+        windDir: weather.active.windDir.slice(), windStrength: weather.active.windStrength,
+        sunDir: weather.active.sunDir.slice(), shadowLightDir: shadowLightDir.slice(),
+        lightningFlash: weather.lightningFlash, lightningCount: weather.lightningCount,
+        thunderScheduledCount: weather.thunderScheduledCount, thunderQueueLen: weather.thunderQueue.length
+      },
+      shadow: {
+        size: shadowSize, active: shadowActive, drawCalls: shadowDrawCalls,
+        format: shadowFormat, snappedCenter: shadowSnappedCenter.slice(), hasNaN: shadowHasNaN,
+        extent: SHADOW_EXTENT
+      },
+      ibl: {
+        format: iblFormat, useRgbM: iblUseRgbM, maxTextureUnits,
+        bakes: weather.iblBakes, blend: weather.iblBlend, ready: iblReady
+      },
+      audio: {
+        on: audioOn, activeVoices, peakVoices, voiceCap: VOICE_CAP,
+        hasRainNode: !!rainGain, rainGainValue: rainGain ? rainGain.gain.value : 0,
+        activeThunderVoices
+      }
     }),
+    setWeather: (id, instant = false) => setWeather(id, instant),
+    triggerLightning: () => { triggerLightning(); return { flash: weather.lightningFlash, dir: weather.lightningDir.slice(), thunderQueueLen: weather.thunderQueue.length }; },
+    getWeatherPresets: () => WEATHER_ORDER.slice(),
+    getHudOverlap: () => {
+      const ids = ['identity', 'meters', 'metrics', 'vitals', 'toolbar'];
+      const rects = [];
+      for (const id of ids) {
+        const el = $(id);
+        if (!el || el.hidden) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        rects.push({ id, left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+      }
+      const overlaps = [];
+      let maxPx = 0;
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i], b = rects[j];
+          const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+          const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+          if (ox > 0.5 && oy > 0.5) {
+            const area = Math.round(ox * oy);
+            maxPx = Math.max(maxPx, Math.round(Math.min(ox, oy)));
+            overlaps.push({ a: a.id, b: b.id, ox: Math.round(ox), oy: Math.round(oy), area });
+          }
+        }
+      }
+      return { maxPx, overlaps, rects };
+    },
     setPose: (wx, wz, yawAng, pitchAng, mode = 0) => {
       camera.mode = mode;
       const lx = wx - originX, lz = wz - originZ;
